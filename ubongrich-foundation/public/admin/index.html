@@ -362,7 +362,7 @@ $('#bma').onclick=()=>{markAllSeen();p.hidden=true};p.querySelectorAll('a').forE
 document.addEventListener('click',e=>{const p=$('#bellp');if(p&&!p.hidden&&!e.target.closest('#bellp,#bell'))p.hidden=true});
 // ================= Google push notifications (Firebase Cloud Messaging) =================
 const sha=async t=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)))].map(b=>b.toString(16).padStart(2,'0')).join('');
-async function vapidKey(){let k='';try{k=(await get(ref(rt,'site/push/vapidKey'))).val()||''}catch(_){}return k||localStorage.getItem('ubong_vapid')||''}
+async function vapidKey(){let k='';try{k=(await get(ref(rt,'site/push/vapidKey'))).val()||''}catch(_){}return k||localStorage.getItem('ubong_vapid')||'BFSJXyIU1WAwsguORV4rNgQryShkrK2UMTxJsL2SZyRclo1VAoYe72MYgTPH_AQrm_taU7f6_A9-z2ECoTddPS0'}
 async function pushOn(vapid){if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window))throw new Error('This browser cannot receive push notifications here. Use Chrome, Edge or Firefox. On iPhone or iPad: tap Share, Add to Home Screen, open the portal from the new icon, then try again.');
 const M=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js');if(!(await M.isSupported()))throw new Error('Push is not supported in this browser.');
 const perm=await Notification.requestPermission();if(perm!=='granted')throw new Error('Notifications were blocked. Allow notifications for this site in the browser settings, then press the button again.');
