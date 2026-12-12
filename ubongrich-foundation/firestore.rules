@@ -27,6 +27,13 @@ service cloud.firestore {
         allow update, delete: if false;
       }
     }
+    // Devices that receive Google push notifications (Firebase Cloud Messaging). Each staff member manages their own devices; the Worker reads them with the service account.
+    match /pushTokens/{id} {
+      allow read: if request.auth != null && (isAdminRole() || resource.data.uid == request.auth.uid);
+      allow create, update: if request.auth != null && role() in ['owner', 'admin', 'finance', 'editor'] && request.resource.data.uid == request.auth.uid
+        && request.resource.data.token is string && request.resource.data.token.size() < 4096 && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'device', 'createdAt']);
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
     match /inKindDonations/{id} { allow read: if isStaff(); allow write: if false; }
     match /corporateEnquiries/{id} { allow read: if isStaff(); allow write: if false; }
     match /donationSettings/{id} { allow read: if isStaff(); allow write: if isAdminRole() && id == 'main'; }

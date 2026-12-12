@@ -5,7 +5,7 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
-const store = new Map(); const tg = []; let clock = 1; const ps = new Map(); let emails = [];
+const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
 globalThis.fetch = async (url, init = {}) => {
   url = String(url); const m = init.method || 'GET';
@@ -17,6 +17,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://api.paystack.co/transaction/initialize')) { const b = JSON.parse(init.body); ps.set(b.reference, { id: 99, status: 'abandoned', reference: b.reference, amount: b.amount, currency: b.currency, paid_at: null, channel: 'card' }); return R({ status: true, data: { authorization_url: 'https://checkout.paystack.com/x_' + b.reference, access_code: 'AC' } }); }
   if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
+  if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
+  if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:commit')) {
     for (const w of JSON.parse(init.body).writes) {
       const path = w.update.name.split('/documents/')[1]; const nd = store.get(path) || { name: 'x/' + path, fields: {} };
@@ -36,7 +38,7 @@ globalThis.fetch = async (url, init = {}) => {
   return R({}, 500);
 };
 const SECRET = 'sk_test_abc';
-const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222' };
+const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test' };
 const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
 const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
@@ -133,6 +135,12 @@ r = await call('POST', '/api/notify/contact', {}, { 'cf-connecting-ip': '4.4.4.4
 r = await call('POST', '/api/notify/contact', {}, { 'cf-connecting-ip': '4.4.4.4' }); ok('rapid duplicate pings are ignored', tg.length === 2);
 tg.length = 0; r = await call('POST', '/api/in-kind-donations', { donor: { ...donor, email: 'new@x.com', city: 'Uyo', state: 'AK' }, itemCategory: 'Food', description: 'rice bags', quantity: '5', deliveryPreference: 'drop_off', idempotencyKey: 'n'.repeat(19) + 'a' }, { 'cf-connecting-ip': '4.4.4.5' }); ok('item offer alerts phone too', r.status === 200 && tg.length === 2 && /item donation/i.test(tg[0].text));
 r = await call('POST', '/api/admin/notify/test', {}, A('uf')); j = await r.json(); ok('admin can test alerts', r.status === 200 && j.telegram === 'sent' && j.configured.telegram === true);
+store.set('pushTokens/t1', { name: 'x/pushTokens/t1', fields: { token: { stringValue: 'fs-token' } }, updateTime: 't0' });
+store.set('pushTokens/t2', { name: 'x/pushTokens/t2', fields: { token: { stringValue: 'dead' } }, updateTime: 't0' });
+fcm.length = 0; r = await call('POST', '/api/admin/notify/test', {}, A('uf')); j = await r.json();
+ok('Google push sent to every saved device', j.push === 'sent' && fcm.map((x) => x.message.token).sort().join() === 'dead,fs-token,rt-token' && fcm[0].message.webpush.fcm_options.link === 'https://site.test/admin/');
+ok('expired push token removed', !store.has('pushTokens/t2') && store.has('pushTokens/t1'));
+r = await call('GET', '/api/health'); j = await r.json(); ok('health check reports connections', r.status === 200 && j.worker === true && j.firestore === 'ok' && j.payments === 'test');
 const MOB = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1';
 const T = (body, ua = MOB, ip = '5.5.5.5') => call('POST', '/api/track', body, { 'user-agent': ua, 'cf-connecting-ip': ip, 'cf-ipcountry': 'GH', referer: '' });
 r = await T({ e: 'v', p: 'donate', first: true, nv: true, ret: false, ref: 'https://l.facebook.com/x' }); ok('tracker accepts a page view', r.status === 200);

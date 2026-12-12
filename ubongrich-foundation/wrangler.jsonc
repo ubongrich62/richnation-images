@@ -6,6 +6,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "vars": {
     "FIREBASE_PROJECT_ID": "ubongrich-foundation",
+    "FIREBASE_DATABASE_URL": "https://ubongrich-foundation-default-rtdb.firebaseio.com",
     "SITE_URL": "https://ubongrich-foundation.YOUR-SUBDOMAIN.workers.dev",
     "ALLOWED_ORIGINS": "",
     "EMAIL_FROM": "",

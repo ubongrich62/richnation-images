@@ -1,5 +1,5 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
-import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, FsError } from './firestore.js';
+import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, FsError, token as gToken } from './firestore.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
 
 const DEFAULTS = {
@@ -116,13 +116,41 @@ async function telegram(env, text) {
     return rs.every((r) => r.ok) ? 'sent' : 'failed';
   } catch { return 'failed'; }
 }
+// Google push notifications (Firebase Cloud Messaging). Admins switch them on in the portal (Alerts); their device
+// tokens are stored in Firestore pushTokens/{id} or Realtime Database pushTokens/{uid}/{id}. Never throws.
+async function pushTokens(env) {
+  const out = [];
+  try { let t = null; do { const r = await listDocs(env, 'pushTokens', t); t = r.next; r.docs.forEach((d) => d.data.token && out.push({ token: d.data.token, fsId: d.id })); } while (t); } catch (e) { console.error('pushTokens fs', e.message); }
+  if (env.FIREBASE_DATABASE_URL) {
+    try {
+      const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/pushTokens.json', { headers: { authorization: 'Bearer ' + (await gToken(env)) } });
+      if (r.ok) { const j = await r.json(); Object.values(j || {}).forEach((u) => Object.values(u || {}).forEach((x) => x && x.token && out.push({ token: x.token }))); }
+    } catch (e) { console.error('pushTokens rtdb', e.message); }
+  }
+  const seen = new Set(); return out.filter((x) => !seen.has(x.token) && seen.add(x.token));
+}
+async function pushNotify(env, title, body) {
+  const list = await pushTokens(env);
+  if (!list.length) return 'not_configured';
+  const link = (env.SITE_URL || '').replace(/\/$/, '') + '/admin/';
+  let sent = 0;
+  for (const t of list.slice(0, 50)) {
+    try {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token: t.token, notification: { title: title.slice(0, 120), body: body.slice(0, 400) }, data: { link }, webpush: { headers: { Urgency: 'high' }, notification: { requireInteraction: true, tag: 'ubong-admin', renotify: true }, fcm_options: { link } } } }) });
+      if (r.ok) sent++;
+      else if ((r.status === 404 || r.status === 400) && t.fsId) { const j = await r.json().catch(() => ({})); if (/UNREGISTERED|INVALID_ARGUMENT|not a valid FCM/i.test(JSON.stringify(j))) await deleteDoc(env, 'pushTokens/' + t.fsId).catch(() => {}); }
+    } catch (e) { console.error('push', e.message); }
+  }
+  return sent ? 'sent' : 'failed';
+}
 const plain = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 // Alerts the foundation by email and by Telegram (instant phone alert). Never throws.
 async function notifyFoundation(env, subject, html) {
-  const out = { email: 'not_configured', telegram: 'not_configured' };
+  const out = { email: 'not_configured', telegram: 'not_configured', push: 'not_configured' };
   try {
     if (env.NOTIFY_EMAIL) out.email = await sendEmail(env, { to: env.NOTIFY_EMAIL, subject, html: emailShell(subject, html), text: subject });
     out.telegram = await telegram(env, `\u{1F514} ${subject}\n${plain(html)}`);
+    out.push = await pushNotify(env, subject, plain(html));
   } catch (e) { console.error('notify', e.message); }
   return out;
 }
@@ -442,7 +470,13 @@ async function adminRecompute(req, env) {
 async function adminNotifyTest(req, env) {
   const u = await who(req, env, FIN);
   const r = await notifyFoundation(env, 'Test alert from your admin portal', `<p>If you can read this, alerts work. Sent by ${esc(u.email || u.uid)}.</p>`);
-  return { ...r, configured: { email: !!env.NOTIFY_EMAIL, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS) } };
+  return { ...r, configured: { email: !!env.NOTIFY_EMAIL, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), push: r.push !== 'not_configured' } };
+}
+// What is connected. Used by the admin dashboard "System check". Reveals no secrets.
+async function health(env) {
+  let firestore = 'not_configured';
+  if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -513,6 +547,7 @@ export default {
         case 'POST /api/payments/webhook': return json(req, env, await webhook(req, env, ctx));
         case 'GET /api/payments/receipt': return await receipt(req, env);
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=60' });
+        case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env));
         case 'POST /api/notify/contact': return json(req, env, await contactPing(req, env));
         case 'POST /api/admin/expenses': return json(req, env, await adminExpense(req, env));

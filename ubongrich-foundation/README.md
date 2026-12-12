@@ -11,6 +11,27 @@ One Cloudflare Worker serves the website (`public/`) and the secure donation API
 ## API
 `GET /api/donation-settings` · `GET /api/projects/active` · `POST /api/payments/initialize` · `GET /api/payments/verify` · `POST /api/payments/webhook` · `GET /api/payments/receipt` · `POST /api/donations` (voluntary monthly/Hope Partner pledges, no payment) · `POST /api/in-kind-donations` · `POST /api/corporate-enquiries`
 
+## New in this update
+- **Always the latest pages.** The site keeps your last published changes on each visitor's device and shows them straight away behind a short loading screen, so the old built-in text no longer flashes before the updated version. The site and admin pages are served with no-cache headers.
+- **Video showroom** sits at the top of each page by default. In *Video showroom* choose the entrance animation, moving colour effects (aurora, sunset, ocean, fire, galaxy, holographic, neon, gold, glitch and more), heading font and colour animation, layout and size. Each video can be placed on any page (or every page) and in any position with the **Move** button. Press **Preview** before saving.
+- **Scriptures and verse pop-ups** (new menu item). The home page has a slideshow of the 14 mission scriptures; the donation page shows Isaiah 58:10, 1 John 3:17-18, Proverbs 11:25, Proverbs 22:9 and Galatians 6:2 in bold. Each set can be a slideshow, ticker, cards, pop-up or corner card, on any page and position, with its own design, font, animation, timing, how often it shows and for how long.
+- **Positions on every page.** *Pages and layout* now lets you reorder or hide the sections of every page, and place blocks after any section. On the website itself (`/?admin`), **Style / position** changes alignment, size, colour and visibility of any text, and pictures get **Size, position, hide**.
+- **Finance** is now an account history like a bank statement: money in (green), money out (red), running balance per currency, filters, search, CSV and print. *Record money in* and *Record money out* work even if the server is not reachable (they are kept in the website database).
+- **Notification bell** in the top bar with the number of new gifts, messages, offers and enquiries, a list of the latest items and *Mark all as read*. The browser tab and installed app icon also show the number.
+- **Google notifications** (Firebase Cloud Messaging) to phones and computers, even when the portal is closed. Set up once under *Alerts and notifications*.
+- **System check** on the dashboard says exactly what is not connected (Worker, database, roles, payments, alerts) and how to fix it. "Request failed" errors are replaced with clear messages.
+- **Website analytics** are recorded even when the Worker is not reachable (counts go to the website database), and the analytics page combines both sources.
+
+### Why "Request failed" and empty analytics happened
+The admin portal and the website call the Cloudflare Worker at `/api/...`. If the site is opened from an address where the Worker is not deployed (for example Firebase Hosting or a static host), those calls get an HTML 404 page and every action failed with "Request failed", and no visits were counted. Deploy the Worker (`npx wrangler deploy`) and open the site and portal from the Worker's address or the custom domain attached to it. The dashboard's System check confirms it.
+
+### Turning on Google notifications
+1. Firebase console > Project settings > Cloud Messaging: make sure **Firebase Cloud Messaging API (V1)** is enabled. Under **Web Push certificates** press **Generate key pair** and copy the key.
+2. In the portal: *Alerts and notifications* > 3 > One-time setup: paste the key and press **Save key**.
+3. Publish the updated `firestore.rules` and `database.rules.json` (Firebase console or `firebase deploy --only firestore:rules,database`).
+4. `npx wrangler deploy` (the Worker sends the notifications with the same service account; `FIREBASE_DATABASE_URL` is set in `wrangler.jsonc`).
+5. On each phone or computer: open the portal and press **Turn on Google notifications on this device**, then **Send a test alert**. iPhone/iPad: Safari > Share > Add to Home Screen, then use the portal from that icon.
+
 ## New in this version
 - **Display Dark / Light on every page.** Header button, footer switch and the donation pages share one preference saved on the visitor's device. Admin > Settings can set the default for new visitors.
 - **Any currency.** Donors can pick any currency from the live exchange-rate list. If Paystack cannot charge it directly, the Worker converts it (server-side, using ExchangeRate-API) into a currency you can charge. Set `chargeCurrencies` in Admin > Donations > Donation settings (default `["NGN"]`; add `"USD"`, `"GHS"`, `"KES"`, `"ZAR"` only after Paystack has enabled them on your account). Donors see the converted amount before paying, and the receipt records both amounts.
