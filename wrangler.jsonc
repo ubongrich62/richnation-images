@@ -1,0 +1,20 @@
+// Same settings as ubongrich-foundation/wrangler.jsonc, for builds that start at the repository root.
+// Keep the two files in step.
+{
+  "$schema": "ubongrich-foundation/node_modules/wrangler/config-schema.json",
+  "name": "ubongrich-foundation",
+  "main": "ubongrich-foundation/worker/src/index.js",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./ubongrich-foundation/public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "ubongrich-foundation",
+    "FIREBASE_DATABASE_URL": "https://ubongrich-foundation-default-rtdb.firebaseio.com",
+    "SITE_URL": "https://ubongrich-foundation.ubongrichfoundation1.workers.dev",
+    "ALLOWED_ORIGINS": "",
+    "EMAIL_FROM": "",
+    "REPLY_TO": "ubongrichfoundation1@gmail.com",
+    "NOTIFY_EMAIL": "ubongrichfoundation1@gmail.com",
+    "TELEGRAM_CHAT_IDS": ""
+  },
+  "observability": { "enabled": true }
+}
