@@ -182,5 +182,18 @@ Date.now = realNow;
 r = await call('GET', '/api/payments/verify?reference=../etc'); ok('bad reference rejected', r.status === 400);
 r = await call('GET', '/api/payments/verify?reference=URF-AAAAAAAAAAAAAAAA'); ok('unknown reference 404', r.status === 404);
 env.PAYSTACK_SECRET_KEY = ''; r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor, idempotencyKey: 'n'.repeat(20) }); ok('payments off -> clear 503', r.status === 503);
+// live chat
+const CH = { 'cf-connecting-ip': '7.7.7.7' };
+r = await call('POST', '/api/chat/send', { text: 'Hello, I need help urgently', name: 'Bisi', contact: '0803' }, CH); j = await r.json();
+const cid = j.chatId, ctok = j.token; ok('visitor starts a chat', r.status === 200 && /^[0-9A-Z]{24}$/.test(cid) && /^[0-9A-Z]{32}$/.test(ctok) && j.msgs.length === 1);
+ok('chat stored without the raw token', store.get('chats/' + cid) && !JSON.stringify(store.get('chats/' + cid)).includes(ctok));
+r = await call('POST', '/api/chat/send', { chatId: cid, token: 'A'.repeat(32), text: 'x' }, CH); ok('wrong chat token refused', r.status === 404);
+r = await call('POST', '/api/chat/send', { text: 'spam', website: 'x' }, CH); ok('chat honeypot refused', r.status === 400);
+r = await call('POST', '/api/admin/chat/reply', { id: cid, text: 'We are here. How can we help?' }, A('ue')); ok('staff (editor) can reply', r.status === 200);
+r = await call('POST', '/api/admin/chat/reply', { id: cid, text: 'x' }); ok('reply needs sign-in', r.status === 401);
+r = await call('GET', '/api/chat/poll?chatId=' + cid + '&token=' + ctok, undefined, CH); j = await r.json();
+ok('visitor sees the reply', j.msgs.length === 2 && j.msgs[1].from === 'admin' && !('by' in j.msgs[1]));
+r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'Thank you' }, CH); j = await r.json(); ok('visitor continues the chat', j.msgs.length === 3 && j.token === undefined);
+r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'closed' }, A('ue')); ok('staff can close a chat', r.status === 200 && store.get('chats/' + cid).fields.status.stringValue === 'closed');
 for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}); ok('rate limit kicks in', r.status === 429);
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

@@ -34,6 +34,8 @@ service cloud.firestore {
         && request.resource.data.token is string && request.resource.data.token.size() < 4096 && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'device', 'createdAt']);
       allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
     }
+    // Live chat with website visitors. Written only by the Worker; every staff role may read and reply (replies go through the Worker).
+    match /chats/{id} { allow read: if request.auth != null && role() in ['owner', 'admin', 'finance', 'editor']; allow write: if false; }
     match /inKindDonations/{id} { allow read: if isStaff(); allow write: if false; }
     match /corporateEnquiries/{id} { allow read: if isStaff(); allow write: if false; }
     match /donationSettings/{id} { allow read: if isStaff(); allow write: if isAdminRole() && id == 'main'; }

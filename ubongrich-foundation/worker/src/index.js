@@ -1,6 +1,6 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
 import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, FsError, token as gToken } from './firestore.js';
-import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
+import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
 
 const DEFAULTS = {
   amounts: { NGN: [5000, 10000, 25000, 50000, 100000] },
@@ -20,6 +20,8 @@ async function settings(env) {
   let s = {};
   try { const d = await getDoc(env, 'donationSettings/main'); s = d ? d.data : {}; } catch (e) { console.error('settings', e.message); }
   const v = { ...DEFAULTS, ...s };
+  // An empty saved list must not hide the built-in choices on the donation forms.
+  for (const k of ['itemCategories', 'corporateCategories', 'currencies']) if (!Array.isArray(v[k]) || !v[k].length) v[k] = DEFAULTS[k];
   cache = { t: Date.now(), v };
   return v;
 }
@@ -489,6 +491,72 @@ async function contactPing(req, env) {
   return { ok: true };
 }
 
+// ---------- live chat: visitors message the foundation from any page; staff reply in the admin portal
+const CHAT_ID = /^[0-9A-HJKMNP-TV-Z]{24}$/, CHAT_TOK = /^[0-9A-HJKMNP-TV-Z]{32}$/, STAFF_ALL = ['owner', 'admin', 'finance', 'editor'];
+const rnd = (n) => base32(crypto.getRandomValues(new Uint8Array(n)));
+const tokHash = async (t) => base32(await sha256('chat:' + t));
+const pubMsgs = (m) => (m || []).slice(-100).map((x) => ({ from: x.from === 'admin' ? 'admin' : 'visitor', text: String(x.text || ''), at: x.at }));
+async function chatAuth(env, id, tok) {
+  if (!CHAT_ID.test(id || '') || !CHAT_TOK.test(tok || '')) throw new HttpError(400, 'Invalid chat.');
+  const cur = await getDoc(env, 'chats/' + id);
+  if (!cur || !timingEq(cur.data.tokenHash || '', await tokHash(tok))) throw new HttpError(404, 'Chat not found.');
+  return cur;
+}
+async function chatAppend(env, id, msg, extra, cur) {
+  for (let i = 0; i < 4; i++) {
+    const c = cur || await getDoc(env, 'chats/' + id); cur = null;
+    if (!c) throw new HttpError(404, 'Chat not found.');
+    const msgs = [...(c.data.msgs || []), msg].slice(-200);
+    try { await patchDoc(env, 'chats/' + id, { msgs, updatedAt: new Date(), lastText: msg.text.slice(0, 140), lastFrom: msg.from, ...extra }, c.updateTime); return { ...c.data, msgs }; }
+    catch (e) { if (e.code !== 'conflict') throw e; }
+  }
+  throw new HttpError(409, 'Please try again.');
+}
+async function chatSend(req, env, ctx) {
+  await rateLimit(env, req, 'chat', 12, 60);
+  const b = await readJson(req, 8000);
+  if (b.website) throw new HttpError(400, 'Invalid request.');
+  const x = check({ text: { req: 1, min: 1, max: 1000 }, name: { max: 80 }, contact: { max: 120 }, page: { max: 40 } }, b);
+  const msg = { from: 'visitor', text: x.text, at: new Date() };
+  let id = b.chatId, tok = b.token, data, isNew = false;
+  if (id) {
+    const cur = await chatAuth(env, id, tok);
+    const quiet = Date.now() - new Date(cur.data.updatedAt || 0).getTime() > 10 * 60 * 1000;
+    const extra = { unread: true, status: 'open' };
+    if (x.name && !cur.data.name) extra.name = x.name;
+    if (x.contact && !cur.data.contact) extra.contact = x.contact;
+    data = await chatAppend(env, id, msg, extra, cur);
+    isNew = quiet || cur.data.lastFrom === 'admin';
+  } else {
+    id = rnd(15); tok = rnd(20); isNew = true;
+    data = { tokenHash: await tokHash(tok), name: x.name || '', contact: x.contact || '', page: x.page || '', status: 'open', unread: true, msgs: [msg], lastText: msg.text.slice(0, 140), lastFrom: 'visitor', createdAt: new Date(), updatedAt: new Date() };
+    await createDoc(env, 'chats', id, data);
+  }
+  if (isNew) ctx.waitUntil(notifyFoundation(env, 'New chat message' + (data.name ? ' from ' + data.name : ''), '<p><b>' + esc(data.name || 'A visitor') + '</b>' + (data.contact ? ' (' + esc(data.contact) + ')' : '') + ' wrote:</p><blockquote>' + esc(x.text) + '</blockquote><p>Open the admin portal, Live chat, to reply.</p>').catch((e) => console.error('chat notify', e.message)));
+  return { chatId: id, token: b.chatId ? undefined : tok, msgs: pubMsgs(data.msgs), status: 'open' };
+}
+async function chatPoll(req, env) {
+  await rateLimit(env, req, 'chatp', 40, 60);
+  const u = new URL(req.url), cur = await chatAuth(env, u.searchParams.get('chatId'), u.searchParams.get('token'));
+  return { msgs: pubMsgs(cur.data.msgs), status: cur.data.status || 'open' };
+}
+async function adminChatReply(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const u = await who(req, env, STAFF_ALL);
+  const x = check({ id: { req: 1, re: CHAT_ID }, text: { req: 1, min: 1, max: 2000 } }, await readJson(req));
+  const d = await chatAppend(env, x.id, { from: 'admin', text: x.text, at: new Date(), by: u.email || u.uid }, { unread: false, status: 'open' });
+  return { ok: true, msgs: d.msgs.length };
+}
+async function adminChatStatus(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  await who(req, env, STAFF_ALL);
+  const x = check({ id: { req: 1, re: CHAT_ID }, status: { req: 1, in: ['open', 'closed', 'read'] } }, await readJson(req));
+  if (!(await getDoc(env, 'chats/' + x.id))) throw new HttpError(404, 'Chat not found.');
+  const up = x.status === 'read' ? { unread: false } : { status: x.status, unread: false };
+  await patchDoc(env, 'chats/' + x.id, { ...up, updatedAt: new Date() });
+  return { ok: true };
+}
+
 // ---------- privacy-friendly website analytics (no IP addresses stored; counters only)
 const SRC = [[/google\.|bing\.|duckduckgo\.|yahoo\.|ecosia\.|yandex\.|baidu\./, 'Search'], [/facebook\.|fb\.com|fb\.me|messenger\./, 'Facebook'], [/instagram\./, 'Instagram'], [/youtube\.|youtu\.be/, 'YouTube'], [/twitter\.|\bt\.co$|^x\.com$|\.x\.com$/, 'X'], [/whatsapp\.|wa\.me/, 'WhatsApp'], [/tiktok\./, 'TikTok'], [/linkedin\./, 'LinkedIn'], [/telegram\.|\bt\.me$/, 'Telegram'], [/pinterest\./, 'Pinterest'], [/reddit\./, 'Reddit']];
 function source(ref, utm, host) {
@@ -551,6 +619,10 @@ export default {
         case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env));
         case 'POST /api/notify/contact': return json(req, env, await contactPing(req, env));
+        case 'POST /api/chat/send': return json(req, env, await chatSend(req, env, ctx));
+        case 'GET /api/chat/poll': return json(req, env, await chatPoll(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/admin/chat/reply': return json(req, env, await adminChatReply(req, env));
+        case 'POST /api/admin/chat/status': return json(req, env, await adminChatStatus(req, env));
         case 'POST /api/admin/expenses': return json(req, env, await adminExpense(req, env));
         case 'POST /api/admin/expenses/delete': return json(req, env, await adminExpenseDelete(req, env));
         case 'POST /api/admin/stats/recompute': return json(req, env, await adminRecompute(req, env));

@@ -518,6 +518,14 @@ footer p{color:var(--mg)}.copy{border-top:1px solid var(--dg);margin-top:48px;pa
 </div></footer>
 
 <script>
+// ---- numbers count up each time they come into view
+(function(){var red=function(){return matchMedia('(prefers-reduced-motion:reduce)').matches};
+var io=('IntersectionObserver' in window)?new IntersectionObserver(function(es){es.forEach(function(x){var e=x.target;if(x.isIntersecting){if(!e._cu){e._cu=1;e._run&&e._run()}}else e._cu=0})},{threshold:.3}):null;
+window.cuWatch=function(e,run){e._run=run;if(io&&!red()){e._cu=0;io.observe(e)}else run()};
+window.cuAnim=function(e,n,fmt,ms){e._ct=(e._ct||0)+1;var id=e._ct,t0=performance.now(),d=ms||1600;if(red()){e.textContent=fmt(n);return}
+var st=function(t){if(id!==e._ct)return;var r=Math.min((t-t0)/d,1),k=1-Math.pow(1-r,3);e.textContent=fmt(r<1?Math.round(n*k):n);if(r<1)requestAnimationFrame(st)};e.textContent=fmt(0);requestAnimationFrame(st)};
+window.cuNum=function(e,n){cuWatch(e,function(){cuAnim(e,n,function(v){return Number(v).toLocaleString()})})};
+window.cuMoney=function(e,n,fmt){cuWatch(e,function(){cuAnim(e,n,fmt)})}})();
 // CONFIG: set ENDPOINT to a form service URL (e.g. Formspree, Web3Forms) that accepts JSON POST, so messages are actually delivered.
 const CONFIG={ENDPOINT:"",PAYSTACK_LINK:"",ACCOUNT_NUMBER:"8132890774"}; // PAYSTACK_LINK: your Paystack payment page URL; ACCOUNT_NUMBER: the Moniepoint account number
 let PK='pk_live_c7a3d1455c5fb6e9d354bf47a25134551ddd3363'; // Paystack PUBLIC key (safe in frontend). Never put the secret key (sk_live...) here.
@@ -555,7 +563,7 @@ if(!r.ok)throw 0;msg('Thank you. Your message has been sent.');f.reset()}catch(_
 function countUp(el,n){el._t=(el._t||0)+1;const id=el._t,t0=performance.now(),red=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const step=t=>{if(id!==el._t)return;const r=red?1:Math.min((t-t0)/1400,1),e=1-Math.pow(1-r,3);el.textContent=Math.round(n*e).toLocaleString();if(r<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
 document.querySelectorAll('.ph b[data-n]').forEach(b=>b.textContent='0');
-new IntersectionObserver((es,o)=>es.forEach(x=>{if(x.isIntersecting){x.target.querySelectorAll('b[data-n]').forEach(b=>countUp(b,+b.dataset.n));o.unobserve(x.target)}}),{threshold:.4}).observe($('.ph'));
+document.querySelectorAll('.ph b[data-n]').forEach(b=>cuNum(b,+b.dataset.n));
 // FIREBASE Realtime Database. The web config is public by design; database rules protect the data.
 const FIREBASE_CONFIG={apiKey:"AIzaSyAAL22wc-_wpQC0iZydXhLk4PgVxHnjsNo",authDomain:"ubongrich-foundation.firebaseapp.com",databaseURL:"https://ubongrich-foundation-default-rtdb.firebaseio.com",projectId:"ubongrich-foundation",storageBucket:"ubongrich-foundation.firebasestorage.app",messagingSenderId:"597245337677",appId:"1:597245337677:web:1ab4aafe2ce6df627a7c04"};
 let db=null,FS=null,APP=null;
@@ -583,7 +591,7 @@ const m=document.createElement('small'),dt=new Date(x.date);m.textContent=[x.cat
 const h=document.createElement('h3');h.textContent=x.title||'';const p=document.createElement('p');p.textContent=x.intro||'';a.append(m,h,p);
 if(/^https:\/\//.test(x.url||'')){const l=document.createElement('a');l.href=x.url;l.textContent='Read more';l.target='_blank';l.rel='noopener';a.append(l)}box.append(a)})}}catch(_){}
 try{if(P.impact){const v=P.impact;let any=false;
-['people','outreaches','communities','volunteers'].forEach(k=>{const n=Number(v[k]);if(n>0){any=true;const e=$('#i-'+k);e.dataset.n=n;countUp(e,n)}});
+['people','outreaches','communities','volunteers'].forEach(k=>{const n=Number(v[k]);if(n>0){any=true;const e=$('#i-'+k);e.dataset.n=n;cuNum(e,n)}});
 }}catch(_){}}
 loadContent().catch(()=>{}).finally(()=>siteReveal());
 
@@ -656,7 +664,7 @@ const pg=[...document.querySelectorAll('main>div[id^="v-"]')].map(e=>[e.id.slice
 b.innerHTML='<button class="abb" id="abe">Edit page: off</button><button class="abb" id="abs">Save (0)</button><button class="abb" id="abr">Reset text</button><button class="abb" id="abst">Style / position</button><select id="abp" aria-label="Go to page">'+pg.map(p=>'<option value="'+p[0]+'">'+esc(p[1])+'</option>').join('')+'</select><span class="sp"></span>'+['supporters','donations','stories','videos','impact','settings','messages','help'].map(p=>'<button class="abb" data-p="'+p+'">'+p[0].toUpperCase()+p.slice(1)+'</button>').join('')+'<button class="abb" id="abo">Log out</button>';
 ui.append(b);document.body.style.paddingBottom='70px';
 b.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});
-$('#abe').onclick=()=>editMode(!editing);$('#abs').onclick=save;$('#abst').onclick=()=>{if(CUR&&CUR._k)styleDialog(CUR,false);else toast('Turn Edit page on and click inside a text first (for pictures, click the picture).')};
+$('#abe').onclick=()=>editMode(!editing);if(/[?&]edit=1(&|$)/.test(location.search))setTimeout(()=>{editMode(true);toast('Edit page is on. Click any text to type, or any picture to replace it. Press Save when done.')},300);$('#abs').onclick=save;$('#abst').onclick=()=>{if(CUR&&CUR._k)styleDialog(CUR,false);else toast('Turn Edit page on and click inside a text first (for pictures, click the picture).')};
 $('#abr').onclick=()=>{if(CUR&&CUR._k){CUR.innerHTML=CUR._o;CUR._d=true;upd();toast('Text reset. Press Save to apply.')}else toast('Click inside a text first.')};
 $('#abp').value=(location.hash.slice(1)&&document.getElementById('v-'+location.hash.slice(1)))?location.hash.slice(1):'home';
 $('#abp').onchange=e=>{location.hash='#'+e.target.value};
@@ -901,7 +909,7 @@ else{box.innerHTML='<h1 class="t">We have not received confirmation yet.</h1><p>
 catch(e){box.innerHTML='<h1 class="t">We could not confirm your payment right now.</h1><p>Please try again in a moment. If you were charged, keep your reference <b>'+dE(ref)+'</b> and write to us at '+'ubongrichfoundation1@gmail.com'+'.</p><div class="cta"><button type="button" class="btn" id="thr">Try again</button></div>';$('#thr').onclick=()=>verifyReturn(ref)}}
 (function(){const q=new URLSearchParams(location.search),ref=q.get('reference')||q.get('trxref');if(ref&&/^URF-[0-9A-Z]{16}$/.test(ref)){history.replaceState(null,'',location.pathname+'#thanks');setTimeout(()=>verifyReturn(ref),0)}})();
 (async()=>{try{const h=$('#v-home .mark img');if(h&&$('#dhimg'))$('#dhimg').src=h.src}catch(_){}
-try{const r=await fetch(API+'/api/donation-settings');if(r.ok){const j=await r.json();DS={...DD,...j};if(D.type&&!D.busy){capture();render()}}}catch(_){}})();
+try{const r=await fetch(API+'/api/donation-settings');if(r.ok){const j=await r.json();DS={...DD,...j};['itemCategories','corporateCategories','currencies'].forEach(k=>{if(!Array.isArray(DS[k])||!DS[k].length)DS[k]=DD[k]});if(D.type&&!D.busy){capture();render()}}}catch(_){}})();
 
 // ================= SITE ENGINE: everything the admin can switch on or change =================
 const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','thanks'];
@@ -953,12 +961,12 @@ order.forEach(x=>{if(x.t==='sec'){const e=secs[x.id];e.dataset.hide=x.hide?'1':'
 function statsOn(p){return!!(STATS&&STATS.show&&STATS.places&&STATS.places[p])}
 function renderStats(host,d){host.innerHTML='';if(!d||!d.show||!(d.currencies||[]).length)return;const c=d.currencies[0],w=mk('div','gstats');
 w.append(mk('h2','t',dE(d.title||'Where your gifts go')));if(d.intro)w.append(mk('p','',dE(d.intro)));
-let k='<div><small>Donated</small><b>'+dE(fmtM(c.raised,c.currency))+'</b></div>';if(d.showSpent&&c.spent!=null)k+='<div><small>Spent</small><b>'+dE(fmtM(c.spent,c.currency))+'</b></div><div><small>Remaining</small><b>'+dE(fmtM(c.remaining,c.currency))+'</b></div>';
+const cm=v=>' data-cm="'+(Number(v)||0)+'"';let k='<div><small>Donated</small><b'+cm(c.raised)+'>'+dE(fmtM(c.raised,c.currency))+'</b></div>';if(d.showSpent&&c.spent!=null)k+='<div><small>Spent</small><b'+cm(c.spent)+'>'+dE(fmtM(c.spent,c.currency))+'</b></div><div><small>Remaining</small><b'+cm(c.remaining)+'>'+dE(fmtM(c.remaining,c.currency))+'</b></div>';
 w.append(mk('div','gk',k));
-if(d.showSpent&&c.raised>0){const pc=Math.min(100,Math.round(c.spent/c.raised*100)),bar=mk('div','gbar','<i></i>');bar.setAttribute('role','img');bar.setAttribute('aria-label',pc+' percent spent');w.append(mk('p','','<small>'+pc+'% of donations spent so far</small>'),bar);setTimeout(()=>{bar.firstChild.style.width=pc+'%'},60)}
-if(d.showSpent&&(c.categories||[]).length){const mx=Math.max(...c.categories.map(x=>x.amount));w.append(mk('h3','','How it was spent'));c.categories.forEach(x=>w.append(mk('div','gcat','<span>'+dE(x.name)+'</span><i style="width:'+Math.round(x.amount/mx*100)+'%"></i><b>'+dE(fmtM(x.amount,c.currency))+'</b>')))}
+if(d.showSpent&&c.raised>0){const pc=Math.min(100,Math.round(c.spent/c.raised*100)),bar=mk('div','gbar','<i></i>');bar.setAttribute('role','img');bar.setAttribute('aria-label',pc+' percent spent');w.append(mk('p','','<small>'+pc+'% of donations spent so far</small>'),bar);cuWatch(bar,()=>{const i=bar.firstChild;i.style.transition='none';i.style.width='0';void i.offsetWidth;i.style.transition='';i.style.width=pc+'%'})}
+if(d.showSpent&&(c.categories||[]).length){const mx=Math.max(...c.categories.map(x=>x.amount));w.append(mk('h3','','How it was spent'));c.categories.forEach(x=>w.append(mk('div','gcat','<span>'+dE(x.name)+'</span><i style="width:'+Math.round(x.amount/mx*100)+'%"></i><b'+cm(x.amount)+'>'+dE(fmtM(x.amount,c.currency))+'</b>')))}
 if(d.currencies.length>1)w.append(mk('p','','<small>Also received: '+d.currencies.slice(1).map(x=>dE(fmtM(x.raised,x.currency))).join(', ')+'</small>'));
-w.append(mk('p','','<small>Figures come from verified gifts and recorded spending, and are updated by the foundation.</small>'));host.append(w)}
+w.append(mk('p','','<small>Figures come from verified gifts and recorded spending, and are updated by the foundation.</small>'));host.append(w);w.querySelectorAll('b[data-cm]').forEach(b=>cuMoney(b,+b.dataset.cm,v=>fmtM(v,c.currency)))}
 function renderStatsAll(){[['home','gs-home'],['impact','gs-impact'],['donate','gs-donate']].forEach(([p,id])=>{const e=document.getElementById(id);if(!e)return;const on=statsOn(p)&&!(id==='gs-home'&&e.dataset.hide==='1');e.hidden=!on;e.style.display=on?'':'none';if(on)renderStats(e.querySelector('.gstats-host'),STATS)});document.querySelectorAll('.blk-givingstats .gstats-host').forEach(h=>renderStats(h,STATS))}
 fetch(API+'/api/stats/giving').then(r=>r.ok?r.json():null).then(j=>{if(j){STATS=j;renderStatsAll()}}).catch(()=>{});
 // ---- outreach page built from the admin's outreach manager
@@ -1016,7 +1024,7 @@ r.style.setProperty('--radius',Math.min(40,Math.max(0,g('radius',0)))+'px');r.da
 if(!$('#fxp'))['fxp','fxs','fxg','fxv','fxo','fxt'].forEach(id=>{const d=mk('div');d.id=id;d.setAttribute('aria-hidden','true');document.body.append(d)});
 const t=$('#fxt');t.style.background=hex(s.tint)?s.tint:'transparent';t.style.opacity=String(Math.min(.8,Math.max(0,g('tintOpacity',0))/100));t.style.mixBlendMode=['multiply','overlay','soft-light','color','screen'].includes(s.tintBlend)?s.tintBlend:'overlay';
 if(!fxBound){fxBound=true;const red=matchMedia('(prefers-reduced-motion:reduce)').matches;addEventListener('scroll',()=>{const R=document.documentElement;if(R.classList.contains('fx-progress')){const h=R.scrollHeight-innerHeight;$('#fxp').style.width=(h>0?scrollY/h*100:0)+'%'}if(R.classList.contains('fx-parallax')&&!red)document.querySelectorAll('.mark img,.dhero img').forEach(i=>{i.style.transform='translateY('+Math.min(40,scrollY*.06)+'px) scale(1.04)'})},{passive:true});addEventListener('pointermove',e=>{if(document.documentElement.classList.contains('fx-spotlight')){const x=$('#fxs').style;x.setProperty('--mx',e.clientX+'px');x.setProperty('--my',e.clientY+'px')}},{passive:true})}}
-function applyEngine(){applyStyle(S.style);renderOutreach();applyPageLayouts();renderBlocks();applyLayout();renderShowroom();renderScriptures();applyElStyle();announce();runPopups();renderStatsAll();updateCd()}
+function applyEngine(){applyStyle(S.style);renderOutreach();applyPageLayouts();renderBlocks();applyLayout();renderShowroom();renderScriptures();applyElStyle();announce();runPopups();renderStatsAll();updateCd();if(window.ubongChatSync)window.ubongChatSync()}
 if(/[?&]stylepreview/.test(location.search)&&parent!==window)addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.data||{};if(d.type==='ubong-style')applyStyle(d.style);else if(d.type==='ubong-popup')showPopup(d.popup,{force:true,id:'preview'});else if(d.type==='ubong-announce'){S.announce=d.data;announce()}else if(d.type==='ubong-close'){closePopup();scrPopStop()}
 else if(d.type==='ubong-showroom'){S.showroom=d.showroom||{};if(d.videos)S.videos=d.videos;renderShowroom();const e=document.querySelector('.showroom-sec');if(e){const v=e.closest('[id^="v-"]');if(v&&v.hidden)location.hash='#'+v.id.slice(2);setTimeout(()=>e.scrollIntoView({block:'center'}),200)}}
 else if(d.type==='ubong-scripture'){const sets={...((S.scriptures&&S.scriptures.sets)||{})};sets[d.id]=d.set;S.scriptures={sets};const p=scrPlaces(d.set)[0];if(p&&p.pg!=='all'&&curPage()!==p.pg)location.hash='#'+p.pg;setTimeout(()=>{renderScriptures();if(['popup','toast'].includes(d.set.mode))scrPopups(true);else{const e=document.querySelector('.scr-sec[data-scr="'+d.id+'"]');if(e)e.scrollIntoView({block:'center'})}},250)}
@@ -1068,7 +1076,7 @@ function fontStack(k){const f=FONTS[k];if(!f)return'';if(!fontsDone.has(k)&&k!==
 // ---- video showroom: any page, any position, entrance animation, motion colour effects, creative title fonts
 function renderShowroom(){document.querySelectorAll('.showroom-sec').forEach(e=>e.remove());document.querySelectorAll('.vidbox').forEach(e=>e.remove());const sr=S.showroom||{},by={};
 if(sr.hide)return;
-Object.entries(S.videos||{}).map(([id,v])=>({id,...v})).sort((a,b)=>(a.order||0)-(b.order||0)).forEach(v=>{if(!embed(v.url)||v.hide)return;const pages=v.page==='all'?ALLPG():[v.page||'home'],pos=v.pos||sr.pos||'top';pages.forEach(pg=>{const k=pg+'|'+pos;(by[k]=by[k]||[]).push(v)})});
+Object.entries(S.videos||{}).map(([id,v])=>({id,...v})).sort((a,b)=>(a.order||0)-(b.order||0)).forEach(v=>{if(!embed(v.url)||v.hide)return;const pages=v.page==='all'?ALLPG():[v.page||'home'],pos=v.pos||sr.pos||'top';pages.forEach(pg=>{const k=pg+'|'+(pg==='home'&&pos==='top'?'after:hero':pos);(by[k]=by[k]||[]).push(v)})});
 Object.entries(by).forEach(([k,list])=>{const i=k.indexOf('|');placeIn(k.slice(0,i),k.slice(i+1),srSection(list,sr))})}
 function srSection(list,sr,title){const bg=sr.bg||'none',sec=mk('section','showroom-sec blk'+(bg==='dark'?' dark':bg==='grey'?' grey':'')),wr=mk('div','wrap');sec.append(wr);
 sec.dataset.anim=sr.anim||'rise';sec.dataset.fx=sr.fx||'none';sec.dataset.tfx=sr.titleFx||'none';sec.dataset.speed=sr.fxSpeed||'normal';
@@ -1151,6 +1159,89 @@ function route(first){const h=location.hash.slice(1),v=V[h];H.hidden=!!v;for(con
 if(v){scrollTo(0,0)}else{const t=h&&document.getElementById(h);if(t)t.scrollIntoView();else if(!first)scrollTo(0,0)}}
 addEventListener('hashchange',()=>route());route(true);
 if(ADMIN)initAdmin();
+// ================= Live chat (visitors message the foundation; staff reply from the admin portal) =================
+(function(){
+const API=(window.UBONG_API_BASE||'').replace(/\/$/,''),KEY='ubong_chat';
+const cfg=()=>((typeof S!=='undefined'&&S&&S.chat)||{});
+const phone=()=>((typeof S!=='undefined'&&S&&S.settings&&S.settings.phone)||'+2348132890774');
+const e=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const link=t=>e(t).replace(/\n/g,'<br>');
+let st={};try{st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(_){}
+const saveSt=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(_){}};
+const css=document.createElement('style');css.textContent=`
+#ucb{position:fixed;right:18px;bottom:18px;z-index:180;width:60px;height:60px;border-radius:50%;border:0;background:var(--o);color:#111;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;display:grid;place-items:center;transition:transform .2s}
+#ucb:hover{transform:scale(1.07)}#ucb svg{width:28px;height:28px}
+#ucb i{position:absolute;top:2px;right:2px;min-width:20px;height:20px;border-radius:10px;background:#d11;color:#fff;font:700 12px/20px sans-serif;font-style:normal;text-align:center;padding:0 5px}
+#ucp{position:fixed;right:18px;bottom:90px;z-index:181;width:min(370px,calc(100vw - 24px));height:min(560px,calc(100vh - 120px));background:#1b1b1b;color:#fff;border-top:5px solid var(--o);box-shadow:0 18px 48px rgba(0,0,0,.5);display:flex;flex-direction:column;font-size:.95rem}
+[data-theme="light"] #ucp{background:#fff;color:#111}
+#ucp[hidden]{display:none}
+#ucp header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid rgba(128,128,128,.3)}
+#ucp header b{flex:1;font-size:1rem}#ucp header small{display:block;font-weight:400;opacity:.75}
+#ucp header button{background:none;border:0;color:inherit;font-size:1.4rem;cursor:pointer;line-height:1}
+#ucm{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.ucq{max-width:85%;padding:9px 12px;line-height:1.45;word-wrap:break-word;white-space:normal}
+.ucq.bot,.ucq.admin{align-self:flex-start;background:rgba(128,128,128,.18)}
+.ucq.admin{border-left:3px solid var(--o)}
+.ucq.visitor{align-self:flex-end;background:var(--o);color:#111}
+.ucq small{display:block;font-size:.72rem;opacity:.7;margin-top:3px}
+.ucq a{color:inherit;font-weight:700}
+#ucc{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 8px}
+#ucc button{background:none;border:1px solid var(--o);color:inherit;padding:6px 10px;font-size:.82rem;cursor:pointer;border-radius:16px}
+#ucc button:hover{background:var(--o);color:#111}
+#ucf{border-top:1px solid rgba(128,128,128,.3);padding:10px;display:grid;gap:6px}
+#ucf .who{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#ucf input,#ucf textarea{width:100%;font:inherit;padding:8px;border:1px solid rgba(128,128,128,.5);background:transparent;color:inherit}
+#ucf textarea{resize:none;height:58px}
+#ucf .row{display:flex;gap:8px;align-items:center}#ucf .row small{flex:1;opacity:.7;font-size:.75rem}
+#ucf button{background:var(--o);color:#111;border:0;padding:9px 16px;font-weight:700;cursor:pointer}
+#ucf button:disabled{opacity:.5}
+@media (max-width:520px){#ucp{right:6px;left:6px;width:auto;bottom:84px;height:calc(100vh - 110px)}}
+body.editing #ucb,body.editing #ucp{display:none}`;
+document.head.append(css);
+const btn=document.createElement('button');btn.id='ucb';btn.type='button';btn.setAttribute('aria-label','Chat with us');
+btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+const pn=document.createElement('div');pn.id='ucp';pn.hidden=true;pn.setAttribute('role','dialog');pn.setAttribute('aria-label','Chat with UbongRich Foundation');
+document.body.append(btn,pn);
+const QA=[
+ ['How can I donate?',()=>'You can give by card or bank transfer on our <a href="#donate">Donate page</a>. Choose a one-time gift, monthly support, a project, items or corporate support.'],
+ ['Bank transfer details',()=>'Our bank details are on the <a href="#donate">Donate page</a>, under bank transfer. Please use your name as the reference.'],
+ ['Volunteer or get involved',()=>'Thank you! See the ways to help on <a href="#involved">Get Involved</a>, or tell us here how you would like to serve.'],
+ ['Next outreach',()=>'Dates, places and how to join are on the <a href="#outreach">Outreach page</a>.'],
+ ['About the foundation',()=>'Learn who we are on <a href="#about">About</a>, our <a href="#mission">Mission</a> and <a href="#focus">Our Focus</a>.'],
+ ['Emergency: talk to a person',()=>{const p=phone(),d=p.replace(/\D/g,'');return'Type your message below and our team will be alerted straight away. If it is urgent, call <a href="tel:'+e(p)+'">'+e(p)+'</a> or <a href="https://wa.me/'+d+'" target="_blank" rel="noopener">WhatsApp us</a>.'}]];
+let local=[],srv=st.msgs||[],timer=0,sending=false;
+const tm=a=>{try{return new Date(a).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(_){return''}};
+function draw(){const c=cfg(),m=pn.querySelector('#ucm');if(!m)return;
+ const greet=c.greeting||'Hello! Welcome to UbongRich Foundation. Ask us anything, or pick a question below. Our team reads every message.';
+ let h='<div class="ucq bot">'+link(greet)+'</div>';
+ const all=[...srv.map(x=>({...x,k:'s'})),...local].sort((a,b)=>String(a.at).localeCompare(String(b.at)));
+ all.forEach(x=>{h+='<div class="ucq '+(x.from==='visitor'?'visitor':x.from==='admin'?'admin':'bot')+'">'+(x.html?x.html:link(x.text))+(x.from==='admin'?'<small>Foundation team · '+e(tm(x.at))+'</small>':x.from==='visitor'?'<small>'+e(tm(x.at))+'</small>':'')+'</div>'});
+ if(st.id&&srv.length&&srv[srv.length-1].from==='visitor')h+='<div class="ucq bot"><small>Sent. The team has been notified and will reply here. You can close this window; come back any time.</small></div>';
+ m.innerHTML=h;m.scrollTop=m.scrollHeight;
+ const f=pn.querySelector('#ucf .who');if(f)f.hidden=!!st.id}
+function build(){const c=cfg();
+ pn.innerHTML='<header><b>'+e(c.title||'Chat with us')+'<small>UbongRich Foundation · we usually reply within a few hours</small></b><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QA.map((q,i)=>'<button type="button" data-q="'+i+'">'+e(q[0])+'</button>').join('')+'</div><form id="ucf"><div class="who"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><textarea id="uct" maxlength="1000" placeholder="Type your message..." required aria-label="Your message"></textarea><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div class="row"><small id="ucs">Messages go to the foundation team.</small><button type="submit" id="ucb2">Send</button></div></form>';
+ pn.querySelector('#ucx').onclick=()=>open(false);
+ pn.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const q=QA[+b.dataset.q],now=new Date().toISOString();local.push({from:'visitor',text:q[0],at:now},{from:'bot',html:q[1](),at:now+'1'});draw()});
+ pn.querySelector('#uct').addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();pn.querySelector('#ucf').requestSubmit()}});
+ pn.querySelector('#ucf').onsubmit=async ev=>{ev.preventDefault();if(sending)return;const t=pn.querySelector('#uct'),text=t.value.trim();if(!text)return;sending=true;const sb=pn.querySelector('#ucb2'),ss=pn.querySelector('#ucs');sb.disabled=true;ss.textContent='Sending...';
+  try{const body={text,page:(location.hash||'#home').slice(1,40),website:pn.querySelector('[name=website]').value};if(st.id){body.chatId=st.id;body.token=st.tok}else{body.name=pn.querySelector('#ucn').value.trim();body.contact=pn.querySelector('#ucw').value.trim()}
+   const r=await fetch(API+'/api/chat/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
+   if(!r.ok){if(r.status===404&&st.id){st={};saveSt();ss.textContent='Your old chat has ended. Press Send again to start a new one.'}else ss.textContent=j.error||'Could not send. Check your connection and try again.';return}
+   if(j.token){st.id=j.chatId;st.tok=j.token}srv=j.msgs||srv;st.msgs=srv;st.seen=srv.length;saveSt();t.value='';ss.textContent='Messages go to the foundation team.';draw();poll(true)}
+  catch(_){ss.textContent='Could not send. Check your connection, or call '+phone()+'.'}finally{sending=false;sb.disabled=false}};
+ draw()}
+function badge(){const n=Math.max(0,srv.filter(x=>x.from==='admin').length-(st.seenA||0));let i=btn.querySelector('i');if(n&&pn.hidden){if(!i){i=document.createElement('i');btn.append(i)}i.textContent=n}else if(i)i.remove()}
+async function poll(now){clearTimeout(timer);if(!st.id)return;
+ if(now!==true){try{const r=await fetch(API+'/api/chat/poll?chatId='+encodeURIComponent(st.id)+'&token='+encodeURIComponent(st.tok),{cache:'no-store'});if(r.status===404){st={};saveSt();srv=[];draw();return}const j=await r.json();if(j.msgs){const ch=j.msgs.length!==srv.length;srv=j.msgs;st.msgs=srv;saveSt();if(ch&&!pn.hidden)draw()}}catch(_){}}
+ if(!pn.hidden)st.seenA=srv.filter(x=>x.from==='admin').length,saveSt();badge();
+ timer=setTimeout(poll,pn.hidden?60000:6000)}
+function open(on){pn.hidden=!on;btn.setAttribute('aria-expanded',on?'true':'false');if(on){if(!pn.firstChild)build();else draw();setTimeout(()=>{const t=pn.querySelector('#uct');if(t)t.focus()},50)}poll()}
+btn.onclick=()=>open(pn.hidden);
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!pn.hidden)open(false)});
+window.ubongChatSync=()=>{const c=cfg();const off=!!c.off;btn.hidden=off;if(off)pn.hidden=true;if(!pn.hidden)build()};
+setTimeout(()=>{window.ubongChatSync();poll()},1500);
+})();
 </script>
 </body>
 </html>
