@@ -245,9 +245,8 @@ async function finalize(env, ctx, id, ps) {
     if (!cur) return null;
     const d = cur.data;
     if (d.paymentStatus === 'successful' || d.paymentStatus === 'refunded') return d;
-    // Paystack reports amount with fees added when the donor pays the fees; requested_amount is the gift itself.
-    const paidAmt = ps.requested_amount != null ? Number(ps.requested_amount) : Number(ps.amount);
-    if (ps.reference !== id || (paidAmt !== d.amountMinor && Number(ps.amount) !== d.amountMinor) || String(ps.currency).toUpperCase() !== d.currency) {
+    // Paystack adds the card fee to amount when the donor pays it, so credit the gift when at least its amount was paid.
+    if (ps.reference !== id || !(Number(ps.amount) >= d.amountMinor) || String(ps.currency).toUpperCase() !== d.currency) {
       await patchDoc(env, 'donations/' + id, { paymentStatus: 'failed', failureReason: 'verification_mismatch', updatedAt: new Date() }, cur.updateTime).catch(() => {});
       return { ...d, paymentStatus: 'failed' };
     }
@@ -478,7 +477,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'fix2', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
