@@ -46,6 +46,71 @@ table.ledger td.num,table.ledger th.num{text-align:right;white-space:nowrap}tabl
 @media(max-width:1100px){.studio{grid-template-columns:1fr}.studio iframe{height:60vh}}
 @media(max-width:860px){#app{grid-template-columns:1fr}.fg{grid-template-columns:1fr}#side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:20;transform:translateX(-100%);transition:transform .25s}#side.open{transform:none}#menu{display:inline-block}.g2{grid-template-columns:1fr}}
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style id="admin-motion">/* ================= Rounded, moving look for the admin portal ================= */
+:root{--r:18px;--rs:12px}
+body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+input,select,textarea{border-radius:var(--rs);transition:border-color .2s,box-shadow .2s}input:focus,select:focus,textarea:focus{outline:0;border-color:var(--o);box-shadow:0 0 0 4px rgba(245,130,32,.22)}
+.btn{border-radius:999px;position:relative;overflow:hidden;isolation:isolate;transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s,background .2s,color .2s}
+.btn:not(.g):not(.d){background:linear-gradient(135deg,#ffa24d,var(--o) 60%,#e8640f);border-color:transparent;box-shadow:0 6px 16px rgba(245,130,32,.3)}
+.btn:hover{transform:translateY(-2px)}.btn:not(.g):not(.d):hover{color:#111;box-shadow:0 10px 24px rgba(245,130,32,.45)}
+.btn::before{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.5),transparent);transform:skewX(-20deg);z-index:-1}.btn:hover::before{left:130%;transition:left .6s ease}
+.btn:active{transform:scale(.96)}
+.card,.kpi,.lg,.mdl>div,#bellp{border-radius:var(--r);overflow:hidden}
+.card{border-top-width:0;box-shadow:0 1px 0 var(--line),0 10px 30px rgba(0,0,0,.12);position:relative}
+.card::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,var(--o),#ffcf8a,var(--o));background-size:200% 100%;animation:aGrad 5s linear infinite}
+.kpi{position:relative;overflow:hidden;transition:transform .3s cubic-bezier(.2,.8,.2,1),box-shadow .3s;box-shadow:0 8px 22px rgba(0,0,0,.1)}
+.kpi::after{content:"";position:absolute;width:110px;height:110px;border-radius:50%;right:-40px;top:-40px;background:var(--o);opacity:.13;transition:transform .5s}
+.kpi:hover{transform:translateY(-5px) rotate(-.5deg);box-shadow:0 16px 34px rgba(0,0,0,.2)}.kpi:hover::after{transform:scale(1.5)}
+.kpi.w{background:linear-gradient(135deg,rgba(245,130,32,.22),var(--panel) 70%)}
+.kpi b{font-size:1.6rem;letter-spacing:-.02em}
+.pill{border-radius:999px;padding:2px 10px}
+.mdl{backdrop-filter:blur(6px);animation:aFade .25s}.mdl>div{border-top-width:0;box-shadow:0 0 0 3px var(--o),0 30px 80px rgba(0,0,0,.5);animation:aPop .38s cubic-bezier(.2,.9,.25,1.15)}
+#toast{border-radius:999px;border-left:0;background:linear-gradient(135deg,#222,#000);box-shadow:0 0 0 2px var(--o),0 12px 30px rgba(0,0,0,.4);padding:12px 22px;transform:translateX(-50%) translateY(20px);transition:opacity .25s,transform .35s cubic-bezier(.2,.9,.25,1.3)}#toast.on{transform:translateX(-50%) translateY(0)}
+/* side menu */
+#side{background:linear-gradient(180deg,#151515,#000)}
+#side a.nav{margin:2px 10px;border-radius:12px;border-left:0;padding:9px 12px;transition:background .2s,transform .2s,color .2s;display:flex;align-items:center;gap:8px}
+#side a.nav:hover{background:#222;transform:translateX(4px)}
+#side a.nav.on{background:linear-gradient(135deg,var(--o),#e8640f);color:#111;box-shadow:0 6px 16px rgba(245,130,32,.35)}
+#side a.nav.on .badge{background:#111;color:#fff}
+#side a.nav[data-k]::before{width:22px;text-align:center;flex:none;font-size:1rem}
+#side a.nav[data-k=dashboard]::before{content:"🏠"}#side a.nav[data-k=analytics]::before{content:"📈"}#side a.nav[data-k=donations]::before{content:"💛"}#side a.nav[data-k=supporters]::before{content:"🤝"}#side a.nav[data-k=inkind]::before{content:"📦"}#side a.nav[data-k=corporate]::before{content:"🏢"}#side a.nav[data-k=finance]::before{content:"📊"}
+#side a.nav[data-k=chat]::before{content:"💬"}#side a.nav[data-k=messages]::before{content:"✉️"}#side a.nav[data-k=ticker]::before{content:"📰"}#side a.nav[data-k=pages]::before{content:"🧩"}#side a.nav[data-k=outreachm]::before{content:"📅"}#side a.nav[data-k=stories]::before{content:"📝"}#side a.nav[data-k=showroom]::before{content:"🎬"}#side a.nav[data-k=scriptures]::before{content:"📖"}#side a.nav[data-k=popups]::before{content:"🪧"}#side a.nav[data-k=announce]::before{content:"📢"}#side a.nav[data-k=style]::before{content:"🎨"}#side a.nav[data-k=impact]::before{content:"🔢"}#side a.nav[data-k=site]::before{content:"⚙️"}
+#side a.nav[data-k=donset]::before{content:"🧾"}#side a.nav[data-k=alerts]::before{content:"🔔"}#side a.nav[data-k=team]::before{content:"👥"}#side a.nav[data-k=audit]::before{content:"🛡️"}
+#side .badge{margin-left:auto;animation:aBounce 1s infinite alternate}
+.top{backdrop-filter:blur(10px);background:color-mix(in srgb,var(--panel) 85%,transparent)}
+.top h1{background:linear-gradient(90deg,var(--fg),var(--o));-webkit-background-clip:text;background-clip:text;color:transparent}
+#bell.ring svg{animation:aRing .9s}
+#nbar{border-radius:0 0 18px 18px;margin:0 20px;animation:aSlide .5s cubic-bezier(.2,.9,.25,1.2)}
+.bars i,.arow i{border-radius:999px;background:linear-gradient(90deg,var(--o),#ffb066);transform-origin:left;animation:aGrow 1s cubic-bezier(.2,.8,.2,1) both}
+tr.cl{transition:background .2s}ul.l li{transition:background .2s,padding .2s}ul.l li:hover{background:rgba(245,130,32,.06)}
+/* login */
+#login{background:radial-gradient(circle at 20% 20%,rgba(245,130,32,.35),transparent 40%),radial-gradient(circle at 80% 80%,rgba(245,130,32,.25),transparent 45%),var(--bg);position:relative;overflow:hidden}
+#login::before,#login::after{content:"";position:absolute;border-radius:46% 54% 42% 58%/55% 45% 55% 45%;background:var(--o);opacity:.18;animation:aBlob 12s ease-in-out infinite alternate}
+#login::before{width:340px;height:340px;left:-80px;top:-60px}#login::after{width:260px;height:260px;right:-60px;bottom:-40px;animation-duration:9s}
+#login .lg{position:relative;z-index:1;border-top-width:0;box-shadow:0 0 0 3px var(--o),0 30px 80px rgba(0,0,0,.5);animation:aPop .6s cubic-bezier(.2,.9,.25,1.15)}
+/* entering views */
+main>*{animation:aUp .5s cubic-bezier(.2,.8,.2,1) both}
+main>*:nth-child(2){animation-delay:.06s}main>*:nth-child(3){animation-delay:.12s}main>*:nth-child(4){animation-delay:.18s}main>*:nth-child(n+5){animation-delay:.24s}
+.kpis>.kpi{animation:aPop .5s cubic-bezier(.2,.9,.25,1.2) both}.kpis>.kpi:nth-child(2){animation-delay:.07s}.kpis>.kpi:nth-child(3){animation-delay:.14s}.kpis>.kpi:nth-child(4){animation-delay:.21s}.kpis>.kpi:nth-child(n+5){animation-delay:.28s}
+/* live chat in the admin, messenger style */
+#chm{background-color:#e7dfd4!important;background-image:radial-gradient(rgba(245,130,32,.14) 1.5px,transparent 1.6px);background-size:22px 22px;border-radius:16px;padding:14px!important}
+#chm>div{border-radius:16px!important;box-shadow:0 1px 1.5px rgba(0,0,0,.18);animation:aMsg .3s both;color:#111!important}
+#chm>div[style*="flex-start"]{background:#fff!important;border:0!important;border-bottom-left-radius:4px!important}
+#chm>div[style*="flex-end"]{background:#effdde!important;border-bottom-right-radius:4px!important}
+#chf textarea{border-radius:20px}
+@keyframes aGrad{to{background-position:200% 0}}
+@keyframes aUp{from{opacity:0;transform:translateY(18px)}}
+@keyframes aPop{from{opacity:0;transform:scale(.88) translateY(14px)}}
+@keyframes aFade{from{opacity:0}}
+@keyframes aSlide{from{transform:translateY(-100%);opacity:0}}
+@keyframes aGrow{from{transform:scaleX(0)}}
+@keyframes aBounce{to{transform:translateY(-2px)}}
+@keyframes aRing{20%{transform:rotate(18deg)}40%{transform:rotate(-14deg)}60%{transform:rotate(9deg)}80%{transform:rotate(-5deg)}}
+@keyframes aBlob{0%{border-radius:46% 54% 42% 58%/55% 45% 55% 45%;transform:translate(0,0)}100%{border-radius:60% 40% 58% 42%/42% 58% 42% 58%;transform:translate(30px,40px) rotate(20deg)}}
+@keyframes aMsg{from{opacity:0;transform:translateY(8px) scale(.95)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
 <div id="login" class="center" hidden></div>
@@ -54,6 +119,12 @@ table.ledger td.num,table.ledger th.num{text-align:right;white-space:nowrap}tabl
 <div><header class="top"><button class="btn g sm" id="menu" aria-label="Menu">Menu</button><h1 id="title"></h1><span class="sp"></span><small id="who"></small><span class="bellw"><button class="btn g sm" id="bell" aria-label="Notifications" aria-haspopup="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span id="bellc" hidden>0</span></button><div id="bellp" hidden></div></span><button class="btn g sm" id="thm">Dark / Light</button><button class="btn g sm" id="out">Sign out</button></header><div id="nbar" hidden></div><main id="main"></main></div>
 </div>
 <div id="toast" role="status"></div>
+<script>// numbers on the dashboard cards count up when a screen opens
+(function(){const red=matchMedia('(prefers-reduced-motion:reduce)').matches,m=document.getElementById('main');if(red||!m)return;
+const run=b=>{if(b._cu)return;const t=b.textContent,mt=t.match(/-?[\d,]+(\.\d+)?/);if(!mt)return;const raw=mt[0],n=Number(raw.replace(/,/g,''));if(!isFinite(n)||n===0)return;b._cu=1;const dec=(raw.split('.')[1]||'').length,pre=t.slice(0,mt.index),post=t.slice(mt.index+raw.length),t0=performance.now();
+const f=v=>v.toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:dec});const step=now=>{const k=Math.min(1,(now-t0)/1100),e=1-Math.pow(1-k,3);b.textContent=pre+f(n*e)+post;if(k<1)requestAnimationFrame(step);else b.textContent=t};requestAnimationFrame(step)};
+new MutationObserver(()=>m.querySelectorAll('.kpi b').forEach(run)).observe(m,{childList:true,subtree:true})})();
+</script>
 <script type="module">
 import{initializeApp}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
