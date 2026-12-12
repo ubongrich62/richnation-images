@@ -520,7 +520,7 @@ footer p{color:var(--mg)}.copy{border-top:1px solid var(--dg);margin-top:48px;pa
 <script>
 // CONFIG: set ENDPOINT to a form service URL (e.g. Formspree, Web3Forms) that accepts JSON POST, so messages are actually delivered.
 const CONFIG={ENDPOINT:"",PAYSTACK_LINK:"",ACCOUNT_NUMBER:"8132890774"}; // PAYSTACK_LINK: your Paystack payment page URL; ACCOUNT_NUMBER: the Moniepoint account number
-let PK='pk_live_005d2ffa19fb3405849eb17c44af15e007c3027a'; // Paystack PUBLIC key (safe in frontend). Never put the secret key (sk_live...) here.
+let PK='pk_live_c7a3d1455c5fb6e9d354bf47a25134551ddd3363'; // Paystack PUBLIC key (safe in frontend). Never put the secret key (sk_live...) here.
 const $=s=>document.querySelector(s),hd=$('#hd'),nv=$('#nv'),bg=$('#bg');
 $('#yr').textContent=new Date().getFullYear();
 if(CONFIG.PAYSTACK_LINK){$('#pay').href=CONFIG.PAYSTACK_LINK;$('#pay').hidden=false}
