@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ubongrich-foundation",
+  "main": "worker/src/index.js",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "ubongrich-foundation",
+    "SITE_URL": "https://ubongrich-foundation.YOUR-SUBDOMAIN.workers.dev",
+    "ALLOWED_ORIGINS": "",
+    "EMAIL_FROM": "",
+    "REPLY_TO": "ubongrichfoundation1@gmail.com",
+    "NOTIFY_EMAIL": "ubongrichfoundation1@gmail.com",
+    "TELEGRAM_CHAT_IDS": ""
+  },
+  "observability": { "enabled": true }
+}

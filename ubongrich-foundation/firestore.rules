@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Roles live in Firestore documents admins/{uid}.role: owner, admin, finance (donor data) or editor (website content only).
+    function role() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role : '';
+    }
+    function isStaff() { return request.auth != null && role() in ['owner', 'admin', 'finance']; }
+    function isAdminRole() { return request.auth != null && role() in ['owner', 'admin']; }
+    // Visitors can never read or write donation data. The Worker writes with a service account (bypasses these rules).
+    match /admins/{uid} { allow read: if request.auth != null && (request.auth.uid == uid || isAdminRole()); allow write: if false; }
+    // Website statistics, giving totals and recorded spending. Written only by the Worker.
+    match /analytics/{id} { allow read: if isAdminRole(); allow write: if false; }
+    match /stats/{id} { allow read: if isStaff(); allow write: if false; }
+    match /expenses/{id} { allow read: if isStaff(); allow write: if false; }
+    match /auditLog/{id} { allow read: if isAdminRole(); allow write: if false; }
+    match /donations/{id} { allow read: if isStaff(); allow write: if false; }
+    // Supporter profiles are created and updated only by the Worker. Staff may read them and add internal notes.
+    match /donationSupporters/{id} {
+      allow read: if isStaff();
+      allow update: if isStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['internalNotes']);
+      allow create, delete: if false;
+      match /activity/{aid} {
+        allow read: if isStaff();
+        allow create: if isStaff() && request.resource.data.type == 'note' && request.resource.data.keys().hasOnly(['type', 'detail', 'by', 'at']);
+        allow update, delete: if false;
+      }
+    }
+    match /inKindDonations/{id} { allow read: if isStaff(); allow write: if false; }
+    match /corporateEnquiries/{id} { allow read: if isStaff(); allow write: if false; }
+    match /donationSettings/{id} { allow read: if isStaff(); allow write: if isAdminRole() && id == 'main'; }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

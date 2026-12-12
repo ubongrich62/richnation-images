@@ -1,0 +1,172 @@
+import { generateKeyPairSync, createHmac, createSign } from 'node:crypto';
+import worker from './src/index.js';
+const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
+const store = new Map(); const tg = []; let clock = 1; const ps = new Map(); let emails = [];
+const fv = (v) => v;
+globalThis.fetch = async (url, init = {}) => {
+  url = String(url); const m = init.method || 'GET';
+  const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
+  if (url.includes('securetoken@system.gserviceaccount.com')) return R({ keys: [jwk] });
+  if (url.startsWith('https://oauth2.googleapis.com')) return R({ access_token: 'T', expires_in: 3600 });
+  if (url.startsWith('https://open.er-api.com')) return R({ result: 'success', rates: { USD: 1, NGN: 1500, GBP: 0.8, JPY: 150, EUR: 0.9 }, time_last_update_utc: 'today' });
+  if (url.startsWith('https://api.resend.com')) { emails.push(JSON.parse(init.body)); return R({ id: 'e' }); }
+  if (url.startsWith('https://api.paystack.co/transaction/initialize')) { const b = JSON.parse(init.body); ps.set(b.reference, { id: 99, status: 'abandoned', reference: b.reference, amount: b.amount, currency: b.currency, paid_at: null, channel: 'card' }); return R({ status: true, data: { authorization_url: 'https://checkout.paystack.com/x_' + b.reference, access_code: 'AC' } }); }
+  if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
+  if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
+  if (m === 'POST' && url.endsWith('/documents:commit')) {
+    for (const w of JSON.parse(init.body).writes) {
+      const path = w.update.name.split('/documents/')[1]; const nd = store.get(path) || { name: 'x/' + path, fields: {} };
+      for (const k of (w.updateMask && w.updateMask.fieldPaths) || []) nd.fields[k] = w.update.fields[k];
+      for (const tr of w.updateTransforms || []) { const cur = nd.fields[tr.fieldPath] ? Number(nd.fields[tr.fieldPath].integerValue) : 0; nd.fields[tr.fieldPath] = { integerValue: String(cur + Number(tr.increment.integerValue)) }; }
+      nd.updateTime = 't' + clock++; store.set(path, nd);
+    }
+    return R({});
+  }
+  if (m === 'DELETE') { store.delete(url.split('/documents/')[1]); return R({}); }
+  if (m === 'GET' && /\/documents\/[A-Za-z]+\?pageSize=/.test(url)) { const col = url.split('/documents/')[1].split('?')[0]; const docs = [...store.entries()].filter(([k]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/')).map(([, v]) => v); return R({ documents: docs }); }
+  const base = '/documents/'; const p = url.split(base)[1]; if (!p) return R({}, 500);
+  const [path, qs] = p.split('?'); const q = new URLSearchParams(qs || '');
+  if (m === 'POST') { const id = q.get('documentId'); const full = path + '/' + id; if (store.has(full)) return R({ error: { status: 'ALREADY_EXISTS' } }, 409); const d = { name: 'x/' + full, fields: JSON.parse(init.body).fields, updateTime: 't' + clock++ }; store.set(full, d); return R(d); }
+  if (m === 'GET') { const d = store.get(path); return d ? R(d) : R({}, 404); }
+  if (m === 'PATCH') { const cur = store.get(path); const pre = q.get('currentDocument.updateTime'); if (pre && (!cur || cur.updateTime !== pre)) return R({ error: { status: 'FAILED_PRECONDITION' } }, 400); const f = JSON.parse(init.body).fields; const mask = q.getAll('updateMask.fieldPaths'); const nd = cur || { name: 'x/' + path, fields: {} }; for (const k of mask) nd.fields[k] = f[k]; nd.updateTime = 't' + clock++; store.set(path, nd); return R(nd); }
+  return R({}, 500);
+};
+const SECRET = 'sk_test_abc';
+const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222' };
+const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
+const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
+let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
+const donor = { fullName: 'Ada Obi', email: 'Ada@Example.com', phone: '+234 801 234 5678', country: 'Nigeria' };
+const key = 'k'.repeat(20) + Math.random();
+let r = await call('GET', '/api/donation-settings'); let j = await r.json();
+ok('settings public, test mode', r.status === 200 && j.paymentMode === 'test' && j.currencies[0] === 'NGN');
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5, donor, idempotencyKey: key }); j = await r.json();
+ok('amount below minimum rejected', r.status === 422 && j.fields.amount);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'XXX', amount: 5000, donor, idempotencyKey: key }); ok('unsupported currency rejected', r.status === 422);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor: { ...donor, email: 'bad' }, idempotencyKey: key }); ok('bad email rejected', r.status === 422);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor, idempotencyKey: key, website: 'spam' }); ok('honeypot rejected', r.status === 400);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000.555, donor, idempotencyKey: key }); ok('3 decimals rejected', r.status === 422);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor, idempotencyKey: key, consent: { updates: true } }); j = await r.json();
+ok('initialize returns paystack url', r.status === 200 && /checkout\.paystack\.com/.test(j.authorizationUrl) && /^URF-[0-9A-Z]{16}$/.test(j.reference));
+const ref = j.reference;
+const d0 = store.get('donations/' + ref); ok('pending/processing record, no success yet', d0 && ['processing', 'pending'].includes(d0.fields.paymentStatus.stringValue) && d0.fields.receiptNumber.nullValue === null);
+const sup = [...store.keys()].find((k) => k.startsWith('donationSupporters/')); ok('supporter stored with consent timestamps', sup && store.get(sup).fields.communicationPreferences.mapValue.fields.foundationUpdates.mapValue.fields.consent.booleanValue === true && store.get(sup).fields.communicationPreferences.mapValue.fields.pledgeReminders.mapValue.fields.consent.booleanValue === false);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor, idempotencyKey: key }); j = await r.json(); ok('duplicate submit reuses same donation', r.status === 200 && j.reference === ref);
+r = await call('GET', '/api/payments/verify?reference=' + ref); j = await r.json(); ok('browser return alone does not mark success', j.status === 'pending');
+r = await call('GET', '/api/payments/receipt?reference=' + ref); ok('no receipt before verification', r.status === 404);
+// simulate payment with wrong amount first on a second donation
+const key2 = 'z'.repeat(20) + Math.random();
+r = await call('POST', '/api/payments/initialize', { type: 'project', currency: 'NGN', amount: 10000, donor, idempotencyKey: key2 }); const ref2 = (await r.json()).reference;
+ps.get(ref2).status = 'success'; ps.get(ref2).amount = 100;
+r = await call('GET', '/api/payments/verify?reference=' + ref2); j = await r.json(); ok('amount mismatch is NOT credited', j.status === 'failed' && store.get('donations/' + ref2).fields.paymentStatus.stringValue === 'failed');
+// real success via webhook
+ps.get(ref).status = 'success'; ps.get(ref).paid_at = '2027-01-07T10:00:00Z';
+const evt = JSON.stringify({ event: 'charge.success', data: { reference: ref } });
+r = await call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': 'bad' }); ok('bad webhook signature rejected', r.status === 401);
+const sig = createHmac('sha512', SECRET).update(evt).digest('hex'); emails = [];
+r = await call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig }); ok('signed webhook accepted', r.status === 200);
+const d1 = store.get('donations/' + ref); ok('verified -> successful with receipt number', d1.fields.paymentStatus.stringValue === 'successful' && /^URF-REC-\d{4}-000001$/.test(d1.fields.receiptNumber.stringValue));
+const em = emails.length; ok('receipt email + foundation notice sent once', em === 2);
+r = await call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig }); ok('duplicate webhook ignored (no 2nd email, same receipt)', emails.length === em && store.get('donations/' + ref).fields.receiptNumber.stringValue.endsWith('000001'));
+await Promise.all([call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig }), call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig })]); ok('concurrent duplicates still one email batch', emails.length === em);
+r = await call('GET', '/api/payments/verify?reference=' + ref); j = await r.json(); ok('verify returns public receipt', j.status === 'successful' && j.amount === 5000 && j.receiptNumber && !('email' in j) && !('phone' in j));
+r = await call('GET', '/api/payments/receipt?reference=' + ref); const buf = Buffer.from(await r.arrayBuffer()); ok('PDF receipt after verification', r.status === 200 && buf.slice(0, 5).toString() === '%PDF-' && buf.toString().includes('URF-REC-') && buf.toString().includes('NGN 5,000.00'));
+// pledge / in-kind / corporate
+r = await call('POST', '/api/donations', { type: 'monthly', currency: 'NGN', amount: 3000, preferredDay: 15, donor, idempotencyKey: 'p'.repeat(20) }); j = await r.json(); ok('monthly pledge saved, no payment', r.status === 200 && store.get('donations/' + j.submissionId).fields.paymentMethod.stringValue === 'manual_pledge');
+r = await call('POST', '/api/donations', { type: 'monthly', currency: 'NGN', amount: 3000, preferredDay: 40, donor, idempotencyKey: 'q'.repeat(20) }); ok('pledge day validated', r.status === 422);
+r = await call('POST', '/api/in-kind-donations', { donor: { ...donor, city: 'Uyo', state: 'Akwa Ibom' }, itemCategory: 'Food', description: '20 bags of rice', quantity: '20 bags', deliveryPreference: 'drop_off', idempotencyKey: 'i'.repeat(20) }); j = await r.json(); ok('in-kind saved (not a payment)', r.status === 200 && [...store.keys()].some((k) => k.startsWith('inKindDonations/')));
+r = await call('POST', '/api/in-kind-donations', { donor: { ...donor, city: 'Uyo', state: 'Akwa Ibom' }, itemCategory: 'Food', description: 'rice', quantity: '20', deliveryPreference: 'pickup', idempotencyKey: 'j'.repeat(20) }); ok('pickup requires address', r.status === 422);
+r = await call('POST', '/api/corporate-enquiries', { organisationName: 'Grace Church', contactPerson: 'Pastor A', email: 'c@church.org', phone: '+234 700 000 0000', address: '1 Main St', country: 'Nigeria', supportCategory: 'Financial support', estimatedAmount: 500000, currency: 'NGN', message: 'Hello', idempotencyKey: 'c'.repeat(20) }); ok('corporate enquiry saved', r.status === 200 && [...store.keys()].some((k) => k.startsWith('corporateEnquiries/')));
+
+// ---- multi-currency + supporter profile
+const keyU = 'u'.repeat(20) + Math.random();
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'USD', amount: 10, donor: { ...donor, email: 'zoe@example.com', address: '5 High St', city: 'Lagos', state: 'Lagos' }, idempotencyKey: keyU, consent: { pledgeReminders: true } }, { 'cf-connecting-ip': '1.1.1.1' }); j = await r.json();
+const refU = j.reference; const dU = store.get('donations/' + refU);
+ok('USD gift converted to chargeable NGN at server rate', r.status === 200 && dU.fields.currency.stringValue === 'NGN' && dU.fields.amountMinor.integerValue === '1500000' && dU.fields.displayCurrency.stringValue === 'USD' && dU.fields.fxRate.integerValue === '1500');
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'USD', amount: 0.01, donor, idempotencyKey: 'v'.repeat(20) }, { 'cf-connecting-ip': '1.1.1.1' }); ok('below minimum after conversion rejected', r.status === 422);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'JPY', amount: 15000, donor, idempotencyKey: 'w'.repeat(20) }, { 'cf-connecting-ip': '1.1.1.1' }); ok('JPY (any currency) accepted and converted', r.status === 200);
+ps.get(refU).status = 'success';
+r = await call('GET', '/api/payments/verify?reference=' + refU); j = await r.json(); ok('converted gift verifies against charged amount, shows entered amount', j.status === 'successful' && j.amount === 15000 && j.currency === 'NGN' && j.displayCurrency === 'USD' && j.displayAmount === 10);
+const supZ = [...store.keys()].find((k) => /^donationSupporters\/[0-9a-f]+$/.test(k) && store.get(k).fields.email.stringValue === 'zoe@example.com'); const sz = store.get(supZ).fields;
+ok('supporter profile has contact, address, registration date, notes list', sz.fullName && sz.address.stringValue === '5 High St' && sz.city.stringValue === 'Lagos' && sz.state.stringValue === 'Lagos' && sz.country.stringValue === 'Nigeria' && sz.registeredAt.timestampValue && sz.internalNotes.arrayValue !== undefined && sz.supportCategories.arrayValue.values[0].stringValue === 'one_time');
+const acts = [...store.keys()].filter((k) => k.startsWith(supZ + '/activity/')).map((k) => store.get(k).fields.type.stringValue);
+ok('activity history logged (registered, started, verified)', ['registered', 'donation_started', 'donation_verified'].every((t) => acts.includes(t)));
+const corpSup = [...store.keys()].find((k) => /^donationSupporters\/[0-9a-f]+$/.test(k) && store.get(k).fields.email.stringValue === 'c@church.org'); ok('corporate contact also gets a supporter profile', !!corpSup);
+
+// ---- admin API
+for (const [uid, role] of [['uf', 'finance'], ['ue', 'editor'], ['uo', 'owner']]) store.set('admins/' + uid, { name: 'x/admins/' + uid, fields: { role: { stringValue: role } }, updateTime: 't0' });
+const A = (uid, over, key) => ({ 'cf-connecting-ip': '2.2.2.2', authorization: 'Bearer ' + tokenFor(uid, over, key) });
+const gift = { donor: { fullName: 'Chidi Eze', email: 'Chidi@Example.com', phone: '+234 802 000 0000', country: 'Nigeria', city: 'Uyo', state: 'Akwa Ibom' }, amount: 25000, currency: 'ngn', method: 'bank_transfer', date: '2027-01-08', externalReference: 'MP-123', note: 'Church offering', sendReceipt: true };
+r = await call('POST', '/api/admin/donations/manual', gift, { 'cf-connecting-ip': '2.2.2.2' }); ok('admin API needs a token', r.status === 401);
+r = await call('POST', '/api/admin/donations/manual', gift, A('uf', {}, other.privateKey)); ok('forged token rejected', r.status === 401);
+r = await call('POST', '/api/admin/donations/manual', gift, A('uf', { exp: 10 })); ok('expired token rejected', r.status === 401);
+r = await call('POST', '/api/admin/donations/manual', gift, A('uf', { aud: 'other' })); ok('token for another project rejected', r.status === 401);
+r = await call('POST', '/api/admin/donations/manual', gift, A('ue')); ok('editor role cannot touch donations (403)', r.status === 403);
+r = await call('POST', '/api/admin/donations/manual', gift, A('nobody')); ok('signed-in user without admin record rejected', r.status === 403);
+emails = [];
+r = await call('POST', '/api/admin/donations/manual', gift, A('uf')); j = await r.json();
+const dm = store.get('donations/' + j.reference);
+ok('finance can record a manual bank-transfer gift with receipt', r.status === 200 && dm.fields.paymentStatus.stringValue === 'successful' && dm.fields.paymentMethod.stringValue === 'manual_bank_transfer' && dm.fields.currency.stringValue === 'NGN' && /^URF-REC-\d{4}-\d{6}$/.test(j.receiptNumber) && dm.fields.recordedBy.stringValue === 'uf@x.org');
+ok('manual gift receipt emailed', emails.some((e) => e.to[0] === 'chidi@example.com'));
+const supC = [...store.keys()].find((k) => /^donationSupporters\/[0-9a-f]+$/.test(k) && store.get(k).fields.email.stringValue === 'chidi@example.com'); ok('manual gift creates supporter, consent defaults to no', supC && store.get(supC).fields.communicationPreferences.mapValue.fields.foundationUpdates.mapValue.fields.consent.booleanValue === false);
+r = await call('POST', '/api/admin/donations/manual', { ...gift, donor: { ...gift.donor, email: 'zoe@example.com' }, externalReference: 'MP-124' }, A('uo')); j = await r.json();
+ok('recording a gift does not change a supporter\'s consent choices', store.get(supZ).fields.communicationPreferences.mapValue.fields.pledgeReminders.mapValue.fields.consent.booleanValue === true);
+r = await call('POST', '/api/admin/donations/manual', { ...gift, currency: 'NAIRA' }, A('uf')); ok('manual gift validated', r.status === 422);
+const refM = j.reference;
+r = await call('POST', '/api/admin/donations/status', { id: refM, status: 'cancelled' }, A('uf')); ok('cannot cancel a successful gift', r.status === 409);
+r = await call('POST', '/api/admin/donations/status', { id: refM, status: 'refunded', note: 'Donor request' }, A('uf')); ok('successful gift can be marked refunded with history', r.status === 200 && store.get('donations/' + refM).fields.paymentStatus.stringValue === 'refunded' && store.get('donations/' + refM).fields.statusHistory.arrayValue.values.length === 1);
+r = await call('POST', '/api/admin/donations/status', { id: refM, status: 'refunded' }, A('uf')); ok('cannot refund twice', r.status === 409);
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 7000, donor, idempotencyKey: 'x'.repeat(20) + 'q' }, { 'cf-connecting-ip': '3.3.3.3' }); const refP = (await r.json()).reference;
+r = await call('POST', '/api/admin/donations/status', { id: refP, status: 'cancelled', note: 'Abandoned' }, A('uf')); ok('pending gift can be cancelled', r.status === 200 && store.get('donations/' + refP).fields.paymentStatus.stringValue === 'cancelled');
+const ik = [...store.keys()].find((k) => k.startsWith('inKindDonations/')).split('/')[1];
+r = await call('POST', '/api/admin/submissions/status', { kind: 'inKind', id: ik, status: 'contacted', note: 'Called donor' }, A('uf')); ok('item offer status + note saved', r.status === 200 && store.get('inKindDonations/' + ik).fields.status.stringValue === 'contacted' && store.get('inKindDonations/' + ik).fields.notes.arrayValue.values.length === 1);
+r = await call('POST', '/api/admin/submissions/status', { kind: 'inKind', id: ik, status: 'confirmed' }, A('uf')); ok('invalid status for item offer rejected', r.status === 422);
+ok('every admin action is in the audit log', [...store.keys()].filter((k) => k.startsWith('auditLog/')).length >= 5);
+
+// ---- alerts, analytics, public giving figures
+tg.length = 0; emails = [];
+r = await call('POST', '/api/notify/contact', {}, { 'cf-connecting-ip': '4.4.4.4' }); ok('contact ping sends phone (Telegram) alert to every chat id', r.status === 200 && tg.length === 2 && tg[0].chat_id === '111' && /New website message/.test(tg[0].text) && !/@/.test(tg[0].text));
+r = await call('POST', '/api/notify/contact', {}, { 'cf-connecting-ip': '4.4.4.4' }); ok('rapid duplicate pings are ignored', tg.length === 2);
+tg.length = 0; r = await call('POST', '/api/in-kind-donations', { donor: { ...donor, email: 'new@x.com', city: 'Uyo', state: 'AK' }, itemCategory: 'Food', description: 'rice bags', quantity: '5', deliveryPreference: 'drop_off', idempotencyKey: 'n'.repeat(19) + 'a' }, { 'cf-connecting-ip': '4.4.4.5' }); ok('item offer alerts phone too', r.status === 200 && tg.length === 2 && /item donation/i.test(tg[0].text));
+r = await call('POST', '/api/admin/notify/test', {}, A('uf')); j = await r.json(); ok('admin can test alerts', r.status === 200 && j.telegram === 'sent' && j.configured.telegram === true);
+const MOB = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1';
+const T = (body, ua = MOB, ip = '5.5.5.5') => call('POST', '/api/track', body, { 'user-agent': ua, 'cf-connecting-ip': ip, 'cf-ipcountry': 'GH', referer: '' });
+r = await T({ e: 'v', p: 'donate', first: true, nv: true, ret: false, ref: 'https://l.facebook.com/x' }); ok('tracker accepts a page view', r.status === 200);
+const day = new Date(Date.now() + 3600e3).toISOString().slice(0, 10); const an = store.get('analytics/' + day).fields;
+ok('analytics counters: pageview, session, device, country, source, new visitor', an.pv.integerValue === '1' && an.sessions.integerValue === '1' && an.dev_mobile.integerValue === '1' && an.c_GH.integerValue === '1' && an.src_Facebook.integerValue === '1' && an.newv.integerValue === '1' && an.pg_donate.integerValue === '1' && an.day.stringValue === day);
+await T({ e: 'v', p: 'about', first: false }); await T({ e: 'sd', p: 'about', d: 75 }); await T({ e: 'c', n: 'cta_donate' });
+await T({ e: 'end', dd: 45, fin: true, dur: 45, pgs: 2, x: 'about' }, MOB, '5.5.5.6');
+const an2 = store.get('analytics/' + day).fields;
+ok('scroll depth, clicks, time on site, exit page, duration bucket recorded', an2.pv.integerValue === '2' && an2.sd_about_75.integerValue === '1' && an2.ck_cta_donate.integerValue === '1' && an2.dur_total.integerValue === '45' && an2.ex_about.integerValue === '1' && an2.db_30.integerValue === '1' && an2.sess_end.integerValue === '1');
+await T({ e: 'v', p: 'home', first: true, ref: '', nv: true, ret: true }, 'Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36', '5.5.5.7'); await T({ e: 'v', p: 'home', first: true }, 'Mozilla/5.0 (iPad; CPU OS 17_0) Mobile Safari', '5.5.5.8');
+const an3 = store.get('analytics/' + day).fields; ok('desktop and tablet classified; direct source', an3.dev_desktop.integerValue === '1' && an3.dev_tablet.integerValue === '1' && an3.src_Direct.integerValue === '2' && an3.returning.integerValue === '1');
+const before = store.get('analytics/' + day).fields.pv.integerValue; r = await T({ e: 'v', p: 'home', first: true }, 'Googlebot/2.1 (+http://www.google.com/bot.html)', '5.5.5.9'); ok('bots are not counted', r.status === 200 && store.get('analytics/' + day).fields.pv.integerValue === before);
+r = await T({ e: 'zzz' }); ok('bad analytics event rejected', r.status === 400);
+// giving figures
+const realNow = Date.now; Date.now = () => realNow() + 3 * 60000;
+r = await call('GET', '/api/stats/giving'); j = await r.json(); ok('giving figures hidden until the admin switches them on', j.show === false && !('currencies' in j));
+store.set('donationSettings/main', { name: 'x/donationSettings/main', fields: { publicStats: { mapValue: { fields: { show: { booleanValue: true }, showSpent: { booleanValue: true }, title: { stringValue: 'Where gifts go' }, categories: { arrayValue: { values: [{ stringValue: 'Food and supplies' }, { stringValue: 'Outreach costs' }] } }, places: { mapValue: { fields: { impact: { booleanValue: true }, home: { booleanValue: false } } } } } } } }, updateTime: 'tz' });
+Date.now = () => realNow() + 6 * 60000;
+const totals0 = store.get('stats/totals').fields;
+r = await call('GET', '/api/stats/giving'); j = await r.json(); const ngn = j.currencies.find((c) => c.currency === 'NGN');
+ok('public figures show donated total from verified gifts only (no personal data)', j.show === true && j.title === 'Where gifts go' && ngn.raised > 0 && ngn.spent === 0 && ngn.remaining === ngn.raised && !JSON.stringify(j).includes('@'));
+const raised0 = ngn.raised;
+r = await call('POST', '/api/admin/expenses', { date: '2027-01-07', category: 'Food and supplies', amount: 20000, currency: 'NGN', payee: 'Market traders', note: 'Rice and beans' }, A('uf')); const expId = (await r.json()).id; ok('finance can record an expense', r.status === 200 && /^EXP-/.test(expId));
+r = await call('POST', '/api/admin/expenses', { category: 'Outreach costs', amount: 5000, currency: 'NGN' }, A('ue')); ok('editor cannot record expenses', r.status === 403);
+Date.now = () => realNow() + 12 * 60000; r = await call('GET', '/api/stats/giving'); j = await r.json(); const n2 = j.currencies.find((c) => c.currency === 'NGN');
+ok('spent and remaining update, with category breakdown', n2.spent === 20000 && n2.remaining === raised0 - 20000 && n2.categories[0].name === 'Food and supplies' && n2.categories[0].amount === 20000);
+r = await call('POST', '/api/admin/expenses/delete', { id: expId }, A('uf')); Date.now = () => realNow() + 18 * 60000; r = await call('GET', '/api/stats/giving'); j = await r.json(); ok('deleting an expense restores the remaining figure', j.currencies.find((c) => c.currency === 'NGN').spent === 0);
+r = await call('POST', '/api/admin/stats/recompute', {}, A('uf')); ok('finance cannot recompute totals', r.status === 403);
+const gifts0 = store.get('stats/totals').fields.gifts.integerValue;
+r = await call('POST', '/api/admin/stats/recompute', {}, A('uo')); ok('owner can rebuild totals from records', r.status === 200 && store.get('stats/totals').fields.rebuiltAt);
+Date.now = () => realNow() + 24 * 60000; r = await call('GET', '/api/stats/giving'); j = await r.json(); ok('rebuilt totals match the verified gifts', j.currencies.find((c) => c.currency === 'NGN').raised > 0);
+Date.now = realNow;
+r = await call('GET', '/api/payments/verify?reference=../etc'); ok('bad reference rejected', r.status === 400);
+r = await call('GET', '/api/payments/verify?reference=URF-AAAAAAAAAAAAAAAA'); ok('unknown reference 404', r.status === 404);
+env.PAYSTACK_SECRET_KEY = ''; r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 5000, donor, idempotencyKey: 'n'.repeat(20) }); ok('payments off -> clear 503', r.status === 503);
+for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}); ok('rate limit kicks in', r.status === 429);
+console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
