@@ -245,12 +245,14 @@ async function finalize(env, ctx, id, ps) {
     if (!cur) return null;
     const d = cur.data;
     if (d.paymentStatus === 'successful' || d.paymentStatus === 'refunded') return d;
-    if (ps.reference !== id || ps.amount !== d.amountMinor || String(ps.currency).toUpperCase() !== d.currency) {
+    // Paystack reports amount with fees added when the donor pays the fees; requested_amount is the gift itself.
+    const paidAmt = ps.requested_amount != null ? Number(ps.requested_amount) : Number(ps.amount);
+    if (ps.reference !== id || (paidAmt !== d.amountMinor && Number(ps.amount) !== d.amountMinor) || String(ps.currency).toUpperCase() !== d.currency) {
       await patchDoc(env, 'donations/' + id, { paymentStatus: 'failed', failureReason: 'verification_mismatch', updatedAt: new Date() }, cur.updateTime).catch(() => {});
       return { ...d, paymentStatus: 'failed' };
     }
     const rn = await nextReceipt(env);
-    const up = { paymentStatus: 'successful', verifiedAt: new Date(), paidAt: ps.paid_at ? new Date(ps.paid_at) : new Date(), receiptNumber: rn, paystackTransactionId: String(ps.id), paymentMethod: 'paystack_' + (ps.channel || 'online'), updatedAt: new Date() };
+    const up = { paymentStatus: 'successful', verifiedAt: new Date(), paidAt: ps.paid_at ? new Date(ps.paid_at) : new Date(), receiptNumber: rn, paystackTransactionId: String(ps.id), paymentMethod: 'paystack_' + (ps.channel || 'online'), chargedMinor: Number(ps.amount) || d.amountMinor, updatedAt: new Date() };
     try {
       await patchDoc(env, 'donations/' + id, up, cur.updateTime);
       const done = { ...d, ...up };

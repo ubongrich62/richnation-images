@@ -75,6 +75,12 @@ const d1 = store.get('donations/' + ref); ok('verified -> successful with receip
 const em = emails.length; ok('receipt email + foundation notice sent once', em === 2);
 r = await call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig }); ok('duplicate webhook ignored (no 2nd email, same receipt)', emails.length === em && store.get('donations/' + ref).fields.receiptNumber.stringValue.endsWith('000001'));
 await Promise.all([call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig }), call('POST', '/api/payments/webhook', evt, { 'x-paystack-signature': sig })]); ok('concurrent duplicates still one email batch', emails.length === em);
+// donor pays the Paystack fee: amount includes the fee, requested_amount is the gift
+const key3 = 'f'.repeat(20) + Math.random();
+r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 100, donor, idempotencyKey: key3 }); const ref3 = (await r.json()).reference;
+ps.get(ref3).status = 'success'; ps.get(ref3).requested_amount = 10000; ps.get(ref3).amount = 10150;
+store.get('donations/' + ref3).fields.paymentStatus = { stringValue: 'failed' };
+r = await call('GET', '/api/payments/verify?reference=' + ref3); j = await r.json(); ok('fee passed to donor is credited (even after an earlier false failure)', j.status === 'successful' && j.amount === 100 && store.get('donations/' + ref3).fields.chargedMinor);
 r = await call('GET', '/api/payments/verify?reference=' + ref); j = await r.json(); ok('verify returns public receipt', j.status === 'successful' && j.amount === 5000 && j.receiptNumber && !('email' in j) && !('phone' in j));
 r = await call('GET', '/api/payments/receipt?reference=' + ref); const buf = Buffer.from(await r.arrayBuffer()); ok('PDF receipt after verification', r.status === 200 && buf.slice(0, 5).toString() === '%PDF-' && buf.toString().includes('URF-REC-') && buf.toString().includes('NGN 5,000.00'));
 // pledge / in-kind / corporate
