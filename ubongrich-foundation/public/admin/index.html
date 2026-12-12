@@ -58,9 +58,17 @@ table.ledger td.num,table.ledger th.num{text-align:right;white-space:nowrap}tabl
 import{initializeApp}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import{getFirestore,collection,doc,getDoc,getDocs,query,orderBy,limit,where,updateDoc,setDoc,addDoc,deleteDoc,arrayUnion,serverTimestamp,getCountFromServer}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import{getDatabase,ref,get,set,remove,update,push,query as rq,orderByChild,orderByKey,limitToLast,startAt}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+import{getDatabase,ref,get,set as _set,remove as _remove,update as _update,push as _push,query as rq,orderByChild,orderByKey,limitToLast,startAt}from'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
 const app=initializeApp({apiKey:"AIzaSyAAL22wc-_wpQC0iZydXhLk4PgVxHnjsNo",authDomain:"ubongrich-foundation.firebaseapp.com",databaseURL:"https://ubongrich-foundation-default-rtdb.firebaseio.com",projectId:"ubongrich-foundation",storageBucket:"ubongrich-foundation.firebasestorage.app",messagingSenderId:"597245337677",appId:"1:597245337677:web:1ab4aafe2ce6df627a7c04"});
 const auth=getAuth(app),fs=getFirestore(app),rt=getDatabase(app);
+// Every save to public content updates a tiny "pubver" stamp, so visitors re-download the website content only when it changed.
+const PUB_RE=/^\/?(site|stories|impact)(\/|$)/;let PUBT=null;
+const refPath=r=>{try{return decodeURIComponent(new URL(r.toString()).pathname)}catch(_){return(r&&r.path)||''}};
+const bumpPub=()=>_set(ref(rt,'pubver'),Date.now()).catch(()=>{});
+const touch=ps=>{if(!ps.some(p=>PUB_RE.test(p)))return;clearTimeout(PUBT);PUBT=setTimeout(bumpPub,300)};
+const set=(r,v)=>_set(r,v).then(x=>{touch([refPath(r)]);return x}),remove=r=>_remove(r).then(x=>{touch([refPath(r)]);return x});
+const update=(r,o)=>_update(r,o).then(x=>{const b=refPath(r).replace(/\/$/,'');touch(Object.keys(o||{}).map(k=>b+'/'+k));return x});
+const push=(r,v)=>{const x=_push(r,v);if(v!==undefined)x.then(()=>touch([refPath(r)]),()=>{});return x};
 const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let U=null,ROLE='',RT=false,LM='',DON=null,SET=null;
 const fin=()=>['owner','admin','finance'].includes(ROLE),adm=()=>['owner','admin'].includes(ROLE);
@@ -92,7 +100,7 @@ const VIEWS={dashboard:['Dashboard',vDash],analytics:['Website analytics',vAnaly
 const allowed=k=>NAV.some(g=>g[1].some(n=>n[0]===k&&n[2]()));
 function showApp(){startNotifier();$('#login').hidden=true;$('#app').hidden=false;$('#who').textContent=(U.email||'')+' · '+(ROLE||'editor');
 $('#side').innerHTML='<div class="brand">UBONGRICH<br><span>FOUNDATION</span> admin</div>'+NAV.map(g=>{const it=g[1].filter(n=>n[2]());return it.length?'<div class="grp">'+g[0]+'</div>'+it.map(n=>'<a class="nav" href="#'+n[0]+'" data-k="'+n[0]+'">'+n[1]+'<span class="badge" data-b="'+n[0]+'" hidden></span></a>').join(''):''}).join('')+'<div class="grp">Tools</div><a class="nav" href="/?admin" target="_blank" rel="noopener">Edit website pages</a><a class="nav" href="/" target="_blank" rel="noopener">View website</a>';
-$('#bell').onclick=bellOpen;pushListen();route()}
+$('#bell').onclick=bellOpen;pushListen();if(RT)get(ref(rt,'pubver')).then(x=>{if(!x.exists())bumpPub()}).catch(()=>{});route()}
 async function route(){const k=VIEWS[location.hash.slice(1)]&&allowed(location.hash.slice(1))?location.hash.slice(1):'dashboard';document.querySelectorAll('#side a.nav').forEach(a=>a.classList.toggle('on',a.dataset.k===k));$('#side').classList.remove('open');$('#title').textContent=VIEWS[k][0];const m=$('#main');m.innerHTML='<p class="mute">Loading...</p>';markSeen(k);try{await VIEWS[k][1]()}catch(e){m.innerHTML='<div class="card"><h2>Something went wrong</h2><p>'+esc(e.code==='permission-denied'?'You do not have permission to see this. Ask the owner to check your role.':e.message)+'</p></div>'}}
 addEventListener('hashchange',()=>{if(U)route()});
 $('#menu').onclick=()=>$('#side').classList.toggle('open');$('#out').onclick=()=>signOut(auth);

@@ -559,15 +559,30 @@ new IntersectionObserver((es,o)=>es.forEach(x=>{if(x.isIntersecting){x.target.qu
 // FIREBASE Realtime Database. The web config is public by design; database rules protect the data.
 const FIREBASE_CONFIG={apiKey:"AIzaSyAAL22wc-_wpQC0iZydXhLk4PgVxHnjsNo",authDomain:"ubongrich-foundation.firebaseapp.com",databaseURL:"https://ubongrich-foundation-default-rtdb.firebaseio.com",projectId:"ubongrich-foundation",storageBucket:"ubongrich-foundation.firebasestorage.app",messagingSenderId:"597245337677",appId:"1:597245337677:web:1ab4aafe2ce6df627a7c04"};
 let db=null,FS=null,APP=null;
-async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);FS=f;APP=a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);return db}catch(_){return null}}
-async function loadContent(){const d=await fb();if(!d)return;await loadSite(d);
-try{const sn=await FS.get(FS.ref(d,'stories'));const L=Object.values(sn.val()||{}).filter(x=>x&&x.published!==false).sort((a,b)=>+new Date(b.date)-+new Date(a.date));
+async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);APP=a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);FS=/[?&]admin(=|&|$)/.test(location.search)?wrapFS(f):f;return db}catch(_){return null}}
+// ---- saving Firebase downloads: admin saves write a tiny "pubver" stamp; visitors download the content only when it changed
+const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
+function refPath(r){try{return decodeURIComponent(new URL(r.toString()).pathname)}catch(_){return(r&&r.path)||''}}
+function wrapFS(f){let t=null;const touch=ps=>{if(!ps.some(p=>PUB_RE.test(p)))return;clearTimeout(t);t=setTimeout(()=>f.set(f.ref(db,'pubver'),Date.now()).catch(()=>{}),300)};
+return{...f,set:(r,v)=>f.set(r,v).then(x=>{touch([refPath(r)]);return x}),remove:r=>f.remove(r).then(x=>{touch([refPath(r)]);return x}),
+update:(r,o)=>f.update(r,o).then(x=>{const b=refPath(r).replace(/\/$/,'');touch(Object.keys(o||{}).map(k=>b+'/'+k));return x}),
+push:(r,v)=>{const x=f.push(r,v);if(v!==undefined)x.then(()=>touch([refPath(r)]),()=>{});return x}}}
+async function pubData(d){let c=null,v=null;try{c=JSON.parse(localStorage.getItem(PUB_KEY)||'null')}catch(_){}
+try{v=(await FS.get(FS.ref(d,'pubver'))).val()}catch(_){}
+let site=null;try{site=JSON.parse(localStorage.getItem(SITE_CACHE)||'null')}catch(_){}
+if(!ADMIN&&v!=null&&c&&c.v===v&&Date.now()-c.t<432e5&&site)return{site,stories:c.stories,impact:c.impact};
+const g=async p=>{try{return(await FS.get(FS.ref(d,p))).val()}catch(_){return undefined}};
+const[s2,st,im]=await Promise.all([g('site'),g('stories'),g('impact/stats')]);
+if(s2!==undefined&&st!==undefined){try{localStorage.setItem(PUB_KEY,JSON.stringify({v,t:Date.now(),stories:st||{},impact:im||null}))}catch(_){}}
+return{site:s2===undefined?undefined:(s2||{}),stories:st||{},impact:im||null}}
+async function loadContent(){const d=await fb();if(!d)return;const P=await pubData(d);await loadSite(d,P.site);
+try{const L=Object.values(P.stories||{}).filter(x=>x&&x.published!==false).sort((a,b)=>+new Date(b.date)-+new Date(a.date));
 const box=$('#story-list');if(L.length){$('#story-empty').hidden=true;L.forEach(x=>{const a=document.createElement('article');
 if(x.imageUrl){const i=document.createElement('img');i.alt=x.imageAlt||'';i.loading='lazy';resolveSrc(x.imageUrl).then(u=>{if(u)i.src=u;else i.remove()});a.append(i)}
 const m=document.createElement('small'),dt=new Date(x.date);m.textContent=[x.category,isNaN(dt)?'':dt.toLocaleDateString('en-GB',{dateStyle:'long',timeZone:'UTC'})].filter(Boolean).join(' · ');
 const h=document.createElement('h3');h.textContent=x.title||'';const p=document.createElement('p');p.textContent=x.intro||'';a.append(m,h,p);
 if(/^https:\/\//.test(x.url||'')){const l=document.createElement('a');l.href=x.url;l.textContent='Read more';l.target='_blank';l.rel='noopener';a.append(l)}box.append(a)})}}catch(_){}
-try{const im=await FS.get(FS.ref(d,'impact/stats'));if(im.exists()){const v=im.val();let any=false;
+try{if(P.impact){const v=P.impact;let any=false;
 ['people','outreaches','communities','volunteers'].forEach(k=>{const n=Number(v[k]);if(n>0){any=true;const e=$('#i-'+k);e.dataset.n=n;countUp(e,n)}});
 }}catch(_){}}
 loadContent().catch(()=>{}).finally(()=>siteReveal());
@@ -587,7 +602,10 @@ if(m=u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/
 if(m=u.match(/vimeo\.com\/(?:video\/)?(\d+)/))return{t:'i',s:'https://player.vimeo.com/video/'+m[1]};
 if(/^https:\/\/(www\.|m\.)?(facebook\.com|fb\.watch)\//.test(u))return{t:'i',s:'https://www.facebook.com/plugins/video.php?show_text=false&href='+encodeURIComponent(u)};
 if(/^https:\/\/.+\.(mp4|webm|ogg)(\?.*)?$/i.test(u))return{t:'v',s:u};return null}
-const MCACHE={};async function resolveSrc(v){v=v||'';if(/^https:\/\//.test(v))return v;if(v.startsWith('media:')){const id=v.slice(6);if(MCACHE[id])return MCACHE[id];try{const c=localStorage.getItem('ubong_m_'+id);if(c)return MCACHE[id]=c}catch(_){}try{const d=await fb();const x=await FS.get(FS.ref(d,'media/'+id));const u=x.exists()?x.val().data:'';if(u){MCACHE[id]=u;try{if(u.length<900000)localStorage.setItem('ubong_m_'+id,u)}catch(_){}}return u}catch(_){return ''}}return ''}
+const MCACHE={};const IDB=(()=>{let p=null;const open=()=>p=p||new Promise((res,rej)=>{const r=indexedDB.open('ubong',1);r.onupgradeneeded=()=>r.result.createObjectStore('m');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const tx=(m,fn)=>open().then(db=>new Promise((res,rej)=>{const t=db.transaction('m',m),q=fn(t.objectStore('m'));t.oncomplete=()=>res(q.result);t.onerror=()=>rej(t.error)}));
+return{get:k=>tx('readonly',s=>s.get(k)).catch(()=>undefined),set:(k,v)=>tx('readwrite',s=>s.put(v,k)).catch(()=>{})}})();
+async function resolveSrc(v){v=v||'';if(/^https:\/\//.test(v))return v;if(v.startsWith('media:')){const id=v.slice(6);if(MCACHE[id])return MCACHE[id];try{const c=localStorage.getItem('ubong_m_'+id);if(c)return MCACHE[id]=c}catch(_){}try{const c2=await IDB.get(id);if(typeof c2==='string'&&c2)return MCACHE[id]=c2}catch(_){}try{const d=await fb();const x=await FS.get(FS.ref(d,'media/'+id));const u=x.exists()?x.val().data:'';if(u){MCACHE[id]=u;IDB.set(id,u)}return u}catch(_){return ''}}return ''}
 function applyText(){EL.forEach(el=>{const v=S.text&&S.text[el._k];if(typeof v==='string'){el.innerHTML=clean(v);el._ap=1}else if(el._ap){el.innerHTML=el._o;el._ap=0}})}
 function renderVideos(){document.querySelectorAll('.vidbox').forEach(e=>e.remove());
 Object.entries(S.videos||{}).map(([id,v])=>({id,...v})).sort((a,b)=>(a.order||0)-(b.order||0)).forEach(v=>{const view=document.getElementById('v-'+v.page),e=embed(v.url);if(!view||!e)return;
@@ -608,7 +626,7 @@ const so=$('#social');so.innerHTML='';[['facebook','Facebook'],['x','X'],['insta
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
 async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)im.src=u}
-async function loadSite(d){let raw;try{const x=await FS.get(FS.ref(d,'site'));raw=x.val()||{}}catch(_){siteReveal();return}
+async function loadSite(d,raw){if(raw===undefined){siteReveal();return}
 const js=JSON.stringify(raw);let same=false;try{same=localStorage.getItem(SITE_CACHE)===js;localStorage.setItem(SITE_CACHE,js)}catch(_){}
 if(same&&S._cached){siteReveal();return}
 S=Object.assign({text:{},img:{},videos:{},settings:{}},raw);applyText();applySettings();IM.forEach(im=>{const v=S.img&&S.img[im._k];if(v){if(!im._ap)im.style.visibility='hidden';im._ap=1;setImg(im,v).finally(()=>{im.style.visibility=''})}else if(im._ap){im._ap=0;if(im._o)im.src=im._o}});applyEngine();siteReveal()}
