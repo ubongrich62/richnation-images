@@ -27,6 +27,11 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify(BOOKS[id] ?? null), { status: 200, headers: { ETag: 'e' + (ETAGS[id] || 0) } });
   }
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
+  if (m === 'POST' && url.endsWith('/documents:runAggregationQuery')) {
+    const sq = JSON.parse(init.body).structuredAggregationQuery.structuredQuery, col = sq.from[0].collectionId, ff = sq.where.fieldFilter, want = Object.values(ff.value)[0];
+    const n = [...store.entries()].filter(([k, d]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/') && d.fields[ff.field.fieldPath] && Object.values(d.fields[ff.field.fieldPath])[0] === want).length;
+    return R([{ result: { aggregateFields: { n: { integerValue: String(n) } } } }]);
+  }
   if (m === 'POST' && url.endsWith('/documents:commit')) {
     for (const w of JSON.parse(init.body).writes) {
       const path = w.update.name.split('/documents/')[1]; const nd = store.get(path) || { name: 'x/' + path, fields: {} };
@@ -186,6 +191,8 @@ r = await call('POST', '/api/admin/stats/recompute', {}, A('uf')); ok('finance c
 const gifts0 = store.get('stats/totals').fields.gifts.integerValue;
 r = await call('POST', '/api/admin/stats/recompute', {}, A('uo')); ok('owner can rebuild totals from records', r.status === 200 && store.get('stats/totals').fields.rebuiltAt);
 Date.now = () => realNow() + 24 * 60000; r = await call('GET', '/api/stats/giving'); j = await r.json(); ok('rebuilt totals match the verified gifts', j.currencies.find((c) => c.currency === 'NGN').raised > 0);
+{ const good = j.currencies.find((c) => c.currency === 'NGN').raised; const tf = store.get('stats/totals').fields; tf.raised_NGN = { integerValue: '1' }; tf.gifts = { integerValue: '0' };
+Date.now = () => realNow() + 31 * 60000; r = await call('GET', '/api/stats/giving'); j = await r.json(); ok('public figures repair themselves when the running total misses a gift', j.currencies.find((c) => c.currency === 'NGN').raised === good); }
 Date.now = realNow;
 r = await call('GET', '/api/payments/verify?reference=../etc'); ok('bad reference rejected', r.status === 400);
 r = await call('GET', '/api/payments/verify?reference=URF-AAAAAAAAAAAAAAAA'); ok('unknown reference 404', r.status === 404);

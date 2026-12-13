@@ -1,5 +1,5 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
-import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, FsError, token as gToken } from './firestore.js';
+import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, countWhere, FsError, token as gToken } from './firestore.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
 
 const DEFAULTS = {
@@ -168,10 +168,19 @@ async function addTotals(env, { raised = 0, spent = 0, cur, cat, gifts = 0 }) {
   } catch (e) { console.error('totals', e.message); }
 }
 const slug = (n) => String(n || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'other';
+let lastHeal = 0;
 async function givingStats(env) {
   const s = await settings(env), ps = s.publicStats || {};
   if (!ps.show) return { show: false };
-  const t = await getDoc(env, 'stats/totals'), d = t ? t.data : {}, cur = {}, names = {};
+  let t = await getDoc(env, 'stats/totals');
+  if (!t || Date.now() - lastHeal > 300000) {
+    lastHeal = Date.now();
+    try {
+      const n = await countWhere(env, 'donations', 'paymentStatus', 'successful');
+      if (!t || Number(t.data.gifts || 0) !== n) { await rebuildTotals(env); t = await getDoc(env, 'stats/totals'); }
+    } catch (e) { console.error('heal', e.message); }
+  }
+  const _t = t, d = _t ? _t.data : {}, cur = {}, names = {};
   (ps.categories || []).forEach((n) => { names[slug(n)] = n; });
   for (const [k, v] of Object.entries(d)) {
     let m = /^(raised|spent)_([A-Z]{3})$/.exec(k);
@@ -460,8 +469,7 @@ async function adminExpenseDelete(req, env) {
   return { ok: true };
 }
 // Rebuilds the totals from the records (use if the figures ever look wrong).
-async function adminRecompute(req, env) {
-  const u = await who(req, env, ['owner', 'admin']);
+async function rebuildTotals(env) {
   const incr = { gifts: 0 };
   const add = (k, v) => { incr[k] = (incr[k] || 0) + v; };
   let tok = null;
@@ -469,6 +477,11 @@ async function adminRecompute(req, env) {
   do { const r = await listDocs(env, 'expenses', tok); tok = r.next; for (const d of r.docs) { add('spent_' + d.data.currency, d.data.amountMinor); add(`spentcat_${d.data.categorySlug}_${d.data.currency}`, d.data.amountMinor); } } while (tok);
   await deleteDoc(env, 'stats/totals');
   await commitIncrements(env, 'stats/totals', { set: { rebuiltAt: new Date() }, incr });
+  return incr;
+}
+async function adminRecompute(req, env) {
+  const u = await who(req, env, ['owner', 'admin']);
+  const incr = await rebuildTotals(env);
   await audit(env, u, 'totals_recomputed', 'stats/totals', Object.keys(incr).length + ' fields');
   return { ok: true, fields: Object.keys(incr).length };
 }
@@ -931,7 +944,7 @@ export default {
         case 'GET /api/payments/verify': return json(req, env, await verify(req, env, ctx));
         case 'POST /api/payments/webhook': return json(req, env, await webhook(req, env, ctx));
         case 'GET /api/payments/receipt': return await receipt(req, env);
-        case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=60' });
+        case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });
         case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env));
         case 'POST /api/notify/contact': return json(req, env, await contactPing(req, env));

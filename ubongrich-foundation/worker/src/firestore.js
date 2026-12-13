@@ -80,3 +80,11 @@ export async function listDocs(env, col, pageToken) {
   const j = await call(env, 'GET', `${root(env)}/${col}?pageSize=300${pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''}`);
   return j ? { docs: (j.documents || []).map((d) => parse(d)), next: j.nextPageToken || null } : { docs: [], next: null };
 }
+
+// Count documents where one field equals a value (aggregation query: about one read per 1000 documents).
+export async function countWhere(env, col, field, value) {
+  const j = await call(env, 'POST', `${root(env)}:runAggregationQuery`, { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: col }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toVal(value) } } }, aggregations: [{ alias: 'n', count: {} }] } });
+  const r = Array.isArray(j) ? j.find((x) => x && x.result) : null;
+  if (!r) throw new Error('count failed');
+  return Number(r.result.aggregateFields.n.integerValue || 0);
+}
