@@ -5,7 +5,8 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
-const BOOKS = { b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
+const REVMODE = { v: null }, ETAGS = {};
+const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
 globalThis.fetch = async (url, init = {}) => {
@@ -19,7 +20,12 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
-  if (url.startsWith('https://rtdb.test/site/books/items/')) { const id = url.split('/').pop().replace('.json', ''); return R(BOOKS[id] ?? null); }
+  if (url === 'https://rtdb.test/site/books/reviewsMode.json') return R(REVMODE.v);
+  if (url.startsWith('https://rtdb.test/site/books/items/')) {
+    const id = url.split('/').pop().replace('.json', '');
+    if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
+    return new Response(JSON.stringify(BOOKS[id] ?? null), { status: 200, headers: { ETag: 'e' + (ETAGS[id] || 0) } });
+  }
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:commit')) {
     for (const w of JSON.parse(init.body).writes) {
@@ -228,5 +234,31 @@ r = await call('POST', '/api/admin/books/status', { id: href, status: 'shipped',
 r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer, address: { line: '1 Road', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000003' }, BK); j = await r.json();
 r = await call('POST', '/api/admin/books/status', { id: j.reference, status: 'shipped' }, A('ue')); ok('unpaid online order cannot be shipped', r.status === 409);
 r = await call('POST', '/api/admin/books/resend', { id: bref }, A('ue')); j = await r.json(); ok('resend gives a fresh download link', r.status === 200 && /download\?ref=/.test(j.downloadUrl));
+// discounts, stock, pre-orders
+r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000001' }, BK); j = await r.json(); ok('discount lowers the server price', r.status === 200 && ps.get(j.reference).amount === 150000);
+r = await call('POST', '/api/books/order', { bookId: 'x1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000002' }, BK); j = await r.json(); ok('ended discount is not applied', ps.get(j.reference).amount === 200000);
+r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-pre-00000000001' }, BK); j = await r.json();
+ok('more copies than in stock becomes a pre-order', r.status === 200 && store.get('bookOrders/' + j.reference).fields.preorder.booleanValue === true && store.get('bookOrders/' + j.reference).fields.amountMinor.integerValue === '750000');
+ok('sale updates stock and sold count', BOOKS.d1.hardStock === 0 && BOOKS.d1.soldCount === 42 && BOOKS.d1.title === 'Sale Book');
+// reviews
+const RV = (n) => ({ 'cf-connecting-ip': '9.9.9.' + n });
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Ada', email: 'ada@example.com', rating: 5, text: 'Wonderful and inspiring book.' }, RV(1)); j = await r.json(); ok('visitor posts a 5 star review', r.status === 200 && j.status === 'visible' && !j.verified);
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Ada', email: 'ADA@example.com', rating: 4, text: 'Again' }, RV(2)); ok('one review per email per book', r.status === 409);
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Bo', email: 'bo@example.com', rating: 6, text: 'Too many stars' }, RV(3)); ok('rating above 5 refused', r.status === 422);
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Bo', email: 'bo@example.com', rating: 2.5, text: 'Half star' }, RV(3)); ok('half stars refused', r.status === 422);
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Tola', email: 'tola@example.com', rating: 3, text: 'Good read.', orderRef: bref }, RV(4)); j = await r.json(); ok('buyer with a paid order is a verified buyer', r.status === 200 && j.verified === true);
+r = await call('GET', '/api/books/reviews', undefined, RV(5)); j = await r.json();
+ok('ratings summary: average, count and stars', j.stats.b1.count === 2 && j.stats.b1.avg === 4 && j.stats.b1.dist.join() === '1,0,1,0,0' && j.reviews.b1.length === 2 && !('email' in j.reviews.b1[0]));
+const rid = j.reviews.b1.find((x) => x.name === 'Ada').id;
+r = await call('POST', '/api/admin/books/review', { id: rid, action: 'reply', reply: 'Thank you Ada!' }, A('uf')); ok('finance cannot reply to reviews', r.status === 403);
+emails = [];
+r = await call('POST', '/api/admin/books/review', { id: rid, action: 'reply', reply: 'Thank you Ada!' }, A('ue')); ok('staff reply and reviewer is emailed', r.status === 200 && emails.some((e) => e.to[0] === 'ada@example.com'));
+r = await call('GET', '/api/books/reviews', undefined, RV(5)); j = await r.json(); ok('reply shows under the review', j.reviews.b1.find((x) => x.id === rid).reply.text === 'Thank you Ada!');
+r = await call('POST', '/api/admin/books/review', { id: rid, action: 'hide' }, A('ue')); r = await call('GET', '/api/books/reviews', undefined, RV(5)); j = await r.json(); ok('hidden review leaves the page and the average', j.stats.b1.count === 1 && j.stats.b1.avg === 3);
+r = await call('POST', '/api/admin/books/review', { id: rid, action: 'show' }, A('ue')); r = await call('POST', '/api/admin/books/review', { id: rid, action: 'delete' }, A('ue')); ok('staff deletes a review', r.status === 200 && !store.has('bookReviews/' + rid));
+REVMODE.v = 'approve';
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Cy', email: 'cy@example.com', rating: 1, text: 'Needs approval' }, RV(6)); j = await r.json(); r = await call('GET', '/api/books/reviews', undefined, RV(5)); const jj = await r.json(); ok('approval mode keeps new reviews hidden', j.status === 'pending' && jj.stats.b1.count === 1);
+REVMODE.v = 'off';
+r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Di', email: 'di@example.com', rating: 4, text: 'Closed' }, RV(7)); ok('reviews can be switched off', r.status === 403);
 for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}); ok('rate limit kicks in', r.status === 429);
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

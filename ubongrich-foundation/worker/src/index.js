@@ -481,7 +481,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books2', time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books3', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -606,6 +606,16 @@ const BOOK_STATUS = ['awaiting_payment', 'paid', 'processing', 'shipped', 'deliv
 const BUYER = { fullName: DONOR.fullName, email: DONOR.email, phone: { req: 1, max: 24, re: DONOR.phone.re } };
 const ADDR = { line: { req: 1, min: 3, max: 250 }, city: { req: 1, max: 80 }, state: { req: 1, max: 80 }, country: { req: 1, max: 80 }, notes: { max: 300 } };
 const minor = (v) => Math.round(Number(v || 0) * 100);
+const lagosDay = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+// Discount set by the admin (percent, optional last day). Applies to the book price, not to delivery.
+function bookDisc(b) {
+  const p = Math.floor(Number(b.discountPct) || 0);
+  if (p <= 0 || p > 90) return 0;
+  if (b.discountEnds && /^\d{4}-\d{2}-\d{2}$/.test(b.discountEnds) && b.discountEnds < lagosDay()) return 0;
+  return p;
+}
+const bookUnit = (b, soft) => { const base = minor(soft ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
+const bookStock = (b) => (b.hardStock === null || b.hardStock === undefined || b.hardStock === '' || !Number.isFinite(Number(b.hardStock)) ? null : Math.max(0, Math.floor(Number(b.hardStock))));
 async function bookInfo(env, id) {
   if (!BOOK_ID.test(id || '')) throw new HttpError(422, 'Please check the highlighted fields.', { bookId: 'Please choose a book.' });
   if (!env.FIREBASE_DATABASE_URL) throw new HttpError(503, 'The book shop is not set up yet.');
@@ -622,18 +632,19 @@ async function bookOrder(req, env) {
   const buyer = check(BUYER, b.buyer || {}); buyer.email = buyer.email.toLowerCase();
   const book = await bookInfo(env, top.bookId);
   const soft = top.format === 'soft';
-  const unit = minor(soft ? book.softPrice : book.hardPrice);
+  const unit = bookUnit(book, soft);
   if (!(soft ? book.softPrice > 0 || book.softFree : book.hardPrice > 0)) throw new HttpError(422, 'Please check the highlighted fields.', { format: soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
   const qty = soft ? 1 : Math.floor(top.quantity || 1);
   const address = soft ? null : check(ADDR, b.address || {});
   const delivery = soft ? 0 : minor(book.deliveryFee);
   const amountMinor = unit * qty + delivery, currency = String(book.currency || 'NGN').toUpperCase();
   const pay = !soft && top.pay === 'delivery' && book.payOnDelivery ? 'delivery' : 'online';
+  const stock = bookStock(book), preorder = !soft && (book.preorder === true || (stock !== null && stock < qty));
   if (pay === 'online' && amountMinor > 0 && !payMode(env)) throw new HttpError(503, 'Online payment is not switched on yet. Please contact us to order.');
   if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
   const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
   const free = amountMinor === 0;
-  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, deliveryMinor: delivery, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, deliveryMinor: delivery, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
@@ -645,7 +656,7 @@ async function bookOrder(req, env) {
   }
   if (pay === 'delivery' || free) {
     const done = free ? await bookPaid(env, reference, { amount: 0, currency, id: 'free', channel: 'free' }) : doc;
-    if (!free) await bookNotify(env, doc);
+    if (!free) { await bookNotify(env, doc); await bookBump(env, doc); }
     return { reference, status: done.status, pay, ...(free ? publicBook(done) : {}) };
   }
   let init;
@@ -657,7 +668,7 @@ async function bookOrder(req, env) {
 const dlLink = (env, ref, tok) => (env.SITE_URL || '').replace(/\/$/, '') + '/api/books/download?ref=' + ref + '&t=' + tok;
 const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, downloadUrl: o.format === 'soft' && o.dlToken ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null });
 async function bookNotify(env, o) {
-  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : 'hard copy'} of "${o.title}"`;
+  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : 'hard copy'} of "${o.title}"${o.preorder ? ' (PRE-ORDER: not enough copies in stock)' : ''}`;
   const addr = o.address ? `<p><b>Deliver to:</b> ${esc(o.fullName)}, ${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}. Phone ${esc(o.phone || '')}${o.address.notes ? '<br>Note: ' + esc(o.address.notes) : ''}</p>` : '';
   await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
 }
@@ -669,7 +680,7 @@ async function bookEmail(env, o) {
     html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book <b>${esc(o.title)}</b> is confirmed.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Keep this email. The link works for you only, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
   } else {
     subject = 'We received your book order ' + o.orderId;
-    html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p><p>Order reference: ${esc(o.orderId)}</p>`);
+    html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>${o.preorder ? 'This is a pre-order: we will send it as soon as new copies are ready. ' : ''}We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p><p>Order reference: ${esc(o.orderId)}</p>`);
   }
   const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId });
   await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st }).catch(() => {});
@@ -691,6 +702,7 @@ async function bookPaid(env, id, ps) {
     try {
       await patchDoc(env, 'bookOrders/' + id, up, cur.updateTime);
       const done = { ...o, ...up };
+      await bookBump(env, done);
       await bookEmail(env, done).catch((e) => console.error('book email', e.message));
       await bookNotify(env, done);
       return done;
@@ -698,6 +710,90 @@ async function bookPaid(env, id, ps) {
   }
   const last = await getDoc(env, 'bookOrders/' + id);
   return last ? last.data : null;
+}
+// After a sale: add to the "sold" number and take hard copies off the stock shown on the website (best effort).
+async function bookBump(env, o) {
+  if (!env.FIREBASE_DATABASE_URL || !o || !o.bookId) return;
+  try {
+    const url = env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + o.bookId + '.json', t = await gToken(env), q = Math.max(1, Number(o.quantity) || 1);
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(url, { headers: { authorization: 'Bearer ' + t, 'X-Firebase-ETag': 'true' } });
+      const etag = r.headers.get('ETag'), b = r.ok ? await r.json() : null;
+      if (!b || !etag) return;
+      b.soldCount = Math.max(0, Math.floor(Number(b.soldCount) || 0)) + q;
+      const st = bookStock(b);
+      if (o.format === 'hard' && st !== null) b.hardStock = Math.max(0, st - q);
+      const w = await fetch(url, { method: 'PUT', headers: { authorization: 'Bearer ' + t, 'if-match': etag, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+      if (w.ok) return;
+      if (w.status !== 412) { console.error('book stock', w.status); return; }
+    }
+  } catch (e) { console.error('book stock', e.message); }
+}
+
+// ---------- book reviews (Firestore bookReviews, written only by this worker). One review per email per book.
+const REV_ID = /^[a-f0-9]{24}$/;
+let revCache = { t: 0, v: null };
+async function reviewsMode(env) {
+  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/reviewsMode.json'); const v = r.ok ? await r.json() : null; return ['open', 'approve', 'off'].includes(v) ? v : 'open'; } catch { return 'open'; }
+}
+async function bookReview(req, env) {
+  await rateLimit(env, req, 'rev', 4, 600);
+  const b = await readJson(req);
+  if (b.website) throw new HttpError(400, 'Invalid request.');
+  const x = check({ bookId: { req: 1, max: 40 }, name: { req: 1, min: 2, max: 60 }, email: DONOR.email, rating: { req: 1, type: 'number', min: 1, max: 5 }, text: { req: 1, min: 3, max: 1500 }, orderRef: { max: 30 } }, b);
+  if (!Number.isInteger(x.rating)) throw new HttpError(422, 'Please check the highlighted fields.', { rating: 'Choose 1 to 5 stars.' });
+  const book = await bookInfo(env, x.bookId);
+  const mode = await reviewsMode(env);
+  if (mode === 'off') throw new HttpError(403, 'Reviews are closed for now.');
+  const email = x.email.toLowerCase();
+  const id = [...(await sha256('review|' + x.bookId + '|' + email))].map((n) => n.toString(16).padStart(2, '0')).join('').slice(0, 24);
+  let verified = false;
+  const ref = String(x.orderRef || '').trim().toUpperCase();
+  if (BOOK_RE.test(ref)) {
+    const o = await getDoc(env, 'bookOrders/' + ref);
+    verified = !!(o && o.data.bookId === x.bookId && o.data.email === email && ['successful', 'free', 'paid_on_delivery'].includes(o.data.paymentStatus));
+  }
+  const now = new Date(), status = mode === 'approve' ? 'pending' : 'visible';
+  try { await createDoc(env, 'bookReviews', id, { bookId: x.bookId, bookTitle: String(book.title).slice(0, 200), name: x.name, email, rating: x.rating, text: x.text, verified, orderRef: verified ? ref : null, status, createdAt: now, updatedAt: now }); }
+  catch (e) { if (e.code === 'exists') throw new HttpError(409, 'You have already reviewed this book. Thank you!'); throw e; }
+  revCache = { t: 0, v: null };
+  await notifyFoundation(env, 'New book review (' + x.rating + ' stars)', `<p>${esc(x.name)} rated <b>${esc(book.title)}</b> ${x.rating}/5${verified ? ' (verified buyer)' : ''}.</p><p>${esc(x.text)}</p><p>${status === 'pending' ? 'It is waiting for your approval. ' : ''}Open the admin portal, Books and orders, Reviews to reply, hide or delete it.</p>`).catch(() => {});
+  return { ok: true, status, verified };
+}
+async function bookReviews(env) {
+  if (revCache.v && Date.now() - revCache.t < 20000) return revCache.v;
+  const all = []; let pt = null;
+  for (let i = 0; i < 5; i++) { const p = await listDocs(env, 'bookReviews', pt); all.push(...p.docs); pt = p.next; if (!pt) break; }
+  const stats = {}, reviews = {};
+  for (const d of all) {
+    const r = d.data;
+    if (r.status !== 'visible' || !(r.rating >= 1 && r.rating <= 5)) continue;
+    const s = stats[r.bookId] || (stats[r.bookId] = { count: 0, sum: 0, dist: [0, 0, 0, 0, 0] });
+    s.count++; s.sum += r.rating; s.dist[5 - r.rating]++;
+    (reviews[r.bookId] || (reviews[r.bookId] = [])).push({ id: d.id, name: r.name, rating: r.rating, text: r.text, verified: !!r.verified, date: iso(r.createdAt), reply: r.reply && r.reply.text ? { text: r.reply.text, date: iso(r.reply.at) } : null });
+  }
+  for (const k in stats) { stats[k].avg = Math.round((stats[k].sum / stats[k].count) * 10) / 10; delete stats[k].sum; }
+  for (const k in reviews) reviews[k] = reviews[k].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 200);
+  revCache = { t: Date.now(), v: { stats, reviews } };
+  return revCache.v;
+}
+async function adminBookReview(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const u = await who(req, env, BOOK_STAFF);
+  const x = check({ id: { req: 1, re: REV_ID }, action: { req: 1, in: ['show', 'hide', 'delete', 'reply', 'unreply'] }, reply: { max: 1500 } }, await readJson(req));
+  const cur = await getDoc(env, 'bookReviews/' + x.id);
+  if (!cur) throw new HttpError(404, 'Review not found.');
+  if (x.action === 'delete') await deleteDoc(env, 'bookReviews/' + x.id);
+  else if (x.action === 'reply') {
+    if (!x.reply || x.reply.trim().length < 2) throw new HttpError(422, 'Please check the highlighted fields.', { reply: 'Please type your reply.' });
+    const first = !(cur.data.reply && cur.data.reply.text);
+    await patchDoc(env, 'bookReviews/' + x.id, { reply: { text: x.reply.trim(), at: new Date(), by: u.email || u.uid }, updatedAt: new Date() });
+    if (first && cur.data.email) await sendEmail(env, { to: cur.data.email, subject: 'We replied to your review of ' + cur.data.bookTitle, html: emailShell('Thank you for your review', `<p>Dear ${esc(cur.data.name)},</p><p>The UbongRich Foundation replied to your review of <b>${esc(cur.data.bookTitle)}</b>:</p><blockquote style="border-left:4px solid #F58220;margin:0;padding:6px 12px">${esc(x.reply.trim())}</blockquote>`), text: 'We replied to your review: ' + x.reply.trim() }).catch(() => {});
+  } else if (x.action === 'unreply') await patchDoc(env, 'bookReviews/' + x.id, { reply: null, updatedAt: new Date() });
+  else await patchDoc(env, 'bookReviews/' + x.id, { status: x.action === 'show' ? 'visible' : 'hidden', updatedAt: new Date() });
+  revCache = { t: 0, v: null };
+  await audit(env, u, 'book_review_' + x.action, x.id, '');
+  return { ok: true };
 }
 async function bookVerify(req, env) {
   await rateLimit(env, req, 'verify', 30, 60);
@@ -853,6 +949,9 @@ export default {
         case 'POST /api/books/order': return json(req, env, await bookOrder(req, env));
         case 'GET /api/books/verify': return json(req, env, await bookVerify(req, env));
         case 'GET /api/books/download': return await bookDownload(req, env);
+        case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });
+        case 'POST /api/books/review': return json(req, env, await bookReview(req, env));
+        case 'POST /api/admin/books/review': return json(req, env, await adminBookReview(req, env));
         case 'POST /api/admin/books/chunk': return json(req, env, await adminBookChunk(req, env));
         case 'POST /api/admin/books/chunks-done': return json(req, env, await adminBookChunksDone(req, env, ctx));
         case 'POST /api/admin/books/file': return json(req, env, await adminBookFile(req, env));

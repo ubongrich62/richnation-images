@@ -43,6 +43,10 @@ service cloud.firestore {
       allow read: if request.auth != null && role() in ['owner','admin','editor'];
       allow write: if false;
     }
+    match /bookReviews/{id} {
+      allow read: if request.auth != null && role() in ['owner','admin','editor'];
+      allow write: if false;
+    }
     match /chats/{id} { allow read: if request.auth != null && role() in ['owner', 'admin', 'finance', 'editor']; allow write: if false; }
     match /inKindDonations/{id} { allow read: if isStaff(); allow write: if false; }
     match /corporateEnquiries/{id} { allow read: if isStaff(); allow write: if false; }
