@@ -481,7 +481,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books1', time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books2', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -722,10 +722,55 @@ async function bookDownload(req, env) {
   if (!o || o.format !== 'soft' || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) return page('This download link is not valid, or the order is not paid yet.');
   if ((o.downloads || 0) >= 25) return page('This link has been used many times. Please contact us and we will send you a new one.');
   const f = await getDoc(env, 'bookFiles/' + o.bookId);
-  const url = f && f.data.url;
-  if (!url) return page('The e-book file is being prepared. We have been told and will email it to you soon.');
+  const url = f && f.data.url, up = f && f.data.uploadId;
+  if (!url && !up) return page('The e-book file is being prepared. We have been told and will email it to you soon.');
   await patchDoc(env, 'bookOrders/' + ref, { downloads: (o.downloads || 0) + 1, lastDownloadAt: new Date() }).catch(() => {});
+  if (up) {
+    const fname = (String(o.title || 'e-book').replace(/[^\w ()-]/g, '').trim().slice(0, 80) || 'e-book') + '.' + (FILE_TYPES[f.data.type] || 'pdf');
+    return new Response(streamChunks(env, { ...f.data, bookId: o.bookId }), { status: 200, headers: { 'content-type': f.data.type || 'application/pdf', 'content-length': String(f.data.size), 'content-disposition': `attachment; filename="${fname}"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
+  }
   return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+}
+// E-book files uploaded straight from the admin are kept private in Firestore bookFileChunks, in pieces of up to 720 KB.
+const UP_ID = /^[0-9A-Z]{16}$/, CHUNK = 720000, MAX_FILE = 20 * 1024 * 1024;
+const FILE_TYPES = { 'application/pdf': 'pdf', 'application/epub+zip': 'epub' };
+async function adminBookChunk(req, env) {
+  await rateLimit(env, req, 'upl', 120, 60);
+  await who(req, env, BOOK_STAFF);
+  const b = await readJson(req, 1100000);
+  const x = check({ bookId: { req: 1, re: BOOK_ID }, uploadId: { req: 1, re: UP_ID }, index: { req: 1, type: 'number', min: 0, max: 40 } }, b);
+  if (typeof b.data !== 'string' || !b.data || b.data.length > Math.ceil(CHUNK / 3) * 4 || !/^[A-Za-z0-9+/]+=*$/.test(b.data)) throw new HttpError(422, 'This part of the file is not valid.');
+  const id = `${x.bookId}_${x.uploadId}_${x.index}`;
+  try { await createDoc(env, 'bookFileChunks', id, { bookId: x.bookId, uploadId: x.uploadId, index: x.index, data: b.data, createdAt: new Date() }); }
+  catch (e) { if (e.code !== 'exists') throw e; }
+  return { ok: true, index: x.index };
+}
+async function adminBookChunksDone(req, env, ctx) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const u = await who(req, env, BOOK_STAFF);
+  const x = check({ bookId: { req: 1, re: BOOK_ID }, uploadId: { req: 1, re: UP_ID }, total: { req: 1, type: 'number', min: 1, max: 30 }, size: { req: 1, type: 'number', min: 1, max: MAX_FILE }, name: { req: 1, max: 120 }, type: { req: 1, in: Object.keys(FILE_TYPES) } }, await readJson(req));
+  if (Math.ceil(x.size / CHUNK) !== x.total) throw new HttpError(422, 'The file size does not match its parts.');
+  for (let i = 0; i < x.total; i++) if (!(await getDoc(env, `bookFileChunks/${x.bookId}_${x.uploadId}_${i}`))) throw new HttpError(409, 'Part ' + (i + 1) + ' of the file is missing. Please upload it again.');
+  const prev = await getDoc(env, 'bookFiles/' + x.bookId);
+  const rec = { url: null, uploadId: x.uploadId, total: x.total, size: x.size, name: x.name.replace(/[^\w .()-]/g, '_'), type: x.type, updatedAt: new Date(), by: u.email || u.uid };
+  if (prev) await patchDoc(env, 'bookFiles/' + x.bookId, rec); else await createDoc(env, 'bookFiles', x.bookId, rec);
+  const old = prev && prev.data.uploadId && prev.data.uploadId !== x.uploadId ? prev.data : null;
+  if (old) ctx.waitUntil((async () => { for (let i = 0; i < (old.total || 0); i++) await deleteDoc(env, `bookFileChunks/${x.bookId}_${old.uploadId}_${i}`).catch(() => {}); })());
+  await audit(env, u, 'book_file_uploaded', x.bookId, `${rec.name} (${Math.round(x.size / 1024)} KB)`);
+  return { ok: true, hasFile: true, name: rec.name, size: x.size };
+}
+function streamChunks(env, f) {
+  let i = 0;
+  return new ReadableStream({
+    async pull(c) {
+      if (i >= f.total) { c.close(); return; }
+      const d = await getDoc(env, `bookFileChunks/${f.bookId}_${f.uploadId}_${i++}`);
+      if (!d) { c.error(new Error('missing part')); return; }
+      const bin = atob(d.data.data), u8 = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+      c.enqueue(u8);
+    },
+  });
 }
 async function adminBookFile(req, env) {
   await rateLimit(env, req, 'adm', 60, 60);
@@ -733,7 +778,7 @@ async function adminBookFile(req, env) {
   const x = check({ bookId: { req: 1, re: BOOK_ID }, url: { max: 1000, re: /^https:\/\/[^\s"'<>]+$/ } }, await readJson(req));
   const now = new Date();
   try { await createDoc(env, 'bookFiles', x.bookId, { url: x.url || null, updatedAt: now, by: u.email || u.uid }); }
-  catch (e) { if (e.code !== 'exists') throw e; await patchDoc(env, 'bookFiles/' + x.bookId, { url: x.url || null, updatedAt: now, by: u.email || u.uid }); }
+  catch (e) { if (e.code !== 'exists') throw e; await patchDoc(env, 'bookFiles/' + x.bookId, { url: x.url || null, uploadId: null, updatedAt: now, by: u.email || u.uid }); }
   await audit(env, u, 'book_file_set', x.bookId, x.url ? 'link saved' : 'link removed');
   return { ok: true, hasFile: !!x.url };
 }
@@ -808,6 +853,8 @@ export default {
         case 'POST /api/books/order': return json(req, env, await bookOrder(req, env));
         case 'GET /api/books/verify': return json(req, env, await bookVerify(req, env));
         case 'GET /api/books/download': return await bookDownload(req, env);
+        case 'POST /api/admin/books/chunk': return json(req, env, await adminBookChunk(req, env));
+        case 'POST /api/admin/books/chunks-done': return json(req, env, await adminBookChunksDone(req, env, ctx));
         case 'POST /api/admin/books/file': return json(req, env, await adminBookFile(req, env));
         case 'POST /api/admin/books/status': return json(req, env, await adminBookStatus(req, env));
         case 'POST /api/admin/books/resend': return json(req, env, await adminBookResend(req, env));

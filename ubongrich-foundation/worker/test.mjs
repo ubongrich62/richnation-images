@@ -212,6 +212,15 @@ r = await call('GET', j.downloadUrl, undefined, BK); ok('download waits for the 
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('uf')); ok('finance cannot set book files', r.status === 403);
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('ue')); ok('editor sets the e-book link', r.status === 200);
 r = await call('GET', j.downloadUrl, undefined, BK); ok('download redirects to the file', r.status === 302 && r.headers.get('location') === 'https://drive.example/book.pdf');
+{ const raw = Buffer.alloc(720000 + 5000); for (let i = 0; i < raw.length; i++) raw[i] = (i * 7) % 256; const up = 'ABCDEFGHJKMNPQRS';
+  const parts = [raw.subarray(0, 720000), raw.subarray(720000)];
+  r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: up, index: 0, data: parts[0].toString('base64') }, A('uf')); ok('finance cannot upload e-books', r.status === 403);
+  r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: up, index: 0, data: parts[0].toString('base64') }, A('ue')); ok('editor uploads part 1', r.status === 200);
+  r = await call('POST', '/api/admin/books/chunks-done', { bookId: 'b1', uploadId: up, total: 2, size: raw.length, name: 'book.pdf', type: 'application/pdf' }, A('ue')); ok('finishing with a missing part is refused', r.status === 409);
+  r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: up, index: 1, data: parts[1].toString('base64') }, A('ue'));
+  r = await call('POST', '/api/admin/books/chunks-done', { bookId: 'b1', uploadId: up, total: 2, size: raw.length, name: 'book.pdf', type: 'application/pdf' }, A('ue')); ok('uploaded PDF saved for the book', r.status === 200);
+  r = await call('GET', j.downloadUrl, undefined, BK); const got = Buffer.from(await r.arrayBuffer());
+  ok('buyer downloads the uploaded PDF intact', r.status === 200 && r.headers.get('content-type') === 'application/pdf' && /attachment; filename="Restoring Hope.pdf"/.test(r.headers.get('content-disposition')) && got.equals(raw)); }
 r = await call('GET', '/api/books/download?ref=' + bref + '&t=' + 'A'.repeat(32), undefined, BK); ok('wrong download token refused', r.status === 404);
 r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000002' }, BK); j = await r.json();
 const href = j.reference; ok('pay on delivery order alerts the admin with the address', r.status === 200 && j.pay === 'delivery' && store.get('bookOrders/' + href).fields.amountMinor.integerValue === '1150000' && emails.some((e) => /hard copy book order/.test(e.subject) && /12 Hope Street/.test(e.html)));
