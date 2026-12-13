@@ -291,7 +291,9 @@ async function webhook(req, env, ctx) {
   if (!env.PAYSTACK_SECRET_KEY || !timingEq(sig, await hmacSha512Hex(env.PAYSTACK_SECRET_KEY, raw))) throw new HttpError(401, 'Invalid signature.');
   let ev; try { ev = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid request.'); }
   const data = ev.data || {};
-  if (ev.event === 'charge.success' && REF_RE.test(data.reference || '')) {
+  if (ev.event === 'charge.success' && BOOK_RE.test(data.reference || '')) {
+    const ps = await psVerify(env, data.reference); if (ps && ps.status === 'success') await bookPaid(env, data.reference, ps);
+  } else if (ev.event === 'charge.success' && REF_RE.test(data.reference || '')) {
     const cur = await getDoc(env, 'donations/' + data.reference);
     if (cur) { const ps = await psVerify(env, data.reference); if (ps && ps.status === 'success') await finalize(env, ctx, data.reference, ps); }
   } else if ((ev.event === 'refund.processed') && REF_RE.test(data.transaction_reference || '')) {
@@ -479,7 +481,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'fx1', time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books1', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -597,6 +599,179 @@ async function track(req, env) {
   return { ok: true };
 }
 
+// ---------- book shop: the admin lists books in Realtime Database site/books/items (public). Orders live in Firestore bookOrders,
+// soft-copy links in Firestore bookFiles (staff only). Prices are always read on the server, never taken from the browser.
+const BOOK_RE = /^UBK-[0-9A-Z]{16}$/, BOOK_ID = /^[A-Za-z0-9_-]{1,40}$/, BOOK_STAFF = ['owner', 'admin', 'editor'];
+const BOOK_STATUS = ['awaiting_payment', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'];
+const BUYER = { fullName: DONOR.fullName, email: DONOR.email, phone: { req: 1, max: 24, re: DONOR.phone.re } };
+const ADDR = { line: { req: 1, min: 3, max: 250 }, city: { req: 1, max: 80 }, state: { req: 1, max: 80 }, country: { req: 1, max: 80 }, notes: { max: 300 } };
+const minor = (v) => Math.round(Number(v || 0) * 100);
+async function bookInfo(env, id) {
+  if (!BOOK_ID.test(id || '')) throw new HttpError(422, 'Please check the highlighted fields.', { bookId: 'Please choose a book.' });
+  if (!env.FIREBASE_DATABASE_URL) throw new HttpError(503, 'The book shop is not set up yet.');
+  let b = null;
+  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + id + '.json'); if (r.ok) b = await r.json(); } catch (e) { console.error('book', e.message); }
+  if (!b || b.active === false || !b.title) throw new HttpError(404, 'This book is not available right now.');
+  return b;
+}
+async function bookOrder(req, env) {
+  await rateLimit(env, req, 'book', 10, 60);
+  const b = await readJson(req);
+  if (b.website) throw new HttpError(400, 'Invalid request.');
+  const top = check({ bookId: { req: 1, max: 40 }, format: { req: 1, in: ['soft', 'hard'] }, pay: { in: ['online', 'delivery'] }, quantity: { type: 'number', min: 1, max: 50 }, idempotencyKey: { req: 1, min: 16, max: 100 } }, b);
+  const buyer = check(BUYER, b.buyer || {}); buyer.email = buyer.email.toLowerCase();
+  const book = await bookInfo(env, top.bookId);
+  const soft = top.format === 'soft';
+  const unit = minor(soft ? book.softPrice : book.hardPrice);
+  if (!(soft ? book.softPrice > 0 || book.softFree : book.hardPrice > 0)) throw new HttpError(422, 'Please check the highlighted fields.', { format: soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
+  const qty = soft ? 1 : Math.floor(top.quantity || 1);
+  const address = soft ? null : check(ADDR, b.address || {});
+  const delivery = soft ? 0 : minor(book.deliveryFee);
+  const amountMinor = unit * qty + delivery, currency = String(book.currency || 'NGN').toUpperCase();
+  const pay = !soft && top.pay === 'delivery' && book.payOnDelivery ? 'delivery' : 'online';
+  if (pay === 'online' && amountMinor > 0 && !payMode(env)) throw new HttpError(503, 'Online payment is not switched on yet. Please contact us to order.');
+  if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
+  const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
+  const free = amountMinor === 0;
+  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, deliveryMinor: delivery, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  try { await createDoc(env, 'bookOrders', reference, doc); }
+  catch (e) {
+    if (e.code !== 'exists') throw e;
+    const ex = await getDoc(env, 'bookOrders/' + reference);
+    if (ex && ex.data.paymentStatus === 'successful') return { alreadyPaid: true, reference };
+    if (ex && ex.data.authorizationUrl) return { authorizationUrl: ex.data.authorizationUrl, reference };
+    if (ex && ex.data.pay === 'delivery') return { reference, status: ex.data.status, pay: 'delivery' };
+    throw new HttpError(409, 'Please refresh the page and try again.');
+  }
+  if (pay === 'delivery' || free) {
+    const done = free ? await bookPaid(env, reference, { amount: 0, currency, id: 'free', channel: 'free' }) : doc;
+    if (!free) await bookNotify(env, doc);
+    return { reference, status: done.status, pay, ...(free ? publicBook(done) : {}) };
+  }
+  let init;
+  try { init = await psInit(env, { email: buyer.email, amount: amountMinor, currency, reference, callback_url: siteUrl(env, req) + '/?book=return', metadata: { bookOrder: reference, bookId: top.bookId, format: top.format } }); }
+  catch (e) { await patchDoc(env, 'bookOrders/' + reference, { paymentStatus: 'failed', status: 'cancelled', updatedAt: new Date() }).catch(() => {}); throw e; }
+  await patchDoc(env, 'bookOrders/' + reference, { authorizationUrl: init.authorization_url, updatedAt: new Date() });
+  return { authorizationUrl: init.authorization_url, reference };
+}
+const dlLink = (env, ref, tok) => (env.SITE_URL || '').replace(/\/$/, '') + '/api/books/download?ref=' + ref + '&t=' + tok;
+const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, downloadUrl: o.format === 'soft' && o.dlToken ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null });
+async function bookNotify(env, o) {
+  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : 'hard copy'} of "${o.title}"`;
+  const addr = o.address ? `<p><b>Deliver to:</b> ${esc(o.fullName)}, ${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}. Phone ${esc(o.phone || '')}${o.address.notes ? '<br>Note: ' + esc(o.address.notes) : ''}</p>` : '';
+  await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
+}
+async function bookEmail(env, o) {
+  let html, subject;
+  if (o.format === 'soft') {
+    const link = dlLink(env, o.orderId, o.dlToken);
+    subject = 'Your e-book: ' + o.title;
+    html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book <b>${esc(o.title)}</b> is confirmed.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Keep this email. The link works for you only, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+  } else {
+    subject = 'We received your book order ' + o.orderId;
+    html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p><p>Order reference: ${esc(o.orderId)}</p>`);
+  }
+  const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId });
+  await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st }).catch(() => {});
+  return st;
+}
+// Marks a book order paid once Paystack confirms the amount. Safe to call more than once.
+async function bookPaid(env, id, ps) {
+  for (let i = 0; i < 4; i++) {
+    const cur = await getDoc(env, 'bookOrders/' + id);
+    if (!cur) return null;
+    const o = cur.data;
+    if (o.paymentStatus === 'successful' || o.paymentStatus === 'free' && o.paidAt) return o;
+    if (ps.id !== 'free' && (ps.reference !== id || !(Number(ps.amount) >= o.amountMinor) || String(ps.currency).toUpperCase() !== o.currency)) {
+      await patchDoc(env, 'bookOrders/' + id, { paymentStatus: 'failed', failureReason: 'verification_mismatch', updatedAt: new Date() }, cur.updateTime).catch(() => {});
+      return { ...o, paymentStatus: 'failed' };
+    }
+    const tok = o.format === 'soft' ? rnd(20) : null;
+    const up = { paymentStatus: ps.id === 'free' ? 'free' : 'successful', status: o.format === 'soft' ? 'delivered' : 'paid', paidAt: new Date(), paystackTransactionId: String(ps.id), chargedMinor: Number(ps.amount) || 0, dlToken: tok, downloads: 0, updatedAt: new Date() };
+    try {
+      await patchDoc(env, 'bookOrders/' + id, up, cur.updateTime);
+      const done = { ...o, ...up };
+      await bookEmail(env, done).catch((e) => console.error('book email', e.message));
+      await bookNotify(env, done);
+      return done;
+    } catch (e) { if (e.code !== 'conflict') throw e; }
+  }
+  const last = await getDoc(env, 'bookOrders/' + id);
+  return last ? last.data : null;
+}
+async function bookVerify(req, env) {
+  await rateLimit(env, req, 'verify', 30, 60);
+  const ref = new URL(req.url).searchParams.get('reference') || '';
+  if (!BOOK_RE.test(ref)) throw new HttpError(400, 'Invalid reference.');
+  const cur = await getDoc(env, 'bookOrders/' + ref);
+  if (!cur) throw new HttpError(404, 'We could not find this order.');
+  let o = cur.data;
+  if (o.paymentStatus === 'successful' || o.paymentStatus === 'free' || o.pay === 'delivery' || o.paymentStatus === 'refunded') return publicBook(o);
+  const ps = await psVerify(env, ref);
+  if (ps && ps.status === 'success') { o = await bookPaid(env, ref, ps); return publicBook(o); }
+  if (ps && ps.status === 'failed') { await patchDoc(env, 'bookOrders/' + ref, { paymentStatus: 'failed', updatedAt: new Date() }, cur.updateTime).catch(() => {}); return { status: 'failed', paymentStatus: 'failed', reference: ref }; }
+  return { status: 'awaiting_payment', paymentStatus: 'pending', reference: ref };
+}
+async function bookDownload(req, env) {
+  await rateLimit(env, req, 'dl', 20, 60);
+  const u = new URL(req.url), ref = u.searchParams.get('ref') || '', t = u.searchParams.get('t') || '';
+  const page = (msg) => new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download</title><div style="font-family:Arial,sans-serif;max-width:520px;margin:15vh auto;padding:24px;border-radius:20px;background:#fff7ef;text-align:center"><h2>UbongRich Foundation</h2><p>${esc(msg)}</p><p><a href="/#books">Back to the book shop</a></p></div>`, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  if (!BOOK_RE.test(ref) || !/^[0-9A-Z]{32}$/.test(t)) return page('This download link is not valid.');
+  const cur = await getDoc(env, 'bookOrders/' + ref);
+  const o = cur && cur.data;
+  if (!o || o.format !== 'soft' || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) return page('This download link is not valid, or the order is not paid yet.');
+  if ((o.downloads || 0) >= 25) return page('This link has been used many times. Please contact us and we will send you a new one.');
+  const f = await getDoc(env, 'bookFiles/' + o.bookId);
+  const url = f && f.data.url;
+  if (!url) return page('The e-book file is being prepared. We have been told and will email it to you soon.');
+  await patchDoc(env, 'bookOrders/' + ref, { downloads: (o.downloads || 0) + 1, lastDownloadAt: new Date() }).catch(() => {});
+  return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+}
+async function adminBookFile(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const u = await who(req, env, BOOK_STAFF);
+  const x = check({ bookId: { req: 1, re: BOOK_ID }, url: { max: 1000, re: /^https:\/\/[^\s"'<>]+$/ } }, await readJson(req));
+  const now = new Date();
+  try { await createDoc(env, 'bookFiles', x.bookId, { url: x.url || null, updatedAt: now, by: u.email || u.uid }); }
+  catch (e) { if (e.code !== 'exists') throw e; await patchDoc(env, 'bookFiles/' + x.bookId, { url: x.url || null, updatedAt: now, by: u.email || u.uid }); }
+  await audit(env, u, 'book_file_set', x.bookId, x.url ? 'link saved' : 'link removed');
+  return { ok: true, hasFile: !!x.url };
+}
+async function adminBookStatus(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const u = await who(req, env, BOOK_STAFF);
+  const x = check({ id: { req: 1, re: BOOK_RE }, status: { req: 1, in: BOOK_STATUS.filter((s) => s !== 'awaiting_payment') }, note: { max: 500 } }, await readJson(req));
+  const cur = await getDoc(env, 'bookOrders/' + x.id);
+  if (!cur) throw new HttpError(404, 'Order not found.');
+  const o = cur.data;
+  if (['paid', 'processing', 'shipped', 'delivered'].includes(x.status) && o.pay !== 'delivery' && !['successful', 'free'].includes(o.paymentStatus)) throw new HttpError(409, 'This order is not paid yet.');
+  const hist = (o.history || []).concat([{ status: x.status, from: o.status, at: new Date(), by: u.email || u.uid, note: x.note || '' }]);
+  const up = { status: x.status, history: hist, updatedAt: new Date() };
+  if (x.status === 'delivered' && o.pay === 'delivery') up.paymentStatus = 'paid_on_delivery';
+  await patchDoc(env, 'bookOrders/' + x.id, up);
+  if (['shipped', 'delivered'].includes(x.status) && o.format === 'hard') {
+    const t = x.status === 'shipped' ? 'Your book is on its way' : 'Your book has been delivered';
+    await sendEmail(env, { to: o.email, subject: t + ' (' + x.id + ')', html: emailShell(t, `<p>Dear ${esc(o.fullName)},</p><p>${x.status === 'shipped' ? 'We have sent' : 'We have delivered'} <b>${o.quantity} x ${esc(o.title)}</b>.${x.note ? ' ' + esc(x.note) : ''}</p><p>Thank you for supporting the UbongRich Foundation.</p><p>Order reference: ${esc(x.id)}</p>`), text: t + '. Reference ' + x.id });
+  }
+  await audit(env, u, 'book_order_' + x.status, x.id, x.note);
+  return { ok: true, status: x.status };
+}
+async function adminBookResend(req, env) {
+  await rateLimit(env, req, 'adm', 30, 60);
+  const u = await who(req, env, BOOK_STAFF);
+  const x = check({ id: { req: 1, re: BOOK_RE } }, await readJson(req));
+  const cur = await getDoc(env, 'bookOrders/' + x.id);
+  if (!cur) throw new HttpError(404, 'Order not found.');
+  const o = cur.data;
+  if (!['successful', 'free'].includes(o.paymentStatus) && o.pay !== 'delivery') throw new HttpError(409, 'This order is not paid yet.');
+  let up = {};
+  if (o.format === 'soft') up = { dlToken: rnd(20), downloads: 0, updatedAt: new Date() };
+  if (Object.keys(up).length) await patchDoc(env, 'bookOrders/' + x.id, up);
+  const st = await bookEmail(env, { ...o, ...up });
+  await audit(env, u, 'book_email_resent', x.id, st);
+  return { ok: true, email: st, downloadUrl: up.dlToken ? dlLink(env, x.id, up.dlToken) : null };
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -630,6 +805,12 @@ export default {
         case 'POST /api/admin/donations/manual': return json(req, env, await adminManual(req, env, ctx));
         case 'POST /api/admin/donations/status': return json(req, env, await adminStatus(req, env));
         case 'POST /api/admin/submissions/status': return json(req, env, await adminSubmission(req, env));
+        case 'POST /api/books/order': return json(req, env, await bookOrder(req, env));
+        case 'GET /api/books/verify': return json(req, env, await bookVerify(req, env));
+        case 'GET /api/books/download': return await bookDownload(req, env);
+        case 'POST /api/admin/books/file': return json(req, env, await adminBookFile(req, env));
+        case 'POST /api/admin/books/status': return json(req, env, await adminBookStatus(req, env));
+        case 'POST /api/admin/books/resend': return json(req, env, await adminBookResend(req, env));
         case 'POST /api/in-kind-donations': return json(req, env, await inKind(req, env));
         case 'POST /api/corporate-enquiries': return json(req, env, await corporate(req, env));
         default: return json(req, env, { error: 'Not found.' }, 404);

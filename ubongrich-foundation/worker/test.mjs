@@ -5,6 +5,7 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
+const BOOKS = { b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
 globalThis.fetch = async (url, init = {}) => {
@@ -18,6 +19,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
+  if (url.startsWith('https://rtdb.test/site/books/items/')) { const id = url.split('/').pop().replace('.json', ''); return R(BOOKS[id] ?? null); }
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:commit')) {
     for (const w of JSON.parse(init.body).writes) {
@@ -195,5 +197,27 @@ r = await call('GET', '/api/chat/poll?chatId=' + cid + '&token=' + ctok, undefin
 ok('visitor sees the reply', j.msgs.length === 2 && j.msgs[1].from === 'admin' && !('by' in j.msgs[1]));
 r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'Thank you' }, CH); j = await r.json(); ok('visitor continues the chat', j.msgs.length === 3 && j.token === undefined);
 r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'closed' }, A('ue')); ok('staff can close a chat', r.status === 200 && store.get('chats/' + cid).fields.status.stringValue === 'closed');
+// book shop
+env.PAYSTACK_SECRET_KEY = SECRET;
+const BK = { 'cf-connecting-ip': '8.8.8.8' }, buyer = { fullName: 'Tola Ade', email: 'Tola@Example.com', phone: '08031234567' };
+r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'soft', buyer, idempotencyKey: 'bk-soft-0000000001', price: 1 }, BK); j = await r.json();
+const bref = j.reference; ok('e-book order starts Paystack at the server price', r.status === 200 && /^UBK-[0-9A-Z]{16}$/.test(bref) && ps.get(bref).amount === 200000);
+r = await call('POST', '/api/books/order', { bookId: 'off', format: 'soft', buyer, idempotencyKey: 'bk-off-00000000001' }, BK); ok('hidden book cannot be ordered', r.status === 404);
+r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer, idempotencyKey: 'bk-hard-0000000001' }, BK); ok('hard copy needs an address', r.status === 422);
+r = await call('GET', '/api/books/verify?reference=' + bref, undefined, BK); j = await r.json(); ok('unpaid order is awaiting payment', j.status === 'awaiting_payment' && !j.downloadUrl);
+ps.set(bref, { ...ps.get(bref), status: 'success', paid_at: new Date().toISOString() }); emails = []; tg.length = 0;
+r = await call('GET', '/api/books/verify?reference=' + bref, undefined, BK); j = await r.json();
+ok('paid e-book gives a download link and emails the buyer', j.paymentStatus === 'successful' && /^\/api\/books\/download\?ref=UBK-/.test(j.downloadUrl) && emails.some((e) => e.to[0] === 'tola@example.com' && /Download your e-book/.test(e.html)) && emails.some((e) => e.to[0] === 'n@x' && /e-book sale/.test(e.subject)));
+r = await call('GET', j.downloadUrl, undefined, BK); ok('download waits for the file link', r.status === 404 && /being prepared/.test(await r.text()));
+r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('uf')); ok('finance cannot set book files', r.status === 403);
+r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('ue')); ok('editor sets the e-book link', r.status === 200);
+r = await call('GET', j.downloadUrl, undefined, BK); ok('download redirects to the file', r.status === 302 && r.headers.get('location') === 'https://drive.example/book.pdf');
+r = await call('GET', '/api/books/download?ref=' + bref + '&t=' + 'A'.repeat(32), undefined, BK); ok('wrong download token refused', r.status === 404);
+r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000002' }, BK); j = await r.json();
+const href = j.reference; ok('pay on delivery order alerts the admin with the address', r.status === 200 && j.pay === 'delivery' && store.get('bookOrders/' + href).fields.amountMinor.integerValue === '1150000' && emails.some((e) => /hard copy book order/.test(e.subject) && /12 Hope Street/.test(e.html)));
+r = await call('POST', '/api/admin/books/status', { id: href, status: 'shipped', note: 'GIG Logistics' }, A('ue')); ok('staff marks hard copy shipped and buyer is emailed', r.status === 200 && emails.some((e) => /on its way/.test(e.subject)));
+r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer, address: { line: '1 Road', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000003' }, BK); j = await r.json();
+r = await call('POST', '/api/admin/books/status', { id: j.reference, status: 'shipped' }, A('ue')); ok('unpaid online order cannot be shipped', r.status === 409);
+r = await call('POST', '/api/admin/books/resend', { id: bref }, A('ue')); j = await r.json(); ok('resend gives a fresh download link', r.status === 200 && /download\?ref=/.test(j.downloadUrl));
 for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}); ok('rate limit kicks in', r.status === 429);
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
