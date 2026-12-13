@@ -14,5 +14,6 @@
     "NOTIFY_EMAIL": "ubongrichfoundation1@gmail.com",
     "TELEGRAM_CHAT_IDS": ""
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "keep_vars": true
 }
