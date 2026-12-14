@@ -710,19 +710,98 @@ async function bookInfo(env, id) {
 }
 // Delivery fees and days per place, set by staff in Shop settings (site/books/shipping). Most specific match wins:
 // a zone for the buyer's state or city, then a zone for the whole country, then "other countries".
-const CTRY = { ng: 'nigeria', nga: 'nigeria', 'federal republic of nigeria': 'nigeria', uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', england: 'united kingdom', us: 'united states', usa: 'united states', 'united states of america': 'united states', america: 'united states', gh: 'ghana', za: 'south africa', ca: 'canada', uae: 'united arab emirates', ae: 'united arab emirates' };
-const normPlace = (v) => { const k = String(v || '').toLowerCase().replace(/\bstate\b/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); return CTRY[k] || k; };
+const CTRY = { 'u s': 'united states', 'u s a': 'united states', 'u k': 'united kingdom', 'ivory coast': 'cote d ivoire', holland: 'netherlands', deutschland: 'germany', 'republic of ireland': 'ireland', ksa: 'saudi arabia', ng: 'nigeria', nga: 'nigeria', 'federal republic of nigeria': 'nigeria', uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', england: 'united kingdom', us: 'united states', usa: 'united states', 'united states of america': 'united states', america: 'united states', gh: 'ghana', za: 'south africa', ca: 'canada', uae: 'united arab emirates', ae: 'united arab emirates' };
+const normPlace = (v) => { const k = String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\bstate\b/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); return CTRY[k] || k; };
+// Suggested delivery fees from Uyo (keep in step with the copies in public/index.html and public/admin/index.html).
+// Used until staff save their own in Shop settings. Fees abroad are in US dollars and turned into Naira at the rate.
+const SHIP_DEF = /*SHIPDEF*/{rate:1400,zones:[
+{country:'Nigeria',state:'Uyo',fee:2000,minDays:1,maxDays:2},
+{country:'Nigeria',state:'Akwa Ibom',fee:2500,minDays:1,maxDays:3},
+{country:'Nigeria',state:'Cross River',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Rivers',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Abia',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Bayelsa',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Imo',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Ebonyi',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Enugu',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Anambra',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Delta',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Edo',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Lagos',fee:5000,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Ogun',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Oyo',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Osun',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ondo',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ekiti',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'FCT, Abuja, Federal Capital Territory',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Benue',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kogi',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kwara',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Nasarawa',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Niger',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Plateau',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kaduna',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kano',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Adamawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Bauchi',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Gombe',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Taraba',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Jigawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Katsina',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Kebbi',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Sokoto',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Zamfara',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Borno',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Yobe',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'',fee:5500,minDays:3,maxDays:6},
+{country:'Ghana',usd:35,minDays:5,maxDays:10},
+{country:'Benin',usd:35,minDays:5,maxDays:10},
+{country:'Togo',usd:35,minDays:5,maxDays:10},
+{country:'Cameroon',usd:35,minDays:5,maxDays:10},
+{country:'Côte d’Ivoire',usd:38,minDays:5,maxDays:10},
+{country:'Senegal',usd:40,minDays:6,maxDays:12},
+{country:'Sierra Leone',usd:40,minDays:6,maxDays:12},
+{country:'Liberia',usd:40,minDays:6,maxDays:12},
+{country:'Gambia',usd:40,minDays:6,maxDays:12},
+{country:'South Africa',usd:45,minDays:6,maxDays:12},
+{country:'Kenya',usd:45,minDays:6,maxDays:12},
+{country:'Rwanda',usd:45,minDays:6,maxDays:12},
+{country:'Uganda',usd:45,minDays:6,maxDays:12},
+{country:'Tanzania',usd:45,minDays:6,maxDays:12},
+{country:'Egypt',usd:45,minDays:6,maxDays:12},
+{country:'United Kingdom',usd:45,minDays:5,maxDays:10},
+{country:'Ireland',usd:50,minDays:6,maxDays:12},
+{country:'Germany',usd:55,minDays:6,maxDays:12},
+{country:'France',usd:55,minDays:6,maxDays:12},
+{country:'Netherlands',usd:55,minDays:6,maxDays:12},
+{country:'Belgium',usd:55,minDays:6,maxDays:12},
+{country:'Italy',usd:55,minDays:6,maxDays:12},
+{country:'Spain',usd:55,minDays:6,maxDays:12},
+{country:'Sweden',usd:60,minDays:6,maxDays:12},
+{country:'Norway',usd:60,minDays:6,maxDays:12},
+{country:'United States',usd:60,minDays:6,maxDays:12},
+{country:'Canada',usd:60,minDays:6,maxDays:12},
+{country:'United Arab Emirates',usd:50,minDays:5,maxDays:10},
+{country:'Saudi Arabia',usd:50,minDays:5,maxDays:10},
+{country:'Qatar',usd:50,minDays:5,maxDays:10},
+{country:'China',usd:65,minDays:7,maxDays:14},
+{country:'India',usd:65,minDays:7,maxDays:14},
+{country:'Australia',usd:70,minDays:8,maxDays:15},
+{country:'New Zealand',usd:75,minDays:8,maxDays:15},
+{country:'Brazil',usd:75,minDays:8,maxDays:16}],
+other:{on:true,usd:80,minDays:10,maxDays:21}}/*SHIPDEF*/;
 async function shipSettings(env) {
-  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/shipping.json'); if (r.ok) return await r.json(); } catch (e) { console.error('shipping', e.message); }
-  return null;
+  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/shipping.json'); if (r.ok) { const v = await r.json(); if (v && (v.zones || v.other)) return v; } } catch (e) { console.error('shipping', e.message); }
+  return SHIP_DEF;
 }
+const shipFee = (z, rate) => { const u = z.usd, f = z.fee; if (u !== '' && u !== null && u !== undefined && Number.isFinite(Number(u))) return Math.max(0, Math.round(Number(u) * (Number(rate) > 0 ? Number(rate) : SHIP_DEF.rate) / 100) * 100); return f === '' || f === null || f === undefined || !Number.isFinite(Number(f)) ? null : Math.max(0, Number(f)); };
 function shipZone(sh, a) {
   if (!sh || !a) return null;
   const zones = (Array.isArray(sh.zones) ? sh.zones : Object.values(sh.zones || {})).filter((z) => z && z.country);
   const c = normPlace(a.country || 'Nigeria'), st = normPlace(a.state), ci = normPlace(a.city);
   const ok = (z) => normPlace(z.country) === c;
   const num = (v, d) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : d);
-  const out = (z, name) => { const lo = Math.max(0, Math.round(num(z.minDays, 3))), hi = Math.max(lo, Math.round(num(z.maxDays, lo))); return { name, fee: z.fee === '' || z.fee === null || z.fee === undefined || !Number.isFinite(Number(z.fee)) ? null : Math.max(0, Number(z.fee)), minDays: lo, maxDays: hi }; };
+  const out = (z, name) => { const lo = Math.max(0, Math.round(num(z.minDays, 3))), hi = Math.max(lo, Math.round(num(z.maxDays, lo))); return { name, fee: shipFee(z, sh.rate), minDays: lo, maxDays: hi }; };
   const local = zones.find((z) => ok(z) && z.state && String(z.state).split(',').map(normPlace).filter(Boolean).some((s) => s === st || s === ci));
   if (local) return out(local, z2n(local));
   const whole = zones.find((z) => ok(z) && !z.state);
@@ -731,7 +810,7 @@ function shipZone(sh, a) {
   if (sh.other && sh.other.on === false && zones.length) return { none: true };
   return null;
 }
-const z2n = (z) => String(z.name || [z.state, z.country].filter(Boolean).join(', ')).slice(0, 80);
+const z2n = (z) => String(z.name || [String(z.state || '').split(',')[0].trim(), z.country].filter(Boolean).join(', ')).slice(0, 80);
 async function bookOrder(req, env) {
   await rateLimit(env, req, 'book', 10, 60);
   const b = await readJson(req);

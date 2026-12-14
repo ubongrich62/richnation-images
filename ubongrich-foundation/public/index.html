@@ -872,7 +872,7 @@ html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-them
 @keyframes nbb{50%{opacity:.25}}@keyframes nbup{from{transform:scaleY(0);transform-origin:bottom}}
 @media (prefers-reduced-motion:reduce){#netbar{transition:none}.nb-sig i{animation:none!important}}
 .bkship{margin:10px 0 0;padding:10px 12px;border-radius:14px;background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d;font-size:.86rem;line-height:1.45}.bkship.no{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}.bkship b{font-weight:800}.bkship details{margin-top:6px}.bkship summary{cursor:pointer;font-weight:700;font-size:.8rem}
-.shtab{width:100%;border-collapse:collapse;margin-top:6px;font-size:.8rem}.shtab th,.shtab td{text-align:left;padding:4px 6px;border-bottom:1px solid rgba(0,0,0,.08)}
+.shtw{max-height:240px;overflow:auto;margin-top:6px}.shtab{width:100%;border-collapse:collapse;margin-top:6px;font-size:.8rem}.shtab th,.shtab td{text-align:left;padding:4px 6px;border-bottom:1px solid rgba(0,0,0,.08)}
 .trkcard{margin:16px auto;max-width:360px;background:linear-gradient(135deg,#fff3e6,#ffe0bf);border:2px dashed #F58220;border-radius:18px;padding:14px 16px;color:#111}.trkcard small{display:block;opacity:.75;font-size:.78rem}.trkcard b{display:block;font-size:1.5rem;letter-spacing:.14em;margin:4px 0 10px}.trkcard .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.trkcard .btn{padding:9px 16px;font-size:.8rem}
 .bkdlnote{font-size:.85rem;color:#7a4b00;background:#fff4d6;border-radius:12px;padding:8px 12px;display:inline-block}
 /* compact book cards: everything on the card, short like a shop listing */
@@ -1598,8 +1598,8 @@ bkOpen('<div class="bkhd"><span class="b3d" id="bkmc"></span><div><h2 id="bkmt">
 '<div class="bktot"><span>Total</span><span id="bkt"></span></div><p id="bkfx" class="bkfx" hidden></p><p class="err" id="bkerr" role="alert"></p><button class="btn" type="submit" style="width:100%" id="bkgo">Continue</button><p class="note" style="font-size:.82rem;color:#666;margin-top:8px">Payments are processed securely by Paystack. Your e-book link is shown here and sent to your email.</p></form><section class="bkrev" id="bkrv" aria-labelledby="bkrvh"><h3 id="bkrvh">Ratings and reviews</h3><div id="bkrvb"><p class="mute">Loading reviews...</p></div></section>');
 bkm.querySelectorAll('[data-jump]').forEach(x=>x.onclick=e=>{e.preventDefault();$('#bkrv').scrollIntoView({behavior:'smooth',block:'start'})});bkRevRender(b);bkLoadRev(true).then(()=>{if(BKCUR===b)bkRevRender(b)});
 const cv=$('#bkmc');if(b.cover){const im=mk('img');im.alt='';cv.append(im);setImg(im,b.cover)}
-const f=$('#bkf'),upd=()=>{const fm=(f.querySelector('[name=fmt]:checked')||{}).value,isH=fm==='hard',q=Math.min(50,Math.max(1,parseInt($('#bkq').value)||1));$('#bka').hidden=!isH;const hn=$('#bkhint');if(hn)hn.hidden=isH;const pw=$('#bkpw');if(pw)pw.hidden=!isH;const z=isH?shZone({country:$('#bkco').value,state:$('#bks').value,city:$('#bkc').value}):null,dfee=z&&!z.none&&z.fee!=null?z.fee:(+b.deliveryFee||0),sp=$('#bkship');if(sp){sp.hidden=!isH||!z;sp.classList.toggle('no',!!(z&&z.none));if(isH&&z)sp.innerHTML=z.none?'Sorry, we do not deliver to this country yet. Please contact us and we will find a way.':'&#128666; Delivery to <b>'+bkE(z.name)+'</b>: <b>'+(dfee>0?bkE(bkM(dfee,cur)):'Free')+'</b> &middot; arrives in <b>'+(z.minDays===z.maxDays?z.minDays:z.minDays+'&ndash;'+z.maxDays)+' working days</b> (about '+bkE(dShort(shWork(z.minDays).toISOString()))+(z.maxDays!==z.minDays?' &ndash; '+bkE(dShort(shWork(z.maxDays).toISOString())):'')+' after it is sent)<details><summary>See all delivery fees</summary>'+shTable(cur)+'</details>'}const tot=Math.round((isH?bkUnit(b,false)*q+dfee:bkUnit(b,true))*100)/100;$('#bkt').textContent=tot>0?bkM(tot,cur):'Free';const cx=tot>0&&bkConv(tot,cur),fx=$('#bkfx');fx.hidden=!cx;if(cx)fx.textContent='About '+bkM2(cx.v,cx.to)+'. You pay '+bkM(tot,cur)+'; your bank converts it at its own rate.';const pre=isH&&bkPre(b,q),st=bkStock(b),pn=$('#bkpre');pn.hidden=!pre;if(pre)pn.innerHTML=b.preorder===true?'&#128197; This is a <b>pre-order</b>. We send your copy as soon as it is ready'+(b.releaseDate?' (from '+bkE(bkDate(b.releaseDate))+')':'')+'.':st===0?'&#128197; Out of stock. Your order becomes a <b>pre-order</b> and we send it as soon as new copies arrive.':'&#128197; Only '+st+' in stock. Your order becomes a <b>pre-order</b> and we send it when enough copies are ready.';const pd=isH&&(f.querySelector('[name=pay]:checked')||{}).value==='delivery';$('#bkgo').textContent=tot===0?'Get it now':pre?(pd?'Place my pre-order':'Pre-order: pay '+bkM(tot,cur)):pd?'Place my order':'Pay '+bkM(tot,cur)};
-f.addEventListener('input',upd);f.addEventListener('change',upd);upd();
+const f=$('#bkf'),upd=()=>{const fm=(f.querySelector('[name=fmt]:checked')||{}).value,isH=fm==='hard',q=Math.min(50,Math.max(1,parseInt($('#bkq').value)||1));$('#bka').hidden=!isH;const hn=$('#bkhint');if(hn)hn.hidden=isH;const pw=$('#bkpw');if(pw)pw.hidden=!isH;shDatalists();const z=isH?shZone({country:$('#bkco').value,state:$('#bks').value,city:$('#bkc').value}):null,dfee=z&&!z.none&&z.fee!=null?z.fee:(+b.deliveryFee||0),sp=$('#bkship');if(sp){sp.hidden=!isH||!z;sp.classList.toggle('no',!!(z&&z.none));if(isH&&z)sp.innerHTML=z.none?'Sorry, we do not deliver to this country yet. Please contact us and we will find a way.':'&#128666; Delivery to <b>'+bkE(z.name)+'</b>: <b>'+(dfee>0?bkE(bkM(dfee,cur)):'Free')+'</b> &middot; arrives in <b>'+(z.minDays===z.maxDays?z.minDays:z.minDays+'&ndash;'+z.maxDays)+' working days</b> (about '+bkE(dShort(shWork(z.minDays).toISOString()))+(z.maxDays!==z.minDays?' &ndash; '+bkE(dShort(shWork(z.maxDays).toISOString())):'')+' after it is sent)<details><summary>See all delivery fees</summary>'+shTable(cur)+'</details>'}const tot=Math.round((isH?bkUnit(b,false)*q+dfee:bkUnit(b,true))*100)/100;$('#bkt').textContent=tot>0?bkM(tot,cur):'Free';const cx=tot>0&&bkConv(tot,cur),fx=$('#bkfx');fx.hidden=!cx;if(cx)fx.textContent='About '+bkM2(cx.v,cx.to)+'. You pay '+bkM(tot,cur)+'; your bank converts it at its own rate.';const pre=isH&&bkPre(b,q),st=bkStock(b),pn=$('#bkpre');pn.hidden=!pre;if(pre)pn.innerHTML=b.preorder===true?'&#128197; This is a <b>pre-order</b>. We send your copy as soon as it is ready'+(b.releaseDate?' (from '+bkE(bkDate(b.releaseDate))+')':'')+'.':st===0?'&#128197; Out of stock. Your order becomes a <b>pre-order</b> and we send it as soon as new copies arrive.':'&#128197; Only '+st+' in stock. Your order becomes a <b>pre-order</b> and we send it when enough copies are ready.';const pd=isH&&(f.querySelector('[name=pay]:checked')||{}).value==='delivery';$('#bkgo').textContent=tot===0?'Get it now':pre?(pd?'Place my pre-order':'Pre-order: pay '+bkM(tot,cur)):pd?'Place my order':'Pay '+bkM(tot,cur)};
+f.addEventListener('input',upd);f.addEventListener('change',upd);$('#bkc').addEventListener('change',()=>{if(!$('#bks').value.trim()){const st=shStateOfCity($('#bkco').value||'Nigeria',$('#bkc').value);if(st){$('#bks').value=st;upd()}}});upd();
 f.onsubmit=async e=>{e.preventDefault();const er=$('#bkerr');er.textContent='';const fm=(f.querySelector('[name=fmt]:checked')||{}).value;if(!fm){er.textContent='Please choose a format.';return}
 const buyer={fullName:$('#bkn').value.trim(),email:$('#bke').value.trim(),phone:$('#bkp').value.trim()};if(buyer.fullName.length<2){er.textContent='Please enter your full name.';$('#bkn').focus();return}if(!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(buyer.email)){er.textContent='Please enter a valid email address.';$('#bke').focus();return}if(!/^\+?[0-9][0-9 ()\-.]{5,22}$/.test(buyer.phone)){er.textContent='Please enter a valid phone number.';$('#bkp').focus();return}
 const body={bookId:b.id,format:fm,buyer,website:f.website.value,idempotencyKey:(crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2)+Date.now())+'-bk'};
@@ -1895,15 +1895,113 @@ window.fetch=function(){const a=arguments,sig=a[1]&&a[1].signal;let slowT=setTim
 return of.apply(this,a).then(r=>{clearTimeout(slowT);if(kind==='slowreq'||kind==='weak')clear();return r},e=>{clearTimeout(slowT);if(kind==='slowreq')clear();if(!(sig&&sig.aborted)&&!(e&&e.name==='AbortError')){if(!navigator.onLine)show('off','You are offline. Check your internet connection (Wi-Fi or mobile data).');else probe()}throw e})}})();
 
 // Delivery fee and days for the buyer's address, from Shop settings (the server uses the same rules).
-const SH_CTRY={ng:'nigeria',nga:'nigeria','federal republic of nigeria':'nigeria',uk:'united kingdom',gb:'united kingdom','great britain':'united kingdom',england:'united kingdom',us:'united states',usa:'united states','united states of america':'united states',america:'united states',gh:'ghana',za:'south africa',ca:'canada',uae:'united arab emirates',ae:'united arab emirates'};
-const shNorm=v=>{const k=String(v||'').toLowerCase().replace(/\bstate\b/g,'').replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim();return SH_CTRY[k]||k};
-const shCfg=()=>{const sh=(S.books||{}).shipping;return sh&&(sh.zones||sh.other)?sh:null};
+const SH_CTRY={'u s':'united states','u s a':'united states','u k':'united kingdom','ivory coast':'cote d ivoire',holland:'netherlands',deutschland:'germany','republic of ireland':'ireland',ksa:'saudi arabia',ng:'nigeria',nga:'nigeria','federal republic of nigeria':'nigeria',uk:'united kingdom',gb:'united kingdom','great britain':'united kingdom',england:'united kingdom',us:'united states',usa:'united states','united states of america':'united states',america:'united states',gh:'ghana',za:'south africa',ca:'canada',uae:'united arab emirates',ae:'united arab emirates'};
+const shNorm=v=>{const k=String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\bstate\b/g,'').replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim();return SH_CTRY[k]||k};
+// Suggested fees from Uyo, used until the admin saves their own (same table as the server).
+const SHIP_DEF=/*SHIPDEF*/{rate:1400,zones:[
+{country:'Nigeria',state:'Uyo',fee:2000,minDays:1,maxDays:2},
+{country:'Nigeria',state:'Akwa Ibom',fee:2500,minDays:1,maxDays:3},
+{country:'Nigeria',state:'Cross River',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Rivers',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Abia',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Bayelsa',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Imo',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Ebonyi',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Enugu',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Anambra',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Delta',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Edo',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Lagos',fee:5000,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Ogun',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Oyo',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Osun',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ondo',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ekiti',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'FCT, Abuja, Federal Capital Territory',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Benue',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kogi',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kwara',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Nasarawa',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Niger',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Plateau',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kaduna',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kano',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Adamawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Bauchi',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Gombe',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Taraba',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Jigawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Katsina',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Kebbi',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Sokoto',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Zamfara',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Borno',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Yobe',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'',fee:5500,minDays:3,maxDays:6},
+{country:'Ghana',usd:35,minDays:5,maxDays:10},
+{country:'Benin',usd:35,minDays:5,maxDays:10},
+{country:'Togo',usd:35,minDays:5,maxDays:10},
+{country:'Cameroon',usd:35,minDays:5,maxDays:10},
+{country:'Côte d’Ivoire',usd:38,minDays:5,maxDays:10},
+{country:'Senegal',usd:40,minDays:6,maxDays:12},
+{country:'Sierra Leone',usd:40,minDays:6,maxDays:12},
+{country:'Liberia',usd:40,minDays:6,maxDays:12},
+{country:'Gambia',usd:40,minDays:6,maxDays:12},
+{country:'South Africa',usd:45,minDays:6,maxDays:12},
+{country:'Kenya',usd:45,minDays:6,maxDays:12},
+{country:'Rwanda',usd:45,minDays:6,maxDays:12},
+{country:'Uganda',usd:45,minDays:6,maxDays:12},
+{country:'Tanzania',usd:45,minDays:6,maxDays:12},
+{country:'Egypt',usd:45,minDays:6,maxDays:12},
+{country:'United Kingdom',usd:45,minDays:5,maxDays:10},
+{country:'Ireland',usd:50,minDays:6,maxDays:12},
+{country:'Germany',usd:55,minDays:6,maxDays:12},
+{country:'France',usd:55,minDays:6,maxDays:12},
+{country:'Netherlands',usd:55,minDays:6,maxDays:12},
+{country:'Belgium',usd:55,minDays:6,maxDays:12},
+{country:'Italy',usd:55,minDays:6,maxDays:12},
+{country:'Spain',usd:55,minDays:6,maxDays:12},
+{country:'Sweden',usd:60,minDays:6,maxDays:12},
+{country:'Norway',usd:60,minDays:6,maxDays:12},
+{country:'United States',usd:60,minDays:6,maxDays:12},
+{country:'Canada',usd:60,minDays:6,maxDays:12},
+{country:'United Arab Emirates',usd:50,minDays:5,maxDays:10},
+{country:'Saudi Arabia',usd:50,minDays:5,maxDays:10},
+{country:'Qatar',usd:50,minDays:5,maxDays:10},
+{country:'China',usd:65,minDays:7,maxDays:14},
+{country:'India',usd:65,minDays:7,maxDays:14},
+{country:'Australia',usd:70,minDays:8,maxDays:15},
+{country:'New Zealand',usd:75,minDays:8,maxDays:15},
+{country:'Brazil',usd:75,minDays:8,maxDays:16}],
+other:{on:true,usd:80,minDays:10,maxDays:21}}/*SHIPDEF*/;
+const shCfg=()=>{const sh=(S.books||{}).shipping;return sh&&(sh.zones||sh.other)?sh:SHIP_DEF};
+const shFee=(z,rate)=>{if(z.usd!==''&&z.usd!=null&&isFinite(+z.usd))return Math.max(0,Math.round(+z.usd*(+rate>0?+rate:SHIP_DEF.rate)/100)*100);return z.fee===''||z.fee==null||!isFinite(+z.fee)?null:Math.max(0,+z.fee)};
 function shZone(a){const sh=shCfg();if(!sh)return null;const zs=(Array.isArray(sh.zones)?sh.zones:Object.values(sh.zones||{})).filter(z=>z&&z.country),c=shNorm(a.country||'Nigeria'),st=shNorm(a.state),ci=shNorm(a.city),ok=z=>shNorm(z.country)===c,num=(v,d)=>v!==''&&v!=null&&isFinite(+v)?+v:d;
-const out=(z,name)=>{const lo=Math.max(0,Math.round(num(z.minDays,3))),hi=Math.max(lo,Math.round(num(z.maxDays,lo)));return{name,fee:z.fee===''||z.fee==null||!isFinite(+z.fee)?null:Math.max(0,+z.fee),minDays:lo,maxDays:hi}};
-const nm=z=>String(z.name||[z.state,z.country].filter(Boolean).join(', '));const lz=zs.find(z=>ok(z)&&z.state&&String(z.state).split(',').map(shNorm).filter(Boolean).some(s=>s===st||s===ci));if(lz)return out(lz,nm(lz));const wz=zs.find(z=>ok(z)&&!z.state);if(wz)return out(wz,nm(wz));
+const out=(z,name)=>{const lo=Math.max(0,Math.round(num(z.minDays,3))),hi=Math.max(lo,Math.round(num(z.maxDays,lo)));return{name,fee:shFee(z,sh.rate),minDays:lo,maxDays:hi}};
+const nm=z=>String(z.name||[String(z.state||'').split(',')[0].trim(),z.country].filter(Boolean).join(', '));const lz=zs.find(z=>ok(z)&&z.state&&String(z.state).split(',').map(shNorm).filter(Boolean).some(s=>s===st||s===ci));if(lz)return out(lz,nm(lz));const wz=zs.find(z=>ok(z)&&!z.state);if(wz)return out(wz,nm(wz));
 if(sh.other&&sh.other.on!==false)return out(sh.other,'Other countries');if(sh.other&&sh.other.on===false&&zs.length)return{none:true};return null}
 const shWork=(n)=>{const d=new Date();let k=0;while(k<n){d.setDate(d.getDate()+1);if(d.getDay()%6)k++}return d};
-function shTable(cur){const sh=shCfg();if(!sh)return'';const zs=(Array.isArray(sh.zones)?sh.zones:Object.values(sh.zones||{})).filter(z=>z&&z.country),f=v=>v===''||v==null?'Standard fee':bkM(+v,cur),d=z=>z.minDays==z.maxDays?z.minDays+' days':z.minDays+'&ndash;'+z.maxDays+' days';return '<table class="shtab"><tr><th>Place</th><th>Fee</th><th>Working days</th></tr>'+zs.map(z=>'<tr><td>'+bkE(z.state?z.state+', '+z.country:z.country+' (everywhere else)')+'</td><td>'+f(z.fee)+'</td><td>'+d(z)+'</td></tr>').join('')+(sh.other&&sh.other.on!==false?'<tr><td>All other countries</td><td>'+f(sh.other.fee)+'</td><td>'+d(sh.other)+'</td></tr>':'')+'</table>'}
+function shTable(cur){const sh=shCfg();if(!sh)return'';const zs=(Array.isArray(sh.zones)?sh.zones:Object.values(sh.zones||{})).filter(z=>z&&z.country),f=z=>{const v=shFee(z,sh.rate);return v==null?'Standard fee':bkM(v,cur)},d=z=>z.minDays==z.maxDays?z.minDays+' days':z.minDays+'&ndash;'+z.maxDays+' days';return '<div class="shtw"><table class="shtab"><tr><th>Place</th><th>Fee</th><th>Working days</th></tr>'+zs.map(z=>'<tr><td>'+bkE(z.state?String(z.state).split(',')[0].trim()+', '+z.country:z.country+(z.country==='Nigeria'?' (other places)':''))+'</td><td>'+f(z)+'</td><td>'+d(z)+'</td></tr>').join('')+(sh.other&&sh.other.on!==false?'<tr><td>All other countries</td><td>'+f(sh.other)+'</td><td>'+d(sh.other)+'</td></tr>':'')+'</table></div>'}
+// Suggestions for the delivery address: states and cities. Countries come from the browser's own list.
+const SH_PLACES={Nigeria:{'Abia':'Umuahia,Aba,Ohafia,Arochukwu','Adamawa':'Yola,Mubi,Numan,Jimeta','Akwa Ibom':'Uyo,Eket,Ikot Ekpene,Oron,Abak,Ikot Abasi,Itu,Etinan,Ibeno,Ikono,Nsit Ibom,Mkpat Enin,Uruan','Anambra':'Awka,Onitsha,Nnewi,Ekwulobia,Ihiala','Bauchi':'Bauchi,Azare,Misau,Jama\'are','Bayelsa':'Yenagoa,Brass,Ogbia,Sagbama','Benue':'Makurdi,Gboko,Otukpo,Katsina-Ala','Borno':'Maiduguri,Biu,Bama,Monguno','Cross River':'Calabar,Ikom,Ogoja,Ugep,Obudu','Delta':'Asaba,Warri,Sapele,Ughelli,Agbor','Ebonyi':'Abakaliki,Afikpo,Onueke','Edo':'Benin City,Auchi,Ekpoma,Uromi','Ekiti':'Ado-Ekiti,Ikere-Ekiti,Ijero-Ekiti,Ikole','Enugu':'Enugu,Nsukka,Agbani,Udi,Oji River','FCT':'Abuja,Gwagwalada,Kubwa,Kuje,Bwari,Lugbe','Gombe':'Gombe,Kaltungo,Billiri','Imo':'Owerri,Orlu,Okigwe,Oguta','Jigawa':'Dutse,Hadejia,Kazaure,Gumel','Kaduna':'Kaduna,Zaria,Kafanchan,Kagoro','Kano':'Kano,Wudil,Gwarzo,Rano','Katsina':'Katsina,Daura,Funtua,Malumfashi','Kebbi':'Birnin Kebbi,Argungu,Yauri,Zuru','Kogi':'Lokoja,Okene,Idah,Kabba,Anyigba','Kwara':'Ilorin,Offa,Omu-Aran,Jebba','Lagos':'Ikeja,Lekki,Victoria Island,Ikoyi,Surulere,Yaba,Ajah,Ikorodu,Badagry,Epe,Festac,Apapa,Agege,Maryland,Gbagada','Nasarawa':'Lafia,Keffi,Akwanga,Karu','Niger':'Minna,Bida,Kontagora,Suleja','Ogun':'Abeokuta,Ijebu-Ode,Sagamu,Ota,Ilaro','Ondo':'Akure,Ondo,Owo,Ikare','Osun':'Osogbo,Ile-Ife,Ilesa,Ede,Iwo','Oyo':'Ibadan,Ogbomosho,Oyo,Iseyin,Saki','Plateau':'Jos,Bukuru,Pankshin,Shendam','Rivers':'Port Harcourt,Obio-Akpor,Bonny,Eleme,Omoku','Sokoto':'Sokoto,Tambuwal,Wurno','Taraba':'Jalingo,Wukari,Takum,Bali','Yobe':'Damaturu,Potiskum,Gashua,Nguru','Zamfara':'Gusau,Kaura Namoda,Talata Mafara'},
+Ghana:{'Greater Accra':'Accra,Tema,Madina,Kasoa','Ashanti':'Kumasi,Obuasi,Ejisu','Western':'Takoradi,Sekondi,Tarkwa','Central':'Cape Coast,Winneba','Eastern':'Koforidua,Nkawkaw','Northern':'Tamale','Volta':'Ho,Hohoe','Bono':'Sunyani'},
+'United Kingdom':{'England':'London,Manchester,Birmingham,Leeds,Liverpool,Bristol,Sheffield,Leicester,Nottingham,Coventry,Reading,Milton Keynes,Luton,Southampton','Scotland':'Glasgow,Edinburgh,Aberdeen,Dundee','Wales':'Cardiff,Swansea,Newport','Northern Ireland':'Belfast,Derry'},
+'United States':{'Texas':'Houston,Dallas,Austin,San Antonio','New York':'New York City,Brooklyn,Bronx,Buffalo','Georgia':'Atlanta,Savannah','Maryland':'Baltimore,Silver Spring,Bowie','California':'Los Angeles,San Francisco,San Diego,Oakland,Sacramento','Illinois':'Chicago','New Jersey':'Newark,Jersey City','Florida':'Miami,Orlando,Tampa,Jacksonville','Massachusetts':'Boston','Pennsylvania':'Philadelphia,Pittsburgh','Virginia':'Richmond,Alexandria','District of Columbia':'Washington','Minnesota':'Minneapolis','North Carolina':'Charlotte,Raleigh','Ohio':'Columbus,Cleveland','Michigan':'Detroit','Washington':'Seattle','Arizona':'Phoenix','Colorado':'Denver','Nevada':'Las Vegas','Tennessee':'Nashville,Memphis','Indiana':'Indianapolis','Missouri':'St. Louis,Kansas City','Oregon':'Portland','Connecticut':'Hartford','Alabama':'Birmingham','Louisiana':'New Orleans','Oklahoma':'Oklahoma City','Kentucky':'Louisville','South Carolina':'Charleston','Utah':'Salt Lake City','Wisconsin':'Milwaukee','Iowa':'Des Moines','Kansas':'Wichita','Nebraska':'Omaha','Delaware':'Wilmington','Rhode Island':'Providence','New Mexico':'Albuquerque','Arkansas':'Little Rock','Mississippi':'Jackson','Hawaii':'Honolulu','Alaska':'Anchorage','Idaho':'Boise','Maine':'Portland','Montana':'Billings','New Hampshire':'Manchester','North Dakota':'Fargo','South Dakota':'Sioux Falls','Vermont':'Burlington','West Virginia':'Charleston','Wyoming':'Cheyenne'},
+Canada:{'Ontario':'Toronto,Ottawa,Mississauga,Brampton,Hamilton,London','Quebec':'Montreal,Quebec City,Laval','British Columbia':'Vancouver,Surrey,Victoria','Alberta':'Calgary,Edmonton','Manitoba':'Winnipeg','Saskatchewan':'Saskatoon,Regina','Nova Scotia':'Halifax','New Brunswick':'Moncton,Saint John','Newfoundland and Labrador':'St. John\'s','Prince Edward Island':'Charlottetown'},
+'South Africa':{'Gauteng':'Johannesburg,Pretoria,Soweto','Western Cape':'Cape Town,Stellenbosch','KwaZulu-Natal':'Durban,Pietermaritzburg','Eastern Cape':'Gqeberha,East London'},
+'United Arab Emirates':{'Dubai':'Dubai','Abu Dhabi':'Abu Dhabi,Al Ain','Sharjah':'Sharjah'},
+Kenya:{'Nairobi':'Nairobi','Mombasa':'Mombasa','Kisumu':'Kisumu','Nakuru':'Nakuru'},
+Germany:{'Berlin':'Berlin','Bavaria':'Munich,Nuremberg','Hesse':'Frankfurt','Hamburg':'Hamburg','North Rhine-Westphalia':'Cologne,Düsseldorf,Dortmund,Essen'},
+Ireland:{'Dublin':'Dublin','Cork':'Cork','Galway':'Galway','Limerick':'Limerick'},
+Australia:{'New South Wales':'Sydney','Victoria':'Melbourne','Queensland':'Brisbane,Gold Coast','Western Australia':'Perth','South Australia':'Adelaide'}};
+const SH_ISO='AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN BG BF BI CV KH CM CA CF TD CL CN CO KM CG CD CR CI HR CU CY CZ DK DJ DM DO EC EG SV GQ ER EE SZ ET FJ FI FR GA GM GE DE GH GR GD GT GN GW GY HT HN HK HU IS IN ID IR IQ IE IL IT JM JP JO KZ KE KI KW KG LA LV LB LS LR LY LI LT LU MO MG MW MY MV ML MT MH MR MU MX FM MD MC MN ME MA MZ MM NA NR NP NL NZ NI NE NG KP MK NO OM PK PW PS PA PG PY PE PH PL PT PR QA RO RU RW KN LC VC WS SM ST SA SN RS SC SL SG SK SI SB SO ZA KR SS ES LK SD SR SE CH SY TW TJ TZ TH TL TG TO TT TN TR TM TV UG UA AE GB US UY UZ VU VA VE VN YE ZM ZW'.split(' ');
+let SH_CNAMES=null;const shCountries=()=>{if(SH_CNAMES)return SH_CNAMES;try{const dn=new Intl.DisplayNames(['en'],{type:'region'});SH_CNAMES=SH_ISO.map(c=>dn.of(c)).filter(Boolean)}catch(_){SH_CNAMES=['Nigeria','Ghana','United Kingdom','United States','Canada','South Africa','Kenya','Ireland','Germany','France','United Arab Emirates','Australia']}SH_CNAMES=['Nigeria',...SH_CNAMES.filter(x=>x!=='Nigeria').sort()];return SH_CNAMES};
+const shPlaceKey=c=>{const n=shNorm(c);return Object.keys(SH_PLACES).find(k=>shNorm(k)===n)};
+const shStatesFor=c=>{const k=shPlaceKey(c);return k?Object.keys(SH_PLACES[k]):[]};
+const shCitiesFor=(c,s)=>{const k=shPlaceKey(c);if(!k)return[];const P=SH_PLACES[k],sk=Object.keys(P).find(x=>shNorm(x)===shNorm(s)||(k==='Nigeria'&&x==='FCT'&&/abuja|capital/.test(shNorm(s))));return (sk?P[sk]:Object.values(P).join(',')).split(',')};
+const shStateOfCity=(c,city)=>{const k=shPlaceKey(c);if(!k)return'';const n=shNorm(city);return Object.keys(SH_PLACES[k]).find(s=>SH_PLACES[k][s].split(',').some(x=>shNorm(x)===n))||''};
+function shDatalists(){const c=$('#bkco'),s=$('#bks'),ci=$('#bkc');if(!c||!s||!ci)return;const fill=(id,arr)=>{let d=document.getElementById(id);if(!d){d=document.createElement('datalist');d.id=id;document.body.append(d)}const key=arr.join('|');if(d.dataset.k===key)return;d.dataset.k=key;d.innerHTML=arr.map(x=>'<option value="'+bkE(x)+'">').join('')};
+fill('shcl',shCountries());fill('shsl',shStatesFor(c.value||'Nigeria'));fill('shcil',shCitiesFor(c.value||'Nigeria',s.value));c.setAttribute('list','shcl');s.setAttribute('list','shsl');ci.setAttribute('list','shcil')}
 // ================= hard copy tracking (#track or #track/UR-XXXX-XXXX) =================
 // Custom white line icons (no emoji), drawn in the brand colours.
 const TIC={confirmed:'<path d="M20 6L9 17l-5-5"/>',preparing:'<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',shipped:'<path d="M3 21h18M5 21V9l7-5 7 5v12"/><path d="M12 18v-7M9 14l3-3 3 3"/>',in_transit:'<path d="M1 6h13v10H1zM14 10h4.5L22 13.5V16h-8z"/><circle cx="5.5" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/>',out_for_delivery:'<circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="M5 17h4l3-6h4l3 6M13 11l-1.5-4H9M16 7h3"/>',delivered:'<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 15l2 2 4-4"/>',delayed:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',cancelled:'<path d="M18 6L6 18M6 6l12 12"/>',pin:'<path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',phone:'<path d="M22 16.9v3a2 2 0 01-2.2 2 19.8 19.8 0 01-8.6-3.1 19.5 19.5 0 01-6-6A19.8 19.8 0 012.1 4.2 2 2 0 014.1 2h3a2 2 0 012 1.7c.1.9.4 1.8.7 2.7a2 2 0 01-.5 2.1L8 9.8a16 16 0 006 6l1.3-1.3a2 2 0 012.1-.4c.9.3 1.8.6 2.7.7a2 2 0 011.7 2z"/>',chat:'<path d="M21 12a8.5 8.5 0 01-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1121 12z"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',road:'<path d="M4 21L8 3M20 21L16 3M12 5v2M12 11v2M12 17v2"/>',spark:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/>',car:'<path d="M5 17h14M3 17v-4l2-5h14l2 5v4"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',bus:'<rect x="4" y="3" width="16" height="15" rx="2"/><path d="M4 11h16M8 21v-3M16 21v-3"/>',walk:'<circle cx="13" cy="4" r="2"/><path d="M10 21l2-6 3 3v3M8 12l3-4 4 2 2 3M11 8l-2 6"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 015 .5c0 2-2.5 2-2.5 4M12 17h.01"/>',cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>',wifi:'<path d="M2 8.8a15 15 0 0120 0M5 12.6a10 10 0 0114 0M8.5 16.3a5 5 0 017 0M12 20h.01"/>',star:'<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>'};

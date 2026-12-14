@@ -5,7 +5,7 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
-const REVMODE = { v: null }, ETAGS = {}, SHIP = { v: null };
+const REVMODE = { v: null }, ETAGS = {}, SHIP = { v: { other: { on: false } } };
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
@@ -280,14 +280,21 @@ r = await call('GET', j.downloadUrl.replace(/^https?:\/\/[^/]*/, ''), undefined,
 SHIP.v = { zones: [{ country: 'Nigeria', state: 'Akwa Ibom, Uyo', fee: 1000, minDays: 1, maxDays: 2 }, { country: 'Nigeria', fee: 2500, minDays: 3, maxDays: 6 }, { country: 'Ghana', fee: 9000, minDays: 5, maxDays: 9, name: 'Ghana' }], other: { on: true, fee: 20000, minDays: 10, maxDays: 20 } };
 const shipAt = async (k, address) => { const rr = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', pay: 'delivery', buyer, address: { line: '5 Some Street', ...address }, idempotencyKey: 'bk-ship-' + k.padEnd(10, '0') }, { 'cf-connecting-ip': '9.9.9.' + k.charCodeAt(0) }); const jj = await rr.json(); return { r: rr, j: jj, o: jj.reference && store.get('bookOrders/' + jj.reference) }; };
 let shq = await shipAt('a', { city: 'Uyo', state: 'Akwa Ibom State', country: 'NG' });
-ok('shipping zone: state fee and days are used', shq.o && shq.o.fields.deliveryMinor.integerValue == 100000 && shq.o.fields.amountMinor.integerValue == 600000 && shq.o.fields.shipZone.stringValue === 'Akwa Ibom, Uyo, Nigeria');
+ok('shipping zone: state fee and days are used', shq.o && shq.o.fields.deliveryMinor.integerValue == 100000 && shq.o.fields.amountMinor.integerValue == 600000 && shq.o.fields.shipZone.stringValue === 'Akwa Ibom, Nigeria');
 shq = await shipAt('b', { city: 'Ikeja', state: 'Lagos', country: 'Nigeria' }); ok('shipping zone: whole country fee', shq.o && shq.o.fields.deliveryMinor.integerValue == 250000);
 shq = await shipAt('c', { city: 'Accra', state: 'Greater Accra', country: 'ghana' }); ok('shipping zone: another country', shq.o && shq.o.fields.deliveryMinor.integerValue == 900000);
 shq = await shipAt('d', { city: 'Leeds', state: 'Yorkshire', country: 'UK' }); ok('shipping zone: other countries fallback', shq.o && shq.o.fields.deliveryMinor.integerValue == 2000000);
 r = await call('GET', '/api/books/track?no=' + shq.j.trackingNo, undefined, BK); tj = await r.json(); ok('delivery days from the zone shape the expected date', tj.eta && tj.eta.from && tj.shipZone === 'Other countries');
 SHIP.v.zones.push({ country: 'Kenya', minDays: 6, maxDays: 8 }); shq = await shipAt('f', { city: 'Nairobi', state: 'Nairobi', country: 'Kenya' }); ok('zone with no fee uses the book delivery fee', shq.o && shq.o.fields.deliveryMinor.integerValue == 150000 && shq.o.fields.etaDays);
 SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', country: 'Peru' }); ok('no delivery to a country that is switched off', shq.r.status === 422);
-SHIP.v = null;
+{ const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*SHIPDEF*/')[1];
+  ok('suggested delivery fees are the same on the server, website and admin', u('./src/index.js') === u('../public/index.html') && u('./src/index.js') === u('../public/admin/index.html')); }
+SHIP.v = null; shq = await shipAt('g', { city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }); ok('suggested fees apply when none are saved: Uyo', shq.o && shq.o.fields.deliveryMinor.integerValue == 200000);
+shq = await shipAt('h', { city: 'Kano', state: 'Kano State', country: 'Nigeria' }); ok('suggested fees: Kano', shq.o && shq.o.fields.deliveryMinor.integerValue == 600000);
+shq = await shipAt('i', { city: 'Abuja', state: 'Abuja', country: 'Nigeria' }); ok('suggested fees: Abuja matches FCT', shq.o && shq.o.fields.deliveryMinor.integerValue == 500000 && shq.o.fields.shipZone.stringValue === 'FCT, Nigeria');
+shq = await shipAt('j', { city: 'London', state: 'England', country: 'U.K.' }); ok('suggested fees abroad: dollars at the rate (45 x 1400)', shq.o && shq.o.fields.deliveryMinor.integerValue == 6300000);
+SHIP.v = { rate: 1500, zones: [{ country: "Côte d'Ivoire", usd: 40, minDays: 5, maxDays: 9 }] }; shq = await shipAt('k', { city: 'Abidjan', state: 'Abidjan', country: 'Ivory Coast' }); ok('dollar fee follows the saved rate, names with accents match', shq.o && shq.o.fields.deliveryMinor.integerValue == 6000000);
+SHIP.v = { other: { on: false } };
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000001' }, BK); j = await r.json(); ok('discount lowers the server price', r.status === 200 && ps.get(j.reference).amount === 150000);
 r = await call('POST', '/api/books/order', { bookId: 'x1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000002' }, BK); j = await r.json(); ok('ended discount is not applied', ps.get(j.reference).amount === 200000);
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-pre-00000000001' }, BK); j = await r.json();

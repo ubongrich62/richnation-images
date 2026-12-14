@@ -96,7 +96,7 @@ input,select,textarea{border-radius:var(--rs);transition:border-color .2s,box-sh
 .dkdot{width:10px;height:10px;border-radius:50%;background:var(--o);display:inline-block}.dkdot.g{background:#16a34a}
 .dkcard{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:1px solid var(--line);border-left:4px solid var(--o);background:var(--panel);color:var(--fg);border-radius:12px;padding:9px 10px;margin:0 0 8px;font:inherit;cursor:pointer;transition:transform .15s,box-shadow .15s}.dkcard:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(0,0,0,.2)}.dkcard small{font-size:.75rem}.dkcard.late{border-left-color:#d97706}.dkcol[data-k=delivered] .dkcard{border-left-color:#16a34a}
 .dkaddr{border:2px dashed var(--o);border-radius:14px;padding:10px 12px;margin:12px 0;font-size:.9rem;line-height:1.5}.dkflash{animation:dkf 1s}@keyframes dkf{from{box-shadow:0 0 0 4px #16a34a}}
-.shipw{overflow-x:auto}.shipt{width:100%;border-collapse:collapse;min-width:620px;margin:6px 0 10px}.shipt th{text-align:left;font-size:.78rem;padding:4px}.shipt td{padding:3px}.shipt input{width:100%;margin:0}.shipt td:nth-child(3),.shipt td:nth-child(4),.shipt td:nth-child(5){width:90px}
+.shipw{overflow:auto;max-height:520px}.shipt thead th{position:sticky;top:0;background:var(--panel);z-index:1}.shnote{background:rgba(22,163,74,.12);border:1px solid rgba(22,163,74,.45);border-radius:12px;padding:10px 12px}.shipt input:disabled{opacity:.75}.shipt{width:100%;border-collapse:collapse;min-width:620px;margin:6px 0 10px}.shipt th{text-align:left;font-size:.78rem;padding:4px}.shipt td{padding:3px}.shipt input{width:100%;margin:0}.shipt td:nth-child(n+3):nth-child(-n+6){width:88px}
 @media (prefers-reduced-motion:reduce){.dkst .now i,.dktl li:first-child:before{animation:none}}
 #netbar{position:fixed;left:50%;top:12px;transform:translate(-50%,-160%);z-index:2147483000;display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:10px 10px 10px 16px;border-radius:999px;background:#151515;color:#fff;font:600 .88rem/1.35 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 12px 34px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:transform .5s cubic-bezier(.2,1.4,.4,1),opacity .3s}
 #netbar.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}#netbar.off,#netbar.weak{background:#8a1c1c}#netbar.slow,#netbar.slowreq{background:#83500a}#netbar.ok{background:#15803d}
@@ -557,19 +557,105 @@ let DKDIRTY=false;
 function trkDesk(r){if(!r)return;DKDIRTY=false;const a=r.address||{};const mm=modal('<div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2 style="margin:0">'+esc(r.fullName)+'</h2><p class="mute" style="margin:4px 0 0">'+esc(r.title)+' x'+esc(r.quantity||1)+' · '+esc(r.pay==='delivery'?'Pay on delivery: '+fm(r.currency,r.amountMinor/100):'Paid')+' · ordered '+esc(dt(r.createdAt))+'</p></div><button type="button" class="btn g sm" id="dkx">Close</button></div><div class="dkaddr"><b>Deliver to:</b> '+esc([a.line,a.city,a.state,a.country].filter(Boolean).join(', '))+(a.notes?' <i>('+esc(a.notes)+')</i>':'')+'<br><b>Phone:</b> '+esc(r.phone||'')+' · <b>Email:</b> '+esc(r.email||'')+(r.shipZone?'<br><b>Delivery zone:</b> '+esc(r.shipZone)+(r.deliveryMinor?' ('+esc(fm(r.currency,r.deliveryMinor/100))+')':''):'')+'</div>'+trkAdminBox(r));mm.classList.add('dkm');
 const close=()=>{mm.remove();if(DKDIRTY)vBooks(BKTAB)};$('#dkx').onclick=close;mm.addEventListener('click',e=>{if(e.target===mm&&DKDIRTY)vBooks(BKTAB)});trkAdminWire(r,mm)}
 // Delivery fees and days for each place (site/books/shipping). The website and the server use the same rules.
-function shipEditor(m,sh){sh=sh||{};let zones=(Array.isArray(sh.zones)?sh.zones:Object.values(sh.zones||{})).filter(Boolean);const ot=sh.other||{on:true,minDays:7,maxDays:21};
-if(!zones.length&&!sh.other)zones=[{country:'Nigeria',state:'Akwa Ibom',fee:'',minDays:1,maxDays:3},{country:'Nigeria',state:'',fee:'',minDays:3,maxDays:7}];
+// Until the admin saves, the suggested fees from Uyo (SHIP_DEF) are used everywhere.
+const SHIP_DEF=/*SHIPDEF*/{rate:1400,zones:[
+{country:'Nigeria',state:'Uyo',fee:2000,minDays:1,maxDays:2},
+{country:'Nigeria',state:'Akwa Ibom',fee:2500,minDays:1,maxDays:3},
+{country:'Nigeria',state:'Cross River',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Rivers',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Abia',fee:3500,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Bayelsa',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Imo',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Ebonyi',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Enugu',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Anambra',fee:4000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Delta',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Edo',fee:4500,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Lagos',fee:5000,minDays:2,maxDays:3},
+{country:'Nigeria',state:'Ogun',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Oyo',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Osun',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ondo',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Ekiti',fee:5000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'FCT, Abuja, Federal Capital Territory',fee:5000,minDays:2,maxDays:4},
+{country:'Nigeria',state:'Benue',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kogi',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kwara',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Nasarawa',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Niger',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Plateau',fee:5500,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kaduna',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Kano',fee:6000,minDays:3,maxDays:5},
+{country:'Nigeria',state:'Adamawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Bauchi',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Gombe',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Taraba',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Jigawa',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Katsina',fee:6500,minDays:4,maxDays:6},
+{country:'Nigeria',state:'Kebbi',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Sokoto',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Zamfara',fee:6500,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Borno',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'Yobe',fee:7000,minDays:4,maxDays:7},
+{country:'Nigeria',state:'',fee:5500,minDays:3,maxDays:6},
+{country:'Ghana',usd:35,minDays:5,maxDays:10},
+{country:'Benin',usd:35,minDays:5,maxDays:10},
+{country:'Togo',usd:35,minDays:5,maxDays:10},
+{country:'Cameroon',usd:35,minDays:5,maxDays:10},
+{country:'Côte d’Ivoire',usd:38,minDays:5,maxDays:10},
+{country:'Senegal',usd:40,minDays:6,maxDays:12},
+{country:'Sierra Leone',usd:40,minDays:6,maxDays:12},
+{country:'Liberia',usd:40,minDays:6,maxDays:12},
+{country:'Gambia',usd:40,minDays:6,maxDays:12},
+{country:'South Africa',usd:45,minDays:6,maxDays:12},
+{country:'Kenya',usd:45,minDays:6,maxDays:12},
+{country:'Rwanda',usd:45,minDays:6,maxDays:12},
+{country:'Uganda',usd:45,minDays:6,maxDays:12},
+{country:'Tanzania',usd:45,minDays:6,maxDays:12},
+{country:'Egypt',usd:45,minDays:6,maxDays:12},
+{country:'United Kingdom',usd:45,minDays:5,maxDays:10},
+{country:'Ireland',usd:50,minDays:6,maxDays:12},
+{country:'Germany',usd:55,minDays:6,maxDays:12},
+{country:'France',usd:55,minDays:6,maxDays:12},
+{country:'Netherlands',usd:55,minDays:6,maxDays:12},
+{country:'Belgium',usd:55,minDays:6,maxDays:12},
+{country:'Italy',usd:55,minDays:6,maxDays:12},
+{country:'Spain',usd:55,minDays:6,maxDays:12},
+{country:'Sweden',usd:60,minDays:6,maxDays:12},
+{country:'Norway',usd:60,minDays:6,maxDays:12},
+{country:'United States',usd:60,minDays:6,maxDays:12},
+{country:'Canada',usd:60,minDays:6,maxDays:12},
+{country:'United Arab Emirates',usd:50,minDays:5,maxDays:10},
+{country:'Saudi Arabia',usd:50,minDays:5,maxDays:10},
+{country:'Qatar',usd:50,minDays:5,maxDays:10},
+{country:'China',usd:65,minDays:7,maxDays:14},
+{country:'India',usd:65,minDays:7,maxDays:14},
+{country:'Australia',usd:70,minDays:8,maxDays:15},
+{country:'New Zealand',usd:75,minDays:8,maxDays:15},
+{country:'Brazil',usd:75,minDays:8,maxDays:16}],
+other:{on:true,usd:80,minDays:10,maxDays:21}}/*SHIPDEF*/;
+function shipEditor(m,saved){const has=saved&&(saved.zones||saved.other),sh=JSON.parse(JSON.stringify(has?saved:SHIP_DEF));let zones=(Array.isArray(sh.zones)?sh.zones:Object.values(sh.zones||{})).filter(Boolean);const ot=sh.other||{on:true,minDays:7,maxDays:21};
 const c=document.createElement('div');c.className='card';c.style.marginTop='18px';
-const row=z=>'<tr><td><input data-f="country" maxlength="60" value="'+esc(z.country||'')+'" placeholder="Nigeria" aria-label="Country"></td><td><input data-f="state" maxlength="200" value="'+esc(z.state||'')+'" placeholder="Empty = whole country" aria-label="State or cities"></td><td><input data-f="fee" type="number" min="0" step="any" value="'+esc(z.fee??'')+'" aria-label="Fee"></td><td><input data-f="minDays" type="number" min="0" max="120" value="'+esc(z.minDays??'')+'" aria-label="Days from"></td><td><input data-f="maxDays" type="number" min="0" max="120" value="'+esc(z.maxDays??'')+'" aria-label="Days to"></td><td><button type="button" class="btn d sm" data-rm aria-label="Remove this place">&times;</button></td></tr>';
-c.innerHTML='<h2>Delivery fees and days</h2><p class="mute">Set what delivery costs and how many working days it takes for each place. Buyers see the fee and the expected days on the order form as soon as they type their address, and the fee is added to their total. The most exact row wins: a row with a state or city first, then a row for the whole country, then <b>all other countries</b>. Leave the state empty to cover the whole country, or list several states or cities with commas. Fees are in Naira (&#8358;). Leave a fee empty to use the delivery fee set on each book.</p><div class="shipw"><table class="shipt"><thead><tr><th>Country</th><th>State or cities</th><th>Fee (&#8358;)</th><th>Days from</th><th>Days to</th><th></th></tr></thead><tbody id="shb">'+zones.map(row).join('')+'</tbody></table></div><div class="row"><button type="button" class="btn g sm" id="sha">+ Add a place</button><button type="button" class="btn g sm" id="shn">+ Add a country</button></div><div class="dkbox"><label class="chk"><input type="checkbox" id="sho"'+(ot.on!==false?' checked':'')+'> Deliver to all other countries</label><div class="g2" id="shog"><label>Fee (&#8358;)<input id="shof" type="number" min="0" step="any" value="'+esc(ot.fee??'')+'"></label><label>Days from / to<span style="display:flex;gap:6px"><input id="shon" type="number" min="0" max="120" value="'+esc(ot.minDays??7)+'"><input id="shox" type="number" min="0" max="120" value="'+esc(ot.maxDays??21)+'"></span></label></div><small class="mute">When this is off, people in other countries are told you do not deliver there yet.</small></div><p id="shm" role="alert"></p><div class="row"><button type="button" class="btn" id="shs">Save delivery fees</button></div>';
-m.append(c);const tb=c.querySelector('#shb'),wr=()=>tb.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>b.closest('tr').remove());wr();
-c.querySelector('#sha').onclick=()=>{tb.insertAdjacentHTML('beforeend',row({country:'Nigeria',minDays:3,maxDays:7}));wr();tb.lastElementChild.querySelector('[data-f=state]').focus()};
-c.querySelector('#shn').onclick=()=>{tb.insertAdjacentHTML('beforeend',row({minDays:7,maxDays:14}));wr();tb.lastElementChild.querySelector('input').focus()};
-const tog=()=>{c.querySelector('#shog').style.opacity=c.querySelector('#sho').checked?1:.4};c.querySelector('#sho').onchange=tog;tog();
-c.querySelector('#shs').onclick=async e=>{const msg=c.querySelector('#shm');msg.textContent='';const n=v=>v===''?'':Number(v);const out=[];let bad='';
-tb.querySelectorAll('tr').forEach((tr,i)=>{const g=k=>tr.querySelector('[data-f='+k+']').value.trim();if(!g('country')&&!g('state')&&g('fee')==='')return;if(!g('country'))bad='Row '+(i+1)+': type the country.';const lo=n(g('minDays')),hi=n(g('maxDays'));if(lo===''||hi===''||lo>hi)bad=bad||'Row '+(i+1)+': the days must be filled in, and "Days to" cannot be less than "Days from".';out.push({country:g('country'),state:g('state'),fee:n(g('fee')),minDays:lo,maxDays:hi})});
-const on=c.querySelector('#sho').checked,olo=n(c.querySelector('#shon').value),ohi=n(c.querySelector('#shox').value);if(on&&(olo===''||ohi===''||olo>ohi))bad=bad||'Other countries: fill in the days, and "to" cannot be less than "from".';if(bad){msg.textContent=bad;return}
-e.target.disabled=true;try{await set(ref(rt,'site/books/shipping'),{zones:out,other:on?{on:true,fee:n(c.querySelector('#shof').value),minDays:olo,maxDays:ohi}:{on:false},updatedAt:Date.now()});bumpPub();toast('Delivery fees saved. Buyers see them now.')}catch(err){msg.textContent='Failed: '+err.message}e.target.disabled=false}}
+const v=x=>x===undefined||x===null?'':x;
+const row=z=>'<tr><td><input data-f="country" maxlength="60" value="'+esc(v(z.country))+'" placeholder="Nigeria" aria-label="Country"></td><td><input data-f="state" maxlength="200" value="'+esc(v(z.state))+'" placeholder="Empty = whole country" aria-label="State or cities"></td><td><input data-f="fee" type="number" min="0" step="any" value="'+esc(v(z.fee))+'" aria-label="Fee in Naira"></td><td><input data-f="usd" type="number" min="0" step="any" value="'+esc(v(z.usd))+'" aria-label="Fee in dollars"></td><td><input data-f="minDays" type="number" min="0" max="120" value="'+esc(v(z.minDays))+'" aria-label="Days from"></td><td><input data-f="maxDays" type="number" min="0" max="120" value="'+esc(v(z.maxDays))+'" aria-label="Days to"></td><td><button type="button" class="btn d sm" data-rm aria-label="Remove this place">&times;</button></td></tr>';
+c.innerHTML='<h2>Delivery fees and days</h2>'+(has?'':'<p class="shnote">&#9989; The suggested fees below are <b>already working on the website</b> (sent from Uyo; Nigerian fees are typical courier prices for one book, fees abroad are typical courier prices in dollars). Change anything you like and press <b>Save delivery fees</b>.</p>')+'<p class="mute">Buyers see the fee and the expected days on the order form as soon as they type their address, and the fee is added to their total. The most exact row wins: a row with a state or city first, then a row for the whole country (state left empty), then <b>all other countries</b>. List several states or cities in one row with commas. Put a fee in <b>&#8358;</b>, or in <b>$</b> and it is turned into Naira with the dollar rate below (rounded to the nearest &#8358;100). Leave both empty to use the delivery fee set on each book.</p>'+
+'<div class="dkbox shrate"><label for="shr"><b>Dollar rate</b> (&#8358; for $1)</label><div class="row" style="align-items:center"><input id="shr" type="number" min="1" step="any" value="'+esc(v(sh.rate||SHIP_DEF.rate))+'" style="max-width:160px;margin:0"><button type="button" class="btn g sm" id="shrt">Use today\'s rate</button><small class="mute" id="shrm"></small></div><small class="mute">All dollar fees change together when you change the rate. Remember to press Save.</small></div>'+
+'<div class="row" style="align-items:center;margin:8px 0"><input id="shq" placeholder="Find a country, state or city" style="max-width:280px;margin:0"><small class="mute" id="shc"></small></div><div class="shipw"><table class="shipt"><thead><tr><th>Country</th><th>State or cities</th><th>Fee (&#8358;)</th><th>or fee ($)</th><th>Days from</th><th>Days to</th><th></th></tr></thead><tbody id="shb">'+zones.map(row).join('')+'</tbody></table></div><div class="row"><button type="button" class="btn g sm" id="sha">+ Add a place in Nigeria</button><button type="button" class="btn g sm" id="shn">+ Add a country</button><button type="button" class="btn g sm" id="shd">Reset to the suggested fees</button></div><div class="dkbox"><label class="chk"><input type="checkbox" id="sho"'+(ot.on!==false?' checked':'')+'> Deliver to all other countries</label><div class="g2" id="shog"><label>Fee (&#8358;) or fee ($)<span style="display:flex;gap:6px"><input id="shof" type="number" min="0" step="any" value="'+esc(v(ot.fee))+'" placeholder="&#8358;"><input id="shou" type="number" min="0" step="any" value="'+esc(v(ot.usd))+'" placeholder="$"></span></label><label>Days from / to<span style="display:flex;gap:6px"><input id="shon" type="number" min="0" max="120" value="'+esc(v(ot.minDays??7))+'"><input id="shox" type="number" min="0" max="120" value="'+esc(v(ot.maxDays??21))+'"></span></label></div><small class="mute">When this is off, people in other countries are told you do not deliver there yet.</small></div><p id="shm" role="alert"></p><div class="row"><button type="button" class="btn" id="shs">Save delivery fees</button></div>';
+m.append(c);const $c=s=>c.querySelector(s),tb=$c('#shb');
+const hint=()=>{const r=+$c('#shr').value||SHIP_DEF.rate;tb.querySelectorAll('tr').forEach(tr=>{const u=tr.querySelector('[data-f=usd]').value,f=tr.querySelector('[data-f=fee]');f.placeholder=u!==''?'= '+(Math.round(+u*r/100)*100).toLocaleString('en-NG'):'';f.disabled=u!==''});const u=$c('#shou').value;$c('#shof').placeholder=u!==''?'= '+(Math.round(+u*r/100)*100).toLocaleString('en-NG'):'₦';$c('#shof').disabled=u!==''};
+const wr=()=>{tb.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{b.closest('tr').remove();cnt()});hint()};
+const cnt=()=>{const q=$c('#shq').value.toLowerCase().trim();let n=0;tb.querySelectorAll('tr').forEach(tr=>{const t=[...tr.querySelectorAll('input')].map(i=>i.value).join(' ').toLowerCase(),show=!q||t.includes(q);tr.hidden=!show;if(show)n++});$c('#shc').textContent=n+' place'+(n===1?'':'s')+(q?' found':'')};
+wr();cnt();c.addEventListener('input',e=>{if(e.target.id==='shq')cnt();else hint()});
+$c('#sha').onclick=()=>{$c('#shq').value='';cnt();tb.insertAdjacentHTML('afterbegin',row({country:'Nigeria',minDays:3,maxDays:5}));wr();cnt();tb.firstElementChild.querySelector('[data-f=state]').focus()};
+$c('#shn').onclick=()=>{$c('#shq').value='';cnt();tb.insertAdjacentHTML('beforeend',row({minDays:7,maxDays:14}));wr();cnt();tb.lastElementChild.querySelector('input').focus()};
+$c('#shd').onclick=()=>{if(!confirm('Put back all the suggested fees? Your changes in this table are replaced (nothing is saved until you press Save).'))return;tb.innerHTML=SHIP_DEF.zones.map(row).join('');$c('#shr').value=SHIP_DEF.rate;$c('#sho').checked=true;$c('#shof').value='';$c('#shou').value=SHIP_DEF.other.usd;$c('#shon').value=SHIP_DEF.other.minDays;$c('#shox').value=SHIP_DEF.other.maxDays;wr();cnt();tog()};
+$c('#shrt').onclick=async e=>{const b=e.target,msg=$c('#shrm');b.disabled=true;msg.textContent='Checking...';try{const r=await sfetch('/api/donation-settings',{cache:'no-store'}),j=await r.json(),R=j&&j.rates;if(!R||!R.NGN)throw new Error('no rate');const ngn=R.NGN/(R.USD||1);$c('#shr').value=Math.round(ngn*100)/100;msg.textContent='Today: ₦'+ngn.toLocaleString('en-NG',{maximumFractionDigits:2})+' for $1'+(j.ratesAt?' ('+String(j.ratesAt).slice(0,16)+')':'')+'. Press Save to use it.';hint()}catch(_){msg.textContent='Could not get today\'s rate. '+(window.netWhy?netWhy():'')+' You can type it yourself.'}b.disabled=false};
+const tog=()=>{$c('#shog').style.opacity=$c('#sho').checked?1:.4};$c('#sho').onchange=tog;tog();
+$c('#shs').onclick=async e=>{const msg=$c('#shm');msg.textContent='';const n=x=>x===''?'':Number(x);const out=[];let bad='';const rate=n($c('#shr').value);if(!(rate>0))bad='Type the dollar rate (how many Naira for $1).';
+tb.querySelectorAll('tr').forEach((tr,i)=>{const g=k=>tr.querySelector('[data-f='+k+']').value.trim();if(!g('country')&&!g('state')&&g('fee')===''&&g('usd')==='')return;if(!g('country'))bad=bad||'Row '+(i+1)+': type the country.';const lo=n(g('minDays')),hi=n(g('maxDays'));if(lo===''||hi===''||lo>hi)bad=bad||'Row '+(i+1)+' ('+(g('state')||g('country'))+'): the days must be filled in, and "Days to" cannot be less than "Days from".';const z={country:g('country'),state:g('state'),minDays:lo,maxDays:hi};if(g('usd')!=='')z.usd=n(g('usd'));else z.fee=n(g('fee'));out.push(z)});
+const on=$c('#sho').checked,olo=n($c('#shon').value),ohi=n($c('#shox').value);if(on&&(olo===''||ohi===''||olo>ohi))bad=bad||'Other countries: fill in the days, and "to" cannot be less than "from".';if(bad){msg.textContent=bad;return}
+const oth=on?{on:true,minDays:olo,maxDays:ohi}:{on:false};if(on){if($c('#shou').value!=='')oth.usd=n($c('#shou').value);else oth.fee=n($c('#shof').value)}
+e.target.disabled=true;try{await set(ref(rt,'site/books/shipping'),{rate,zones:out,other:oth,updatedAt:Date.now()});bumpPub();toast('Delivery fees saved. Buyers see them now.');const nt=c.querySelector('.shnote');if(nt)nt.remove()}catch(err){msg.textContent='Failed: '+err.message}e.target.disabled=false}}
 
 // ---------- partners and sponsors band (Realtime Database site/partners)
 const PTN_SP=[{k:'active',l:'Show the partners band on the website',t:'check',def:true,w:1},{k:'title',l:'Heading above the band (optional)',h:'For example Our partners and sponsors'},{k:'label',l:'Partners label',def:'PARTNERS'},{k:'sponsorLabel',l:'Sponsors label',def:'SPONSORS'},{k:'color',l:'Logo band colour',t:'color',def:'#F58220'},{k:'text',l:'Label colour (PARTNERS / SPONSORS)',t:'color',def:'#FFFFFF'},{k:'speed',l:'Scroll time in seconds (smaller is faster)',t:'range',min:8,max:90,def:32},{k:'shape',l:'Logo shape',t:'select',def:'square',o:[['square','Rounded squares'],['circle','Circles']]},{k:'gray',l:'Logos grey until the mouse is over them',t:'check',def:false},{k:'bg',l:'Section background',t:'select',def:'none',o:[['none','White'],['grey','Light grey'],['dark','Dark']]}];
