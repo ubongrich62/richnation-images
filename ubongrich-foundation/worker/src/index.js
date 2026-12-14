@@ -708,6 +708,30 @@ async function bookInfo(env, id) {
   if (!b || b.active === false || !b.title) throw new HttpError(404, 'This book is not available right now.');
   return b;
 }
+// Delivery fees and days per place, set by staff in Shop settings (site/books/shipping). Most specific match wins:
+// a zone for the buyer's state or city, then a zone for the whole country, then "other countries".
+const CTRY = { ng: 'nigeria', nga: 'nigeria', 'federal republic of nigeria': 'nigeria', uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', england: 'united kingdom', us: 'united states', usa: 'united states', 'united states of america': 'united states', america: 'united states', gh: 'ghana', za: 'south africa', ca: 'canada', uae: 'united arab emirates', ae: 'united arab emirates' };
+const normPlace = (v) => { const k = String(v || '').toLowerCase().replace(/\bstate\b/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); return CTRY[k] || k; };
+async function shipSettings(env) {
+  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/shipping.json'); if (r.ok) return await r.json(); } catch (e) { console.error('shipping', e.message); }
+  return null;
+}
+function shipZone(sh, a) {
+  if (!sh || !a) return null;
+  const zones = (Array.isArray(sh.zones) ? sh.zones : Object.values(sh.zones || {})).filter((z) => z && z.country);
+  const c = normPlace(a.country || 'Nigeria'), st = normPlace(a.state), ci = normPlace(a.city);
+  const ok = (z) => normPlace(z.country) === c;
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : d);
+  const out = (z, name) => { const lo = Math.max(0, Math.round(num(z.minDays, 3))), hi = Math.max(lo, Math.round(num(z.maxDays, lo))); return { name, fee: z.fee === '' || z.fee === null || z.fee === undefined || !Number.isFinite(Number(z.fee)) ? null : Math.max(0, Number(z.fee)), minDays: lo, maxDays: hi }; };
+  const local = zones.find((z) => ok(z) && z.state && String(z.state).split(',').map(normPlace).filter(Boolean).some((s) => s === st || s === ci));
+  if (local) return out(local, z2n(local));
+  const whole = zones.find((z) => ok(z) && !z.state);
+  if (whole) return out(whole, z2n(whole));
+  if (sh.other && sh.other.on !== false) return out(sh.other, 'Other countries');
+  if (sh.other && sh.other.on === false && zones.length) return { none: true };
+  return null;
+}
+const z2n = (z) => String(z.name || [z.state, z.country].filter(Boolean).join(', ')).slice(0, 80);
 async function bookOrder(req, env) {
   await rateLimit(env, req, 'book', 10, 60);
   const b = await readJson(req);
@@ -720,7 +744,9 @@ async function bookOrder(req, env) {
   if (!(soft ? book.softPrice > 0 || book.softFree : book.hardPrice > 0)) throw new HttpError(422, 'Please check the highlighted fields.', { format: soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
   const qty = soft ? 1 : Math.floor(top.quantity || 1);
   const address = soft ? null : check(ADDR, b.address || {});
-  const delivery = soft ? 0 : minor(book.deliveryFee);
+  const zone = soft ? null : shipZone(await shipSettings(env), address);
+  if (zone && zone.none) throw new HttpError(422, 'Please check the highlighted fields.', { country: 'Sorry, we do not deliver to this country yet. Please contact us.' });
+  const delivery = soft ? 0 : zone && zone.fee !== null ? minor(zone.fee) : minor(book.deliveryFee);
   const amountMinor = unit * qty + delivery, currency = String(book.currency || 'NGN').toUpperCase();
   const pay = !soft && top.pay === 'delivery' && book.payOnDelivery ? 'delivery' : 'online';
   const stock = bookStock(book), preorder = !soft && (book.preorder === true || (stock !== null && stock < qty));
@@ -728,7 +754,7 @@ async function bookOrder(req, env) {
   if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
   const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
   const free = amountMinor === 0;
-  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
@@ -895,7 +921,7 @@ function trkEta(o) {
   if (t.eta) return { exact: String(t.eta).slice(0, 10) };
   if (o.preorder && !(t.stage && t.stage !== 'confirmed')) return { preorder: true, release: o.releaseDate || null };
   const a = o.address || {}, ng = /^(nigeria|ng)$/i.test(String(a.country || '').trim()) || !a.country, local = ng && /akwa|uyo/i.test(String(a.state || '') + ' ' + String(a.city || ''));
-  const [lo, hi] = local ? [1, 3] : ng ? [3, 7] : [7, 21];
+  const [lo, hi] = Array.isArray(o.etaDays) && o.etaDays.length === 2 ? o.etaDays.map(Number) : local ? [1, 3] : ng ? [3, 7] : [7, 21];
   const from = o.paidAt || o.createdAt || new Date();
   return { from: addWorkDays(from, lo).toISOString().slice(0, 10), to: addWorkDays(from, hi).toISOString().slice(0, 10) };
 }
@@ -932,9 +958,11 @@ async function bookTrack(req, env) {
   return {
     no, title: o.title, author: o.author || '', bookId: o.bookId, quantity: o.quantity, name: String(o.fullName || '').split(' ')[0],
     stage, delayed: !!t.delayed && stage !== 'delivered', stages: TRK_STAGES, labels: TRK_LABEL, preorder: !!o.preorder,
-    events: (t.events || []).map((e) => ({ stage: e.stage, at: iso(e.at), note: e.note || '' })).reverse(),
+    events: (t.events || []).map((e) => ({ stage: e.stage, at: iso(e.at), note: e.note || '', place: e.place || '', kind: e.kind || 'stage' })).reverse(),
+    place_now: t.place || null, etaWindow: t.etaWindow || null, from: 'UbongRich Foundation, Uyo', city: a.city || '', shipZone: o.shipZone || null,
+    deliveredAt: stage === 'delivered' ? iso(((t.events || []).filter((e) => e.stage === 'delivered').pop() || {}).at) : null,
     eta: trkEta(o), place: [a.city, a.state, a.country].filter(Boolean).join(', '),
-    rider: t.rider && t.rider.name ? { name: t.rider.name, phone: t.rider.phone || '' } : null,
+    rider: t.rider && t.rider.name ? { name: t.rider.name, phone: t.rider.phone || '', vehicle: t.rider.vehicle || 'bike', plate: t.rider.plate || '' } : null,
     courier: t.courier ? { name: t.courier, ref: t.waybill || '' } : null,
     payOnDelivery: o.pay === 'delivery' && o.paymentStatus !== 'paid_on_delivery' ? money(o.amountMinor, o.currency) : null,
     orderedAt: iso(o.createdAt), updatedAt: iso((t.events || []).length ? t.events[t.events.length - 1].at : o.updatedAt),
@@ -944,7 +972,7 @@ async function adminBookTrack(req, env) {
   await rateLimit(env, req, 'adm', 60, 60);
   const u = await who(req, env, BOOK_STAFF);
   const body = await readJson(req), has = (k) => Object.prototype.hasOwnProperty.call(body, k);
-  const x = check({ id: { req: 1, re: BOOK_RE }, stage: { in: TRK_ALL }, note: { max: 400 }, eta: { max: 10 }, riderName: { max: 80 }, riderPhone: { max: 30 }, courier: { max: 80 }, waybill: { max: 80 } }, body);
+  const x = check({ id: { req: 1, re: BOOK_RE }, stage: { in: TRK_ALL }, note: { max: 400 }, place: { max: 120 }, eta: { max: 10 }, etaWindow: { max: 40 }, riderName: { max: 80 }, riderPhone: { max: 30 }, vehicle: { in: ['bike', 'car', 'van', 'bus', 'walk'] }, plate: { max: 20 }, courier: { max: 80 }, waybill: { max: 80 }, action: { in: ['undo'] } }, body);
   if (x.eta && !/^\d{4}-\d{2}-\d{2}$/.test(x.eta)) throw new HttpError(422, 'Please check the highlighted fields.', { eta: 'Pick a date.' });
   if (x.riderPhone && !/^\+?[0-9][0-9 ()\-.]{5,22}$/.test(x.riderPhone)) throw new HttpError(422, 'Please check the highlighted fields.', { riderPhone: 'Enter a valid phone number.' });
   const cur = await getDoc(env, 'bookOrders/' + x.id);
@@ -954,25 +982,38 @@ async function adminBookTrack(req, env) {
   if (o.pay !== 'delivery' && !['successful', 'free'].includes(o.paymentStatus)) throw new HttpError(409, 'This order is not paid yet.');
   if (!o.trackingNo) o = { ...o, ...(await bookTrackStart(env, o)) };
   if (!o.trackingNo) throw new HttpError(503, 'Could not create a tracking number. Please try again.');
-  const t = { ...(o.tracking || { stage: 'confirmed', events: [] }) }, now = new Date();
-  t.events = (t.events || []).slice(-40);
+  const t = { ...(o.tracking || { stage: 'confirmed', events: [] }) }, now = new Date(), by = u.email || u.uid;
+  t.events = (t.events || []).slice(-60);
   if (has('eta')) t.eta = x.eta || null;
-  if (has('riderName')) t.rider = x.riderName ? { name: x.riderName, phone: x.riderPhone || '' } : null;
+  if (has('etaWindow')) t.etaWindow = x.etaWindow || null;
+  if (has('riderName')) t.rider = x.riderName ? { name: x.riderName, phone: x.riderPhone || '', vehicle: x.vehicle || 'bike', plate: x.plate || '' } : null;
   if (has('courier')) { t.courier = x.courier || null; t.waybill = x.waybill || null; }
-  const moved = x.stage && (x.stage !== t.stage || x.note);
-  if (moved) { t.events.push({ stage: x.stage, at: now, note: x.note || '', by: u.email || u.uid }); if (x.stage === 'delayed') t.delayed = true; else { t.stage = x.stage; t.delayed = false; } }
+  let moved = false, undone = null;
+  if (x.action === 'undo') {
+    if (t.events.length <= 1) throw new HttpError(409, 'There is no update to undo.');
+    undone = t.events.pop();
+    const last = [...t.events].reverse().find((e) => TRK_STAGES.includes(e.stage));
+    t.stage = last ? last.stage : 'confirmed'; t.delayed = t.events.length ? t.events[t.events.length - 1].stage === 'delayed' : false;
+    const lp = [...t.events].reverse().find((e) => e.place); t.place = lp ? lp.place : null;
+  } else if ((x.stage && x.stage !== t.stage) || x.note || x.place) {
+    moved = true;
+    const st = x.stage || (t.delayed ? 'delayed' : t.stage || 'confirmed');
+    t.events.push({ stage: st, at: now, note: x.note || '', place: x.place || '', by, kind: x.stage && x.stage !== t.stage ? 'stage' : 'update' });
+    if (x.place) t.place = x.place;
+    if (x.stage === 'delayed') t.delayed = true; else if (x.stage) { t.stage = x.stage; t.delayed = false; }
+  }
   const up = { tracking: t, updatedAt: now };
-  const ns = x.stage && TRK_STATUS[x.stage];
-  if (ns && ns !== o.status) { up.status = ns; up.history = (o.history || []).concat([{ status: ns, from: o.status, at: now, by: u.email || u.uid, note: x.note || TRK_LABEL[x.stage] }]); }
-  if (x.stage === 'delivered' && o.pay === 'delivery') up.paymentStatus = 'paid_on_delivery';
+  const ns = moved && x.stage && TRK_STATUS[x.stage];
+  if (ns && ns !== o.status) { up.status = ns; up.history = (o.history || []).concat([{ status: ns, from: o.status, at: now, by, note: x.note || TRK_LABEL[x.stage] }]); }
+  if (moved && x.stage === 'delivered' && o.pay === 'delivery') up.paymentStatus = 'paid_on_delivery';
   await patchDoc(env, 'bookOrders/' + x.id, up);
   let email = 'skipped';
   if (moved && body.notify !== false && o.email) {
-    const done = { ...o, ...up }, title = x.stage === 'delivered' ? 'Your book has been delivered' : TRK_LABEL[x.stage] + ': ' + o.title;
-    const rider = t.rider && ['out_for_delivery', 'shipped', 'in_transit'].includes(x.stage) ? `<p>Your delivery: <b>${esc(t.rider.name)}</b>${t.rider.phone ? ' (' + esc(t.rider.phone) + ')' : ''}</p>` : '';
-    email = await sendEmail(env, { to: o.email, subject: title + ' (' + o.trackingNo + ')', html: emailShell(title, `<p>Dear ${esc(o.fullName)},</p><p>Update on your order of <b>${o.quantity} x ${esc(o.title)}</b>: <b>${esc(TRK_LABEL[x.stage])}</b>.</p>${x.note ? '<p>' + esc(x.note) + '</p>' : ''}${rider}<p>${esc(x.stage === 'delivered' ? 'Thank you for supporting the UbongRich Foundation. We would love to hear what you think of the book.' : trkEtaText(trkEta(done)))}</p><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p><p>Tracking number: ${esc(o.trackingNo)}</p>`), text: title + '. Track: ' + trkLink(env, o.trackingNo) }).catch(() => 'failed');
+    const st = x.stage || t.stage, done = { ...o, ...up }, title = st === 'delivered' ? 'Your book has been delivered' : (x.stage ? TRK_LABEL[st] : 'Update on your book') + ': ' + o.title;
+    const rider = t.rider && ['out_for_delivery', 'shipped', 'in_transit'].includes(st) ? `<p>Your delivery: <b>${esc(t.rider.name)}</b>${t.rider.phone ? ' (' + esc(t.rider.phone) + ')' : ''}</p>` : '';
+    email = await sendEmail(env, { to: o.email, subject: title + ' (' + o.trackingNo + ')', html: emailShell(title, `<p>Dear ${esc(o.fullName)},</p><p>Update on your order of <b>${o.quantity} x ${esc(o.title)}</b>: <b>${esc(TRK_LABEL[st])}</b>.</p>${x.place ? '<p>Now at: <b>' + esc(x.place) + '</b></p>' : ''}${x.note ? '<p>' + esc(x.note) + '</p>' : ''}${rider}<p>${esc(st === 'delivered' ? 'Thank you for supporting the UbongRich Foundation. We would love to hear what you think of the book.' : trkEtaText(trkEta(done)) + (t.etaWindow ? ' Time: ' + t.etaWindow + '.' : ''))}</p><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p><p>Tracking number: ${esc(o.trackingNo)}</p>`), text: title + '. Track: ' + trkLink(env, o.trackingNo) }).catch(() => 'failed');
   }
-  await audit(env, u, 'book_track_' + (x.stage || 'details'), x.id, x.note || '');
+  await audit(env, u, 'book_track_' + (x.action || x.stage || (x.place ? 'location' : 'details')), x.id, x.note || x.place || (undone ? 'undid ' + undone.stage : ''));
   return { ok: true, trackingNo: o.trackingNo, tracking: t, status: up.status || o.status, email, link: trkLink(env, o.trackingNo) };
 }
 

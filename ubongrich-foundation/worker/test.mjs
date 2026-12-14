@@ -5,7 +5,7 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
-const REVMODE = { v: null }, ETAGS = {};
+const REVMODE = { v: null }, ETAGS = {}, SHIP = { v: null };
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
@@ -21,6 +21,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
   if (url === 'https://rtdb.test/site/books/reviewsMode.json') return R(REVMODE.v);
+  if (url === 'https://rtdb.test/site/books/shipping.json') return R(SHIP.v);
   if (url.startsWith('https://rtdb.test/site/books/items/')) {
     const id = url.split('/').pop().replace('.json', '');
     if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
@@ -262,6 +263,12 @@ r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r
 emails = []; r = await call('POST', '/api/admin/books/track', { id: href, stage: 'out_for_delivery', riderName: 'Emeka', riderPhone: '+234 801 234 5678', note: 'Rider is on the way' }, A('ue'));
 r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json(); ok('rider details reach the buyer and they are emailed', tj.stage === 'out_for_delivery' && tj.rider.name === 'Emeka' && emails.some((e) => /Out for delivery/.test(e.subject) && /Emeka/.test(e.html)));
 r = await call('POST', '/api/admin/books/track', { id: href, riderPhone: 'call me' , riderName: 'X'}, A('ue')); ok('rider phone is checked', r.status === 422);
+emails = []; r = await call('POST', '/api/admin/books/track', { id: href, place: 'Itam junction, Uyo', note: 'The dispatch rider is on the way', etaWindow: '2pm - 5pm', riderName: 'Emeka', riderPhone: '+2348012345678', vehicle: 'bike', plate: 'AKD 123 XY' }, A('ue'));
+r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json();
+ok('location check-in shows where the book is, without changing the stage', tj.stage === 'out_for_delivery' && tj.place_now === 'Itam junction, Uyo' && tj.events[0].place === 'Itam junction, Uyo' && tj.events[0].kind === 'update' && tj.etaWindow === '2pm - 5pm' && tj.rider.plate === 'AKD 123 XY' && emails.some((e) => /Itam junction/.test(e.html)));
+r = await call('POST', '/api/admin/books/track', { id: href, action: 'undo' }, A('ue')); r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json();
+ok('staff can undo the last update', tj.events[0].place === '' && tj.stage === 'out_for_delivery' && !tj.place_now);
+r = await call('POST', '/api/admin/books/track', { id: href, vehicle: 'rocket' }, A('ue')); ok('unknown vehicle refused', r.status === 422);
 r = await call('POST', '/api/admin/books/track', { id: href, stage: 'delivered' }, A('ue')); r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json();
 ok('delivered: order closed and pay on delivery marked paid', tj.stage === 'delivered' && !tj.payOnDelivery && store.get('bookOrders/' + href).fields.status.stringValue === 'delivered');
 r = await call('POST', '/api/admin/books/track', { id: bref, stage: 'shipped' }, A('ue')); ok('e-book orders cannot be tracked', r.status === 409);
@@ -270,6 +277,17 @@ r = await call('POST', '/api/admin/books/status', { id: j.reference, status: 'sh
 r = await call('POST', '/api/admin/books/resend', { id: bref }, A('ue')); j = await r.json(); ok('resend gives a fresh download link', r.status === 200 && /download\?ref=/.test(j.downloadUrl));
 r = await call('GET', j.downloadUrl.replace(/^https?:\/\/[^/]*/, ''), undefined, BK); ok('a new link from the admin allows one more download', r.status === 200);
 // discounts, stock, pre-orders
+SHIP.v = { zones: [{ country: 'Nigeria', state: 'Akwa Ibom, Uyo', fee: 1000, minDays: 1, maxDays: 2 }, { country: 'Nigeria', fee: 2500, minDays: 3, maxDays: 6 }, { country: 'Ghana', fee: 9000, minDays: 5, maxDays: 9, name: 'Ghana' }], other: { on: true, fee: 20000, minDays: 10, maxDays: 20 } };
+const shipAt = async (k, address) => { const rr = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', pay: 'delivery', buyer, address: { line: '5 Some Street', ...address }, idempotencyKey: 'bk-ship-' + k.padEnd(10, '0') }, { 'cf-connecting-ip': '9.9.9.' + k.charCodeAt(0) }); const jj = await rr.json(); return { r: rr, j: jj, o: jj.reference && store.get('bookOrders/' + jj.reference) }; };
+let shq = await shipAt('a', { city: 'Uyo', state: 'Akwa Ibom State', country: 'NG' });
+ok('shipping zone: state fee and days are used', shq.o && shq.o.fields.deliveryMinor.integerValue == 100000 && shq.o.fields.amountMinor.integerValue == 600000 && shq.o.fields.shipZone.stringValue === 'Akwa Ibom, Uyo, Nigeria');
+shq = await shipAt('b', { city: 'Ikeja', state: 'Lagos', country: 'Nigeria' }); ok('shipping zone: whole country fee', shq.o && shq.o.fields.deliveryMinor.integerValue == 250000);
+shq = await shipAt('c', { city: 'Accra', state: 'Greater Accra', country: 'ghana' }); ok('shipping zone: another country', shq.o && shq.o.fields.deliveryMinor.integerValue == 900000);
+shq = await shipAt('d', { city: 'Leeds', state: 'Yorkshire', country: 'UK' }); ok('shipping zone: other countries fallback', shq.o && shq.o.fields.deliveryMinor.integerValue == 2000000);
+r = await call('GET', '/api/books/track?no=' + shq.j.trackingNo, undefined, BK); tj = await r.json(); ok('delivery days from the zone shape the expected date', tj.eta && tj.eta.from && tj.shipZone === 'Other countries');
+SHIP.v.zones.push({ country: 'Kenya', minDays: 6, maxDays: 8 }); shq = await shipAt('f', { city: 'Nairobi', state: 'Nairobi', country: 'Kenya' }); ok('zone with no fee uses the book delivery fee', shq.o && shq.o.fields.deliveryMinor.integerValue == 150000 && shq.o.fields.etaDays);
+SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', country: 'Peru' }); ok('no delivery to a country that is switched off', shq.r.status === 422);
+SHIP.v = null;
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000001' }, BK); j = await r.json(); ok('discount lowers the server price', r.status === 200 && ps.get(j.reference).amount === 150000);
 r = await call('POST', '/api/books/order', { bookId: 'x1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000002' }, BK); j = await r.json(); ok('ended discount is not applied', ps.get(j.reference).amount === 200000);
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-pre-00000000001' }, BK); j = await r.json();
