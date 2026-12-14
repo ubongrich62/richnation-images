@@ -40,4 +40,4 @@ jobs:
         run: npm install && npm test
       - name: Admin portal and CSP tests (browser)
         working-directory: ${{ env.PKG }}
-        run: npm install --no-save playwright && npx playwright install --with-deps chromium && node security-tests/admin/admin-security.test.cjs
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium && node security-tests/admin/admin-security.test.cjs && node security-tests/admin/fetchfallback.test.cjs
