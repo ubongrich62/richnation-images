@@ -34,6 +34,8 @@ await t('RTDB: visitors can send a valid contact message', assertSucceeds(set(pu
 await t('RTDB: contact message with a bad email is refused', assertFails(set(push(ref(D(anon), 'messages')), { name: 'Ada', email: '<script>', subject: 'Hi', message: 'Hello', createdAt: serverTimestamp() })));
 await t('RTDB: contact message with extra fields is refused', assertFails(set(push(ref(D(anon), 'messages')), { name: 'Ada', email: 'ada@x.org', subject: 'Hi', message: 'Hello', createdAt: serverTimestamp(), isAdmin: true })));
 await t('RTDB: oversized contact message is refused', assertFails(set(push(ref(D(anon), 'messages')), { name: 'Ada', email: 'ada@x.org', subject: 'Hi', message: 'x'.repeat(5001), createdAt: serverTimestamp() })));
+await t('RTDB: visitors cannot read or set message read marks', assertFails(set(ref(D(anon), 'msgRead/m1'), true)));
+await t('RTDB: site admins can mark a message as read', assertSucceeds(set(ref(D(site), 'msgRead/m1'), true)));
 await t('RTDB: visitors cannot edit or delete an existing message', assertFails(set(ref(D(anon), 'messages/m1'), null)));
 await t('RTDB: admin can delete a message', assertSucceeds(remove(ref(D(site), 'messages/m1'))));
 await t('RTDB: admin can upload a JPEG image', assertSucceeds(set(push(ref(D(site), 'media')), { data: 'data:image/jpeg;base64,/9j/AAAA', name: 'a.jpg', createdAt: 1 })));

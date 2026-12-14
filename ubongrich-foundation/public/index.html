@@ -774,6 +774,30 @@ html[data-motion=off] .ptnlogo,html[data-motion=off] .ptnl::after{animation:none
 html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-theme=dark] main .bkst.low{background:#3a2a10;color:#ffcc80}html[data-theme=dark] main .bkst.pre{background:#2a2140;color:#d1c4e9}html[data-theme=dark] main .bkends{color:#ff8a80}
 #bkm .bkst{background:#e8f5e9!important;color:#1b5e20!important}#bkm .bkst.low{background:#fff3e0!important;color:#b45300!important}#bkm .bkst.pre{background:#ede7f6!important;color:#4527a0!important}#bkm .rvbar i{background:#e6e6e6!important}#bkm .rvrep{background:#f4f4f4!important;color:#222}#bkm .bkdeal{background:linear-gradient(90deg,#ffebee,#fff3e0)!important;color:#8a1c1c!important}#bkm .bkpre{background:#ede7f6!important;color:#311b92!important}
 @media(max-width:560px){.rvsum{grid-template-columns:1fr}.rvbig{flex-direction:row;gap:10px}.rvbig b{font-size:2.4rem}.bkmeta1{padding:2px 10px;min-width:0}}
+
+/* compact book cards: same content, about half the height */
+.bkgrid{grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:18px}
+.bk{padding:14px 14px 14px;gap:6px}
+.bkc{padding:8px 0 4px}
+.bk .b3d{width:min(118px,58%)}
+.bk:hover .b3d,.bkc:focus-visible .b3d{transform:perspective(900px) rotateY(-4deg) translateY(-6px) scale(1.04)}
+.bk h3{font-size:1rem;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px}
+.bk .bka{margin:-4px 0 0;font-size:.8rem}
+.bkrt{margin:0;font-size:.76rem;gap:3px}
+.bkrt .lk{font-size:.74rem}
+.bksold{font-size:.74rem}
+.bkp{display:grid;gap:4px;margin:2px 0 0}
+.bkp>span{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;font-size:.78rem;white-space:nowrap}
+.bkp em{font-style:normal;font-weight:600;opacity:.85}
+.bkp .pv{font-style:normal;text-align:right}
+.bkrt{flex-wrap:wrap;justify-content:flex-start;text-align:left;row-gap:0}.bkrt .lk{white-space:nowrap}
+.bk .bkst{font-size:.68rem;padding:2px 8px}
+.bk > p:not(.bka):not(.bkrt):not(.bkp):not(.bkends){margin:0!important}
+.bkends{font-size:.72rem;margin:0}
+.bk .btn{align-self:stretch;text-align:center;justify-content:center;padding:10px 14px;font-size:.82rem;margin-top:6px}
+.bkoff{top:8px;left:8px;font-size:.74rem;padding:4px 8px}
+.bkbadge{top:10px;right:10px;font-size:.62rem;padding:4px 9px}
+@media(max-width:520px){.bkgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.bk{padding:10px}.bk .b3d{width:min(96px,62%)}.bk h3{font-size:.9rem}.bkp>span{font-size:.7rem;padding:4px 7px;white-space:normal;flex-wrap:wrap}.bkp .pv{margin-left:auto}.bk .btn{font-size:.74rem;padding:9px 8px}.bkrt,.bkrt .lk{font-size:.68rem}.bkrt .lk{white-space:normal;text-align:left}}
 </style>
 </head>
 <body>
@@ -1439,8 +1463,8 @@ function bookCard(b){const a=mk('article','bk');a.dataset.mo='rise';const c=mk('
 const dp=bkDisc(b);if(dp){const g=mk('span','bkoff');g.textContent='-'+dp+'%';a.append(g)}
 if(b.badge){const g=mk('span','bkbadge');g.textContent=b.badge;a.append(g)}
 const h=mk('h3');h.textContent=b.title;a.append(h);if(b.author){const p=mk('p','bka');p.textContent='by '+b.author;a.append(p)}
-const st=BKREV&&BKREV.stats&&BKREV.stats[b.id],rv=mk('p','bkrt');rv.innerHTML=(st?'<b>'+st.avg.toFixed(1)+'</b> '+bkStars(st.avg)+' <button type="button" class="lk" data-bk="'+bkE(b.id)+'" data-bkr="1">('+st.count+' review'+(st.count===1?'':'s')+')</button>':'<button type="button" class="lk" data-bk="'+bkE(b.id)+'" data-bkr="1">'+bkStars(0)+' Be the first to review</button>')+(+b.soldCount>0?' <span class="bksold">&middot; '+bkSold(b.soldCount)+' sold</span>':'');a.append(rv);
-const cur=b.currency||'NGN',pr=mk('p','bkp');if(b.softPrice>0||b.softFree){const s=mk('span');s.innerHTML='E-book '+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'<b>free</b>');pr.append(s)}if(b.hardPrice>0){const s=mk('span');s.innerHTML='Hard copy '+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0);pr.append(s)}a.append(pr);
+const st=BKREV&&BKREV.stats&&BKREV.stats[b.id],rv=mk('p','bkrt');rv.innerHTML=(st?'<b>'+st.avg.toFixed(1)+'</b> '+bkStars(st.avg)+' <button type="button" class="lk" data-bk="'+bkE(b.id)+'" data-bkr="1">('+st.count+' review'+(st.count===1?'':'s')+')</button>':'<button type="button" class="lk" data-bk="'+bkE(b.id)+'" data-bkr="1">'+bkStars(0)+' Be first to review</button>')+(+b.soldCount>0?' <span class="bksold">&middot; '+bkSold(b.soldCount)+' sold</span>':'');a.append(rv);
+const cur=b.currency||'NGN',pr=mk('p','bkp');if(b.softPrice>0||b.softFree){const s=mk('span');s.innerHTML='<em>E-book</em><i class="pv">'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'<b>free</b>')+'</i>';pr.append(s)}if(b.hardPrice>0){const s=mk('span');s.innerHTML='<em>Hard copy</em><i class="pv">'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+'</i>';pr.append(s)}a.append(pr);
 const sx=bkStockTxt(b);if(sx){const p=mk('p');p.style.margin='0 0 10px';p.innerHTML=sx;a.append(p)}
 if(dp&&b.discountEnds){const p=mk('p','bkends');p.textContent='Offer ends '+bkDate(b.discountEnds);a.append(p)}
 const o=mk('button','btn');o.type='button';o.dataset.bk=b.id;o.textContent=b.hardPrice>0&&!(b.softPrice>0||b.softFree)&&bkPre(b,1)?'Pre-order now':b.btn||'Order now';a.append(o);return a}
