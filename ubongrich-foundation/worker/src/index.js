@@ -1,6 +1,6 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
 import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, countWhere, FsError, token as gToken } from './firestore.js';
-import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
+import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
 
 const DEFAULTS = {
   amounts: { NGN: [5000, 10000, 25000, 50000, 100000] },
@@ -27,8 +27,18 @@ async function settings(env) {
 }
 const activeProjects = (s) => (Array.isArray(s.projects) ? s.projects : []).filter((p) => p && p.active !== false && p.id && p.name).map((p) => ({ id: String(p.id), name: String(p.name), description: String(p.description || '') }));
 
+// Sent with every API answer: no framing, no sniffing, HTTPS only, no referrer leaks, no powerful browser features.
+const SEC_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'cross-origin-opener-policy': 'same-origin',
+};
 function headers(req, env, extra = {}) {
-  const h = { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', ...extra };
+  const h = { ...SEC_HEADERS, 'cache-control': 'no-store', ...extra };
   const o = req.headers.get('origin');
   if (o && (env.ALLOWED_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean).includes(o)) { h['access-control-allow-origin'] = o; h.vary = 'Origin'; h['access-control-allow-headers'] = 'content-type'; h['access-control-allow-methods'] = 'GET,POST,OPTIONS'; }
   return h;
@@ -383,10 +393,69 @@ async function who(req, env, roles) {
   const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
   if (!m) throw new HttpError(401, 'Please sign in.');
   const u = await verifyIdToken(env, m[1]);
+  sessionRules(env, u);
   const d = await getDoc(env, 'admins/' + u.uid);
   const role = d && d.data.role;
   if (!role || !roles.includes(role)) throw new HttpError(403, 'You do not have permission to do this.');
   return { ...u, role };
+}
+// Server-side session rules, enforced on every admin request whatever the browser says.
+// ADMIN_SESSION_HOURS (default 12): a sign-in older than this must sign in again.
+// REQUIRE_MFA = "true": only sign-ins that used a second factor (authenticator app code) are accepted.
+function sessionRules(env, u) {
+  const hrs = Math.min(168, Math.max(1, Number(env.ADMIN_SESSION_HOURS) || 12));
+  if (u.authTime && Date.now() / 1000 - u.authTime > hrs * 3600) throw new HttpError(401, 'Your session has ended. Please sign in again.');
+  if (String(env.REQUIRE_MFA || '').toLowerCase() === 'true' && !u.mfa) throw new HttpError(403, 'Two-step sign-in is required. Sign out, then sign in with your authenticator code.');
+}
+const ipOf = (req) => req.headers.get('cf-connecting-ip') || 'unknown';
+const cc = (req) => { const c = (req.cf && req.cf.country) || req.headers.get('cf-ipcountry') || ''; return /^[A-Z0-9]{2}$/.test(c) ? c : 'XX'; };
+const maskEmail = (e) => { const [a, d] = String(e || '').toLowerCase().split('@'); return a && d ? a.slice(0, 2) + '***@' + d : ''; };
+async function rtdbAdmin(env, uid) {
+  if (!env.FIREBASE_DATABASE_URL || !/^[A-Za-z0-9]{1,128}$/.test(uid)) return false;
+  try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/admins/' + uid + '.json', { headers: { authorization: 'Bearer ' + (await gToken(env)) } }); return r.ok && (await r.json()) === true; }
+  catch { return false; }
+}
+// The admin portal calls this right after a successful sign-in. It records the sign-in in the audit log
+// and alerts the foundation when an account signs in from a new device or country.
+async function adminSession(req, env) {
+  await rateLimit(env, req, 'sess', 20, 600);
+  const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
+  if (!m) throw new HttpError(401, 'Please sign in.');
+  const u = await verifyIdToken(env, m[1]);
+  sessionRules(env, u);
+  const d = await getDoc(env, 'admins/' + u.uid);
+  const role = (d && d.data.role) || ((await rtdbAdmin(env, u.uid)) ? 'site-editor' : '');
+  if (!role) throw new HttpError(403, 'You do not have permission to do this.');
+  const ua = (req.headers.get('user-agent') || '').slice(0, 300), country = cc(req);
+  const dev = hex(await sha256('dev:' + u.uid + '|' + ua)).slice(0, 20);
+  const st = await getDoc(env, 'adminSecurity/' + u.uid).catch(() => null);
+  const known = (st && st.data.devices) || [], countries = (st && st.data.countries) || [];
+  const newDev = !known.includes(dev), newCountry = !countries.includes(country);
+  const data = { devices: [...new Set([dev, ...known])].slice(0, 20), countries: [...new Set([country, ...countries])].slice(0, 20), lastLoginAt: new Date(), lastCountry: country, logins: ((st && st.data.logins) || 0) + 1, mfa: u.mfa };
+  try { if (st) await patchDoc(env, 'adminSecurity/' + u.uid, data); else await createDoc(env, 'adminSecurity', u.uid, data); } catch (e) { console.error('adminSecurity', e.message); }
+  const who_ = { uid: u.uid, email: u.email, role };
+  await audit(env, who_, 'admin_login', u.uid, `country ${country}${u.mfa ? ', two-step' : ''}${newDev ? ', new device' : ''}`);
+  if (st && (newDev || newCountry)) await notifyFoundation(env, 'Admin sign-in from a new ' + (newCountry ? 'country' : 'device'), `<p>${esc(maskEmail(u.email))} (${esc(role)}) signed in to the admin portal from <b>${esc(country)}</b> on a ${newDev ? 'new' : 'known'} device at ${new Date().toUTCString()}.</p><p>If this was not you or your team, change the password at once and remove the account's admin role.</p>`);
+  return { ok: true, newDevice: newDev, mfa: u.mfa, sessionHours: Math.min(168, Math.max(1, Number(env.ADMIN_SESSION_HOURS) || 12)), requireMfa: String(env.REQUIRE_MFA || '').toLowerCase() === 'true' };
+}
+// The admin sign-in page reports failed attempts here (no password is ever sent). Repeated failures raise an alert.
+async function authFailed(req, env) {
+  await rateLimit(env, req, 'afail', 10, 600);
+  const b = await readJson(req, 1000);
+  const email = typeof b.email === 'string' && b.email.length < 255 ? b.email.trim().toLowerCase() : '';
+  const code = typeof b.code === 'string' && /^[a-z/-]{1,60}$/.test(b.code) ? b.code : 'unknown';
+  const win = Math.floor(Date.now() / 900000), ipH = hex(await sha256('ip:' + ipOf(req))).slice(0, 16);
+  const id = ipH + '_' + win;
+  let n = 1;
+  try {
+    const cur = await getDoc(env, 'loginFailures/' + id);
+    n = ((cur && cur.data.count) || 0) + 1;
+    if (cur) await patchDoc(env, 'loginFailures/' + id, { count: n, lastAt: new Date(), lastEmail: maskEmail(email) });
+    else await createDoc(env, 'loginFailures', id, { count: 1, firstAt: new Date(), lastAt: new Date(), country: cc(req), lastEmail: maskEmail(email) });
+  } catch (e) { console.error('loginFailures', e.message); }
+  if (n === 3 || n === 5 || n === 10) await audit(env, { uid: 'anonymous', email: '', role: 'none' }, 'admin_login_failed', maskEmail(email) || 'unknown', `${n} failed attempts in 15 minutes from one address (country ${cc(req)}, ${code})`);
+  if (n === 5) await notifyFoundation(env, 'Warning: repeated failed admin sign-ins', `<p>${n} failed sign-in attempts to the admin portal in 15 minutes from one internet address in <b>${esc(cc(req))}</b>, for ${esc(maskEmail(email) || 'an unknown account')}.</p><p>If this was not you, make sure every admin uses a strong unique password and two-step sign-in.</p>`);
+  return { ok: true };
 }
 async function audit(env, u, action, target, detail) {
   try { await createDoc(env, 'auditLog', Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8), { at: new Date(), by: u.email || u.uid, uid: u.uid, role: u.role, action, target: target || null, detail: detail || '' }); }
@@ -480,12 +549,14 @@ async function rebuildTotals(env) {
   return incr;
 }
 async function adminRecompute(req, env) {
+  await rateLimit(env, req, 'recomp', 10, 60);
   const u = await who(req, env, ['owner', 'admin']);
   const incr = await rebuildTotals(env);
   await audit(env, u, 'totals_recomputed', 'stats/totals', Object.keys(incr).length + ' fields');
   return { ok: true, fields: Object.keys(incr).length };
 }
 async function adminNotifyTest(req, env) {
+  await rateLimit(env, req, 'ntest', 5, 60);
   const u = await who(req, env, FIN);
   const r = await notifyFoundation(env, 'Test alert from your admin portal', `<p>If you can read this, alerts work. Sent by ${esc(u.email || u.uid)}.</p>`);
   return { ...r, configured: { email: !!env.NOTIFY_EMAIL, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), push: r.push !== 'not_configured' } };
@@ -493,8 +564,8 @@ async function adminNotifyTest(req, env) {
 // What is connected. Used by the admin dashboard "System check". Reveals no secrets.
 async function health(env) {
   let firestore = 'not_configured';
-  if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { firestore = 'failed: ' + String(e.message).slice(0, 120); } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'books3', time: new Date().toISOString() };
+  if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { console.error('health', e.message); firestore = 'failed'; } }
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'security1', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -843,6 +914,14 @@ async function bookDownload(req, env) {
 // E-book files uploaded straight from the admin are kept private in Firestore bookFileChunks, in pieces of up to 720 KB.
 const UP_ID = /^[0-9A-Z]{16}$/, CHUNK = 720000, MAX_FILE = 20 * 1024 * 1024;
 const FILE_TYPES = { 'application/pdf': 'pdf', 'application/epub+zip': 'epub' };
+// Checks the file's first bytes (its "magic number"), so a renamed program or web page cannot pass as an e-book.
+function fileSignatureOk(type, b64) {
+  let head = '';
+  try { head = atob(String(b64 || '').slice(0, 96)); } catch { return false; }
+  if (type === 'application/pdf') return head.slice(0, 5) === '%PDF-';
+  if (type === 'application/epub+zip') return head.slice(0, 4) === 'PK\x03\x04'; // EPUB is a ZIP container
+  return false;
+}
 async function adminBookChunk(req, env) {
   await rateLimit(env, req, 'upl', 120, 60);
   await who(req, env, BOOK_STAFF);
@@ -859,7 +938,10 @@ async function adminBookChunksDone(req, env, ctx) {
   const u = await who(req, env, BOOK_STAFF);
   const x = check({ bookId: { req: 1, re: BOOK_ID }, uploadId: { req: 1, re: UP_ID }, total: { req: 1, type: 'number', min: 1, max: 30 }, size: { req: 1, type: 'number', min: 1, max: MAX_FILE }, name: { req: 1, max: 120 }, type: { req: 1, in: Object.keys(FILE_TYPES) } }, await readJson(req));
   if (Math.ceil(x.size / CHUNK) !== x.total) throw new HttpError(422, 'The file size does not match its parts.');
-  for (let i = 0; i < x.total; i++) if (!(await getDoc(env, `bookFileChunks/${x.bookId}_${x.uploadId}_${i}`))) throw new HttpError(409, 'Part ' + (i + 1) + ' of the file is missing. Please upload it again.');
+  const first = await getDoc(env, `bookFileChunks/${x.bookId}_${x.uploadId}_0`);
+  if (!first) throw new HttpError(409, 'Part 1 of the file is missing. Please upload it again.');
+  if (!fileSignatureOk(x.type, first.data.data)) throw new HttpError(422, 'This file is not a real ' + FILE_TYPES[x.type].toUpperCase() + ' file. Please upload the original PDF or EPUB.');
+  for (let i = 1; i < x.total; i++) if (!(await getDoc(env, `bookFileChunks/${x.bookId}_${x.uploadId}_${i}`))) throw new HttpError(409, 'Part ' + (i + 1) + ' of the file is missing. Please upload it again.');
   const prev = await getDoc(env, 'bookFiles/' + x.bookId);
   const rec = { url: null, uploadId: x.uploadId, total: x.total, size: x.size, name: x.name.replace(/[^\w .()-]/g, '_'), type: x.type, updatedAt: new Date(), by: u.email || u.uid };
   if (prev) await patchDoc(env, 'bookFiles/' + x.bookId, rec); else await createDoc(env, 'bookFiles', x.bookId, rec);
@@ -950,6 +1032,8 @@ export default {
         case 'POST /api/notify/contact': return json(req, env, await contactPing(req, env));
         case 'POST /api/chat/send': return json(req, env, await chatSend(req, env, ctx));
         case 'GET /api/chat/poll': return json(req, env, await chatPoll(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/admin/session': return json(req, env, await adminSession(req, env));
+        case 'POST /api/auth/failed': return json(req, env, await authFailed(req, env));
         case 'POST /api/admin/chat/reply': return json(req, env, await adminChatReply(req, env));
         case 'POST /api/admin/chat/status': return json(req, env, await adminChatStatus(req, env));
         case 'POST /api/admin/expenses': return json(req, env, await adminExpense(req, env));

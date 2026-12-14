@@ -1,0 +1,10 @@
+# Put this file in your GitHub repository at: .github/dependabot.yml
+# Change "directory" to the folder that holds package.json (for example "/ubongrich-package-updated (1)").
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly }

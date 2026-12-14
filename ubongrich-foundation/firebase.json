@@ -1,1 +1,1 @@
-{"database":{"rules":"database.rules.json"},"firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"}}
+{"database":{"rules":"database.rules.json"},"firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"},"emulators":{"database":{"host":"127.0.0.1","port":9000},"firestore":{"host":"127.0.0.1","port":8080},"hub":{"host":"127.0.0.1"},"logging":{"host":"127.0.0.1"},"ui":{"enabled":false}}}

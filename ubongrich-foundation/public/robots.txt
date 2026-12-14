@@ -1,3 +1,25 @@
+# Search engines are welcome. The admin portal and the API are private.
 User-agent: *
 Allow: /
 Disallow: /admin/
+Disallow: /api/
+
+# Bulk copying for AI training is not permitted (see Terms and Conditions).
+User-agent: GPTBot
+Disallow: /
+User-agent: CCBot
+Disallow: /
+User-agent: Google-Extended
+Disallow: /
+User-agent: anthropic-ai
+Disallow: /
+User-agent: ClaudeBot
+Disallow: /
+User-agent: Bytespider
+Disallow: /
+User-agent: PerplexityBot
+Disallow: /
+User-agent: Applebot-Extended
+Disallow: /
+User-agent: meta-externalagent
+Disallow: /

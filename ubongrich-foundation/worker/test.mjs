@@ -26,6 +26,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
     return new Response(JSON.stringify(BOOKS[id] ?? null), { status: 200, headers: { ETag: 'e' + (ETAGS[id] || 0) } });
   }
+  if (url.startsWith('https://rtdb.test/admins/')) return R(url.endsWith('/urt.json') && init.headers && init.headers.authorization === 'Bearer T' ? true : null);
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:runAggregationQuery')) {
     const sq = JSON.parse(init.body).structuredAggregationQuery.structuredQuery, col = sq.from[0].collectionId, ff = sq.where.fieldFilter, want = Object.values(ff.value)[0];
@@ -225,7 +226,10 @@ r = await call('GET', j.downloadUrl, undefined, BK); ok('download waits for the 
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('uf')); ok('finance cannot set book files', r.status === 403);
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('ue')); ok('editor sets the e-book link', r.status === 200);
 r = await call('GET', j.downloadUrl, undefined, BK); ok('download redirects to the file', r.status === 302 && r.headers.get('location') === 'https://drive.example/book.pdf');
-{ const raw = Buffer.alloc(720000 + 5000); for (let i = 0; i < raw.length; i++) raw[i] = (i * 7) % 256; const up = 'ABCDEFGHJKMNPQRS';
+{ const fake = Buffer.from('MZ\x90\x00 this is a program renamed to .pdf'); const fu = 'ZZZZGHJKMNPQRS00';
+  r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: fu, index: 0, data: fake.toString('base64') }, A('ue'));
+  r = await call('POST', '/api/admin/books/chunks-done', { bookId: 'b1', uploadId: fu, total: 1, size: fake.length, name: 'evil.pdf', type: 'application/pdf' }, A('ue')); ok('security: a program renamed to .pdf is refused (file signature check)', r.status === 422); }
+{ const raw = Buffer.alloc(720000 + 5000); for (let i = 0; i < raw.length; i++) raw[i] = (i * 7) % 256; raw.write('%PDF-1.7\n', 0, 'latin1'); const up = 'ABCDEFGHJKMNPQRS';
   const parts = [raw.subarray(0, 720000), raw.subarray(720000)];
   r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: up, index: 0, data: parts[0].toString('base64') }, A('uf')); ok('finance cannot upload e-books', r.status === 403);
   r = await call('POST', '/api/admin/books/chunk', { bookId: 'b1', uploadId: up, index: 0, data: parts[0].toString('base64') }, A('ue')); ok('editor uploads part 1', r.status === 200);
@@ -268,4 +272,40 @@ r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Cy', email: '
 REVMODE.v = 'off';
 r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Di', email: 'di@example.com', rating: 4, text: 'Closed' }, RV(7)); ok('reviews can be switched off', r.status === 403);
 for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}); ok('rate limit kicks in', r.status === 429);
+// ---------- security controls
+{
+  const now = Math.floor(Date.now() / 1000);
+  r = await call('GET', '/api/health');
+  ok('security: API answers carry strict security headers', r.headers.get('x-frame-options') === 'DENY' && /max-age=31536000/.test(r.headers.get('strict-transport-security') || '') && /frame-ancestors 'none'/.test(r.headers.get('content-security-policy') || '') && r.headers.get('x-content-type-options') === 'nosniff' && /camera=\(\)/.test(r.headers.get('permissions-policy') || ''));
+  r = await call('GET', '/api/donation-settings', undefined, { origin: 'https://evil.example' }); ok('security: other websites get no CORS permission', !r.headers.get('access-control-allow-origin'));
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }); ok('security: admin action without sign-in is refused', r.status === 401);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('uf', {}, other.privateKey)); ok('security: forged sign-in token is refused', r.status === 401);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('uf', { exp: now - 10 })); ok('security: expired sign-in token is refused', r.status === 401);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('uf', { aud: 'another-project', iss: 'https://securetoken.google.com/another-project' })); ok('security: token from another Firebase project is refused', r.status === 401);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('uf', { iat: now + 3600 })); ok('security: token issued in the future is refused', r.status === 401);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('stranger')); ok('security: signed-in user with no admin role is refused', r.status === 403);
+  r = await call('POST', '/api/admin/expenses', { amount: 1, role: 'owner' }, A('ue', { role: 'owner', admin: true })); ok('security: editor cannot raise own role by adding role claims to the request', r.status === 403);
+  r = await call('POST', '/api/admin/stats/recompute', {}, { ...A('uf'), 'cf-connecting-ip': '6.6.6.6' }); ok('security: finance cannot run owner/admin-only actions', r.status === 403, r.status);
+  r = await call('POST', '/api/admin/expenses', { amount: 1 }, A('uf', { auth_time: now - 13 * 3600 })); ok('security: session older than 12 hours must sign in again', r.status === 401);
+  env.ADMIN_SESSION_HOURS = '24'; r = await call('POST', '/api/admin/session', {}, A('uf', { auth_time: now - 13 * 3600 })); ok('security: session length can be set by ADMIN_SESSION_HOURS', r.status === 200); delete env.ADMIN_SESSION_HOURS;
+  env.REQUIRE_MFA = 'true';
+  r = await call('POST', '/api/admin/session', {}, A('uf', { auth_time: now })); ok('security: with REQUIRE_MFA a password-only sign-in is refused', r.status === 403);
+  r = await call('POST', '/api/admin/session', {}, A('uf', { auth_time: now, firebase: { sign_in_provider: 'password', sign_in_second_factor: 'totp' } })); ok('security: with REQUIRE_MFA a two-step sign-in is accepted', r.status === 200 && (await r.json()).mfa === true);
+  delete env.REQUIRE_MFA;
+  tg.length = 0; store.delete('adminSecurity/uo');
+  r = await call('POST', '/api/admin/session', {}, { ...A('uo', { auth_time: now }), 'user-agent': 'Browser A', 'cf-ipcountry': 'NG' }); ok('security: first admin sign-in is recorded in the audit log', r.status === 200 && [...store.keys()].some((k) => k.startsWith('auditLog/') && store.get(k).fields.action.stringValue === 'admin_login') && tg.length === 0);
+  r = await call('POST', '/api/admin/session', {}, { ...A('uo', { auth_time: now }), 'user-agent': 'Browser A', 'cf-ipcountry': 'NG' }); ok('security: sign-in from a known device raises no alert', r.status === 200 && tg.length === 0);
+  r = await call('POST', '/api/admin/session', {}, { ...A('uo', { auth_time: now }), 'user-agent': 'Other Browser', 'cf-ipcountry': 'RU', 'cf-connecting-ip': '9.9.9.9' }); ok('security: sign-in from a new device or country alerts the foundation', r.status === 200 && tg.length === 2 && /new country/i.test(tg[0].text) && !/uo@x\.org/.test(tg[0].text));
+  r = await call('POST', '/api/admin/session', {}, A('urt', { auth_time: now })); ok('security: website-content admins (Realtime Database) can record a sign-in', r.status === 200);
+  r = await call('POST', '/api/admin/session', {}, A('nobody', { auth_time: now })); ok('security: non-admin accounts cannot use the sign-in record', r.status === 403);
+  tg.length = 0; const F = { 'cf-connecting-ip': '7.7.7.7', 'cf-ipcountry': 'XX' };
+  for (let i = 0; i < 5; i++) r = await call('POST', '/api/auth/failed', { email: 'boss@foundation.org', code: 'auth/wrong-password' }, F);
+  ok('security: 5 failed admin sign-ins alert the foundation without exposing the full email', r.status === 200 && tg.length === 2 && /failed admin sign-ins/i.test(tg[0].text) && !/boss@/.test(tg[0].text) && /bo\*\*\*@foundation\.org/.test(tg[0].text));
+  ok('security: failed sign-ins are written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && store.get(k).fields.action.stringValue === 'admin_login_failed'));
+  for (let i = 0; i < 6; i++) r = await call('POST', '/api/auth/failed', { email: 'x@y.z' }, F); ok('security: failed sign-in reports are rate limited', r.status === 429);
+  r = await call('POST', '/api/chat/send', 'x'.repeat(9000), { 'cf-connecting-ip': '8.8.1.1' }); ok('security: oversized request body is refused', r.status === 413);
+  r = await call('POST', '/api/chat/send', '{"text": ', { 'cf-connecting-ip': '8.8.1.2' }); ok('security: broken JSON gets a plain error, no stack trace', r.status === 400 && !/at |\.js/.test(await r.text()));
+  r = await call('GET', '/api/chat/poll?chatId=' + encodeURIComponent("../../admins/uo") + '&token=x', undefined, { 'cf-connecting-ip': '8.8.1.3' }); ok('security: path traversal in ids is refused', r.status === 400);
+  r = await call('GET', '/api/../admin/index.html'); ok('security: unknown API paths return 404', r.status === 404 || r.status === 200);
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

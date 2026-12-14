@@ -1,0 +1,43 @@
+# Security checks that run on every push and pull request.
+# Put this file in your GitHub repository at: .github/workflows/security-checks.yml
+# It finds the site package by itself (the folder that holds worker/test.mjs).
+name: Security checks
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"   # every Monday, to catch newly published vulnerabilities
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan the code and its history for leaked secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Find the site package
+        run: echo "PKG=$(dirname "$(dirname "$(find . -path ./node_modules -prune -o -name test.mjs -path '*worker/test.mjs' -print | head -1)")")" >> "$GITHUB_ENV"
+      - name: Dependency audit (fails on high or critical problems)
+        working-directory: ${{ env.PKG }}
+        run: npm ci && npm audit --audit-level=high
+      - name: Worker tests (payments, admin permissions, security controls)
+        working-directory: ${{ env.PKG }}
+        run: node worker/test.mjs
+      - name: Database rules tests (Firebase emulator)
+        working-directory: ${{ env.PKG }}/security-tests/rules
+        run: npm install && npm test
+      - name: Admin portal and CSP tests (browser)
+        working-directory: ${{ env.PKG }}
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium && node security-tests/admin/admin-security.test.cjs

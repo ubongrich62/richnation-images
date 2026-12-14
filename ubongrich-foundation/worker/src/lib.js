@@ -150,6 +150,8 @@ export async function verifyIdToken(env, token) {
     const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64uBytes(sg), enc.encode(h + '.' + p));
     const now = Date.now() / 1000;
     if (!ok || pl.aud !== env.FIREBASE_PROJECT_ID || pl.iss !== 'https://securetoken.google.com/' + env.FIREBASE_PROJECT_ID || !(pl.exp > now) || !pl.sub) throw 0;
-    return { uid: pl.sub, email: pl.email || '' };
+    if (typeof pl.iat === 'number' && pl.iat > now + 300) throw 0; // issued in the future: clock trick or forged
+    const fb = pl.firebase || {};
+    return { uid: pl.sub, email: pl.email || '', authTime: Number(pl.auth_time) || 0, mfa: !!fb.sign_in_second_factor };
   } catch (e) { if (e instanceof HttpError) throw e; throw bad(); }
 }
