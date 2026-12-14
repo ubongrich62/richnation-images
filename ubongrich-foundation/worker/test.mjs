@@ -239,12 +239,36 @@ r = await call('GET', j.downloadUrl, undefined, BK); ok('download redirects to t
   r = await call('GET', j.downloadUrl, undefined, BK); const got = Buffer.from(await r.arrayBuffer());
   ok('buyer downloads the uploaded PDF intact', r.status === 200 && r.headers.get('content-type') === 'application/pdf' && /attachment; filename="Restoring Hope.pdf"/.test(r.headers.get('content-disposition')) && got.equals(raw)); }
 r = await call('GET', '/api/books/download?ref=' + bref + '&t=' + 'A'.repeat(32), undefined, BK); ok('wrong download token refused', r.status === 404);
+{ const dl = j.downloadUrl, old = new Date(Date.now() - 3600e3).toISOString(); store.get('bookOrders/' + bref).fields.firstDlAt = { timestampValue: old };
+  r = await call('GET', dl, undefined, BK); ok('one download per purchase: a second download later is refused', r.status === 404 && /already been downloaded/.test(await r.text()));
+  r = await call('GET', dl, undefined, { ...BK, range: 'bytes=1000-' }); ok('one download per purchase: resuming after 30 minutes is refused', r.status === 404);
+  store.get('bookOrders/' + bref).fields.firstDlAt = { timestampValue: new Date(Date.now() - 10 * 60e3).toISOString() };
+  r = await call('GET', dl, undefined, { ...BK, range: 'bytes=1000-' }); ok('a broken download may resume within 30 minutes', r.status === 200);
+  r = await call('GET', dl, undefined, BK); ok('but a fresh second download after 2 minutes is refused', r.status === 404);
+  r = await call('GET', '/api/books/verify?reference=' + bref, undefined, BK); const v = await r.json(); ok('after downloading, the thank-you page no longer offers the link', !v.downloadUrl && v.downloaded === true); }
 r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000002' }, BK); j = await r.json();
 const href = j.reference; ok('pay on delivery order alerts the admin with the address', r.status === 200 && j.pay === 'delivery' && store.get('bookOrders/' + href).fields.amountMinor.integerValue === '1150000' && emails.some((e) => /hard copy book order/.test(e.subject) && /12 Hope Street/.test(e.html)));
+const trk = j.trackingNo; ok('hard copy order gets a tracking number and no download link', /^UR-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(trk || '') && !j.downloadUrl && j.eta && j.eta.from && j.eta.to);
+ok('buyer email carries the tracking number and expected delivery', emails.some((e) => e.to[0] === 'tola@example.com' && e.html.includes(trk) && /Expected delivery/.test(e.html) && /#track\/UR-/.test(e.html)));
+r = await call('GET', '/api/books/track?no=' + trk.toLowerCase(), undefined, BK); let tj = await r.json();
+ok('anyone with the tracking number sees the progress (no street address or email)', r.status === 200 && tj.stage === 'confirmed' && tj.place === 'Uyo, Akwa Ibom, Nigeria' && !JSON.stringify(tj).includes('12 Hope Street') && !JSON.stringify(tj).includes('tola@') && tj.payOnDelivery && tj.events.length === 1);
+r = await call('GET', '/api/books/track?no=UR-AAAA-AAAA', undefined, BK); ok('unknown tracking number is 404', r.status === 404);
+r = await call('GET', '/api/books/track?no=../../x', undefined, BK); ok('badly formed tracking number is refused', r.status === 400);
+r = await call('POST', '/api/admin/books/track', { id: href, stage: 'preparing' }, A('uf')); ok('finance cannot update tracking', r.status === 403);
+r = await call('POST', '/api/admin/books/track', { id: href, stage: 'preparing', note: 'Wrapping it now', eta: '2027-01-08' }, A('ue')); ok('staff moves the order to packing with a delivery date', r.status === 200 && store.get('bookOrders/' + href).fields.status.stringValue === 'processing');
+r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json(); ok('buyer sees the new stage, note and date', tj.stage === 'preparing' && tj.events[0].note === 'Wrapping it now' && tj.eta.exact === '2027-01-08');
 r = await call('POST', '/api/admin/books/status', { id: href, status: 'shipped', note: 'GIG Logistics' }, A('ue')); ok('staff marks hard copy shipped and buyer is emailed', r.status === 200 && emails.some((e) => /on its way/.test(e.subject)));
+r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json(); ok('marking shipped also moves the tracking', tj.stage === 'shipped' && tj.events[0].note === 'GIG Logistics');
+emails = []; r = await call('POST', '/api/admin/books/track', { id: href, stage: 'out_for_delivery', riderName: 'Emeka', riderPhone: '+234 801 234 5678', note: 'Rider is on the way' }, A('ue'));
+r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json(); ok('rider details reach the buyer and they are emailed', tj.stage === 'out_for_delivery' && tj.rider.name === 'Emeka' && emails.some((e) => /Out for delivery/.test(e.subject) && /Emeka/.test(e.html)));
+r = await call('POST', '/api/admin/books/track', { id: href, riderPhone: 'call me' , riderName: 'X'}, A('ue')); ok('rider phone is checked', r.status === 422);
+r = await call('POST', '/api/admin/books/track', { id: href, stage: 'delivered' }, A('ue')); r = await call('GET', '/api/books/track?no=' + trk, undefined, BK); tj = await r.json();
+ok('delivered: order closed and pay on delivery marked paid', tj.stage === 'delivered' && !tj.payOnDelivery && store.get('bookOrders/' + href).fields.status.stringValue === 'delivered');
+r = await call('POST', '/api/admin/books/track', { id: bref, stage: 'shipped' }, A('ue')); ok('e-book orders cannot be tracked', r.status === 409);
 r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer, address: { line: '1 Road', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-hard-0000000003' }, BK); j = await r.json();
 r = await call('POST', '/api/admin/books/status', { id: j.reference, status: 'shipped' }, A('ue')); ok('unpaid online order cannot be shipped', r.status === 409);
 r = await call('POST', '/api/admin/books/resend', { id: bref }, A('ue')); j = await r.json(); ok('resend gives a fresh download link', r.status === 200 && /download\?ref=/.test(j.downloadUrl));
+r = await call('GET', j.downloadUrl.replace(/^https?:\/\/[^/]*/, ''), undefined, BK); ok('a new link from the admin allows one more download', r.status === 200);
 // discounts, stock, pre-orders
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000001' }, BK); j = await r.json(); ok('discount lowers the server price', r.status === 200 && ps.get(j.reference).amount === 150000);
 r = await call('POST', '/api/books/order', { bookId: 'x1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000002' }, BK); j = await r.json(); ok('ended discount is not applied', ps.get(j.reference).amount === 200000);
