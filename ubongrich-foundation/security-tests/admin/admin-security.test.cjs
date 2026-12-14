@@ -1,6 +1,6 @@
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path');
 const PUB = path.join(__dirname, '../../public'), STUB = __dirname + '/fbstub';
-const hdr = fs.readFileSync(PUB + '/_headers', 'utf8'); const CSP = /Content-Security-Policy: (.*)/.exec(hdr)[1];
+const hdr = fs.readFileSync(PUB + '/_headers', 'utf8'); const CSP = /Content-Security-Policy(?:-Report-Only)?: (.*)/.exec(hdr)[1];
 let pass = 0, fail = 0; const ok = (n, c, x) => { if (c) { pass++; console.log('PASS', n) } else { fail++; console.log('FAIL', n, x === undefined ? '' : x) } };
 (async () => {
   const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });

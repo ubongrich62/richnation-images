@@ -133,7 +133,7 @@ All of these are **implemented and tested**:
 |---|---|
 | TLS / HTTPS | Cloudflare provides it automatically |
 | HSTS (1 year, subdomains) | Implemented and tested |
-| CSP, nosniff, clickjacking protection, Permissions-Policy, COOP | Implemented and tested (`wrangler dev` confirmed the headers; the browser test found no CSP violations) |
+| CSP, nosniff, clickjacking protection, Permissions-Policy, COOP | Implemented and tested (`wrangler dev` confirmed the headers; the browser test found no CSP violations). **The CSP is currently in report-only mode** (`Content-Security-Policy-Report-Only`): the owner reported that admin requests to `/api` were failing after deployment, so it now only reports and does not block while that is diagnosed. Switch it back to `Content-Security-Policy` in `public/_headers` once the browser console shows no "[Report Only]" lines. All other headers stay enforced. |
 | Secure cookies | The site sets no cookies; Firebase keeps its session in browser storage |
 | DDoS protection | Cloudflare provides it automatically on Workers |
 | WAF, bot detection, rate-limiting rules | Needs your setup (section 4.4) |
