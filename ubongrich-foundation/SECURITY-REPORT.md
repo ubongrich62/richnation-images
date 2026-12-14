@@ -241,11 +241,11 @@ The site's code needs a small addition to send App Check tokens. Ask me for it o
 
 ### 4.4 Cloudflare protection (dashboard)
 
-- **Security > Bots:** turn on **Bot Fight Mode**.
-- **Security > WAF > Rate limiting rules:**
-  - One rule for `/api/` paths (for example 60 requests per minute per IP, then block for 10 minutes).
-  - A stricter rule for `/api/auth/failed`, `/api/admin/session` and `/api/chat/send`.
-- **Security > WAF > Managed rules:** turn on the Cloudflare Managed Ruleset if your plan includes it.
+- **Important:** Bot Fight Mode and WAF rate-limiting rules are settings of a *domain you own* in Cloudflare. They do **not** apply to a `workers.dev` address, which runs on Cloudflare's shared zone. (Cloudflare still checks every `workers.dev` request with its Browser Integrity Check, which blocks many crude bots, and DDoS protection is always on.)
+- Once you connect your own domain (Workers > your Worker > Settings > Domains & Routes > Add > Custom domain):
+  - **Security > WAF > Rate limiting rules:** one rule for paths starting with `/api/` (for example 60 requests per 10 seconds per IP, block for 10 minutes). The Free plan allows one rule.
+  - **Security > Bots > Bot Fight Mode:** test it with a Paystack test payment afterwards. It cannot be switched off for single paths, so if Paystack's payment confirmations stop arriving, turn it off again.
+- Until then, the Worker's own rate limits are the protection. A stronger version of them, Cloudflare's rate-limiting binding (it works on `workers.dev`), can be added to `wrangler.jsonc`.
 - **Account > Members:** turn on two-factor sign-in for your Cloudflare account and for anyone with access.
 - **Workers > your Worker > Settings:** check that `PAYSTACK_SECRET_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `RESEND_API_KEY` and `TELEGRAM_BOT_TOKEN` all show as **Secret**, not Text.
 
