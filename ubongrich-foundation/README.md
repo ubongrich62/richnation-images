@@ -87,6 +87,14 @@ Page loads on a phone; each of the six support types; validation messages; custo
 ## Going live
 Only after you approve the test results: `npx wrangler secret put PAYSTACK_SECRET_KEY` with your live `sk_live_...` key, and switch the Paystack webhook to live mode. The donation page shows a "Test mode" notice automatically until then.
 
+## Pictures in Cloudflare R2 (optional, recommended)
+Visitors already get the site text and pictures from Cloudflare (`/api/content` and `/api/media/<id>`). To also store new uploads in Cloudflare R2 instead of Firebase:
+1. Cloudflare dashboard → **R2 Object Storage** → **Create bucket**, name it `ubongrich-media` (location: Automatic). R2 is free up to 10 GB stored; Cloudflare may ask you to add a payment card to switch R2 on.
+2. Add this line to `wrangler.jsonc` (after the `"assets"` line) and save it to the repo: `"r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ubongrich-media" }],`
+3. Cloudflare rebuilds the site. From then on, admin uploads go to R2, and older pictures are copied into R2 the first time someone views them (the Firebase copies are kept).
+Do step 2 only after step 1: if the bucket does not exist, the rebuild fails (the live site keeps running the previous version).
+Until then, uploads are saved in Firebase exactly as before. Note: the admin backup download does not include pictures stored in R2; they stay in the bucket.
+
 ## Costs
 Nothing here needs a paid plan to start: Cloudflare Workers Free, Firebase Spark (free) for Firestore/Auth/Realtime Database, Resend free tier for email. Paystack charges its normal per-transaction fees on payments. If traffic grows past free limits you will be told by those services; nothing is switched on automatically.
 

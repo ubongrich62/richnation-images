@@ -1268,18 +1268,42 @@ async function mediaGet(req, env, ctx, id) {
   const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null, key = 'https://media.cache.internal/' + id;
   let type = '', bytes = null;
   if (cache) { try { const hit = await cache.match(key); if (hit) { type = hit.headers.get('content-type') || ''; bytes = new Uint8Array(await hit.arrayBuffer()); } } catch {} }
+  if (!bytes && env.MEDIA) { try { const o = await env.MEDIA.get('media/' + id); if (o) { type = (o.httpMetadata && o.httpMetadata.contentType) || 'image/jpeg'; bytes = new Uint8Array(await o.arrayBuffer()); if (cache) ctx.waitUntil(cache.put(key, new Response(bytes.slice(), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' } })).catch(() => {})); } } catch (e) { console.error('r2 get', e.message); } }
   if (!bytes) {
     const d = await rtPublic(env, 'media/' + id + '/data');
     const x = typeof d === 'string' ? /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(d) : null;
     if (!x) return new Response('Not found', { status: 404, headers: headers(req, env, { 'x-media': 'none', 'cache-control': 'public, max-age=60' }) });
     type = x[1]; const bin = atob(x[2]); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     if (cache) ctx.waitUntil(cache.put(key, new Response(bytes.slice(), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' } })).catch(() => {}));
+    // An older picture still kept in Firebase is copied into Cloudflare R2 the first time it is viewed (the Firebase copy is kept).
+    if (env.MEDIA) ctx.waitUntil(env.MEDIA.put('media/' + id, bytes.slice(), { httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable' } }).catch((e) => console.error('r2 copy', e.message)));
   }
   if (bytes.length < MEDIA_MAX / 4) {
     MEDIA_MEM.set(id, { type, bytes }); MEDIA_BYTES += bytes.length;
     for (const [k, v] of MEDIA_MEM) { if (MEDIA_BYTES <= MEDIA_MAX) break; MEDIA_MEM.delete(k); MEDIA_BYTES -= v.bytes.length; }
   }
   return mediaRes(req, env, type, bytes);
+}
+
+// Admin picture upload into Cloudflare R2 (binding MEDIA). Same permission as writing pictures in the Realtime Database:
+// the person must be listed in admins/<uid>. A small record (no picture data) is kept at media/<id> so the id stays the same everywhere.
+async function adminMediaUpload(req, env) {
+  await rateLimit(env, req, 'upl', 120, 60);
+  if (!env.MEDIA) throw new HttpError(501, 'Cloudflare R2 is not connected yet, so pictures are saved in Firebase.');
+  const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
+  if (!m) throw new HttpError(401, 'Please sign in.');
+  const u = await verifyIdToken(env, m[1]);
+  sessionRules(env, u);
+  if (!(await rtdbAdmin(env, u.uid))) throw new HttpError(403, 'You do not have permission to do this.');
+  const b = await readJson(req, 1100000);
+  const x = typeof b.data === 'string' && b.data.length < 1000000 ? /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(b.data) : null;
+  if (!x) throw new HttpError(422, 'This picture could not be read. Use a JPEG, PNG, WebP or GIF picture.');
+  const bin = atob(x[2]), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const id = 'r' + rnd(12).slice(0, 19), name = String(b.name || '').slice(0, 100);
+  await env.MEDIA.put('media/' + id, bytes, { httpMetadata: { contentType: x[1], cacheControl: 'public, max-age=31536000, immutable' }, customMetadata: { name, by: u.uid } });
+  const w = await fetch(rtBase(env) + '/media/' + id + '.json', { method: 'PUT', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ r2: true, type: x[1], size: bytes.length, name, createdAt: Date.now() }) });
+  if (!w.ok) console.error('media record', w.status);
+  return { ok: true, id, stored: 'r2' };
 }
 
 export default {
@@ -1327,6 +1351,7 @@ export default {
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });
         case 'POST /api/books/review': return json(req, env, await bookReview(req, env));
         case 'POST /api/admin/books/review': return json(req, env, await adminBookReview(req, env));
+        case 'POST /api/admin/media': return json(req, env, await adminMediaUpload(req, env));
         case 'POST /api/admin/books/chunk': return json(req, env, await adminBookChunk(req, env));
         case 'POST /api/admin/books/chunks-done': return json(req, env, await adminBookChunksDone(req, env, ctx));
         case 'POST /api/admin/books/file': return json(req, env, await adminBookFile(req, env));
