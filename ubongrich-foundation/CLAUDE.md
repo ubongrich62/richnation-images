@@ -78,6 +78,7 @@ Brand colours: black, white and orange.
 ## Notes on this site (UbongRich Foundation)
 
 - Live: Cloudflare Workers Builds from the `ubongrich-foundation` repo. `wrangler.jsonc` serves `public/` as static assets and runs the Worker (`worker/src/index.js`) only for `/api/*`. This is Cloudflare's static-assets hosting (the successor to Pages), so static files are already free and unlimited.
-- Site content (pages, books, shipping fees) is in the Firebase Realtime Database under `site/`. Visitors keep a cached copy and download it again only when the small `pubver` stamp changes.
+- Site content (pages, books, shipping fees) is stored in the Firebase Realtime Database under `site/`, but visitors get it from Cloudflare: `GET /api/content` (cached 30 seconds, re-read from Firebase only when the `pubver` stamp changes) and `GET /api/media/<id>` (uploaded pictures as real image files, cached for a year). If Cloudflare fails, the page falls back to reading Firebase directly. Admin (`?admin`) still reads Firebase directly.
+- Built-in pictures live in `public/img/` as WebP files with the content hash in the name; never embed base64 pictures in the HTML.
 - Orders, donations and admin data are in Firestore, read through the Worker or by the admin with limit().
 - Keep the security rules in `SECURITY-REPORT.md` and run `node worker/test.mjs` plus `security-tests/` before shipping.

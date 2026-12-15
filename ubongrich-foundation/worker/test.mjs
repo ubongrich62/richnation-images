@@ -5,7 +5,7 @@ const adm = generateKeyPairSync('rsa', { modulusLength: 2048 }); const other = g
 const jwk = { ...adm.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
-const REVMODE = { v: null }, ETAGS = {}, SHIP = { v: { other: { on: false } } };
+const PUBDB = { on: false, reads: [], d: {} }, REVMODE = { v: null }, ETAGS = {}, SHIP = { v: { other: { on: false } } };
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
@@ -22,6 +22,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
   if (url === 'https://rtdb.test/site/books/reviewsMode.json') return R(REVMODE.v);
   if (url === 'https://rtdb.test/site/books/shipping.json') return R(SHIP.v);
+  if (url.startsWith('https://rtdb.test/') && PUBDB.on) { const k = url.slice(18).replace(/\.json$/, ''); PUBDB.reads.push(k); if (k in PUBDB.d) return R(PUBDB.d[k]); if (k.startsWith('media/')) return R(null); }
   if (url.startsWith('https://rtdb.test/site/books/items/')) {
     const id = url.split('/').pop().replace('.json', '');
     if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
@@ -356,5 +357,21 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/chat/send', '{"text": ', { 'cf-connecting-ip': '8.8.1.2' }); ok('security: broken JSON gets a plain error, no stack trace', r.status === 400 && !/at |\.js/.test(await r.text()));
   r = await call('GET', '/api/chat/poll?chatId=' + encodeURIComponent("../../admins/uo") + '&token=x', undefined, { 'cf-connecting-ip': '8.8.1.3' }); ok('security: path traversal in ids is refused', r.status === 400);
   r = await call('GET', '/api/../admin/index.html'); ok('security: unknown API paths return 404', r.status === 404 || r.status === 200);
+}
+{
+  // Public content and pictures come from Cloudflare's cache
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  PUBDB.on = true; PUBDB.d = { pubver: 5, site: { text: { a: 'Hi' } }, stories: { s1: { title: 'T' } }, 'impact/stats': { people: 9 }, 'media/m1/data': 'data:image/png;base64,' + PNG, 'media/bad/data': 'data:text/html;base64,PHNjcmlwdD4=' };
+  r = await call('GET', '/api/content'); j = await r.json(); const tag = r.headers.get('etag');
+  ok('content: site, stories and impact in one cached answer', r.status === 200 && j.v === 5 && j.site.text.a === 'Hi' && j.stories.s1.title === 'T' && j.impact.people === 9 && /max-age=30/.test(r.headers.get('cache-control')) && tag);
+  PUBDB.reads.length = 0; r = await call('GET', '/api/content', undefined, { 'if-none-match': tag });
+  ok('content: unchanged content answers 304 with no Firebase read', r.status === 304 && PUBDB.reads.length === 0);
+  r = await call('GET', '/api/media/m1'); const by = new Uint8Array(await r.arrayBuffer());
+  ok('pictures: real image bytes with a one-year cache', r.status === 200 && r.headers.get('content-type') === 'image/png' && by[1] === 0x50 && /immutable/.test(r.headers.get('cache-control')) && r.headers.get('x-media') === 'ok');
+  PUBDB.reads.length = 0; r = await call('GET', '/api/media/m1'); ok('pictures: second request served from memory', r.status === 200 && PUBDB.reads.length === 0);
+  r = await call('GET', '/api/media/bad'); ok('pictures: anything that is not an image is refused', r.status === 404 && r.headers.get('x-media') === 'none');
+  r = await call('GET', '/api/media/none'); ok('pictures: missing picture is a 404', r.status === 404);
+  r = await call('GET', '/api/media/' + encodeURIComponent('../admins/x')); ok('pictures: path tricks are refused', r.status === 404 && !PUBDB.reads.some((k) => /admins/.test(k)));
+  PUBDB.on = false;
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

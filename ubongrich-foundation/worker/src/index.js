@@ -1230,18 +1230,72 @@ async function adminBookResend(req, env) {
   return { ok: true, email: st, downloadUrl: up.dlToken ? dlLink(env, x.id, up.dlToken) : null };
 }
 
+// ---- Public site content and uploaded pictures, served by Cloudflare so visitors never download them from Firebase.
+// Content: kept in memory for 30 seconds; after that only the tiny "pubver" stamp is read, and the rest again only when it changed.
+// Pictures: stored once per Cloudflare location, sent with a one-year browser cache (an uploaded picture never changes its id).
+const PUB_TTL = 30e3, MEDIA_MAX = 16e6;
+let PUB_MEM = null, PUB_P = null, MEDIA_BYTES = 0;
+const MEDIA_MEM = new Map();
+const rtBase = (env) => env.FIREBASE_DATABASE_URL.replace(/\/$/, '');
+async function rtPublic(env, p) {
+  const r = await fetch(rtBase(env) + '/' + p + '.json');
+  if (!r.ok) throw new HttpError(502, 'The site content could not be loaded.');
+  return r.json();
+}
+async function pubLoad(env) {
+  const v = await rtPublic(env, 'pubver');
+  if (PUB_MEM && v != null && PUB_MEM.v === v) { PUB_MEM.at = Date.now(); return PUB_MEM; }
+  const [site, stories, impact] = await Promise.all([rtPublic(env, 'site'), rtPublic(env, 'stories'), rtPublic(env, 'impact/stats')]);
+  const body = JSON.stringify({ v, site: site || {}, stories: stories || {}, impact: impact || null });
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)))].slice(0, 12).map((x) => x.toString(16).padStart(2, '0')).join('');
+  return (PUB_MEM = { v, body, tag: '"' + h + '"', at: Date.now() });
+}
+async function publicContent(req, env) {
+  if (!env.FIREBASE_DATABASE_URL) throw new HttpError(503, 'The site content is not set up yet.');
+  let c = PUB_MEM && Date.now() - PUB_MEM.at < PUB_TTL ? PUB_MEM : null;
+  if (!c) { PUB_P = PUB_P || pubLoad(env).finally(() => { PUB_P = null; }); c = await PUB_P; }
+  const extra = { etag: c.tag, 'cache-control': 'public, max-age=30' };
+  if ((req.headers.get('if-none-match') || '') === c.tag) return new Response(null, { status: 304, headers: headers(req, env, extra) });
+  return new Response(c.body, { headers: headers(req, env, { 'content-type': 'application/json; charset=utf-8', ...extra }) });
+}
+function mediaRes(req, env, type, bytes) {
+  return new Response(bytes, { headers: headers(req, env, { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'x-media': 'ok' }) });
+}
+async function mediaGet(req, env, ctx, id) {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !env.FIREBASE_DATABASE_URL) return new Response('Not found', { status: 404, headers: headers(req, env, { 'x-media': 'none', 'cache-control': 'public, max-age=60' }) });
+  const m = MEDIA_MEM.get(id);
+  if (m) { MEDIA_MEM.delete(id); MEDIA_MEM.set(id, m); return mediaRes(req, env, m.type, m.bytes); }
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null, key = 'https://media.cache.internal/' + id;
+  let type = '', bytes = null;
+  if (cache) { try { const hit = await cache.match(key); if (hit) { type = hit.headers.get('content-type') || ''; bytes = new Uint8Array(await hit.arrayBuffer()); } } catch {} }
+  if (!bytes) {
+    const d = await rtPublic(env, 'media/' + id + '/data');
+    const x = typeof d === 'string' ? /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(d) : null;
+    if (!x) return new Response('Not found', { status: 404, headers: headers(req, env, { 'x-media': 'none', 'cache-control': 'public, max-age=60' }) });
+    type = x[1]; const bin = atob(x[2]); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (cache) ctx.waitUntil(cache.put(key, new Response(bytes.slice(), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' } })).catch(() => {}));
+  }
+  if (bytes.length < MEDIA_MAX / 4) {
+    MEDIA_MEM.set(id, { type, bytes }); MEDIA_BYTES += bytes.length;
+    for (const [k, v] of MEDIA_MEM) { if (MEDIA_BYTES <= MEDIA_MAX) break; MEDIA_MEM.delete(k); MEDIA_BYTES -= v.bytes.length; }
+  }
+  return mediaRes(req, env, type, bytes);
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: headers(req, env) });
     try {
+      if (req.method === 'GET' && url.pathname.startsWith('/api/media/')) return await mediaGet(req, env, ctx, decodeURIComponent(url.pathname.slice(11)));
       const k = req.method + ' ' + url.pathname;
       switch (k) {
         case 'GET /api/donation-settings': {
           const s = await settings(env); const fx = await getRates();
           return json(req, env, { amounts: s.amounts, currencies: s.currencies, chargeCurrencies: s.chargeCurrencies, rates: fx ? fx.rates : null, ratesAt: fx ? fx.at : null, minAmounts: s.minAmounts, projects: activeProjects(s), itemCategories: s.itemCategories, corporateCategories: s.corporateCategories, messages: s.messages || {}, paymentMode: payMode(env), paymentsEnabled: !!payMode(env) }, 200, { 'cache-control': 'public, max-age=60' });
         }
+        case 'GET /api/content': return await publicContent(req, env);
         case 'GET /api/projects/active': return json(req, env, { projects: activeProjects(await settings(env)) }, 200, { 'cache-control': 'public, max-age=60' });
         case 'POST /api/payments/initialize': return json(req, env, await initialize(req, env, ctx));
         case 'POST /api/donations': return json(req, env, await pledge(req, env));
