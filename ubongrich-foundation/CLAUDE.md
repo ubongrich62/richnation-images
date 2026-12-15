@@ -1,0 +1,83 @@
+# CLAUDE.md
+
+Our traffic target is up to 2 million visits per week, so we need low cost and no crashes.
+Brand colours: black, white and orange.
+
+## Hosting and infrastructure rules (always follow these)
+
+| Job | Use this | Do NOT use |
+|---|---|---|
+| Website and app front end (HTML/CSS/JS, React, etc.) | Cloudflare Pages | Netlify, Firebase Hosting, shared hosting |
+| Backend / API logic (payments, forms, admin actions) | Cloudflare Workers / Pages Functions | Firebase Cloud Functions (unless a Firebase-only feature needs it) |
+| Database | Keep the existing Firestore database (do not migrate data). Use Cloudflare D1 only for NEW features, and only if I approve. | Reading the database on every page view |
+| User login / sign-up | Firebase Authentication (email + Google sign-in) | Building our own password system |
+| Images, videos, PDFs, uploads | Cloudflare R2 | Storing big files in the database or the Git repo |
+| Mobile push notifications / crash reports | Firebase (FCM, Crashlytics) | — |
+
+## This project already uses Firebase: what stays and what moves
+
+**Keep on Firebase (do not rebuild):**
+- Firebase Authentication (all user accounts stay as they are)
+- Cloud Firestore (all existing data stays; no data migration)
+- Firebase Cloud Messaging / Crashlytics, if used
+
+**Move to Cloudflare (one step at a time, with my approval):**
+- Firebase Hosting → Cloudflare Pages (the biggest saving: free, unlimited bandwidth). The Firebase SDK keeps working from the Cloudflare-hosted site; just add the new domain to Firebase Auth → Authorized domains.
+- Firebase Storage files (images, videos, PDFs) → Cloudflare R2, with new uploads going to R2. Update the saved file links in Firestore.
+- Cloud Functions → Cloudflare Workers, only where it is simple and saves money. Functions that use Firebase triggers (onCreate, onWrite, Auth triggers) stay on Firebase.
+
+**Firestore cost fixes to apply:**
+- Find every place that reads Firestore on page load; add limit(), pagination and caching.
+- Remove real-time listeners (onSnapshot) from public pages; use one-time reads instead.
+- Move public, rarely changing data (product and course lists) into cached JSON served from Cloudflare.
+- Set a Google Cloud budget alert (e.g. $20, $50, $100) on the Firebase project.
+
+## Cost-control rules
+
+- Make pages static wherever possible (static files are free and unlimited on Cloudflare Pages).
+- Only call the database for real actions: login, orders, saving data, admin.
+- Cache data that rarely changes (product lists, course lists, blog posts), e.g. with the Cache API or by building it into static JSON at deploy time.
+- Always add indexes to D1 tables for columns used in WHERE / ORDER BY. No full-table scans.
+- With Firestore: never load whole collections; always use limit() and pagination; avoid real-time listeners on public pages.
+- Compress and resize images before upload (WebP, max ~1600 px wide).
+
+## Security rules
+
+- Never put API keys, Firebase admin keys, Paystack/Flutterwave secret keys or passwords in code or Git.
+- Use `wrangler secret put NAME` for Worker secrets, and `.dev.vars` (git-ignored) for local development.
+- The Firebase web config (apiKey etc.) is allowed in front-end code, but lock it down with Firestore Security Rules and Authorized Domains.
+- Verify Firebase ID tokens inside Workers before trusting any logged-in request.
+
+## Migration rules (moving things to Cloudflare)
+
+- Work on one site at a time. Never break the live site.
+- Keep the old host (Netlify / HostBeak) running until the new Cloudflare version is tested.
+- Steps for each site:
+  1. Audit: list what the site uses (static pages, forms, functions, database, file uploads, environment variables).
+  2. Write a migration plan and show it to me before changing anything.
+  3. Deploy to a Cloudflare Pages preview URL (`*.pages.dev`).
+  4. Test: pages load, forms work, login works, payments work, mobile view is OK.
+  5. Only after I approve: point the custom domain/DNS to Cloudflare.
+  6. Keep the old deployment for 2 weeks as a backup, then remove it.
+- Replace Netlify Forms with a Worker that saves to D1 (and optionally emails us).
+- Replace Netlify Functions with Pages Functions in the `/functions` folder.
+
+## Tools
+
+- Cloudflare CLI: `npx wrangler` (log in with `npx wrangler login`)
+- Firebase CLI: `npx firebase-tools` (log in with `npx firebase-tools login`)
+- Always tell me which command needs my login or approval before running it.
+
+## How to work with me
+
+- Explain in simple, plain English what you are about to do and why.
+- Ask before deleting files, changing DNS, or anything that could take a site offline.
+- After each step, tell me what was done and what is next.
+- Proofread all user-facing text for spelling and grammar.
+
+## Notes on this site (UbongRich Foundation)
+
+- Live: Cloudflare Workers Builds from the `ubongrich-foundation` repo. `wrangler.jsonc` serves `public/` as static assets and runs the Worker (`worker/src/index.js`) only for `/api/*`. This is Cloudflare's static-assets hosting (the successor to Pages), so static files are already free and unlimited.
+- Site content (pages, books, shipping fees) is in the Firebase Realtime Database under `site/`. Visitors keep a cached copy and download it again only when the small `pubver` stamp changes.
+- Orders, donations and admin data are in Firestore, read through the Worker or by the admin with limit().
+- Keep the security rules in `SECURITY-REPORT.md` and run `node worker/test.mjs` plus `security-tests/` before shipping.
