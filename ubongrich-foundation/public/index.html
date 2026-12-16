@@ -89,11 +89,13 @@ html body #ucp header .av img{width:28px;height:28px;object-fit:contain}
 #bkm .bkcur button:hover,html[data-theme=light] .bkcur button:hover{border-color:var(--o);color:#111}
 /* stories slider: text lines up with the page, centred top to bottom; orange arrows */
 @media(min-width:701px){
-html .hp-cap{top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;padding:0 24px 0 max(110px,calc((100% - 1200px) / 2 + 24px));max-width:none;right:auto;width:min(100%,calc((100% - 1200px) / 2 + 24px + 760px))}
+html .hp-cap{top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;padding:0 24px 0 max(24px,calc((100% - 1200px) / 2 + 24px));max-width:none;right:auto;width:min(100%,calc((100% - 1200px) / 2 + 24px + 760px))}
 html .hp-s::after{background:linear-gradient(90deg,rgba(0,0,0,.82) 0%,rgba(0,0,0,.6) 38%,rgba(0,0,0,0) 70%),linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 25%)}
 }
 html .hp-arr{border:2px solid var(--o);background:rgba(17,17,17,.6);color:var(--o);box-shadow:0 0 0 4px rgba(245,130,32,.15)}
 html .hp-arr:hover,html .hp-arr:focus-visible{background:var(--o);border-color:var(--o);color:#111}
+/* slider arrows sit inside the page ruler: left arrow lines up with the text, right arrow with the right edge, both on the dots line */
+@media (min-width:701px){html .hp-arr{width:44px;height:44px;top:auto;bottom:5px;transform:none;box-shadow:0 0 0 3px rgba(245,130,32,.15)}html .hp-arr svg{width:20px;height:20px}html .hp-arr:hover,html .hp-arr:focus-visible{transform:scale(1.06)}html .hp-prev{left:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-next{right:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-num{right:max(24px,calc((100% - 1200px) / 2 + 24px))}}
 html .srnav{border:2px solid var(--o);color:var(--o);background:rgba(17,17,17,.6)}
 html .srnav:hover,html .srnav:focus-visible{background:var(--o);color:#111}
 /* keep logo, theme and close button above the open phone menu */
