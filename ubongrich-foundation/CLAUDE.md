@@ -84,4 +84,5 @@ Brand colours: black, white and orange.
 - The owner chose to stay on the free Firebase Spark plan: donations, book orders, login and website editing stay in Firebase (well inside Spark limits); visitor-facing load goes to Cloudflare. Never go back to one Firestore write or read per visitor.
 - Built-in pictures live in `public/img/` as WebP files with the content hash in the name; never embed base64 pictures in the HTML.
 - Orders, donations and admin data are in Firestore, read through the Worker or by the admin with limit().
+- Big screens: `public/index.html` scales the whole page with CSS `zoom` steps from 1800px wide, so wide monitors look like a laptop view. Screen-height sizes divide by `--vz` (set by a small script) because zoom also enlarges vh units. The only Dark/Light switch is the header button. The donation currency menu is a branded picker over the real `<select name=currency>`, which stays the value the form reads.
 - Keep the security rules in `SECURITY-REPORT.md` and run `node worker/test.mjs` plus `security-tests/` before shipping.

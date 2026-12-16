@@ -12,6 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=DM+Serif+Display&display=swap" rel="stylesheet">
 <script>try{var t=localStorage.getItem("ubong_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark")}catch(e){document.documentElement.setAttribute("data-theme","dark")}</script>
 <script>(function(){var h=document.documentElement;h.classList.add('ld');window.__rv=function(){if(!h.classList.contains('ld'))return;h.classList.remove('ld');h.classList.add('ldone');setTimeout(function(){var e=document.getElementById('pload');if(e)e.remove()},700)};setTimeout(window.__rv,4000)})()</script>
+<script>(function(){function vz(){var h=document.documentElement,z=parseFloat(getComputedStyle(h).zoom)||1,r=1;if(z>1&&document.body){var d=document.createElement('div');d.style.cssText='position:fixed;top:0;left:0;width:1px;height:100vh;visibility:hidden;pointer-events:none';document.body.appendChild(d);r=d.getBoundingClientRect().height/innerHeight;d.remove();if(!(r>1.02))r=1}h.style.setProperty('--vz',r.toFixed(3))}document.addEventListener('DOMContentLoaded',vz);addEventListener('resize',vz)})()</script>
 <noscript><style>html.ld #main,html.ld footer,html.ld #hd{opacity:1!important}#pload{display:none!important}</style></noscript>
 <style>html.ld #main,html.ld footer,html.ld #hd{opacity:0}#main,footer,#hd{transition:opacity .45s ease}#pload{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#111;color:#fff;transition:opacity .5s ease,visibility .5s}html[data-theme=light] #pload{background:#fff;color:#111}html.ldone #pload{opacity:0;visibility:hidden}#pload div{display:grid;justify-items:center;gap:18px;font:800 1rem/1.2 Manrope,system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase}#pload i{width:46px;height:46px;border-radius:50%;border:4px solid rgba(245,130,32,.25);border-top-color:#F58220;animation:plspin .8s linear infinite}@keyframes plspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#pload i{animation-duration:2s}}</style>
 <style>
@@ -32,6 +33,81 @@ section{padding:clamp(72px,11vw,150px) 0}
 .btn:hover{transform:translateY(-2px);background:var(--k);color:var(--o);border-color:var(--k)}.dark .btn:hover{background:var(--w);border-color:var(--w);color:var(--k)}
 .btn:active{transform:translateY(0)}.btn.ghost{background:transparent;color:inherit;border-color:currentColor}.btn.ghost:hover{background:var(--k);color:var(--w);border-color:var(--k)}.dark .btn.ghost:hover{background:var(--w);color:var(--k)}
 :focus-visible{outline:3px solid var(--o);outline-offset:3px}
+/* Big screens: scale the whole page so it fills wide monitors in proportion, like a 1440-1700px laptop view */
+@media (min-width:1800px){html{zoom:1.15}}
+@media (min-width:2100px){html{zoom:1.3}}
+@media (min-width:2400px){html{zoom:1.5}}
+@media (min-width:2800px){html{zoom:1.75}}
+@media (min-width:3300px){html{zoom:2.1}}
+@media (min-width:4000px){html{zoom:2.5}}
+@media (min-width:5000px){html{zoom:3.1}}
+@media (min-width:6000px){html{zoom:3.7}}
+/* On zoomed big screens some browsers also enlarge screen-height units; --vz (set by script) undoes that */
+html .hero{min-height:calc(100svh / var(--vz,1))}
+html .hope{height:min(calc(86vh / var(--vz,1)),720px)}
+@media(max-width:700px){html .hope{height:min(92vh,720px)}}
+html .popup{max-height:calc(100vh / var(--vz,1) - 24px)}
+html #bkm .bkbox{max-height:calc(92vh / var(--vz,1))}
+html #ucp{height:min(600px,calc(100vh / var(--vz,1) - 120px))}
+html body.hastick #ucp{height:min(600px,calc(100vh / var(--vz,1) - 160px))}
+textarea{resize:none}
+
+/* homepage alignment: everything on the same left and right edges */
+.bkmore{max-width:none}
+.val{align-items:center}
+@media(min-width:861px){
+html .hero{padding-bottom:110px}
+.hgrid .mark{width:min(100%,calc((100svh / var(--vz,1) - 290px) * 1000 / 946));justify-self:end}
+}
+/* keep logo, theme and close button above the open phone menu */
+header.mo .brand,header.mo .hr{position:relative;z-index:61}
+/* About dropdown */
+.ndd{position:relative;display:flex;align-items:center;gap:2px}
+.ndt{background:none;border:0;padding:4px;margin:0;cursor:pointer;color:inherit;display:grid;place-items:center;width:26px;height:26px;border-radius:6px}
+.ndt svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}
+.ndt:hover{color:var(--o)}
+.nsub{position:absolute;top:100%;left:-16px;min-width:210px;flex-direction:column!important;align-items:stretch!important;gap:0!important;padding:10px!important;margin-top:10px!important;background:#111;border:1.5px solid var(--o);border-radius:14px;box-shadow:0 16px 36px rgba(0,0,0,.35);opacity:0;visibility:hidden;transform:translateY(-6px);transition:opacity .18s,transform .18s,visibility .18s;z-index:60}
+.nsub::before{content:"";position:absolute;left:0;right:0;top:-14px;height:14px}
+.nsub a{display:block;padding:10px 12px!important;border-radius:9px;color:#fff!important;font-size:.9rem;white-space:nowrap}
+.nsub a::after{display:none}
+.nsub a:hover,.nsub a:focus-visible{background:var(--o);color:#111!important}
+.ndd:hover .nsub,.ndd:focus-within .nsub,.ndd.open .nsub{opacity:1;visibility:visible;transform:none}
+.ndd:hover .ndt svg,.ndd.open .ndt svg{transform:rotate(180deg)}
+html[data-theme=light] .nsub{background:#fff;box-shadow:0 16px 36px rgba(0,0,0,.14)}html[data-theme=light] .nsub a{color:#111!important}html[data-theme=light] .nsub a:hover,html[data-theme=light] .nsub a:focus-visible{color:#111!important}
+@media(max-width:1180px){
+.ndd{flex-wrap:wrap}.ndt{width:40px;height:40px;color:var(--w)}.ndt svg{width:22px;height:22px}
+.nsub{position:static;min-width:0;width:100%;margin:2px 0 6px!important;padding:2px 0 2px 16px!important;background:none;border:0;border-left:2px solid var(--o);border-radius:0;box-shadow:none;opacity:1;visibility:visible;transform:none;display:none!important}
+.ndd.open .nsub{display:flex!important}
+.nsub li:first-child{display:none}
+.nsub a{font-size:1.25rem!important;padding:6px 0!important;color:#d9d9d9!important}
+.nsub a:hover,.nsub a:focus-visible{background:none;color:var(--o)!important}
+html[data-theme=light] .nsub{background:none}html[data-theme=light] .nsub a{color:#d9d9d9!important}
+}
+/* ===== branded currency picker ===== */
+.cpk{position:relative}
+.cpk select.cpk-n{position:absolute;inset:0;opacity:0;pointer-events:none;width:100%;height:100%}
+.cpk-b{width:100%;display:flex;align-items:center;gap:12px;font:inherit;text-align:left;padding:9px 14px 9px 9px;min-height:54px;border:2px solid var(--line,#d6d6d6);background:var(--w);color:var(--k);border-radius:var(--cpr,14px);cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.cpk-b:hover,.cpk.open .cpk-b{border-color:var(--o)}.cpk.open .cpk-b{box-shadow:0 0 0 4px rgba(245,130,32,.18)}
+.cpk-s{display:grid;place-items:center;min-width:34px;height:34px;padding:0 6px;border-radius:999px;background:var(--o);color:#111;font-weight:800;font-size:.9rem;flex:none}
+.cpk-c{font-weight:800;letter-spacing:.04em}.cpk-t{flex:1;color:var(--mg);font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpk-v{width:18px;height:18px;flex:none;stroke:var(--o);fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .2s}.cpk.open .cpk-v{transform:rotate(180deg)}
+.cpk-p{position:absolute;left:0;right:0;top:calc(100% + 8px);z-index:40;background:#111;color:#fff;border:2px solid var(--o);border-radius:16px;box-shadow:0 18px 40px rgba(0,0,0,.45);padding:10px;display:none}
+.cpk.open .cpk-p{display:block}
+.cpk-q{width:100%;font:inherit;font-size:16px;padding:11px 14px;border:1.5px solid #3a3a3a;background:#1c1c1c;color:#fff;border-radius:10px;margin-bottom:8px}.cpk-q:focus{outline:0;border-color:var(--o)}
+.cpk-l{list-style:none;margin:0;padding:0;max-height:280px;overflow-y:auto;scrollbar-color:var(--o) #1c1c1c}
+.cpk-l li{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;font-size:.92rem}
+.cpk-l li .cpk-s{min-width:30px;height:30px;font-size:.8rem;background:#2a2a2a;color:var(--o)}
+.cpk-l li span:last-child{color:#bdbdbd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cpk-l li:hover,.cpk-l li.act{background:rgba(245,130,32,.16)}
+.cpk-l li[aria-selected=true]{background:var(--o);color:#111}.cpk-l li[aria-selected=true] span:last-child{color:#111}.cpk-l li[aria-selected=true] .cpk-s{background:#111;color:var(--o)}
+.cpk-l .cpk-h{cursor:default;padding:8px 10px 4px;font-size:.72rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--o)}.cpk-l .cpk-h:hover{background:none}
+.cpk-e{padding:10px;color:#bdbdbd;font-size:.9rem}
+html[data-theme=dark] .cpk-b{background:#161616;color:#fff;border-color:#444}html[data-theme=dark] .cpk-t{color:#aaa}
+html[data-theme=light] .cpk-p{background:#fff;color:#111;box-shadow:0 18px 40px rgba(0,0,0,.18)}html[data-theme=light] .cpk-q{background:#f6f6f6;color:#111;border-color:#ddd}html[data-theme=light] .cpk-l li .cpk-s{background:#111}html[data-theme=light] .cpk-l li span:last-child{color:#555}
+/* book price currency chips, brand colours */
+.bkcur button{border-color:#3a3a3a}.bkcur button i{background:#111;color:var(--o);box-shadow:none;border:1.5px solid var(--o)}
+.bkcur button[aria-pressed=true]{color:#111}.bkcur button[aria-pressed=true] i{background:#111;color:var(--o);border-color:#111}
+html[data-theme=light] .bkcur button{border-color:#d6d6d6}
 /* nav */
 header{position:fixed;inset:0 0 auto;z-index:50;background:var(--w);border-bottom:1px solid transparent;transition:box-shadow .3s,border-color .3s;padding-top:env(safe-area-inset-top,0px)}
 header.s{border-color:var(--lg)}header.s .bar{height:62px}
@@ -911,7 +987,7 @@ html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-them
 <a class="brand" href="#home" aria-label="UbongRich Foundation home"><img src="/img/logo-84305b4a.webp" alt="" width="46" height="46"><span>UbongRich<br>Foundation</span></a>
 <div class="hr"><button type="button" class="thmb" id="thmt" aria-label="Switch display mode" title="Display: Dark / Light"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1"/></svg></button><button class="burger" id="bg" aria-label="Open menu" aria-expanded="false" aria-controls="nv"><span></span><span></span><span></span></button></div>
 <nav id="nv" aria-label="Main"><ul>
-<li><a href="#home">Home</a></li><li><a href="#about">About</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li>
+<li><a href="#home">Home</a></li><li class="ndd"><a href="#about">About</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub" aria-label="Show more About pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub"><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li></ul></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li>
 <li hidden><a href="#books">Books</a></li>
 <li><a class="btn" href="#donate">Donate</a></li></ul></nav>
 </div></header>
@@ -1041,7 +1117,7 @@ html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-them
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Event","name":"UbongRich Foundation 4-Day Humanitarian Outreach","startDate":"2027-01-06","endDate":"2027-01-09","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","location":{"@type":"Place","name":"Uyo","address":{"@type":"PostalAddress","addressLocality":"Uyo","addressRegion":"Akwa Ibom State","addressCountry":"NG"}},"organizer":{"@type":"Organization","name":"UbongRich Foundation","email":"ubongrichfoundation1@gmail.com"}}</script></div>
 <div id="v-books" data-t="Book shop" hidden><div class="pgtop"></div><section><div class="wrap"><span class="eyebrow">Book shop</span><h1 id="bkah">Books from our founder</h1><p id="bkai">Order a soft copy (e-book) and download it straight away, or order a hard copy and we will deliver it to you.</p><p class="bktrkl"><a href="#track">&#128666; Bought a hard copy? <b>Track your book</b></a></p><div class="bkgrid" id="bkag"></div><p id="bkae" hidden>No books are on sale right now. Please check back soon.</p></div></section></div>
 <div id="v-donate" class="dpg" data-t="Donate" hidden><div class="pgtop"></div>
-<section class="dhero"><div class="wrap dhg"><div><div class="thm" role="group" aria-label="Display preference"><span>Display</span><button type="button" data-th="dark">Dark</button><button type="button" data-th="light">Light</button></div><span class="eyebrow" style="margin-top:28px">Donate</span><h1 data-noedit>YOUR KINDNESS <span>CHANGES LIVES.</span></h1>
+<section class="dhero"><div class="wrap dhg"><div><span class="eyebrow">Donate</span><h1 data-noedit>YOUR KINDNESS <span>CHANGES LIVES.</span></h1>
 <p class="dlead">Every act of generosity can bring hope, dignity and practical support to someone facing difficult circumstances. Stand with us as we reach the overlooked and support people who need help.</p>
 <p class="dscript">Donate today and be the reason someone smiles again.</p>
 <div class="cta"><button type="button" class="btn" id="dn">Donate now</button><button type="button" class="btn ghost" id="dhp">Become a Hope Partner</button></div></div>
@@ -1059,12 +1135,12 @@ html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-them
 <div id="v-track" data-t="Track your book" hidden><div class="pgtop"></div><section><div class="wrap trkw"><span class="eyebrow">Book delivery</span><h1>Track your book</h1><p class="trklead">Enter the tracking number from your order confirmation or email. It looks like <b>UR-AB12-CD34</b>.</p>
 <form id="trkf" class="trkf" novalidate><input id="trkn" placeholder="UR-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" aria-label="Tracking number"><button class="btn" type="submit">Track</button></form>
 <div id="trkmine" class="trkmine" hidden></div><p id="trkerr" class="err" role="alert" hidden></p><div id="trkr" aria-live="polite"></div></div></section></div>
-<div id="v-thanks" class="dpg" data-t="Thank you" hidden><div class="pgtop"></div><section class="dmains"><div class="wrap"><div class="thm" role="group" aria-label="Display preference"><span>Display</span><button type="button" data-th="dark">Dark</button><button type="button" data-th="light">Light</button></div><div id="thx" aria-live="polite" style="margin-top:28px"></div></div></section></div>
+<div id="v-thanks" class="dpg" data-t="Thank you" hidden><div class="pgtop"></div><section class="dmains"><div class="wrap"><div id="thx" aria-live="polite" style="margin-top:28px"></div></div></section></div>
 </main>
 
 <div id="bkm" hidden role="dialog" aria-modal="true" aria-labelledby="bkmt"><div class="bkbox"><button class="bkx" type="button" aria-label="Close">&times;</button><div id="bkmb"></div></div></div>
 <footer><div class="wrap"><div class="fg">
-<div><img src="/img/logo-84305b4a.webp" alt="UbongRich Foundation" width="120" height="120"><p style="color:var(--w);font-weight:800;margin:0">UBONGRICH FOUNDATION</p><p>Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p><p><a href="mailto:ubongrichfoundation1@gmail.com" style="color:var(--w)">ubongrichfoundation1@gmail.com</a><br><a href="tel:+2348132890774" style="color:var(--w)">+234 813 289 0774</a></p><ul id="social" class="soc" data-noedit></ul><div class="thm" role="group" aria-label="Display preference"><span>Display</span><button type="button" data-th="dark">Dark</button><button type="button" data-th="light">Light</button></div></div><ul class="fl"><li><a href="#home">Home</a></li><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li><li><a href="#founder">Founder’s Message</a></li><li><a href="#outreach">Outreach</a></li><li><a href="#stories">Stories and Updates</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li><li><a href="#donate">Donate</a></li><li><a href="#faq">FAQ</a></li><li><a href="#transparency">Transparency</a></li><li><a href="#safeguarding">Safeguarding</a></li><li><a href="#contact">Contact</a></li><li><a href="#privacy">Privacy Policy</a></li><li><a href="#terms">Terms and Conditions</a></li></ul></div>
+<div><img src="/img/logo-84305b4a.webp" alt="UbongRich Foundation" width="120" height="120"><p style="color:var(--w);font-weight:800;margin:0">UBONGRICH FOUNDATION</p><p>Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p><p><a href="mailto:ubongrichfoundation1@gmail.com" style="color:var(--w)">ubongrichfoundation1@gmail.com</a><br><a href="tel:+2348132890774" style="color:var(--w)">+234 813 289 0774</a></p><ul id="social" class="soc" data-noedit></ul></div><ul class="fl"><li><a href="#home">Home</a></li><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li><li><a href="#founder">Founder’s Message</a></li><li><a href="#outreach">Outreach</a></li><li><a href="#stories">Stories and Updates</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li><li><a href="#donate">Donate</a></li><li><a href="#faq">FAQ</a></li><li><a href="#transparency">Transparency</a></li><li><a href="#safeguarding">Safeguarding</a></li><li><a href="#contact">Contact</a></li><li><a href="#privacy">Privacy Policy</a></li><li><a href="#terms">Terms and Conditions</a></li></ul></div>
 <div class="copy">© <span id="yr"></span> UbongRich Foundation. All Rights Reserved. <a href="#privacy" style="color:var(--mg)">Privacy Policy</a></div>
 </div></footer>
 
@@ -1087,7 +1163,7 @@ if(CONFIG.ACCOUNT_NUMBER)$('#acct').textContent=CONFIG.ACCOUNT_NUMBER;
 addEventListener('scroll',()=>hd.classList.toggle('s',scrollY>20),{passive:true});
 const setMenu=o=>{nv.classList.toggle('open',o);hd.classList.toggle('mo',o);bg.setAttribute('aria-expanded',o);bg.setAttribute('aria-label',o?'Close menu':'Open menu');document.body.style.overflow=o?'hidden':''};
 bg.onclick=()=>setMenu(!nv.classList.contains('open'));
-nv.querySelectorAll('a').forEach(a=>a.onclick=()=>setMenu(false));
+nv.querySelectorAll('a').forEach(a=>a.onclick=()=>setMenu(false));{const dd=nv.querySelector('.ndd'),dt=dd&&dd.querySelector('.ndt');if(dt){const so=o=>{dd.classList.toggle('open',o);dt.setAttribute('aria-expanded',String(o))};dt.onclick=e=>{e.stopPropagation();so(!dd.classList.contains('open'))};dd.addEventListener('keydown',e=>{if(e.key==='Escape'&&dd.classList.contains('open')){so(false);dt.focus()}});document.addEventListener('click',e=>{if(!dd.contains(e.target)&&innerWidth>1180)so(false)});dd.querySelectorAll('.nsub a').forEach(a=>a.addEventListener('click',()=>so(false)))}}
 addEventListener('keydown',e=>{if(e.key==='Escape')setMenu(false)});
 const io=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){x.target.classList.add('in');io.unobserve(x.target)}}),{threshold:.12});
 document.querySelectorAll('.rv,.line').forEach(e=>io.observe(e));
@@ -1730,7 +1806,7 @@ const L=POPL()[id]||0,f=p.frequency||'session';if(f==='once'&&L)return false;if(
 function closePopup(){if(popOpen){popOpen.remove();popOpen=null}}
 function showPopup(p,o){o=o||{};closePopup();const id=o.id||p.id||'x';if(!o.force){const L=POPL();L[id]=Date.now();try{localStorage.setItem('ubong_pop',JSON.stringify(L));sessionStorage.setItem('ubong_pop_'+id,'1')}catch(_){}POPSEEN.add(id)}
 const SZ={sm:320,md:480,lg:720,xl:960},ov=mk('div','popov'+(p.overlay?' dim':'')),box=mk('div','popup an-'+(['fade','zoom','slide','bounce','flip','circle','spin','glitch'].includes(p.anim)?p.anim:'fade'));ov.dataset.pos=['center','top-left','top-right','bottom-left','bottom-right','top-bar','bottom-bar'].includes(p.position)?p.position:'center';
-if(p.size==='full'){box.style.width='calc(100vw - 24px)';box.style.height='calc(100vh - 24px)'}else if(p.size==='custom')box.style.width='min('+(Math.max(160,Math.min(1600,Number(p.width)||480)))+'px,calc(100vw - 24px))';else box.style.width='min('+(SZ[p.size]||480)+'px,calc(100vw - 24px))';
+if(p.size==='full'){box.style.width='calc(100vw - 24px)';box.style.height='calc(100vh / var(--vz,1) - 24px)'}else if(p.size==='custom')box.style.width='min('+(Math.max(160,Math.min(1600,Number(p.width)||480)))+'px,calc(100vw - 24px))';else box.style.width='min('+(SZ[p.size]||480)+'px,calc(100vw - 24px))';
 box.setAttribute('role','dialog');box.setAttribute('aria-label',p.title||'Notice');
 if(p.type!=='text'&&p.media){const m=mk('div','pmedia');if(p.type==='video'){const pl=playerEl(p.media,{auto:true,loop:true,title:p.title});box.classList.add('vad');if(pl){const w=mk('div','pvid');w.append(pl);m.append(w);if(pl.tagName==='VIDEO'){pl.controls=false;pl.setAttribute('playsinline','');const mb=muteBtn(pl);if(mb)w.append(mb);pl.onclick=()=>{pl.muted=!pl.muted}}else if(/youtube/.test(pl.src))pl.src+='&mute=1&playsinline=1'}if(p.tag)m.append(mk('span','vadtag',dE(p.tag)))}else m.append(mImg(p.media,p.title||''));box.append(m)}
 const body=mk('div','pbody');if(p.title)body.append(mk('h3','',dE(p.title)));if(p.text)body.append(mk('p','',dE(p.text).replace(/\n/g,'<br>')));const h=hrefOf(p.btnLink);if(p.btnLabel&&h){const a=mk('a','btn',dE(p.btnLabel));a.href=h;if(extA(h))a.target='_blank';a.onclick=()=>{try{TRK&&TRK('popup_click')}catch(_){}if(!/^https:/.test(h))closePopup()};body.append(a)}if(body.children.length)box.append(body);
@@ -2227,6 +2303,11 @@ const css=document.createElement('style');css.textContent=`
 .uctyp{align-self:flex-start;background:#fff;border-radius:16px 16px 16px 4px;padding:10px 14px;display:flex;gap:4px;box-shadow:0 1px 1.5px rgba(0,0,0,.18);margin-top:4px;animation:ucMsg .3s both}
 .uctyp span{width:7px;height:7px;border-radius:50%;background:#9aa0a6;animation:ucDot 1.2s infinite}.uctyp span:nth-child(2){animation-delay:.15s}.uctyp span:nth-child(3){animation-delay:.3s}
 #ucc{display:flex;gap:6px;padding:8px 10px;overflow-x:auto;background:#f4f1ec;scrollbar-width:none;flex:none}#ucc::-webkit-scrollbar{display:none}
+#ucp .ucfq{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#ucp .ucfq button{background:#fff;border:1.5px solid var(--o);color:#111;padding:6px 11px;font:600 .78rem Manrope,sans-serif;cursor:pointer;border-radius:999px;text-align:left}
+#ucp .ucfq button:hover,#ucp .ucfq button:focus-visible{background:var(--o)}
+#ucp .ucq small{display:block;margin-top:6px;color:#777;font-size:.72rem}
+
 #ucc button{flex:none;background:#fff;border:1.5px solid var(--o);color:#111;padding:7px 12px;font:600 .8rem Manrope,sans-serif;cursor:pointer;border-radius:999px;transition:transform .2s,background .2s;animation:ucMsg .4s both}
 #ucc button:hover{background:var(--o);transform:translateY(-2px)}
 #ucf{background:#fff;padding:8px 10px 10px;display:grid;gap:6px;border-top:1px solid #eee;flex:none}
@@ -2255,12 +2336,30 @@ btn.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><
 const pn=document.createElement('div');pn.id='ucp';pn.hidden=true;pn.setAttribute('role','dialog');pn.setAttribute('aria-label','Chat with UbongRich Foundation');
 document.body.append(btn,pn);
 const QA=[
- ['💛 How can I donate?',()=>'You can give by card or bank transfer on our <a href="#donate">Donate page</a>. Choose a one-time gift, monthly support, a project, items or corporate support.'],
- ['🏦 Bank transfer details',()=>'Our bank details are on the <a href="#donate">Donate page</a>, under bank transfer. Please use your name as the reference.'],
- ['🙋 Volunteer',()=>'Thank you! See the ways to help on <a href="#involved">Get Involved</a>, or tell us here how you would like to serve.'],
- ['📅 Next outreach',()=>'Dates, places and how to join are on the <a href="#outreach">Outreach page</a>.'],
- ['ℹ️ About us',()=>'Learn who we are on <a href="#about">About</a>, our <a href="#mission">Mission</a> and <a href="#focus">Our Focus</a>.'],
- ['🚨 Emergency',()=>{const p=phone(),d=p.replace(/\D/g,'');return'Type your message below and our team will be alerted straight away. If it is urgent, call <a href="tel:'+e(p)+'">'+e(p)+'</a> or <a href="https://wa.me/'+d+'" target="_blank" rel="noopener">WhatsApp us</a>.'}]];
+ ['💛 How can I donate?',()=>'Open the <a href="#donate">Donate page</a> and choose One-Time Donation, Hope Partner, Monthly Support, Project Support, Donate Items or Corporate support. You can pay by card, bank or USSD through Paystack, or by direct bank transfer.','donate give giving gift support pay how can i help money'],
+ ['🏦 Bank transfer details',()=>'Choose “Direct bank transfer” on the <a href="#donate">Donate page</a> to see our account. After you transfer, press the button to send us a ready-written WhatsApp message. We confirm transfers by hand, so please use your name as the reference.','bank transfer account number acct moniepoint'],
+ ['📚 Buy a book',()=>'See all our founder’s books on the <a href="#books">Books page</a>. Choose an e-book to download straight after payment, or a hard copy and we will deliver it to you. You can show prices in your own currency.','book books buy order shop read author founder hard copy soft copy'],
+ ['🚚 Track my book',()=>'Go to <a href="#track">Track your book</a> and enter the tracking number from your order confirmation or email. It looks like <b style="white-space:nowrap">UR-AB12-CD34</b>.','track tracking delivery deliver where is my order shipping status ur-'],
+ ['📥 E-book download',()=>'After payment, your e-book link is shown on the screen and sent to your email. If you cannot find it, check your spam folder, then message us here with the email you used and we will resend it.','ebook e-book download pdf link soft copy resend'],
+ ['💵 Delivery fees',()=>'The delivery fee and the expected delivery days for your address are shown on the order form before you pay. You can also see all delivery fees on the <a href="#books">Books page</a>.','delivery fee fees shipping cost how much deliver days long'],
+ ['🧾 Will I get a receipt?',()=>'Yes. After an online payment is verified, the thank-you page shows your receipt and a PDF you can download.','receipt proof invoice confirmation'],
+ ['❓ Paid but no confirmation',()=>{const p=phone();return'Wait a few minutes and refresh the thank-you page, because some banks take time to confirm. Keep your reference (it starts with URF-). If it is still not confirmed, message us here or call '+e(p)+' with your reference.'},'paid not confirmed confirmation failed pending debited charged no receipt'],
+ ['🔒 Is giving online safe?',()=>'Yes. Card and bank details are entered on Paystack’s secure page. We never see or store them, and every payment is verified with Paystack before it is counted.','safe secure security trust scam paystack card'],
+ ['🌍 Give in my currency',()=>'Yes. Choose your currency on the donation form. If it cannot be charged directly, we convert it at the current rate and show you the amount before you pay.','currency dollar usd pound gbp euro cedi foreign abroad diaspora'],
+ ['🔁 Is monthly giving automatic?',()=>'No. Monthly Support and Hope Partner giving are voluntary. Nothing is taken from your account without your action each time.','monthly automatic recurring subscription cancel stop hope partner'],
+ ['📦 Donate items',()=>'Yes, we welcome food, clothing, hygiene products, bedding, school and medical supplies. Choose Donate Items on the <a href="#donate">Donate page</a> and tell us if you will drop off or need pickup.','items food clothes clothing bedding drop off pickup in kind'],
+ ['🏢 Company or church support',()=>'Choose Corporate / Institutional Support on the <a href="#donate">Donate page</a> and send us your enquiry. Our team will contact you.','company corporate church organisation organization partner partnership sponsor csr'],
+ ['🙋 Volunteer',()=>'Thank you! See the ways to help on <a href="#involved">Get Involved</a>, or tell us here how you would like to serve.','volunteer join serve help team'],
+ ['📅 Next outreach',()=>'Dates, places and how to join are on the <a href="#outreach">Outreach page</a>.','outreach event next when date where programme program'],
+ ['👥 Who do you help?',()=>'Vulnerable children, widows and elderly people, people living on the streets, people facing hardship and people in correctional facilities through approved outreach. Read more on <a href="#focus">Our Focus</a>.','who help beneficiaries children widows prison street need assistance'],
+ ['ℹ️ About us',()=>'Learn who we are on <a href="#about">About</a>, our <a href="#mission">Mission</a>, <a href="#focus">Our Focus</a> and <a href="#initiatives">Initiatives</a>.','about who are you mission vision foundation founder ubongrich'],
+ ['📞 Contact us',()=>{const p=phone(),d=p.replace(/\D/g,'');return'Email <a href="mailto:ubongrichfoundation1@gmail.com">ubongrichfoundation1@gmail.com</a>, call <a href="tel:'+e(p)+'">'+e(p)+'</a>, <a href="https://wa.me/'+d+'" target="_blank" rel="noopener">WhatsApp us</a>, or use the <a href="#contact">Contact page</a>.'},'contact phone call email whatsapp number address reach'],
+ ['🚨 Emergency',()=>{const p=phone(),d=p.replace(/\D/g,'');return'Type your message below and our team will be alerted straight away. If it is urgent, call <a href="tel:'+e(p)+'">'+e(p)+'</a> or <a href="https://wa.me/'+d+'" target="_blank" rel="noopener">WhatsApp us</a>.'},'emergency urgent danger crisis']];
+const QSTOP=new Set('the and you how can what where when why who are for with your our does did want need please hello hey good morning evening thanks thank this that have has will would could should get got not but from about'.split(' ').filter(w=>w!=='about'&&w!=='who'));const QTOP=[0,2,3,4,14,17],QMORE='📋 More questions';
+const QRX={3:/track|\bur-[a-z0-9]{4}|where.{0,20}(order|book|parcel|package)/,15:/who (do|does) (you|the foundation|ubongrich) (help|support|serve)|beneficiar/,16:/who are you|about (you|the foundation|ubongrich)|what is ubongrich/,7:/paid.{0,30}(not|no|but|yet)|debited|deducted/,9:/currenc|dollar|pound|euro|cedi|\busd\b|\bgbp\b/,4:/e-?book|download/,1:/bank|account (number|details)|transfer/};
+const QGEN=new Set(['pay','help','order','book','books','money','give','support','link','cost','much','status']);
+const qMatch=t=>{const low=String(t).toLowerCase(),w=low.replace(/[^a-z0-9\- ]/g,' ').split(/\s+/).filter(x=>x.length>2&&!QSTOP.has(x));let best=-1,sc=0;QA.forEach((q,i)=>{const ks=q[2].split(' ');let n=QRX[i]&&QRX[i].test(low)?3:0;w.forEach(x=>{if(ks.some(k=>x===k||(k.length>3&&x.startsWith(k))||(x.length>4&&k.startsWith(x))))n+=QGEN.has(x)?.5:1});if(n>sc){sc=n;best=i}});return sc>=1?best:-1};
+const qAll=()=>'Here are the questions people ask most. Tap one:<span class="ucfq">'+QA.map((q,i)=>'<button type="button" data-q="'+i+'">'+e(q[0])+'</button>').join('')+'</span>';
 let local=[],srv=st.msgs||[],timer=0,sending=false,typing=false,shown=0;
 const tm=a=>{try{return new Date(a).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}catch(_){return''}};
 const tick='<svg width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="1.6" style="vertical-align:-1px;margin-left:3px"><path d="M1 5.5l3 3L10 1.5M6 8.5l1 0 7-7"/></svg>';
@@ -2275,17 +2374,17 @@ function draw(){const c=cfg(),m=pn.querySelector('#ucm');if(!m)return;
  m.innerHTML=h;m.scrollTop=m.scrollHeight;
  const f=pn.querySelector('#ucf .who2');if(f)f.hidden=!!st.id}
 function build(){const c=cfg();
- pn.innerHTML='<header><div class="av" aria-hidden="true">U</div><b>'+e(c.title||'UbongRich Foundation')+'<small>● online · we reply as soon as we can</small></b><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QA.map((q,i)=>'<button type="button" data-q="'+i+'" style="animation-delay:'+(i*.06)+'s">'+e(q[0])+'</button>').join('')+'</div><form id="ucf"><div class="who2"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><div class="row"><textarea id="uct" maxlength="1000" placeholder="Message..." required aria-label="Your message"></textarea><button type="submit" class="snd" id="ucb2" aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></div><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div id="ucs">Messages go straight to the foundation team</div></form>';
+ pn.innerHTML='<header><div class="av" aria-hidden="true">U</div><b>'+e(c.title||'UbongRich Foundation')+'<small>● online · we reply as soon as we can</small></b><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QTOP.map((i,k)=>'<button type="button" data-q="'+i+'" style="animation-delay:'+(k*.06)+'s">'+e(QA[i][0])+'</button>').join('')+'<button type="button" data-q="all" style="animation-delay:'+(QTOP.length*.06)+'s">'+e(QMORE)+'</button></div><form id="ucf"><div class="who2"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><div class="row"><textarea id="uct" maxlength="1000" placeholder="Message..." required aria-label="Your message"></textarea><button type="submit" class="snd" id="ucb2" aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></div><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div id="ucs">Messages go straight to the foundation team</div></form>';
  shown=0;
  pn.querySelector('#ucx').onclick=()=>open(false);
- pn.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const q=QA[+b.dataset.q],now=new Date().toISOString();local.push({from:'visitor',text:q[0],at:now});typing=true;draw();setTimeout(()=>{typing=false;local.push({from:'bot',html:q[1](),at:new Date().toISOString()});draw()},900)});
+ if(!pn.dataset.qd){pn.dataset.qd='1';pn.addEventListener('click',ev=>{const b=ev.target.closest('[data-q]');if(!b||!pn.contains(b))return;const all=b.dataset.q==='all',q=all?[QMORE,qAll]:QA[+b.dataset.q];if(!q)return;const now=new Date().toISOString();local.push({from:'visitor',text:q[0],at:now});typing=true;draw();setTimeout(()=>{typing=false;local.push({from:'bot',html:q[1](),at:new Date().toISOString()});draw()},700)})}
  const ta=pn.querySelector('#uct');ta.addEventListener('input',()=>{ta.style.height='44px';ta.style.height=Math.min(110,ta.scrollHeight)+'px'});
  ta.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();pn.querySelector('#ucf').requestSubmit()}});
  pn.querySelector('#ucf').onsubmit=async ev=>{ev.preventDefault();if(sending)return;const t=pn.querySelector('#uct'),text=t.value.trim();if(!text)return;sending=true;const sb=pn.querySelector('#ucb2'),ss=pn.querySelector('#ucs');sb.disabled=true;ss.textContent='Sending...';
   try{const body={text,page:(location.hash||'#home').slice(1,40),website:pn.querySelector('[name=website]').value};if(st.id){body.chatId=st.id;body.token=st.tok}else{body.name=pn.querySelector('#ucn').value.trim();body.contact=pn.querySelector('#ucw').value.trim()}
    const r=await fetch(API+'/api/chat/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
    if(!r.ok){if(r.status===404&&st.id){st={};saveSt();ss.textContent='Your old chat has ended. Press send again to start a new one.'}else ss.textContent=j.error||'Could not send. Check your connection and try again.';return}
-   if(j.token){st.id=j.chatId;st.tok=j.token}srv=j.msgs||srv;st.msgs=srv;saveSt();t.value='';t.style.height='44px';ss.textContent='Messages go straight to the foundation team';draw();poll(true)}
+   if(j.token){st.id=j.chatId;st.tok=j.token}srv=j.msgs||srv;st.msgs=srv;saveSt();t.value='';t.style.height='44px';ss.textContent='Messages go straight to the foundation team';draw();poll(true);{const qi=qMatch(text);if(qi>=0){typing=true;draw();setTimeout(()=>{typing=false;local.push({from:'bot',html:QA[qi][1]()+'<br><small>This is an automatic answer. Our team has your message and will reply here too.</small>',at:new Date(Date.now()+1000).toISOString()});draw()},800)}}}
   catch(_){ss.textContent='Could not send. Check your connection, or call '+phone()+'.'}finally{sending=false;sb.disabled=false}};
  draw()}
 function badge(){const n=Math.max(0,srv.filter(x=>x.from==='admin').length-(st.seenA||0));let i=btn.querySelector('i');if(n&&pn.hidden){if(!i){i=document.createElement('i');btn.append(i)}i.textContent=n}else if(i)i.remove()}
@@ -2305,6 +2404,51 @@ setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip
 </script>
 <script>
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.fth');if(!b)return;var c=b.closest('.fa>div'),m=c&&c.querySelector('.fmain');if(!m||m.getAttribute('src')===b.dataset.src)return;m.style.opacity=0;setTimeout(function(){m.src=b.dataset.src;m.parentNode.style.setProperty('--bg','url('+b.dataset.src+')');m.alt=b.dataset.alt;m.onload=function(){m.style.opacity=1};setTimeout(function(){m.style.opacity=1},400)},250);c.querySelectorAll('.fth').forEach(function(x){x.classList.toggle('on',x===b)})});
+</script>
+<script>
+/* Branded currency picker: keeps the real <select> (hidden) as the value the forms read. */
+(function(){
+var POP=['NGN','USD','GBP','EUR','CAD','GHS','KES','ZAR','AUD','AED'];
+function sym(c){try{var p=new Intl.NumberFormat('en',{style:'currency',currency:c,currencyDisplay:'narrowSymbol'}).formatToParts(0).find(function(x){return x.type==='currency'});return p&&p.value!==c?p.value:c.slice(0,2)}catch(_){return c.slice(0,2)}}
+function nm(o){var t=o.textContent||'';var i=t.indexOf(' - ');return i>0?t.slice(i+3):t}
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+var V='<svg class="cpk-v" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+function build(sel){
+ if(sel.dataset.cpk)return;sel.dataset.cpk='1';
+ var w=el('div','cpk'),b=el('button','cpk-b'),p=el('div','cpk-p'),q=el('input','cpk-q'),l=el('ul','cpk-l');
+ b.type='button';b.setAttribute('aria-haspopup','listbox');b.setAttribute('aria-expanded','false');
+ var lab=sel.id&&document.querySelector('label[for="'+sel.id+'"]');
+ var lid='cpkl_'+(sel.id||Math.random().toString(36).slice(2));l.id=lid;l.setAttribute('role','listbox');b.setAttribute('aria-controls',lid);
+ if(lab){lab.id=lab.id||('lb_'+sel.id);b.setAttribute('aria-labelledby',lab.id+' '+(b.id='cpkb_'+sel.id))}
+ q.type='search';q.placeholder='Search currency';q.setAttribute('aria-label','Search currency');q.autocomplete='off';
+ sel.parentNode.insertBefore(w,sel);w.appendChild(sel);sel.classList.add('cpk-n');sel.tabIndex=-1;sel.setAttribute('aria-hidden','true');
+ p.append(q,l);w.append(b,p);
+ function face(){var o=sel.options[sel.selectedIndex];if(!o){b.innerHTML='';return}b.innerHTML='';b.append(el('span','cpk-s',sym(o.value)),el('span','cpk-c',o.value),el('span','cpk-t',nm(o)));b.insertAdjacentHTML('beforeend',V)}
+ var act=-1;
+ function items(){return[].slice.call(l.querySelectorAll('li[data-v]'))}
+ function draw(){
+  var f=q.value.trim().toLowerCase();l.innerHTML='';var opts=[].slice.call(sel.options).filter(function(o){return o.value});
+  var m=opts.filter(function(o){return !f||o.value.toLowerCase().indexOf(f)>=0||nm(o).toLowerCase().indexOf(f)>=0});
+  function add(o){var li=el('li');li.dataset.v=o.value;li.setAttribute('role','option');li.setAttribute('aria-selected',String(o.value===sel.value));li.id=lid+'_'+o.value;li.append(el('span','cpk-s',sym(o.value)),el('b',null,o.value),el('span',null,nm(o)));l.appendChild(li)}
+  if(!m.length){l.appendChild(el('li','cpk-e','No currency found'));return}
+  if(!f&&m.length>12){var top=m.filter(function(o){return POP.indexOf(o.value)>=0});if(top.length){l.appendChild(el('li','cpk-h','Popular'));top.forEach(add);l.appendChild(el('li','cpk-h','All currencies'))}m.filter(function(o){return POP.indexOf(o.value)<0}).forEach(add)}else m.forEach(add);
+  act=-1;
+ }
+ function open(o){w.classList.toggle('open',o);b.setAttribute('aria-expanded',String(o));if(o){q.value='';draw();var s=l.querySelector('[aria-selected=true]');if(s)s.scrollIntoView({block:'nearest'});setTimeout(function(){q.focus()},0)}}
+ function pick(v){if(sel.value!==v){sel.value=v;sel.dispatchEvent(new Event('input',{bubbles:true}));sel.dispatchEvent(new Event('change',{bubbles:true}))}face();open(false);b.focus()}
+ function hi(i){var it=items();if(!it.length)return;act=(i+it.length)%it.length;it.forEach(function(x,k){x.classList.toggle('act',k===act)});it[act].scrollIntoView({block:'nearest'});q.setAttribute('aria-activedescendant',it[act].id)}
+ b.onclick=function(){open(!w.classList.contains('open'))};
+ b.onkeydown=function(e){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open(true)}};
+ q.oninput=draw;
+ q.onkeydown=function(e){if(e.key==='ArrowDown'){e.preventDefault();hi(act+1)}else if(e.key==='ArrowUp'){e.preventDefault();hi(act-1)}else if(e.key==='Enter'){e.preventDefault();var it=items();var t=it[act]||(it.length===1?it[0]:null);if(t)pick(t.dataset.v)}else if(e.key==='Escape'){e.preventDefault();open(false);b.focus()}else if(e.key==='Tab')open(false)};
+ l.onclick=function(e){var li=e.target.closest('li[data-v]');if(li)pick(li.dataset.v)};
+ document.addEventListener('click',function(e){if(!w.contains(e.target))open(false)});
+ sel.addEventListener('change',face);face();
+}
+function scan(root){(root.querySelectorAll?root:document).querySelectorAll('select[name=currency]').forEach(build)}
+scan(document);
+new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeType===1){if(n.matches&&n.matches('select[name=currency]'))build(n);else scan(n)}})})}).observe(document.body,{childList:true,subtree:true});
+})();
 </script>
 </body>
 </html>
