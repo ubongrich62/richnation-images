@@ -1,0 +1,24 @@
+{
+  "name": "UbongRich Foundation",
+  "short_name": "UbongRich",
+  "description": "Compassion in action. Hope in every heart. Give, buy books, track your order and chat with the UbongRich Foundation.",
+  "id": "/",
+  "start_url": "/?source=app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "categories": ["charity", "social", "books"],
+  "icons": [
+    { "src": "/img/app-icon-192-df8ede50.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/img/app-icon-512-16ca8041.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/img/app-icon-512-16ca8041.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Donate", "url": "/?source=app#donate", "icons": [{ "src": "/img/app-icon-192-df8ede50.png", "sizes": "192x192" }] },
+    { "name": "Books", "url": "/?source=app#books", "icons": [{ "src": "/img/app-icon-192-df8ede50.png", "sizes": "192x192" }] },
+    { "name": "Track my book", "url": "/?source=app#track", "icons": [{ "src": "/img/app-icon-192-df8ede50.png", "sizes": "192x192" }] },
+    { "name": "Chat with us", "url": "/?source=app&chat=open", "icons": [{ "src": "/img/app-icon-192-df8ede50.png", "sizes": "192x192" }] }
+  ]
+}
