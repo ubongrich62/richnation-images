@@ -86,3 +86,8 @@ Brand colours: black, white and orange.
 - Orders, donations and admin data are in Firestore, read through the Worker or by the admin with limit().
 - Big screens: `public/index.html` scales the whole page with CSS `zoom` steps from 1800px wide, so wide monitors look like a laptop view. Screen-height sizes divide by `--vz` (set by a small script) because zoom also enlarges vh units. The only Dark/Light switch is the header button. The donation currency menu is a branded picker over the real `<select name=currency>`, which stays the value the form reads.
 - Keep the security rules in `SECURITY-REPORT.md` and run `node worker/test.mjs` plus `security-tests/` before shipping.
+
+## Payments, sold counts and phone alerts
+- A book copy counts as sold only when it is paid (online, free, or paid on delivery). Pay-on-delivery orders hold stock but count as sold only once delivered. Cancelled or refunded orders give the sold number and stock back (`bookCount` in the Worker, flags `soldCounted` and `stockTaken` on each order).
+- Paystack sends a buyer who presses Cancel to `/?book=cancel` or `/?donation=cancel`; the page calls `/api/payments/cancel`, which asks Paystack first and marks the payment "cancelled by customer". Payments waiting over an hour are checked when an admin opens the portal (`/api/admin/payments/sweep`) and marked "not completed".
+- Customers can turn on pop-up alerts (bell on the order screen, tracking page and chat). The token is stored on that order or chat only (`pushToken`); `firebase-messaging-sw.js` serves both admin and customer alerts.

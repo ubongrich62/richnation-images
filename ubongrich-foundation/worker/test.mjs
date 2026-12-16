@@ -17,7 +17,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://oauth2.googleapis.com')) return R({ access_token: 'T', expires_in: 3600 });
   if (url.startsWith('https://open.er-api.com')) return R({ result: 'success', rates: { USD: 1, NGN: 1500, GBP: 0.8, JPY: 150, EUR: 0.9 }, time_last_update_utc: 'today' });
   if (url.startsWith('https://api.resend.com')) { emails.push(JSON.parse(init.body)); return R({ id: 'e' }); }
-  if (url.startsWith('https://api.paystack.co/transaction/initialize')) { const b = JSON.parse(init.body); ps.set(b.reference, { id: 99, status: 'abandoned', reference: b.reference, amount: b.amount, currency: b.currency, paid_at: null, channel: 'card' }); return R({ status: true, data: { authorization_url: 'https://checkout.paystack.com/x_' + b.reference, access_code: 'AC' } }); }
+  if (url.startsWith('https://api.paystack.co/transaction/initialize')) { const b = JSON.parse(init.body); ps.set(b.reference, { id: 99, status: 'abandoned', reference: b.reference, amount: b.amount, currency: b.currency, paid_at: null, channel: 'card', metadata: b.metadata }); return R({ status: true, data: { authorization_url: 'https://checkout.paystack.com/x_' + b.reference, access_code: 'AC' } }); }
   if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
@@ -31,6 +31,11 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (url.startsWith('https://rtdb.test/admins/')) return R(url.endsWith('/urt.json') && init.headers && init.headers.authorization === 'Bearer T' ? true : null);
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
+  if (m === 'POST' && url.endsWith('/documents:runQuery')) {
+    const sq = JSON.parse(init.body).structuredQuery, col = sq.from[0].collectionId, ff = sq.where.fieldFilter, want = Object.values(ff.value)[0];
+    const docs = [...store.entries()].filter(([k, d]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/') && d.fields[ff.field.fieldPath] && Object.values(d.fields[ff.field.fieldPath])[0] === want).slice(0, sq.limit || 1000);
+    return R(docs.map(([k, d]) => ({ document: { ...d, name: 'projects/p/databases/(default)/documents/' + k } })));
+  }
   if (m === 'POST' && url.endsWith('/documents:runAggregationQuery')) {
     const sq = JSON.parse(init.body).structuredAggregationQuery.structuredQuery, col = sq.from[0].collectionId, ff = sq.where.fieldFilter, want = Object.values(ff.value)[0];
     const n = [...store.entries()].filter(([k, d]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/') && d.fields[ff.field.fieldPath] && Object.values(d.fields[ff.field.fieldPath])[0] === want).length;
@@ -301,7 +306,54 @@ r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'soft', buyer
 r = await call('POST', '/api/books/order', { bookId: 'x1', format: 'soft', buyer, idempotencyKey: 'bk-disc-0000000002' }, BK); j = await r.json(); ok('ended discount is not applied', ps.get(j.reference).amount === 200000);
 r = await call('POST', '/api/books/order', { bookId: 'd1', format: 'hard', quantity: 2, pay: 'delivery', buyer, address: { line: '12 Hope Street', city: 'Uyo', state: 'AK', country: 'Nigeria' }, idempotencyKey: 'bk-pre-00000000001' }, BK); j = await r.json();
 ok('more copies than in stock becomes a pre-order', r.status === 200 && store.get('bookOrders/' + j.reference).fields.preorder.booleanValue === true && store.get('bookOrders/' + j.reference).fields.amountMinor.integerValue === '750000');
-ok('sale updates stock and sold count', BOOKS.d1.hardStock === 0 && BOOKS.d1.soldCount === 42 && BOOKS.d1.title === 'Sale Book');
+ok('pay on delivery: copy held from stock, not counted as sold yet', BOOKS.d1.hardStock === 0 && BOOKS.d1.soldCount === 40 && BOOKS.d1.title === 'Sale Book');
+{
+  const pod = j.reference, OF = (ref) => store.get('bookOrders/' + ref).fields, TOK = 'fcmTok_' + 'x'.repeat(80);
+  r = await call('POST', '/api/push/subscribe', { reference: pod, token: 'short' }, BK); ok('push: bad device token refused', r.status === 400);
+  r = await call('POST', '/api/push/subscribe', { reference: 'UBK-AAAAAAAAAAAAAAAA', token: TOK }, BK); ok('push: unknown order refused', r.status === 404);
+  r = await call('POST', '/api/push/subscribe', { reference: pod, token: TOK }, BK); ok('push: buyer switches on order alerts', r.status === 200 && OF(pod).pushToken.stringValue === TOK);
+  fcm.length = 0;
+  r = await call('POST', '/api/admin/books/status', { id: pod, status: 'delivered' }, A('ue'));
+  ok('pay on delivery: counted as sold once delivered and paid', r.status === 200 && BOOKS.d1.soldCount === 42 && OF(pod).paymentStatus.stringValue === 'paid_on_delivery' && OF(pod).soldCounted.booleanValue === true);
+  ok('push: buyer gets a pop-up when the order is updated', fcm.some((m) => m.message.token === TOK && /delivered/i.test(m.message.notification.title)));
+  r = await call('POST', '/api/admin/books/status', { id: pod, status: 'refunded' }, A('ue'));
+  ok('refunded order: sold number and stock given back', r.status === 200 && BOOKS.d1.soldCount === 40 && BOOKS.d1.hardStock === 1);
+  r = await call('POST', '/api/admin/books/status', { id: pod, status: 'refunded', note: 'again' }, A('ue')); ok('refunding twice does not change the numbers again', BOOKS.d1.soldCount === 40 && BOOKS.d1.hardStock === 1);
+  const BX = { 'cf-connecting-ip': '8.8.4.4' };
+  // a buyer who presses Cancel on the Paystack page
+  const sold0 = BOOKS.b1.soldCount;
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'soft', buyer, idempotencyKey: 'bk-cxl-00000000001' }, BX); const cx = (await r.json()).reference;
+  ok('Paystack is told where to send a buyer who cancels', /\/\?book=cancel&reference=UBK-/.test(ps.get(cx).metadata ? ps.get(cx).metadata.cancel_action : JSON.stringify(ps.get(cx))));
+  tg.length = 0; fcm.length = 0;
+  r = await call('POST', '/api/payments/cancel', { reference: cx }, BX); j = await r.json();
+  ok('cancelled payment: order shows cancelled by the customer', r.status === 200 && j.status === 'cancelled' && OF(cx).status.stringValue === 'cancelled' && OF(cx).paymentStatus.stringValue === 'cancelled' && OF(cx).cancelledBy.stringValue === 'customer');
+  ok('cancelled payment: not counted as a book sold', BOOKS.b1.soldCount === sold0);
+  await new Promise((res) => setTimeout(res, 20));
+  ok('cancelled payment: the admin is alerted', tg.some((t) => /cancelled by the customer/i.test(t)) || fcm.some((m) => /cancelled by the customer/i.test(m.message.notification.title)));
+  r = await call('GET', '/api/books/verify?reference=' + cx, undefined, BK); j = await r.json(); ok('cancelled payment: the website says it was cancelled', j.status === 'cancelled');
+  // a real payment is never marked cancelled
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'soft', buyer, idempotencyKey: 'bk-cxl-00000000002' }, BX); const pd = (await r.json()).reference;
+  ps.set(pd, { ...ps.get(pd), status: 'success', paid_at: new Date().toISOString() });
+  r = await call('POST', '/api/payments/cancel', { reference: pd }, BX); j = await r.json();
+  ok('cancel link on a paid order: Paystack is checked and it is marked paid', j.status === 'successful' && OF(pd).paymentStatus.stringValue === 'successful');
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'soft', buyer, idempotencyKey: 'bk-cxl-00000000003' }, BX); const og = (await r.json()).reference;
+  ps.set(og, { ...ps.get(og), status: 'ongoing' });
+  r = await call('POST', '/api/payments/cancel', { reference: og }, BX); ok('payment still in progress is left waiting', (await r.json()).status === 'pending' && OF(og).status.stringValue === 'awaiting_payment');
+  // payments left waiting for over an hour are closed when an admin opens the portal
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'soft', buyer, idempotencyKey: 'bk-cxl-00000000004' }, BX); const ab = (await r.json()).reference;
+  OF(ab).createdAt = { timestampValue: '2020-01-01T00:00:00Z' }; OF(og).createdAt = { timestampValue: '2020-01-01T00:00:00Z' };
+  r = await call('POST', '/api/payments/sweep', {}, BK); ok('sweep is not a public address', r.status === 404);
+  r = await call('POST', '/api/admin/payments/sweep', {}, BK); ok('sweep needs an admin sign-in', r.status === 401);
+  r = await call('POST', '/api/admin/payments/sweep', {}, A('ue')); j = await r.json();
+  ok('sweep: old unfinished payment marked not completed', r.status === 200 && j.closed >= 1 && OF(ab).paymentStatus.stringValue === 'abandoned' && OF(ab).cancelledBy.stringValue === 'not_completed' && OF(ab).status.stringValue === 'cancelled');
+  ok('sweep: a payment still in progress is not touched', OF(og).status.stringValue === 'awaiting_payment');
+  // chat replies
+  r = await call('POST', '/api/push/subscribe', { chatId: cid, chatToken: 'A'.repeat(32), token: TOK }, CH); ok('push: wrong chat token refused', r.status === 404 || r.status === 403);
+  r = await call('POST', '/api/push/subscribe', { chatId: cid, chatToken: ctok, token: 'dead' + 'y'.repeat(70) }, CH); ok('push: visitor switches on chat alerts', r.status === 200);
+  store.get('chats/' + cid).fields.pushToken = { stringValue: TOK };
+  fcm.length = 0; r = await call('POST', '/api/admin/chat/reply', { id: cid, text: 'Hello Bisi, we can help.' }, A('ue')); j = await r.json();
+  ok('push: visitor gets a pop-up when the team replies', j.push === 'sent' && fcm.some((m) => m.message.token === TOK && /reply/i.test(m.message.notification.title) && /chat=open/.test(m.message.webpush.fcm_options.link)));
+}
 // reviews
 const RV = (n) => ({ 'cf-connecting-ip': '9.9.9.' + n });
 r = await call('POST', '/api/books/review', { bookId: 'b1', name: 'Ada', email: 'ada@example.com', rating: 5, text: 'Wonderful and inspiring book.' }, RV(1)); j = await r.json(); ok('visitor posts a 5 star review', r.status === 200 && j.status === 'visible' && !j.verified);

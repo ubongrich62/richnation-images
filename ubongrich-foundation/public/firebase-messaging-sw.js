@@ -1,4 +1,6 @@
-/* Google push notifications (Firebase Cloud Messaging) for the UbongRich Foundation admin portal. */
+/* Google push notifications (Firebase Cloud Messaging) for the UbongRich Foundation.
+   The admin portal gets alerts about new orders, chats and payments; customers who tap the bell on the website
+   get updates about their book order or replies in the live chat. */
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 firebase.initializeApp({
@@ -16,13 +18,17 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage(p => {
   if (p.notification) return;
   const d = p.data || {};
-  self.registration.showNotification(d.title || 'UbongRich Foundation', { body: d.body || 'New activity in the admin portal', tag: 'ubong-admin', renotify: true, data: { link: d.link || '/admin/' } });
+  const admin = !d.link || d.link.includes('/admin');
+  self.registration.showNotification(d.title || 'UbongRich Foundation', { body: d.body || (admin ? 'New activity in the admin portal' : 'You have an update'), icon: '/img/logo-84305b4a.webp', tag: d.tag || 'ubong-admin', renotify: true, data: { link: d.link || '/admin/' } });
 });
+// Tapping a notification opens the right page: the admin portal for staff alerts, the order or chat for customers.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const link = (e.notification.data && (e.notification.data.link || (e.notification.data.FCM_MSG && e.notification.data.FCM_MSG.fcmOptions && e.notification.data.FCM_MSG.fcmOptions.link))) || '/admin/';
+  const data = e.notification.data || {};
+  const link = data.link || (data.FCM_MSG && data.FCM_MSG.fcmOptions && data.FCM_MSG.fcmOptions.link) || '/admin/';
+  const admin = link.includes('/admin');
   e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) if (c.url.includes('/admin') && 'focus' in c) return c.focus();
+    if (admin) { for (const c of list) if (c.url.includes('/admin') && 'focus' in c) return c.focus(); }
     return clients.openWindow(link);
   }));
 });

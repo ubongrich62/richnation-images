@@ -1,5 +1,5 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
-import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, countWhere, FsError, token as gToken } from './firestore.js';
+import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, listWhere, countWhere, FsError, token as gToken } from './firestore.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
 
 const DEFAULTS = {
@@ -155,6 +155,33 @@ async function pushNotify(env, title, body) {
   }
   return sent ? 'sent' : 'failed';
 }
+// Pop-up alerts for customers who asked for them on the website: a book buyer (order updates) or a visitor in the
+// live chat (admin replies). The device token is kept on that order or chat only, and removed when it stops working.
+const PUSH_TOK = /^[A-Za-z0-9_:-]{60,400}$/;
+const bookLink = (env, ref) => (env.SITE_URL || '').replace(/\/$/, '') + '/?book=return&reference=' + ref;
+async function pushCustomer(env, path, token, title, body, link, tag) {
+  if (!token || !PUSH_TOK.test(token)) return 'none';
+  try {
+    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token, notification: { title: String(title).slice(0, 120), body: String(body).slice(0, 300) }, data: { link, tag }, webpush: { headers: { Urgency: 'high' }, notification: { tag, renotify: true, icon: '/img/logo-84305b4a.webp' }, fcm_options: { link } } } }) });
+    if (r.ok) return 'sent';
+    const j = await r.json().catch(() => ({}));
+    if ((r.status === 404 || r.status === 400) && /UNREGISTERED|not a valid FCM|INVALID_ARGUMENT/i.test(JSON.stringify(j))) { await patchDoc(env, path, { pushToken: null }).catch(() => {}); return 'gone'; }
+    return 'failed';
+  } catch (e) { console.error('push customer', e.message); return 'failed'; }
+}
+async function pushSubscribe(req, env) {
+  await rateLimit(env, req, 'push', 10, 60);
+  const b = await readJson(req, 2000), tok = String(b.token || '');
+  if (!PUSH_TOK.test(tok)) throw new HttpError(400, 'Invalid request.');
+  if (b.chatId) { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); return { ok: true, kind: 'chat' }; }
+  let ref = String(b.reference || '');
+  if (!ref && b.trackingNo) { const no = String(b.trackingNo).trim().toUpperCase().replace(/\s+/g, ''); const m = TRK_RE.test(no) ? await getDoc(env, 'bookTracking/' + no) : null; ref = m && m.data.orderId || ''; }
+  if (!BOOK_RE.test(ref)) throw new HttpError(404, 'We could not find this order.');
+  const cur = await getDoc(env, 'bookOrders/' + ref);
+  if (!cur) throw new HttpError(404, 'We could not find this order.');
+  await patchDoc(env, 'bookOrders/' + ref, { pushToken: tok });
+  return { ok: true, kind: 'order' };
+}
 const plain = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 // Alerts the foundation by email and by Telegram (instant phone alert). Never throws.
 async function notifyFoundation(env, subject, html) {
@@ -239,7 +266,7 @@ async function initialize(req, env, ctx) {
   await activity(env, sid, 'donation_started', `${p.top.type}: ${money(p.amountMinor, p.money.currency)}`, reference);
   let init;
   try {
-    init = await psInit(env, { email: p.donor.email, amount: p.amountMinor, currency: p.money.currency, reference, callback_url: siteUrl(env, req) + '/?donation=return', metadata: { donationId: reference, donationType: p.top.type, projectId: doc.projectId } });
+    init = await psInit(env, { email: p.donor.email, amount: p.amountMinor, currency: p.money.currency, reference, callback_url: siteUrl(env, req) + '/?donation=return', metadata: { cancel_action: siteUrl(env, req) + '/?donation=cancel&reference=' + reference, donationId: reference, donationType: p.top.type, projectId: doc.projectId } });
   } catch (e) {
     await patchDoc(env, 'donations/' + reference, { paymentStatus: 'failed', failureReason: 'initialize_failed', updatedAt: new Date() }).catch(() => {});
     throw e;
@@ -310,6 +337,7 @@ async function verify(req, env, ctx) {
   if (!ps) return { status: d.paymentStatus === 'failed' ? 'failed' : 'pending', reference: ref };
   if (ps.status === 'success') { d = await finalize(env, ctx, ref, ps); return d && d.paymentStatus === 'successful' ? publicReceipt(d) : { status: 'failed', reference: ref }; }
   if (ps.status === 'failed') { await patchDoc(env, 'donations/' + ref, { paymentStatus: 'failed', failureReason: 'payment_failed', updatedAt: new Date() }, cur.updateTime).catch(() => {}); return { status: 'failed', reference: ref }; }
+  if (['cancelled', 'abandoned'].includes(d.paymentStatus)) return { status: 'cancelled', reference: ref };
   return { status: 'pending', reference: ref };
 }
 
@@ -641,7 +669,8 @@ async function adminChatReply(req, env) {
   const u = await who(req, env, STAFF_ALL);
   const x = check({ id: { req: 1, re: CHAT_ID }, text: { req: 1, min: 1, max: 2000 } }, await readJson(req));
   const d = await chatAppend(env, x.id, { from: 'admin', text: x.text, at: new Date(), by: u.email || u.uid }, { unread: false, status: 'open' });
-  return { ok: true, msgs: d.msgs.length };
+  const push = d.pushToken ? await pushCustomer(env, 'chats/' + x.id, d.pushToken, 'New reply from UbongRich Foundation', x.text.slice(0, 160), (env.SITE_URL || '').replace(/\/$/, '') + '/?chat=open', 'ubong-chat') : 'none';
+  return { ok: true, msgs: d.msgs.length, push };
 }
 async function adminChatStatus(req, env) {
   await rateLimit(env, req, 'adm', 60, 60);
@@ -908,7 +937,7 @@ async function bookOrder(req, env) {
   if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
   const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
   const free = amountMinor === 0;
-  const doc = { orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
@@ -920,11 +949,11 @@ async function bookOrder(req, env) {
   }
   if (pay === 'delivery' || free) {
     let done = free ? await bookPaid(env, reference, { amount: 0, currency, id: 'free', channel: 'free' }) : doc;
-    if (!free) { done = { ...doc, ...(await bookTrackStart(env, doc)) }; await bookNotify(env, done); await bookBump(env, done); await bookEmail(env, done).catch((e) => console.error('book email', e.message)); }
+    if (!free) { done = { ...doc, ...(await bookTrackStart(env, doc)) }; await bookNotify(env, done); await bookCount(env, done); await bookEmail(env, done).catch((e) => console.error('book email', e.message)); }
     return { ...publicBook(done), reference, status: done.status, pay };
   }
   let init;
-  try { init = await psInit(env, { email: buyer.email, amount: amountMinor, currency, reference, callback_url: siteUrl(env, req) + '/?book=return', metadata: { bookOrder: reference, bookId: top.bookId, format: top.format } }); }
+  try { init = await psInit(env, { email: buyer.email, amount: amountMinor, currency, reference, callback_url: siteUrl(env, req) + '/?book=return', metadata: { cancel_action: siteUrl(env, req) + '/?book=cancel&reference=' + reference, bookOrder: reference, bookId: top.bookId, format: top.format } }); }
   catch (e) { await patchDoc(env, 'bookOrders/' + reference, { paymentStatus: 'failed', status: 'cancelled', updatedAt: new Date() }).catch(() => {}); throw e; }
   await patchDoc(env, 'bookOrders/' + reference, { authorizationUrl: init.authorization_url, updatedAt: new Date() });
   return { authorizationUrl: init.authorization_url, reference };
@@ -967,7 +996,8 @@ async function bookPaid(env, id, ps) {
       await patchDoc(env, 'bookOrders/' + id, up, cur.updateTime);
       let done = { ...o, ...up };
       if (o.format === 'hard') done = { ...done, ...(await bookTrackStart(env, done)) };
-      await bookBump(env, done);
+      // Before this fix, online orders were never counted until paid, so an order without the new flags starts from zero.
+      await bookCount(env, { ...done, soldCounted: o.soldCounted == null ? false : o.soldCounted, stockTaken: o.stockTaken == null ? 0 : o.stockTaken });
       await bookEmail(env, done).catch((e) => console.error('book email', e.message));
       await bookNotify(env, done);
       return done;
@@ -976,23 +1006,96 @@ async function bookPaid(env, id, ps) {
   const last = await getDoc(env, 'bookOrders/' + id);
   return last ? last.data : null;
 }
-// After a sale: add to the "sold" number and take hard copies off the stock shown on the website (best effort).
-async function bookBump(env, o) {
-  if (!env.FIREBASE_DATABASE_URL || !o || !o.bookId) return;
+// Changes the "sold" number and the hard-copy stock shown on the website by the given amounts (best effort).
+// dStock below zero takes copies out of stock, above zero puts them back. Returns how many copies were taken out.
+async function bookBump(env, o, dSold, dStock) {
+  if (!env.FIREBASE_DATABASE_URL || !o || !o.bookId) return null;
   try {
-    const url = env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + o.bookId + '.json', t = await gToken(env), q = Math.max(1, Number(o.quantity) || 1);
+    const url = env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + o.bookId + '.json', t = await gToken(env);
     for (let i = 0; i < 3; i++) {
       const r = await fetch(url, { headers: { authorization: 'Bearer ' + t, 'X-Firebase-ETag': 'true' } });
       const etag = r.headers.get('ETag'), b = r.ok ? await r.json() : null;
-      if (!b || !etag) return;
-      b.soldCount = Math.max(0, Math.floor(Number(b.soldCount) || 0)) + q;
-      const st = bookStock(b);
-      if (o.format === 'hard' && st !== null) b.hardStock = Math.max(0, st - q);
+      if (!b || !etag) return null;
+      b.soldCount = Math.max(0, Math.floor(Number(b.soldCount) || 0) + dSold);
+      const st = bookStock(b); let taken = 0;
+      if (dStock && st !== null) { if (dStock < 0) { taken = Math.min(st, -dStock); b.hardStock = st - taken; } else b.hardStock = st + dStock; }
       const w = await fetch(url, { method: 'PUT', headers: { authorization: 'Bearer ' + t, 'if-match': etag, 'content-type': 'application/json' }, body: JSON.stringify(b) });
-      if (w.ok) { await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/pubver.json', { method: 'PUT', headers: { authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: String(Date.now()) }).catch(() => {}); return; }
-      if (w.status !== 412) { console.error('book stock', w.status); return; }
+      if (w.ok) { await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/pubver.json', { method: 'PUT', headers: { authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: String(Date.now()) }).catch(() => {}); return { taken }; }
+      if (w.status !== 412) { console.error('book stock', w.status); return null; }
     }
   } catch (e) { console.error('book stock', e.message); }
+  return null;
+}
+// Copies count as sold only once they are paid for (online, free, or paid on delivery). Hard copies are held from stock
+// while an order is active (paid, or pay on delivery). Both are given back when an order is cancelled or refunded.
+const bookIsPaid = (o) => ['successful', 'free', 'paid_on_delivery'].includes(o.paymentStatus);
+const bookLive = (o) => !['cancelled', 'refunded'].includes(o.status);
+function bookWas(o) {
+  // Orders saved before this fix have no flags: the old code counted paid orders and pay-on-delivery orders straight away.
+  const legacy = bookIsPaid(o) || o.pay === 'delivery', q = Math.max(1, Number(o.quantity) || 1);
+  return { sold: o.soldCounted == null ? legacy : !!o.soldCounted, stock: o.stockTaken == null ? (o.format === 'hard' && legacy ? q : 0) : Math.max(0, Number(o.stockTaken) || 0) };
+}
+async function bookCount(env, o) {
+  if (!o || !o.orderId) return null;
+  const q = Math.max(1, Number(o.quantity) || 1), was = bookWas(o);
+  const wantSold = bookLive(o) && bookIsPaid(o), wantStock = o.format === 'hard' && bookLive(o) && (bookIsPaid(o) || o.pay === 'delivery');
+  const dSold = (wantSold ? q : 0) - (was.sold ? q : 0), dStock = wantStock ? (was.stock ? 0 : -q) : was.stock;
+  let stockTaken = was.stock;
+  if (dSold || dStock) {
+    const r = await bookBump(env, o, dSold, dStock);
+    if (!r) return null;
+    stockTaken = dStock < 0 ? r.taken : dStock > 0 ? 0 : was.stock;
+  }
+  const up = { soldCounted: wantSold, stockTaken };
+  if (up.soldCounted !== o.soldCounted || up.stockTaken !== o.stockTaken) await patchDoc(env, 'bookOrders/' + o.orderId, up).catch((e) => console.error('book count', e.message));
+  return up;
+}
+
+// ---------- payments left unfinished. A buyer or donor who presses Cancel on the Paystack page comes back to
+// /?book=cancel or /?donation=cancel, and the page calls /api/payments/cancel. Payments still waiting after an hour are
+// checked when an admin opens the portal. Paystack is always asked first, so a real payment is never marked cancelled.
+const PS_WAIT = ['ongoing', 'pending', 'processing', 'queued'];
+async function payGone(env, ctx, ref, by) {
+  const book = BOOK_RE.test(ref);
+  if (!book && !REF_RE.test(ref)) throw new HttpError(400, 'Invalid reference.');
+  const path = (book ? 'bookOrders/' : 'donations/') + ref, cur = await getDoc(env, path);
+  if (!cur) throw new HttpError(404, 'We could not find this payment.');
+  const o = cur.data;
+  const open = book ? o.status === 'awaiting_payment' && o.paymentStatus === 'pending' && o.pay !== 'delivery' : ['pending', 'processing'].includes(o.paymentStatus) && !o.pledge && o.paymentMethod === 'paystack';
+  if (!open) return { status: o.paymentStatus, changed: false };
+  const ps = await psVerify(env, ref);
+  if (!ps) return { status: 'pending', changed: false };
+  if (ps.status === 'success') { if (book) await bookPaid(env, ref, ps); else await finalize(env, ctx, ref, ps); return { status: 'successful', changed: false }; }
+  if (PS_WAIT.includes(ps.status)) return { status: 'pending', changed: false };
+  const now = new Date(), cust = by === 'customer';
+  const label = cust ? 'Cancelled by the customer on the payment page' : 'Not completed: the customer left the payment page without paying';
+  const up = { paymentStatus: cust ? 'cancelled' : 'abandoned', cancelledBy: cust ? 'customer' : 'not_completed', cancelReason: label, cancelledAt: now, updatedAt: now };
+  if (book) { up.status = 'cancelled'; up.history = (o.history || []).concat([{ status: 'cancelled', from: o.status, at: now, by: 'system', note: label }]); }
+  try { await patchDoc(env, path, up, cur.updateTime); } catch (e) { if (e.code === 'conflict') return { status: 'pending', changed: false }; throw e; }
+  const what = book ? 'Book order ' : 'Donation ';
+  const p = notifyFoundation(env, what + (cust ? 'cancelled by the customer ' : 'payment not completed ') + ref, `<p>${esc(o.fullName || 'Someone')} (${esc(o.email || '')}) ${cust ? 'cancelled' : 'did not finish'} the payment of ${esc(money(o.amountMinor, o.currency))}${book ? ' for "' + esc(o.title) + '"' : ''}.</p><p>Nothing was charged. It is not counted as paid${book ? ' or as a book sold' : ''}.</p>`).catch(() => {});
+  if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+  return { status: up.paymentStatus, changed: true };
+}
+async function payCancel(req, env, ctx) {
+  await rateLimit(env, req, 'verify', 30, 60);
+  const b = await readJson(req, 1000);
+  const r = await payGone(env, ctx, String(b.reference || ''), 'customer');
+  return { status: r.status };
+}
+let lastSweep = 0;
+async function adminPaySweep(req, env, ctx) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  await who(req, env, STAFF_ALL);
+  if (Date.now() - lastSweep < 120000) return { checked: 0, closed: 0, skipped: true };
+  lastSweep = Date.now();
+  const old = Date.now() - 60 * 60 * 1000, refs = [];
+  const add = (docs) => docs.forEach((d) => { if (Date.parse(d.data.createdAt) < old) refs.push(d.id); });
+  try { add(await listWhere(env, 'bookOrders', 'status', 'awaiting_payment', 40)); } catch (e) { console.error('sweep books', e.message); }
+  for (const st of ['processing', 'pending']) { try { add(await listWhere(env, 'donations', 'paymentStatus', st, 40)); } catch (e) { console.error('sweep gifts', e.message); } }
+  let closed = 0, checked = 0;
+  for (const ref of refs.slice(0, 25)) { try { checked++; if ((await payGone(env, ctx, ref, 'timeout')).changed) closed++; } catch (e) { console.error('sweep', ref, e.message); } }
+  return { checked, closed };
 }
 
 // ---------- book reviews (Firestore bookReviews, written only by this worker). One review per email per book.
@@ -1161,6 +1264,8 @@ async function adminBookTrack(req, env) {
   if (ns && ns !== o.status) { up.status = ns; up.history = (o.history || []).concat([{ status: ns, from: o.status, at: now, by, note: x.note || TRK_LABEL[x.stage] }]); }
   if (moved && x.stage === 'delivered' && o.pay === 'delivery') up.paymentStatus = 'paid_on_delivery';
   await patchDoc(env, 'bookOrders/' + x.id, up);
+  if (up.status || up.paymentStatus) await bookCount(env, { ...o, ...up });
+  if (moved && o.pushToken) { const st = x.stage || t.stage; await pushCustomer(env, 'bookOrders/' + x.id, o.pushToken, st === 'delivered' ? 'Your book has been delivered' : (x.stage ? TRK_LABEL[st] : 'Update on your book'), o.title + (x.place ? ' · Now at ' + x.place : '') + (x.note ? ' · ' + x.note : ''), o.trackingNo ? trkLink(env, o.trackingNo) : bookLink(env, x.id), 'ubong-order-' + x.id); }
   let email = 'skipped';
   if (moved && body.notify !== false && o.email) {
     const st = x.stage || t.stage, done = { ...o, ...up }, title = st === 'delivered' ? 'Your book has been delivered' : (x.stage ? TRK_LABEL[st] : 'Update on your book') + ': ' + o.title;
@@ -1182,6 +1287,7 @@ async function bookVerify(req, env) {
   const ps = await psVerify(env, ref);
   if (ps && ps.status === 'success') { o = await bookPaid(env, ref, ps); return publicBook(o); }
   if (ps && ps.status === 'failed') { await patchDoc(env, 'bookOrders/' + ref, { paymentStatus: 'failed', updatedAt: new Date() }, cur.updateTime).catch(() => {}); return { status: 'failed', paymentStatus: 'failed', reference: ref }; }
+  if (['cancelled', 'abandoned'].includes(o.paymentStatus)) return { status: 'cancelled', paymentStatus: o.paymentStatus, reference: ref };
   return { status: 'awaiting_payment', paymentStatus: 'pending', reference: ref };
 }
 async function bookDownload(req, env) {
@@ -1282,6 +1388,9 @@ async function adminBookStatus(req, env) {
   const ts = { processing: 'preparing', shipped: 'shipped', delivered: 'delivered', cancelled: 'cancelled', refunded: 'cancelled' }[x.status];
   if (o.format === 'hard' && o.tracking && ts && ts !== o.tracking.stage) up.tracking = { ...o.tracking, stage: ts, delayed: false, events: (o.tracking.events || []).slice(-40).concat([{ stage: ts, at: new Date(), note: x.note || '', by: u.email || u.uid }]) };
   await patchDoc(env, 'bookOrders/' + x.id, up);
+  await bookCount(env, { ...o, ...up });
+  const pt = { paid: 'Payment confirmed', processing: 'We are preparing your book', shipped: 'Your book is on its way', delivered: 'Your book has been delivered', cancelled: 'Your book order was cancelled', refunded: 'Your book order was refunded' }[x.status];
+  if (pt && o.pushToken) await pushCustomer(env, 'bookOrders/' + x.id, o.pushToken, pt, o.title + (x.note ? ': ' + x.note : '') + ' (' + x.id + ')', o.trackingNo ? trkLink(env, o.trackingNo) : bookLink(env, x.id), 'ubong-order-' + x.id);
   if (['shipped', 'delivered'].includes(x.status) && o.format === 'hard') {
     const t = x.status === 'shipped' ? 'Your book is on its way' : 'Your book has been delivered';
     await sendEmail(env, { to: o.email, subject: t + ' (' + x.id + ')', html: emailShell(t, `<p>Dear ${esc(o.fullName)},</p><p>${x.status === 'shipped' ? 'We have sent' : 'We have delivered'} <b>${o.quantity} x ${esc(o.title)}</b>.${x.note ? ' ' + esc(x.note) : ''}</p><p>Thank you for supporting the UbongRich Foundation.</p>${o.trackingNo ? `<p><a href="${esc(trkLink(env, o.trackingNo))}">Track your book</a> (tracking number ${esc(o.trackingNo)})</p>` : ''}<p>Order reference: ${esc(x.id)}</p>`), text: t + '. Reference ' + x.id });
@@ -1401,6 +1510,9 @@ export default {
         case 'GET /api/payments/verify': return json(req, env, await verify(req, env, ctx));
         case 'POST /api/payments/webhook': return json(req, env, await webhook(req, env, ctx));
         case 'GET /api/payments/receipt': return await receipt(req, env);
+        case 'POST /api/payments/cancel': return json(req, env, await payCancel(req, env, ctx));
+        case 'POST /api/admin/payments/sweep': return json(req, env, await adminPaySweep(req, env, ctx));
+        case 'POST /api/push/subscribe': return json(req, env, await pushSubscribe(req, env));
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });
         case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env, ctx));

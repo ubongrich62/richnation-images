@@ -81,6 +81,12 @@ export async function listDocs(env, col, pageToken) {
   return j ? { docs: (j.documents || []).map((d) => parse(d)), next: j.nextPageToken || null } : { docs: [], next: null };
 }
 
+// List up to n documents where one field equals a value (a single small query).
+export async function listWhere(env, col, field, value, n = 50) {
+  const j = await call(env, 'POST', `${root(env)}:runQuery`, { structuredQuery: { from: [{ collectionId: col }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toVal(value) } }, limit: n } });
+  return Array.isArray(j) ? j.filter((x) => x && x.document).map((x) => parse(x.document)) : [];
+}
+
 // Count documents where one field equals a value (aggregation query: about one read per 1000 documents).
 export async function countWhere(env, col, field, value) {
   const j = await call(env, 'POST', `${root(env)}:runAggregationQuery`, { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: col }], where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toVal(value) } } }, aggregations: [{ alias: 'n', count: {} }] } });
