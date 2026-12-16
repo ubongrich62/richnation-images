@@ -933,6 +933,7 @@ L.push(mark(localStorage.getItem('ubong_push_id')?true:null,'Google notification
 const bad=L.some(x=>x.includes('class="bad"'));return{bad,html:'<div class="card"><h2>System check</h2><ul class="l chkl">'+L.join('')+'</ul></div>'}}
 // ================= website analytics from both sources =================
 async function loadAnalytics(n){const by={},add=(day,o)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))return;const t=by[day]=by[day]||{day};Object.entries(o||{}).forEach(([k,v])=>{if(typeof v==='number')t[k]=(t[k]||0)+v})};
+if(adm()||RT){try{const t=await auth.currentUser.getIdToken();const r=await sfetch('/api/admin/analytics?days='+n,{headers:{authorization:'Bearer '+t}});if(r.ok&&/json/.test(r.headers.get('content-type')||'')){const j=await r.json();(j.days||[]).forEach(o=>add(o.day,o))}}catch(_){}}
 if(adm()){try{const sn=await getDocs(query(collection(fs,'analytics'),orderBy('day','desc'),limit(n*4)));sn.docs.forEach(d=>{const x=conv(d.data());add(x.day,x)})}catch(_){}}
 if(RT){try{const x=(await get(rq(ref(rt,'analytics'),orderByKey(),limitToLast(n)))).val()||{};Object.entries(x).forEach(([day,o])=>add(day,o))}catch(_){}}
 return Object.values(by).sort((a,b)=>a.day.localeCompare(b.day)).slice(-n)}

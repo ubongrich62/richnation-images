@@ -95,6 +95,13 @@ Visitors already get the site text and pictures from Cloudflare (`/api/content` 
 Do step 2 only after step 1: if the bucket does not exist, the rebuild fails (the live site keeps running the previous version).
 Until then, uploads are saved in Firebase exactly as before. Note: the admin backup download does not include pictures stored in R2; they stay in the bucket.
 
+## Visitor analytics in Cloudflare D1
+Visitor counts are saved in Cloudflare D1 (free: 100,000 rows written a day) so Firebase stays inside the free Spark plan.
+1. Cloudflare dashboard → **Storage & Databases** → **D1 SQL database** → **Create**, name it `ubongrich-db`. Copy its **Database ID**.
+2. Add to `wrangler.jsonc` (with your ID): `"d1_databases": [{ "binding": "DB", "database_name": "ubongrich-db", "database_id": "YOUR-ID" }],`
+3. The tables are created automatically the first time a visit is counted. Older analytics stay in Firebase and the admin shows both together.
+Until then, counts are saved to Firestore in batches (about one write every 20 seconds).
+
 ## Costs
 Nothing here needs a paid plan to start: Cloudflare Workers Free, Firebase Spark (free) for Firestore/Auth/Realtime Database, Resend free tier for email. Paystack charges its normal per-transaction fees on payments. If traffic grows past free limits you will be told by those services; nothing is switched on automatically.
 

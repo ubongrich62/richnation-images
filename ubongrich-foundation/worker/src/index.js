@@ -179,10 +179,11 @@ async function addTotals(env, { raised = 0, spent = 0, cur, cat, gifts = 0 }) {
 }
 const slug = (n) => String(n || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'other';
 let lastHeal = 0;
-// The public giving figures are kept for one minute, so visitors don't each cause a Firestore read.
+// The public giving figures are kept for five minutes, so visitors don't each cause a Firestore read.
 let gsCache = { t: 0, v: null };
 async function givingStats(env) {
-  if (gsCache.v && Date.now() - gsCache.t < 60000) return gsCache.v;
+  const ttl = env.GIVING_CACHE_MS !== undefined && env.GIVING_CACHE_MS !== '' && Number.isFinite(Number(env.GIVING_CACHE_MS)) ? Number(env.GIVING_CACHE_MS) : 300000;
+  if (gsCache.v && Date.now() - gsCache.t < ttl) return gsCache.v;
   const v = await givingStatsLoad(env);
   gsCache = { t: Date.now(), v };
   return v;
@@ -666,11 +667,53 @@ const dayKey = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
 // scroll or click. Each batch goes to one of 4 documents for the day (analytics/DAY, DAY_1, DAY_2, DAY_3), so a busy day never
 // hits Firestore's limit of about one write per second on a single document. The admin adds the documents of a day together.
 const TRK_SHARDS = 4;
+// With Cloudflare D1 connected (binding DB), each batch is one row in D1 instead of a Firestore write, so analytics use no Firebase at all.
+// Older days are added up into one row per day (analytics_days) when an admin opens the analytics, keeping reads small.
+let D1_OK = false;
+async function d1Ready(env) {
+  if (D1_OK) return;
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS analytics_batches (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, data TEXT NOT NULL)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS analytics_batches_day ON analytics_batches (day)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS analytics_days (day TEXT PRIMARY KEY, data TEXT NOT NULL)'),
+  ]);
+  D1_OK = true;
+}
+const addCounts = (t, o) => { for (const [k, v] of Object.entries(o || {})) if (typeof v === 'number' && Number.isFinite(v)) t[k] = (t[k] || 0) + v; return t; };
+async function adminAnalytics(req, env) {
+  await rateLimit(env, req, 'adm', 60, 60);
+  const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
+  if (!m) throw new HttpError(401, 'Please sign in.');
+  const u = await verifyIdToken(env, m[1]);
+  sessionRules(env, u);
+  const d = await getDoc(env, 'admins/' + u.uid);
+  if (!(d && ['owner', 'admin'].includes(d.data.role)) && !(await rtdbAdmin(env, u.uid))) throw new HttpError(403, 'You do not have permission to do this.');
+  if (!env.DB) return { d1: false, days: [] };
+  const n = Math.min(400, Math.max(1, Math.floor(Number(new URL(req.url).searchParams.get('days')) || 31))), today = dayKey();
+  await d1Ready(env);
+  // Add up finished days into one row each, then remove their batch rows.
+  const odays = ((await env.DB.prepare('SELECT DISTINCT day FROM analytics_batches WHERE day < ? ORDER BY day LIMIT 40').bind(today).all()).results || []).map((r) => r.day);
+  const ph = odays.map(() => '?').join(',');
+  const old = odays.length ? (await env.DB.prepare('SELECT id, day, data FROM analytics_batches WHERE day IN (' + ph + ') ORDER BY id LIMIT 50000').bind(...odays).all()).results || [] : [];
+  if (old.length) {
+    const by = {}, maxId = old[old.length - 1].id;
+    for (const r of old) { try { addCounts(by[r.day] = by[r.day] || {}, JSON.parse(r.data)); } catch { /* skip a broken row */ } }
+    const days = Object.keys(by), ex = (await env.DB.prepare('SELECT day, data FROM analytics_days WHERE day IN (' + days.map(() => '?').join(',') + ')').bind(...days).all()).results || [];
+    for (const r of ex) { try { addCounts(by[r.day], JSON.parse(r.data)); } catch { /* keep the new sums */ } }
+    await env.DB.batch(days.map((dd) => env.DB.prepare('INSERT INTO analytics_days (day, data) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET data = excluded.data').bind(dd, JSON.stringify(by[dd])))
+      .concat([env.DB.prepare('DELETE FROM analytics_batches WHERE day IN (' + ph + ') AND id <= ?').bind(...odays, maxId)]));
+  }
+  const since = new Date(Date.now() + 3600e3 - (n - 1) * 864e5).toISOString().slice(0, 10), out = {};
+  for (const r of (await env.DB.prepare('SELECT day, data FROM analytics_days WHERE day >= ?').bind(since).all()).results || []) { try { out[r.day] = addCounts({}, JSON.parse(r.data)); } catch { /* skip */ } }
+  for (const r of (await env.DB.prepare('SELECT day, data FROM analytics_batches WHERE day >= ?').bind(since).all()).results || []) { try { addCounts(out[r.day] = out[r.day] || {}, JSON.parse(r.data)); } catch { /* skip */ } }
+  return { d1: true, days: Object.entries(out).map(([day, c]) => ({ day, ...c })) };
+}
 let TRK = null;
 const trkMs = (env) => { const v = Number(env.TRACK_FLUSH_MS); return Number.isFinite(v) && env.TRACK_FLUSH_MS !== undefined && env.TRACK_FLUSH_MS !== '' ? v : 20000; };
 async function trkFlush(env) {
   const b = TRK; TRK = null;
   if (!b || !Object.keys(b.incr).length) return;
+  if (env.DB) { try { await d1Ready(env); await env.DB.prepare('INSERT INTO analytics_batches (day, data) VALUES (?, ?)').bind(b.day, JSON.stringify(b.incr)).run(); return; } catch (e) { console.error('analytics d1', e.message); } }
   try { await commitIncrements(env, 'analytics/' + b.day + (b.shard ? '_' + b.shard : ''), { set: { day: b.day }, incr: b.incr }); }
   catch (e) {
     console.error('analytics', e.message);
@@ -1383,6 +1426,7 @@ export default {
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });
         case 'POST /api/books/review': return json(req, env, await bookReview(req, env));
         case 'POST /api/admin/books/review': return json(req, env, await adminBookReview(req, env));
+        case 'GET /api/admin/analytics': return json(req, env, await adminAnalytics(req, env), 200, { 'cache-control': 'no-store' });
         case 'POST /api/admin/media': return json(req, env, await adminMediaUpload(req, env));
         case 'POST /api/admin/books/chunk': return json(req, env, await adminBookChunk(req, env));
         case 'POST /api/admin/books/chunks-done': return json(req, env, await adminBookChunksDone(req, env, ctx));

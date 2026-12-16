@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { generateKeyPairSync, createHmac, createSign } from 'node:crypto';
 import worker from './src/index.js';
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -54,7 +55,7 @@ globalThis.fetch = async (url, init = {}) => {
   return R({}, 500);
 };
 const SECRET = 'sk_test_abc';
-const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test', TRACK_FLUSH_MS: '0' };
+const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test', TRACK_FLUSH_MS: '0', GIVING_CACHE_MS: '0' };
 const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
 const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
@@ -385,10 +386,35 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('analytics: day documents are named DAY or DAY_1..3', shardDocs().every((k) => /^analytics\/\d{4}-\d{2}-\d{2}(_[123])?$/.test(k)));
   globalThis.fetch = realFetch; env.TRACK_FLUSH_MS = '0';
   // Giving figures are cached for a minute
-  let gsReads = 0; globalThis.fetch = async (u, i) => { if (/stats\/totals/.test(String(u)) && !(i && i.method && i.method !== 'GET')) gsReads++; return realFetch(u, i); };
+  delete env.GIVING_CACHE_MS; let gsReads = 0; globalThis.fetch = async (u, i) => { if (/stats\/totals/.test(String(u)) && !(i && i.method && i.method !== 'GET')) gsReads++; return realFetch(u, i); };
   await call('GET', '/api/stats/giving'); const g1 = gsReads; await call('GET', '/api/stats/giving'); await call('GET', '/api/stats/giving');
-  ok('giving figures: repeat visits within a minute read Firestore no more', gsReads === g1, { g1, gsReads });
+  ok('giving figures: repeat visits within five minutes read Firestore no more', gsReads === g1, { g1, gsReads }); env.GIVING_CACHE_MS = '0';
   globalThis.fetch = realFetch;
+  // Analytics in Cloudflare D1
+  const mkD1 = () => { const db = new DatabaseSync(':memory:'); const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), run: async () => { db.prepare(sql).run(...args); return { success: true }; }, all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }) });
+    return { raw: db, prepare: (sql) => st(sql), batch: async (L) => { db.exec('BEGIN'); try { const o = []; for (const x of L) o.push(await x.run()); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } }; };
+  r = await call('GET', '/api/admin/analytics?days=7', undefined, A('uo')); j = await r.json(); ok('D1 analytics: without D1 the admin is told it is not connected', r.status === 200 && j.d1 === false);
+  env.DB = mkD1(); let fsAn = 0; const rf2 = globalThis.fetch;
+  globalThis.fetch = async (u, i) => { if (/:commit$/.test(String(u)) && /analytics/.test((i && i.body) || '')) fsAn++; return rf2(u, i); };
+  for (let i = 0; i < 3; i++) await call('POST', '/api/track', { e: 'v', p: 'about' }, { 'user-agent': MOB, 'cf-connecting-ip': '5.6.8.' + i });
+  globalThis.fetch = rf2;
+  const rowsNow = env.DB.raw.prepare('SELECT COUNT(*) AS c FROM analytics_batches').get().c;
+  ok('D1 analytics: visits are saved in Cloudflare D1, not Firebase', fsAn === 0 && rowsNow === 3, { fsAn, rowsNow });
+  const yday = new Date(Date.now() + 3600e3 - 864e5).toISOString().slice(0, 10), tday = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+  env.DB.raw.prepare('INSERT INTO analytics_batches (day, data) VALUES (?, ?)').run(yday, JSON.stringify({ pv: 4, sessions: 2 }));
+  env.DB.raw.prepare('INSERT INTO analytics_batches (day, data) VALUES (?, ?)').run(yday, JSON.stringify({ pv: 6 }));
+  r = await call('GET', '/api/admin/analytics?days=7'); ok('D1 analytics: admin list needs sign-in', r.status === 401);
+  r = await call('GET', '/api/admin/analytics?days=7', undefined, A('uf')); ok('D1 analytics: finance staff cannot read visitor analytics', r.status === 403);
+  r = await call('GET', '/api/admin/analytics?days=7', undefined, A('uo')); j = await r.json();
+  const yd = j.days.find((x) => x.day === yday), td = j.days.find((x) => x.day === tday);
+  ok('D1 analytics: admin gets each day added up', r.status === 200 && j.d1 && yd && yd.pv === 10 && yd.sessions === 2 && td && td.pv === 3 && td.pg_about === 3, j.days);
+  const leftY = env.DB.raw.prepare('SELECT COUNT(*) AS c FROM analytics_batches WHERE day = ?').get(yday).c, rolled = env.DB.raw.prepare('SELECT data FROM analytics_days WHERE day = ?').get(yday);
+  ok('D1 analytics: finished days are combined into one row', leftY === 0 && rolled && JSON.parse(rolled.data).pv === 10);
+  env.DB.raw.prepare('INSERT INTO analytics_batches (day, data) VALUES (?, ?)').run(yday, JSON.stringify({ pv: 1 }));
+  r = await call('GET', '/api/admin/analytics?days=7', undefined, A('uo')); j = await r.json();
+  ok('D1 analytics: late counts are added to a combined day', j.days.find((x) => x.day === yday).pv === 11);
+  r = await call('GET', '/api/admin/analytics?days=7', undefined, A('urt')); ok('D1 analytics: website editors can read it too', r.status === 200, r.status);
+  delete env.DB;
   // Uploads to Cloudflare R2
   const UT = (uid) => ({ 'cf-connecting-ip': '8.8.2.' + uid.length, authorization: 'Bearer ' + tokenFor(uid) });
   r = await call('POST', '/api/admin/media', { data: 'data:image/png;base64,' + PNG }, UT('urt')); ok('R2 upload: without R2 connected the admin is told to use Firebase', r.status === 501);
