@@ -4,6 +4,7 @@
   "main": "worker/src/index.js",
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ubongrich-media" }],
   "vars": {
     "FIREBASE_PROJECT_ID": "ubongrich-foundation",
     "FIREBASE_DATABASE_URL": "https://ubongrich-foundation-default-rtdb.firebaseio.com",
