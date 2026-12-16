@@ -933,9 +933,9 @@ L.push(mark(localStorage.getItem('ubong_push_id')?true:null,'Google notification
 const bad=L.some(x=>x.includes('class="bad"'));return{bad,html:'<div class="card"><h2>System check</h2><ul class="l chkl">'+L.join('')+'</ul></div>'}}
 // ================= website analytics from both sources =================
 async function loadAnalytics(n){const by={},add=(day,o)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))return;const t=by[day]=by[day]||{day};Object.entries(o||{}).forEach(([k,v])=>{if(typeof v==='number')t[k]=(t[k]||0)+v})};
-if(adm()){try{const sn=await getDocs(query(collection(fs,'analytics'),orderBy('day','desc'),limit(n)));sn.docs.forEach(d=>{const x=conv(d.data());add(x.day,x)})}catch(_){}}
+if(adm()){try{const sn=await getDocs(query(collection(fs,'analytics'),orderBy('day','desc'),limit(n*4)));sn.docs.forEach(d=>{const x=conv(d.data());add(x.day,x)})}catch(_){}}
 if(RT){try{const x=(await get(rq(ref(rt,'analytics'),orderByKey(),limitToLast(n)))).val()||{};Object.entries(x).forEach(([day,o])=>add(day,o))}catch(_){}}
-return Object.values(by).sort((a,b)=>a.day.localeCompare(b.day))}
+return Object.values(by).sort((a,b)=>a.day.localeCompare(b.day)).slice(-n)}
 async function anaSummary(){const all=await loadAnalytics(31);if(!all.length)return'<div class="card"><h2>Website visitors</h2><p class="mute">No visits recorded yet. Counting starts as soon as people open the website (it records to the server, or to the website database when the server is not reachable).</p></div>';
 const today=new Date(Date.now()+3600e3).toISOString().slice(0,10),sum=(k,L)=>L.reduce((a,d)=>a+(d[k]||0),0),t=all.filter(d=>d.day===today),w=all.slice(-7);
 return'<div class="card"><h2>Website visitors <a class="btn g sm" href="#analytics" style="float:right">Full analytics</a></h2><div class="kpis" style="margin:0"><div class="kpi w"><small>Visitors today</small><b>'+sum('visitors',t)+'</b></div><div class="kpi"><small>Page views today</small><b>'+sum('pv',t)+'</b></div><div class="kpi"><small>Visitors, last 7 days</small><b>'+sum('visitors',w)+'</b></div><div class="kpi"><small>Page views, last 7 days</small><b>'+sum('pv',w)+'</b></div><div class="kpi"><small>Visitors, last 31 days</small><b>'+sum('visitors',all)+'</b></div></div></div>'}

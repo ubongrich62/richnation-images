@@ -54,7 +54,7 @@ globalThis.fetch = async (url, init = {}) => {
   return R({}, 500);
 };
 const SECRET = 'sk_test_abc';
-const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test' };
+const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test', TRACK_FLUSH_MS: '0' };
 const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
 const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
@@ -372,6 +372,23 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('GET', '/api/media/bad'); ok('pictures: anything that is not an image is refused', r.status === 404 && r.headers.get('x-media') === 'none');
   r = await call('GET', '/api/media/none'); ok('pictures: missing picture is a 404', r.status === 404);
   r = await call('GET', '/api/media/' + encodeURIComponent('../admins/x')); ok('pictures: path tricks are refused', r.status === 404 && !PUBDB.reads.some((k) => /admins/.test(k)));
+  // Analytics batching: many events, one Firestore write
+  env.TRACK_FLUSH_MS = '30'; const anDay = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+  const shardDocs = () => [...store.keys()].filter((k) => k === 'analytics/' + anDay || k.startsWith('analytics/' + anDay + '_'));
+  const sumPv = () => shardDocs().reduce((a, k) => a + Number((store.get(k).fields.pv || {}).integerValue || 0), 0);
+  const pv0 = sumPv(); let commits = 0; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, i) => { if (/:commit$/.test(String(u)) && /analytics/.test((i && i.body) || '')) commits++; return realFetch(u, i); };
+  const evs = []; for (let i = 0; i < 12; i++) evs.push(worker.fetch(new Request('https://site.test/api/track', { method: 'POST', body: JSON.stringify({ e: 'v', p: 'home' }), headers: { 'user-agent': MOB, 'cf-connecting-ip': '5.6.7.' + i } }), env, ctx));
+  await Promise.all(evs); ok('analytics: nothing written to Firestore right away', commits === 0, commits);
+  await Promise.all(pend.splice(0));
+  ok('analytics: 12 page views saved in one Firestore write', commits === 1 && sumPv() === pv0 + 12, { commits, pv: sumPv() - pv0 });
+  ok('analytics: day documents are named DAY or DAY_1..3', shardDocs().every((k) => /^analytics\/\d{4}-\d{2}-\d{2}(_[123])?$/.test(k)));
+  globalThis.fetch = realFetch; env.TRACK_FLUSH_MS = '0';
+  // Giving figures are cached for a minute
+  let gsReads = 0; globalThis.fetch = async (u, i) => { if (/stats\/totals/.test(String(u)) && !(i && i.method && i.method !== 'GET')) gsReads++; return realFetch(u, i); };
+  await call('GET', '/api/stats/giving'); const g1 = gsReads; await call('GET', '/api/stats/giving'); await call('GET', '/api/stats/giving');
+  ok('giving figures: repeat visits within a minute read Firestore no more', gsReads === g1, { g1, gsReads });
+  globalThis.fetch = realFetch;
   // Uploads to Cloudflare R2
   const UT = (uid) => ({ 'cf-connecting-ip': '8.8.2.' + uid.length, authorization: 'Bearer ' + tokenFor(uid) });
   r = await call('POST', '/api/admin/media', { data: 'data:image/png;base64,' + PNG }, UT('urt')); ok('R2 upload: without R2 connected the admin is told to use Firebase', r.status === 501);

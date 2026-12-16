@@ -174,12 +174,20 @@ async function addTotals(env, { raised = 0, spent = 0, cur, cat, gifts = 0 }) {
     if (raised) incr['raised_' + cur] = raised;
     if (spent) { incr['spent_' + cur] = spent; if (cat) incr[`spentcat_${cat}_${cur}`] = spent; }
     if (gifts) incr.gifts = gifts;
-    if (Object.keys(incr).length) await commitIncrements(env, 'stats/totals', { incr });
+    if (Object.keys(incr).length) { await commitIncrements(env, 'stats/totals', { incr }); gsCache = { t: 0, v: null }; }
   } catch (e) { console.error('totals', e.message); }
 }
 const slug = (n) => String(n || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'other';
 let lastHeal = 0;
+// The public giving figures are kept for one minute, so visitors don't each cause a Firestore read.
+let gsCache = { t: 0, v: null };
 async function givingStats(env) {
+  if (gsCache.v && Date.now() - gsCache.t < 60000) return gsCache.v;
+  const v = await givingStatsLoad(env);
+  gsCache = { t: Date.now(), v };
+  return v;
+}
+async function givingStatsLoad(env) {
   const s = await settings(env), ps = s.publicStats || {};
   if (!ps.show) return { show: false };
   let t = await getDoc(env, 'stats/totals');
@@ -546,6 +554,7 @@ async function rebuildTotals(env) {
   do { const r = await listDocs(env, 'expenses', tok); tok = r.next; for (const d of r.docs) { add('spent_' + d.data.currency, d.data.amountMinor); add(`spentcat_${d.data.categorySlug}_${d.data.currency}`, d.data.amountMinor); } } while (tok);
   await deleteDoc(env, 'stats/totals');
   await commitIncrements(env, 'stats/totals', { set: { rebuiltAt: new Date() }, incr });
+  gsCache = { t: 0, v: null };
   return incr;
 }
 async function adminRecompute(req, env) {
@@ -653,7 +662,30 @@ function source(ref, utm, host) {
   const m = SRC.find(([re]) => re.test(h)); return m ? m[1] : 'Other';
 }
 const dayKey = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
-async function track(req, env) {
+// Visitor counts are added up in memory and saved about every 20 seconds: one Firestore write instead of one per page view,
+// scroll or click. Each batch goes to one of 4 documents for the day (analytics/DAY, DAY_1, DAY_2, DAY_3), so a busy day never
+// hits Firestore's limit of about one write per second on a single document. The admin adds the documents of a day together.
+const TRK_SHARDS = 4;
+let TRK = null;
+const trkMs = (env) => { const v = Number(env.TRACK_FLUSH_MS); return Number.isFinite(v) && env.TRACK_FLUSH_MS !== undefined && env.TRACK_FLUSH_MS !== '' ? v : 20000; };
+async function trkFlush(env) {
+  const b = TRK; TRK = null;
+  if (!b || !Object.keys(b.incr).length) return;
+  try { await commitIncrements(env, 'analytics/' + b.day + (b.shard ? '_' + b.shard : ''), { set: { day: b.day }, incr: b.incr }); }
+  catch (e) {
+    console.error('analytics', e.message);
+    if (trkMs(env) > 0) { if (!TRK) TRK = { day: b.day, incr: {}, shard: b.shard }; if (TRK.day === b.day) for (const [k, v] of Object.entries(b.incr)) TRK.incr[k] = (TRK.incr[k] || 0) + v; }
+  }
+}
+async function trkAdd(env, ctx, day, incr) {
+  const ms = trkMs(env);
+  if (TRK && TRK.day !== day) { const p = trkFlush(env); if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p; }
+  if (!TRK) TRK = { day, incr: {}, shard: ms > 0 ? Math.floor(Math.random() * TRK_SHARDS) : 0 };
+  for (const [k, v] of Object.entries(incr)) TRK.incr[k] = (TRK.incr[k] || 0) + v;
+  if (ms <= 0 || !ctx || !ctx.waitUntil) return trkFlush(env);
+  if (!TRK.timer) { TRK.timer = true; ctx.waitUntil(new Promise((r) => setTimeout(r, ms)).then(() => trkFlush(env))); }
+}
+async function track(req, env, ctx) {
   await rateLimit(env, req, 'trk', 90, 60);
   const ua = req.headers.get('user-agent') || '';
   if (!ua || /bot|crawl|spider|slurp|preview|monitor|headless|lighthouse|facebookexternalhit|curl|wget/i.test(ua)) return { ok: true };
@@ -679,7 +711,7 @@ async function track(req, env) {
     n('dur_total', dd);
     if (b.fin) { const d = Math.max(0, Math.min(14400, Math.round(Number(b.dur) || 0))); n('sess_end'); n('ex_' + pg(b.x)); n('db_' + (d < 10 ? '0' : d < 30 ? '10' : d < 60 ? '30' : d < 180 ? '60' : d < 600 ? '180' : '600')); if (Number(b.pgs) <= 1 && d < 15) n('bounce'); }
   } else throw new HttpError(400, 'Invalid request.');
-  if (Object.keys(incr).length) { const day = dayKey(); await commitIncrements(env, 'analytics/' + day, { set: { day }, incr }); }
+  if (Object.keys(incr).length) await trkAdd(env, ctx, dayKey(), incr);
   return { ok: true };
 }
 
@@ -1328,7 +1360,7 @@ export default {
         case 'GET /api/payments/receipt': return await receipt(req, env);
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });
         case 'GET /api/health': return json(req, env, await health(env));
-        case 'POST /api/track': return json(req, env, await track(req, env));
+        case 'POST /api/track': return json(req, env, await track(req, env, ctx));
         case 'POST /api/notify/contact': return json(req, env, await contactPing(req, env));
         case 'POST /api/chat/send': return json(req, env, await chatSend(req, env, ctx));
         case 'GET /api/chat/poll': return json(req, env, await chatPoll(req, env), 200, { 'cache-control': 'no-store' });
