@@ -1,0 +1,9 @@
+// ---- sections of any page: order and visibility (Admin > Pages and layout)
+function applyPageLayouts(){const L=S.layout||{};document.querySelectorAll('main>div[id^="v-"]').forEach(v=>{const pg=v.id.slice(2);if(pg==='home')return;const secs=[...v.querySelectorAll(':scope>section[data-osec]')];
+secs.forEach(e=>{if(e.dataset.lhide){e.style.display='';delete e.dataset.lhide}});const lay=Array.isArray(L[pg])?L[pg].filter(Boolean):Object.values(L[pg]||{}).filter(Boolean);if(!lay.length||!secs.length)return;
+const by={};secs.forEach(e=>by[e.dataset.osec]=e);const order=[];lay.forEach(x=>{const e=by[x.id];if(e&&!order.includes(e)){order.push(e);if(x.hide){e.style.display='none';e.dataset.lhide='1'}}});secs.forEach(e=>{if(!order.includes(e))order.push(e)});order.forEach(e=>v.append(e))})}
+// ---- styles the admin sets on single texts and pictures in the page editor (alignment, size, colour, width, hide)
+function applyElStyle(){const st=S.elstyle||{},C={orange:'var(--o)',white:'#fff',black:'#111',grey:'#808080'};
+const one=(el,x)=>{el.style.textAlign=x&&['left','center','right','justify'].includes(x.align)?x.align:'';el.style.fontSize=x&&x.size&&x.size!=100?'calc(1em*'+(Math.min(300,Math.max(50,Number(x.size)))/100)+')':'';el.style.color=x&&C[x.color]?C[x.color]:x&&/^#[0-9a-f]{6}$/i.test(x.color||'')?x.color:'';el.style.fontWeight=x&&x.bold?'800':'';el.style.fontStyle=x&&x.italic?'italic':'';el.style.display=x&&x.hide&&!ADMIN?'none':'';el.classList.toggle('el-hidden',!!(x&&x.hide&&ADMIN))};
+EL.forEach(el=>{if(el._k&&(st[el._k]||el._st)){el._st=1;one(el,st[el._k])}});
+IM.forEach(im=>{const x=st[im._k];if(!x&&!im._st)return;im._st=1;im.style.width=x&&x.width?Math.min(100,Math.max(10,Number(x.width)))+'%':'';im.style.marginLeft=x&&(x.align==='center'||x.align==='right')?'auto':'';im.style.marginRight=x&&x.align==='center'?'auto':'';im.style.display=x&&x.hide&&!ADMIN?'none':'';im.classList.toggle('el-hidden',!!(x&&x.hide&&ADMIN))})}

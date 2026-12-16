@@ -1,0 +1,12 @@
+// ---- public giving figures (donated, spent, remaining)
+function statsOn(p){return!!(STATS&&STATS.show&&STATS.places&&STATS.places[p])}
+function renderStats(host,d){host.innerHTML='';if(!d||!d.show||!(d.currencies||[]).length)return;const c=d.currencies[0],w=mk('div','gstats');
+w.append(mk('h2','t',dE(d.title||'Where your gifts go')));if(d.intro)w.append(mk('p','',dE(d.intro)));
+const cm=v=>' data-cm="'+(Number(v)||0)+'"';let k='<div><small>Donated</small><b'+cm(c.raised)+'>'+dE(fmtM(c.raised,c.currency))+'</b></div>';if(d.showSpent&&c.spent!=null)k+='<div><small>Spent</small><b'+cm(c.spent)+'>'+dE(fmtM(c.spent,c.currency))+'</b></div><div><small>Remaining</small><b'+cm(c.remaining)+'>'+dE(fmtM(c.remaining,c.currency))+'</b></div>';
+w.append(mk('div','gk',k));
+if(d.showSpent&&c.raised>0){const pc=Math.min(100,Math.round(c.spent/c.raised*100)),bar=mk('div','gbar','<i></i>');bar.setAttribute('role','img');bar.setAttribute('aria-label',pc+' percent spent');w.append(mk('p','','<small>'+pc+'% of donations spent so far</small>'),bar);cuWatch(bar,()=>{const i=bar.firstChild;i.style.transition='none';i.style.width='0';void i.offsetWidth;i.style.transition='';i.style.width=pc+'%'})}
+if(d.showSpent&&(c.categories||[]).length){const mx=Math.max(...c.categories.map(x=>x.amount));w.append(mk('h3','','How it was spent'));c.categories.forEach(x=>w.append(mk('div','gcat','<span>'+dE(x.name)+'</span><i style="width:'+Math.round(x.amount/mx*100)+'%"></i><b'+cm(x.amount)+'>'+dE(fmtM(x.amount,c.currency))+'</b>')))}
+if(d.currencies.length>1)w.append(mk('p','','<small>Also received: '+d.currencies.slice(1).map(x=>dE(fmtM(x.raised,x.currency))).join(', ')+'</small>'));
+w.append(mk('p','','<small>Figures come from verified gifts and recorded spending, and are updated by the foundation.</small>'));host.append(w);w.querySelectorAll('b[data-cm]').forEach(b=>cuMoney(b,+b.dataset.cm,v=>fmtM(v,c.currency)))}
+function renderStatsAll(){[['home','gs-home'],['impact','gs-impact'],['donate','gs-donate']].forEach(([p,id])=>{const e=document.getElementById(id);if(!e)return;const on=statsOn(p)&&!(id==='gs-home'&&e.dataset.hide==='1');e.hidden=!on;e.style.display=on?'':'none';if(on)renderStats(e.querySelector('.gstats-host'),STATS)});document.querySelectorAll('.blk-givingstats .gstats-host').forEach(h=>renderStats(h,STATS))}
+fetch(API+'/api/stats/giving').then(r=>r.ok?r.json():null).then(j=>{if(j){STATS=j;renderStatsAll()}}).catch(()=>{});

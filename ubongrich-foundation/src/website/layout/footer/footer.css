@@ -1,0 +1,5 @@
+/* footer */
+footer{background:var(--k);color:var(--w);padding:80px 0 40px}footer img{width:120px;margin-bottom:20px}
+.fg{display:grid;grid-template-columns:1.2fr 1fr;gap:48px}.fl{columns:2;list-style:none;padding:0;margin:0}.fl li{margin-bottom:10px}.fl a{text-decoration:none;color:#d9d9d9}.fl a:hover{color:var(--o)}
+footer p{color:var(--mg)}.copy{border-top:1px solid var(--dg);margin-top:48px;padding-top:24px;font-size:.85rem;color:var(--mg)}
+@media(max-width:700px){.fg{grid-template-columns:1fr}}

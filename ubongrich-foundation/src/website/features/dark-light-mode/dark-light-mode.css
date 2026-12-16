@@ -1,0 +1,18 @@
+/* ===== site-wide display preference ===== */
+:root{--fg:#111;--mute:#555;--line:#d6d6d6}
+.hr{display:flex;align-items:center;gap:4px;order:3}.bar nav{order:2}
+.thmb{width:42px;height:42px;display:grid;place-items:center;background:transparent;border:2px solid transparent;cursor:pointer;color:inherit;padding:0}.thmb:hover{border-color:var(--o)}.thmb svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.thmb .sun{display:none}html[data-theme=dark] .thmb .sun{display:block}html[data-theme=dark] .thmb .moon{display:none}
+footer .thm{--fg:#fff;--mute:#b5b5b5;--line:#444;margin-top:22px}
+html[data-theme=dark]{color-scheme:dark}
+html[data-theme=dark] body{background:#111;color:#fff}
+html[data-theme=dark] header{background:#111;border-color:#333}html[data-theme=dark] header .brand,html[data-theme=dark] nav a:not(.btn),html[data-theme=dark] .thmb{color:#fff}html[data-theme=dark] .burger span{background:#fff}
+html[data-theme=dark] .btn:hover,html[data-theme=dark] .dark .btn:hover,html[data-theme=dark] .btn.ghost:hover{background:#fff;border-color:#fff;color:#111}
+html[data-theme=dark] main .grey{background:#1a1a1a}html[data-theme=dark] main .dark{background:#000}
+html[data-theme=dark] main .slot{background:#1a1a1a;color:#b5b5b5}html[data-theme=dark] main .grey .slot{background:#111}
+html[data-theme=dark] main .fa{border-top-color:#fff}html[data-theme=dark] main .fa>div{border-bottom-color:#333}html[data-theme=dark] main .fa p,html[data-theme=dark] main .tag{color:#ccc}html[data-theme=dark] main .fa img{background:#1a1a1a}
+html[data-theme=dark] main .ph b{color:#fff}html[data-theme=dark] main .ph span{color:#ccc}html[data-theme=dark] main .docs li{border-bottom-color:#333}
+html[data-theme=dark] main input,html[data-theme=dark] main select,html[data-theme=dark] main textarea{background:#111;color:#fff;border-color:#555}
+html[data-theme=dark] main [aria-invalid=true]{background:#1a1a1a}html[data-theme=dark] main .err{color:#fff}html[data-theme=dark] main #status{background:#1a1a1a;color:#fff}
+html[data-theme=dark] main .verse cite{color:#ccc}html[data-theme=dark] main .fport figcaption span,html[data-theme=dark] main p[style*="--dg"]{color:#ccc!important}
+html[data-theme=dark] main .empty[style*="--w"]{background:#111!important}html[data-theme=dark] main .grp{border-top-color:#fff!important}html[data-theme=dark] main .faq details,html[data-theme=dark] main .faq{border-color:#333}

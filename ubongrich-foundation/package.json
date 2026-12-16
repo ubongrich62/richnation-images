@@ -2,6 +2,6 @@
   "name": "ubongrich-foundation",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "test": "node worker/test.mjs" },
+  "scripts": { "build": "node build.mjs", "dev": "wrangler dev", "deploy": "wrangler deploy", "test": "node worker/test.mjs" },
   "devDependencies": { "wrangler": "^4.0.0" }
 }

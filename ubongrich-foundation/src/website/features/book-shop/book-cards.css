@@ -1,0 +1,26 @@
+/* compact book cards: everything on the card, short like a shop listing */
+.bkgrid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px}
+.bk{padding:10px 12px 12px;gap:5px;border-radius:18px}
+.bkc{padding:6px 0 2px;height:150px;display:flex;align-items:center;justify-content:center}
+.bk .b3d{height:136px;width:auto;margin:0}
+.bk:hover .b3d,.bkc:focus-visible .b3d{transform:perspective(900px) rotateY(-4deg) translateY(-4px) scale(1.04)}
+.bk h3{font-size:.95rem;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0 0}
+.bk .bka{margin:-3px 0 0;font-size:.76rem;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bkrt{margin:0;font-size:.72rem;gap:2px;display:flex;flex-wrap:nowrap;align-items:center;white-space:nowrap;overflow:hidden}
+.bkrt .lk{font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bksold{font-size:.7rem;flex:none}
+.bkp{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 0}
+.bkp>span{display:block;padding:5px 8px;border-radius:10px;font-size:.8rem;min-width:0}
+.bkp>span:only-child{grid-column:1/-1}
+.bkp em{display:block;font-style:normal;font-weight:600;font-size:.64rem;opacity:.8;text-transform:uppercase;letter-spacing:.03em}
+.bkp .pv{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 4px;font-style:normal}
+.bkp .pv b{font-size:.86rem}
+.bkp .bkold{order:2;font-size:.7rem}
+.bk .bkorig{display:none}
+.bkstk{position:absolute;left:10px;top:128px;z-index:2;margin:0}
+.bk .bkst{font-size:.62rem;padding:2px 7px;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.bkends{font-size:.68rem;margin:0;opacity:.8}
+.bk .btn{align-self:stretch;text-align:center;justify-content:center;padding:8px 12px;font-size:.78rem;margin-top:auto}.bk .bkp{margin-bottom:4px}
+.bkoff{top:8px;left:8px;font-size:.72rem;padding:3px 8px}
+.bkbadge{top:8px;right:8px;font-size:.6rem;padding:3px 8px}
+@media(max-width:520px){.bkgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bk{padding:8px 9px 10px}.bkc{height:128px}.bk .b3d{height:116px}.bkstk{top:108px;left:8px}.bk h3{font-size:.86rem}.bkp{gap:4px}.bkp>span{padding:4px 6px}.bkp .pv b{font-size:.78rem}.bkp em{font-size:.56rem;letter-spacing:0;white-space:nowrap}.bk .btn{font-size:.72rem;padding:8px 6px}}

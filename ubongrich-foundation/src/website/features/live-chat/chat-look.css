@@ -1,0 +1,24 @@
+/* chat look chosen in the admin (only when a theme is saved) */
+html body #ucp[data-th]{background:var(--uc-panel)}
+html body #ucp[data-th] header{background:var(--uc-hd);color:var(--uc-hdfg)}
+html body #ucp[data-th] header small{color:var(--uc-hdfg);opacity:.75}
+html body #ucp[data-th] header button{color:var(--uc-hdfg);background:color-mix(in srgb,var(--uc-hdfg) 14%,transparent)}
+html body #ucp[data-th] header .av{border-color:var(--uc-acc);background:var(--uc-hd)}
+html body #ucp[data-th] #ucm{background-color:var(--uc-bg);background-image:var(--uc-bgimg,none);background-size:var(--uc-bgsz,auto);background-position:center}
+html body #ucp[data-th] .ucq.bot,html body #ucp[data-th] .ucq.admin,html body #ucp[data-th] .uctyp{background:var(--uc-in);color:var(--uc-infg)}
+html body #ucp[data-th] .ucq.visitor{background:var(--uc-out);color:var(--uc-outfg)}
+html body #ucp[data-th] .ucq .tm,html body #ucp[data-th] .ucq.visitor .tm,html body #ucp[data-th] .ucq small{color:inherit;opacity:.65}
+html body #ucp[data-th] .ucq .who{color:var(--uc-acc)}
+html body #ucp[data-th] .ucq a{color:inherit;text-decoration:underline}
+html body #ucp[data-th] #ucc{background:color-mix(in srgb,var(--uc-panel) 92%,var(--uc-panelfg))}
+html body #ucp[data-th] #ucc button,html body #ucp[data-th] .ucfq button{background:var(--uc-panel);color:var(--uc-panelfg);border-color:var(--uc-acc)}
+html body #ucp[data-th] #ucc button:hover,html body #ucp[data-th] .ucfq button:hover,html body #ucp[data-th] .ucfq button:focus-visible{background:var(--uc-acc);color:var(--uc-accfg)}
+html body #ucp[data-th] #ucf{background:var(--uc-panel);border-top-color:color-mix(in srgb,var(--uc-panelfg) 12%,transparent)}
+html body #ucp[data-th] #ucf input,html body #ucp[data-th] #ucf textarea{background:color-mix(in srgb,var(--uc-panelfg) 6%,var(--uc-panel));color:var(--uc-panelfg);border-color:color-mix(in srgb,var(--uc-panelfg) 15%,transparent)}
+html body #ucp[data-th] #ucf input::placeholder,html body #ucp[data-th] #ucf textarea::placeholder{color:var(--uc-panelfg);opacity:.5}
+html body #ucp[data-th] #ucf .snd{background:var(--uc-acc);color:var(--uc-accfg);box-shadow:none}
+html body #ucp[data-th] #ucs{color:var(--uc-panelfg);opacity:.65}
+html body #ucp[data-th][data-shape=round] .ucq{border-radius:22px}
+html body #ucp[data-th][data-shape=square] .ucq{border-radius:6px}
+html body #ucp[data-th][data-shape] .ucq::before{display:none}
+html body #ucp[data-th][data-shape=""] .ucq::before{display:block}

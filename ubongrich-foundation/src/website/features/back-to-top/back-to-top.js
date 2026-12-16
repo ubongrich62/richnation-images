@@ -1,0 +1,5 @@
+// ---- back-to-top button with scroll progress ring
+(function(){const b=document.createElement('button');b.id='totop';b.type='button';b.setAttribute('aria-label','Back to the top of the page');b.innerHTML='<svg viewBox="0 0 50 50" aria-hidden="true"><circle cx="25" cy="25" r="22"/><circle class="pr" cx="25" cy="25" r="22"/></svg><b aria-hidden="true">&#8593;</b>';document.body.append(b);const pr=b.querySelector('.pr');let raf=0;
+const upd=()=>{raf=0;const h=document.documentElement.scrollHeight-innerHeight,y=scrollY;b.classList.toggle('on',y>innerHeight*.6);pr.style.strokeDashoffset=String(138.2*(1-(h>0?Math.min(1,y/h):0)))};
+addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(upd)},{passive:true});addEventListener('hashchange',()=>setTimeout(upd,300));
+b.onclick=()=>{scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const f=document.querySelector('#hd a,header a');if(f)setTimeout(()=>f.focus({preventScroll:true}),600)};upd()})();

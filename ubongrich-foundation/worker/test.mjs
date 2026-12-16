@@ -553,4 +553,11 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('app updates: the admin build matches version.json', b('../public/admin/index.html') === V.admin.v);
   ok('app updates: every release has short notes for users', [V.site, V.admin].every((x) => Array.isArray(x.notes) && x.notes.length && x.notes.every((n) => typeof n === 'string' && n.length < 140)));
 }
+{
+  const { readFileSync } = await import('node:fs'); const { render } = await import('../build.mjs');
+  const same = (map, out) => render(map).html === readFileSync(new URL('../' + out, import.meta.url), 'utf8');
+  ok('code folders: public/index.html is exactly the files in src/website joined together (run: node build.mjs)', same('src/website/index.html', 'public/index.html'));
+  ok('code folders: public/admin/index.html is exactly the files in src/admin joined together (run: node build.mjs)', same('src/admin/index.html', 'public/admin/index.html'));
+  ok('code folders: every section file is used by its page map', !render('src/website/index.html').unused.length && !render('src/admin/index.html').unused.length);
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

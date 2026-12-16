@@ -3,6 +3,7 @@
 One Cloudflare Worker serves the website (`public/`) and the secure donation API (`/api/*`). Firebase provides sign-in and databases. Paystack takes payments.
 
 ## What is where
+- `src/` **edit the website and admin here**: one folder per page, section and feature (guide: `src/README.md`). `build.mjs` joins them into `public/index.html` and `public/admin/index.html`; Cloudflare runs it before every deploy.
 - `public/index.html` the whole site, including the donation page (`#donate`, black and orange by default with a Dark/Light display preference saved on the visitor's device), the thank-you page (`#thanks`) and the admin (open `/?admin`).
 - `worker/src/` the donation API: `index.js` (routes), `firestore.js` (database client), `lib.js` (validation, Paystack, PDF receipt, email).
 - `firestore.rules` donation data is private. `database.rules.json` rules for the website editor (Realtime Database).
