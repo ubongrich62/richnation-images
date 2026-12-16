@@ -59,6 +59,43 @@ textarea{resize:none}
 html .hero{padding-bottom:110px}
 .hgrid .mark{width:min(100%,calc((100svh / var(--vz,1) - 290px) * 1000 / 946));justify-self:end}
 }
+/* announcement bar grows to fit its text (no cut-off on phones) */
+html #ann{height:auto;min-height:44px;padding:8px 44px 8px 16px;line-height:1.35}
+@media(max-width:600px){html #ann{font-size:.8rem;padding:7px 40px 7px 12px}}
+/* nav: Donate on the same line as the links; nothing moves on hover */
+#nv>ul{align-items:center}#nv>ul>li{display:flex;align-items:center}
+@media(min-width:1181px){nav .btn{line-height:1.2;padding:10px 18px}}
+nav .btn:hover,nav .btn:active,nav .btn:focus{transform:none!important}
+/* branded chat button */
+html body #ucb{background:#111;color:var(--o);border:2.5px solid var(--o);box-shadow:0 10px 26px rgba(0,0,0,.45),0 0 0 4px rgba(245,130,32,.18)}
+html body #ucb:hover{transform:scale(1.06);background:#000}
+html body #ucb .ucl{width:40px;height:40px;object-fit:contain;transition:opacity .2s,transform .3s}
+html body #ucb .ucbub{position:absolute;left:-4px;bottom:-3px;width:26px;height:26px;border-radius:50%;background:var(--o);color:#111;display:grid;place-items:center;border:2px solid #111}
+html body #ucb .ucbub svg{width:16px;height:16px;transform:none}
+html body #ucb .ucx{position:absolute;width:26px;height:26px;fill:none;stroke:var(--o);stroke-width:2.6;stroke-linecap:round;opacity:0;transform:rotate(-90deg);transition:opacity .2s,transform .3s}
+html body #ucb.open .ucl,html body #ucb.open .ucbub{opacity:0;transform:scale(.6)}
+html body #ucb.open .ucx{opacity:1;transform:none}
+html body #uctip{display:flex;align-items:center;gap:10px;background:#111;color:#fff;border:1.5px solid var(--o)}
+html body #uctip img{width:30px;height:30px;object-fit:contain;flex:none}
+html body #ucp header .av{background:#111;border:2px solid var(--o)}
+html body #ucp header .av img{width:28px;height:28px;object-fit:contain}
+/* price currency chips: brand colours everywhere (page and book window) */
+.bkcur button{border:1.5px solid #3a3a3a;color:inherit;background:transparent}
+.bkcur button i{background:#111!important;color:var(--o)!important;border:1.5px solid var(--o);box-shadow:none!important}
+.bkcur button:hover{border-color:var(--o);color:var(--o)}
+.bkcur button[aria-pressed=true]{background:var(--o)!important;border-color:var(--o)!important;color:#111!important}
+.bkcur button[aria-pressed=true] i{background:#111!important;color:var(--o)!important;border-color:#111}
+#bkm .bkcur button,html[data-theme=light] .bkcur button{border-color:#d6d6d6;color:#111}
+#bkm .bkcur button:hover,html[data-theme=light] .bkcur button:hover{border-color:var(--o);color:#111}
+/* stories slider: text lines up with the page, centred top to bottom; orange arrows */
+@media(min-width:701px){
+html .hp-cap{top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;padding:0 24px 0 max(110px,calc((100% - 1200px) / 2 + 24px));max-width:none;right:auto;width:min(100%,calc((100% - 1200px) / 2 + 24px + 760px))}
+html .hp-s::after{background:linear-gradient(90deg,rgba(0,0,0,.82) 0%,rgba(0,0,0,.6) 38%,rgba(0,0,0,0) 70%),linear-gradient(0deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 25%)}
+}
+html .hp-arr{border:2px solid var(--o);background:rgba(17,17,17,.6);color:var(--o);box-shadow:0 0 0 4px rgba(245,130,32,.15)}
+html .hp-arr:hover,html .hp-arr:focus-visible{background:var(--o);border-color:var(--o);color:#111}
+html .srnav{border:2px solid var(--o);color:var(--o);background:rgba(17,17,17,.6)}
+html .srnav:hover,html .srnav:focus-visible{background:var(--o);color:#111}
 /* keep logo, theme and close button above the open phone menu */
 header.mo .brand,header.mo .hr{position:relative;z-index:61}
 /* About dropdown */
@@ -987,7 +1024,7 @@ html[data-theme=dark] main .bkst{background:#1b3a1e;color:#a5d6a7}html[data-them
 <a class="brand" href="#home" aria-label="UbongRich Foundation home"><img src="/img/logo-84305b4a.webp" alt="" width="46" height="46"><span>UbongRich<br>Foundation</span></a>
 <div class="hr"><button type="button" class="thmb" id="thmt" aria-label="Switch display mode" title="Display: Dark / Light"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1"/></svg></button><button class="burger" id="bg" aria-label="Open menu" aria-expanded="false" aria-controls="nv"><span></span><span></span><span></span></button></div>
 <nav id="nv" aria-label="Main"><ul>
-<li><a href="#home">Home</a></li><li class="ndd"><a href="#about">About</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub" aria-label="Show more About pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub"><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li></ul></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li>
+<li><a href="#home">Home</a></li><li class="ndd"><a href="#about">About</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub" aria-label="Show more About pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub"><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li></ul></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li class="ndd"><a href="#impact">Impact</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub2" aria-label="Show more Impact pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub2"><li><a href="#impact">Our Impact</a></li><li><a href="#involved">Get Involved</a></li></ul></li>
 <li hidden><a href="#books">Books</a></li>
 <li><a class="btn" href="#donate">Donate</a></li></ul></nav>
 </div></header>
@@ -1163,7 +1200,7 @@ if(CONFIG.ACCOUNT_NUMBER)$('#acct').textContent=CONFIG.ACCOUNT_NUMBER;
 addEventListener('scroll',()=>hd.classList.toggle('s',scrollY>20),{passive:true});
 const setMenu=o=>{nv.classList.toggle('open',o);hd.classList.toggle('mo',o);bg.setAttribute('aria-expanded',o);bg.setAttribute('aria-label',o?'Close menu':'Open menu');document.body.style.overflow=o?'hidden':''};
 bg.onclick=()=>setMenu(!nv.classList.contains('open'));
-nv.querySelectorAll('a').forEach(a=>a.onclick=()=>setMenu(false));{const dd=nv.querySelector('.ndd'),dt=dd&&dd.querySelector('.ndt');if(dt){const so=o=>{dd.classList.toggle('open',o);dt.setAttribute('aria-expanded',String(o))};dt.onclick=e=>{e.stopPropagation();so(!dd.classList.contains('open'))};dd.addEventListener('keydown',e=>{if(e.key==='Escape'&&dd.classList.contains('open')){so(false);dt.focus()}});document.addEventListener('click',e=>{if(!dd.contains(e.target)&&innerWidth>1180)so(false)});dd.querySelectorAll('.nsub a').forEach(a=>a.addEventListener('click',()=>so(false)))}}
+nv.querySelectorAll('a').forEach(a=>a.onclick=()=>setMenu(false));nv.querySelectorAll('.ndd').forEach(dd=>{const dt=dd.querySelector('.ndt');if(!dt)return;const so=o=>{dd.classList.toggle('open',o);dt.setAttribute('aria-expanded',String(o))};dt.onclick=e=>{e.stopPropagation();const o=!dd.classList.contains('open');nv.querySelectorAll('.ndd.open').forEach(x=>{if(x!==dd){x.classList.remove('open');x.querySelector('.ndt').setAttribute('aria-expanded','false')}});so(o)};dd.addEventListener('keydown',e=>{if(e.key==='Escape'&&dd.classList.contains('open')){so(false);dt.focus()}});document.addEventListener('click',e=>{if(!dd.contains(e.target)&&innerWidth>1180)so(false)});dd.querySelectorAll('.nsub a').forEach(a=>a.addEventListener('click',()=>so(false)))});
 addEventListener('keydown',e=>{if(e.key==='Escape')setMenu(false)});
 const io=new IntersectionObserver(es=>es.forEach(x=>{if(x.isIntersecting){x.target.classList.add('in');io.unobserve(x.target)}}),{threshold:.12});
 document.querySelectorAll('.rv,.line').forEach(e=>io.observe(e));
@@ -1796,7 +1833,8 @@ document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest
 // ---- announcement bar
 function announce(){const o=$('#ann');if(o)o.remove();document.body.classList.remove('hasann');const a=S.announce;if(!a||!a.active||!a.text)return;const d=new Date().toISOString().slice(0,10);if((a.start&&d<a.start)||(a.end&&d>a.end))return;const key='ubong_ann_'+hs(a.text);if(a.dismissible!==false&&sessionStorage.getItem(key))return;
 const b=mk('div','ann-'+(['orange','black','white'].includes(a.style)?a.style:'orange'));b.id='ann';b.setAttribute('role','region');b.setAttribute('aria-label','Announcement');const h=hrefOf(a.link);b.innerHTML='<span>'+dE(a.text)+'</span>'+(h&&a.linkLabel?'<a href="'+dE(h)+'"'+extA(h)+'>'+dE(a.linkLabel)+'</a>':'');
-if(a.dismissible!==false){const x=mk('button','','&times;');x.type='button';x.setAttribute('aria-label','Close announcement');x.onclick=()=>{try{sessionStorage.setItem(key,'1')}catch(_){}b.remove();document.body.classList.remove('hasann')};b.append(x)}document.body.prepend(b);document.body.classList.add('hasann')}
+if(a.dismissible!==false){const x=mk('button','','&times;');x.type='button';x.setAttribute('aria-label','Close announcement');x.onclick=()=>{try{sessionStorage.setItem(key,'1')}catch(_){}b.remove();document.body.classList.remove('hasann')};b.append(x)}document.body.prepend(b);document.body.classList.add('hasann');annFit(b)}
+function annFit(b){const R=document.documentElement,set=()=>{if(!b.isConnected){R.style.removeProperty('--annh');return}R.style.setProperty('--annh',b.offsetHeight+'px')};set();if(window.ResizeObserver){if(window.__annRO)window.__annRO.disconnect();window.__annRO=new ResizeObserver(set);window.__annRO.observe(b)}else addEventListener('resize',set);const x=b.querySelector('button');if(x)x.addEventListener('click',()=>R.style.removeProperty('--annh'))}
 // ---- pop-ups (images, video, text) with size, position, timing and frequency set by the admin
 let popTimers=[],POPSEEN=new Set(),popOpen=null;
 const POPL=()=>{try{return JSON.parse(localStorage.getItem('ubong_pop')||'{}')}catch(_){return{}}};
@@ -2332,7 +2370,7 @@ body.hastick #ucp{bottom:130px;height:min(600px,calc(100vh - 160px))}
 body.editing #ucb,body.editing #ucp,body.editing #uctip{display:none}`;
 document.head.append(css);
 const btn=document.createElement('button');btn.id='ucb';btn.type='button';btn.setAttribute('aria-label','Chat with us');
-btn.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.4 1.1 4.6 3 6.2L4.2 21.5l4.1-2c1.2.4 2.4.6 3.7.6 5.5 0 10-3.9 10-8.7S17.5 3 12 3zm-4 9.9a1.3 1.3 0 110-2.6 1.3 1.3 0 010 2.6zm4 0a1.3 1.3 0 110-2.6 1.3 1.3 0 010 2.6zm4 0a1.3 1.3 0 110-2.6 1.3 1.3 0 010 2.6z"/></svg>';
+btn.innerHTML='<img class="ucl" src="/img/logo-84305b4a.webp" alt="" width="40" height="40"><span class="ucbub" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5c-5 0-9 3.4-9 7.7 0 2.2 1 4.1 2.7 5.5L5 20.5l4-1.9c.9.3 1.9.4 3 .4 5 0 9-3.4 9-7.8s-4-7.7-9-7.7z" fill="currentColor"/><circle cx="8.3" cy="11.3" r="1.25" fill="#111"/><circle cx="12" cy="11.3" r="1.25" fill="#111"/><circle cx="15.7" cy="11.3" r="1.25" fill="#111"/></svg></span><svg class="ucx" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const pn=document.createElement('div');pn.id='ucp';pn.hidden=true;pn.setAttribute('role','dialog');pn.setAttribute('aria-label','Chat with UbongRich Foundation');
 document.body.append(btn,pn);
 const QA=[
@@ -2374,7 +2412,7 @@ function draw(){const c=cfg(),m=pn.querySelector('#ucm');if(!m)return;
  m.innerHTML=h;m.scrollTop=m.scrollHeight;
  const f=pn.querySelector('#ucf .who2');if(f)f.hidden=!!st.id}
 function build(){const c=cfg();
- pn.innerHTML='<header><div class="av" aria-hidden="true">U</div><b>'+e(c.title||'UbongRich Foundation')+'<small>● online · we reply as soon as we can</small></b><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QTOP.map((i,k)=>'<button type="button" data-q="'+i+'" style="animation-delay:'+(k*.06)+'s">'+e(QA[i][0])+'</button>').join('')+'<button type="button" data-q="all" style="animation-delay:'+(QTOP.length*.06)+'s">'+e(QMORE)+'</button></div><form id="ucf"><div class="who2"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><div class="row"><textarea id="uct" maxlength="1000" placeholder="Message..." required aria-label="Your message"></textarea><button type="submit" class="snd" id="ucb2" aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></div><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div id="ucs">Messages go straight to the foundation team</div></form>';
+ pn.innerHTML='<header><div class="av" aria-hidden="true"><img src="/img/logo-84305b4a.webp" alt="" width="30" height="30"></div><b>'+e(c.title||'UbongRich Foundation')+'<small>● online · we reply as soon as we can</small></b><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QTOP.map((i,k)=>'<button type="button" data-q="'+i+'" style="animation-delay:'+(k*.06)+'s">'+e(QA[i][0])+'</button>').join('')+'<button type="button" data-q="all" style="animation-delay:'+(QTOP.length*.06)+'s">'+e(QMORE)+'</button></div><form id="ucf"><div class="who2"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><div class="row"><textarea id="uct" maxlength="1000" placeholder="Message..." required aria-label="Your message"></textarea><button type="submit" class="snd" id="ucb2" aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></div><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div id="ucs">Messages go straight to the foundation team</div></form>';
  shown=0;
  pn.querySelector('#ucx').onclick=()=>open(false);
  if(!pn.dataset.qd){pn.dataset.qd='1';pn.addEventListener('click',ev=>{const b=ev.target.closest('[data-q]');if(!b||!pn.contains(b))return;const all=b.dataset.q==='all',q=all?[QMORE,qAll]:QA[+b.dataset.q];if(!q)return;const now=new Date().toISOString();local.push({from:'visitor',text:q[0],at:now});typing=true;draw();setTimeout(()=>{typing=false;local.push({from:'bot',html:q[1](),at:new Date().toISOString()});draw()},700)})}
@@ -2399,7 +2437,7 @@ document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!pn.hidden)open(f
 window.ubongChatSync=()=>{const c=cfg();const off=!!c.off;btn.hidden=off;if(off){pn.hidden=true;tipHide()}if(!pn.hidden)build()};
 setTimeout(()=>{window.ubongChatSync();poll()},1500);
 // a friendly speech bubble next to the button, once per visit
-setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip')||document.body.classList.contains('editing'))return;sessionStorage.setItem('ubong_tip','1')}catch(_){return}const t=document.createElement('div');t.id='uctip';t.innerHTML='Hi there 👋 <b>Need help?</b> Chat with us';t.onclick=()=>open(true);document.body.append(t);setTimeout(tipHide,9000)},6000);
+setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip')||document.body.classList.contains('editing'))return;sessionStorage.setItem('ubong_tip','1')}catch(_){return}const t=document.createElement('div');t.id='uctip';t.innerHTML='<img src="/img/logo-84305b4a.webp" alt="" width="30" height="30"><span>Hi there! <b>Need help?</b> Chat with us</span>';t.onclick=()=>open(true);document.body.append(t);setTimeout(tipHide,9000)},6000);
 })();
 </script>
 <script>
