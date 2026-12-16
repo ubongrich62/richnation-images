@@ -10,7 +10,7 @@ const PUBDB = { on: false, reads: [], d: {}, puts: {} }, REVMODE = { v: null }, 
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
-const IDT = { calls: [], users: {}, n: 0 }, RTA = {};
+const IDT = { calls: [], users: {}, n: 0 }, RTA = {}, IID = [];
 globalThis.fetch = async (url, init = {}) => {
   url = String(url); const m = init.method || 'GET';
   const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
@@ -30,6 +30,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
     return new Response(JSON.stringify(BOOKS[id] ?? null), { status: 200, headers: { ETag: 'e' + (ETAGS[id] || 0) } });
   }
+  if (url.startsWith('https://iid.googleapis.com/iid/v1:')) { const b = JSON.parse(init.body); IID.push([url.split(':').pop(), b.to, b.registration_tokens[0], init.headers.access_token_auth]); return R({ results: [b.registration_tokens[0] === 'x'.repeat(70) ? { error: 'INVALID_ARGUMENT' } : {}] }); }
   if (url.startsWith('https://identitytoolkit.googleapis.com/')) { const b = JSON.parse(init.body); IDT.calls.push([url.split('/projects/p')[1], b]);
     if (url.endsWith('/accounts:lookup')) return IDT.users[b.email[0]] ? R({ users: [{ localId: IDT.users[b.email[0]] }] }) : R({ error: { message: 'USER_NOT_FOUND' } }, 400);
     if (url.endsWith('/accounts')) { const id = 'new' + (++IDT.n) + 'abcdef'; IDT.users[b.email] = id; return R({ localId: id }); }
@@ -520,5 +521,29 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('team: removing someone deletes their access and blocks the sign-in (account kept)', r.status === 200 && !store.has('admins/' + ed) && IDT.calls.some(([p, b]) => p === '/accounts:update' && b.localId === ed && b.disableUser === true));
   r = await call('POST', '/api/admin/team/remove', { uid: 'uo' }, { ...A('uo'), 'cf-connecting-ip': '9.9.8.3' }); ok('team: you cannot remove yourself', r.status === 409);
   ok('team: changes are written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && JSON.stringify(store.get(k).fields).includes('team_member_added')));
+}
+{
+  const TK = 'tokA'.repeat(20), TK2 = 'tokB'.repeat(20), S = (b, ip) => call('POST', '/api/push/subscribe', b, { 'cf-connecting-ip': ip });
+  let r = await S({ token: TK, updates: true }, '7.7.7.1'); let j = await r.json();
+  ok('app news: a phone joins the "updates" topic with an access token', r.status === 200 && j.kind === 'updates' && IID.some(([op, to, tok, h]) => op === 'batchAdd' && to === '/topics/updates' && tok === TK && h === 'true'));
+  ok('app news: the phone is counted once and the token itself is not stored', Number(store.get('appPush/info').fields.subscribers.integerValue) === 1 && !JSON.stringify([...store.values()]).includes(TK));
+  await S({ token: TK, updates: true }, '7.7.7.2'); await S({ token: TK2, updates: true }, '7.7.7.3');
+  ok('app news: signing up twice on the same phone does not count twice', Number(store.get('appPush/info').fields.subscribers.integerValue) === 2);
+  r = await S({ token: TK2, updates: false }, '7.7.7.4');
+  ok('app news: turning off leaves the topic and lowers the count', r.status === 200 && IID.some(([op, , tok]) => op === 'batchRemove' && tok === TK2) && Number(store.get('appPush/info').fields.subscribers.integerValue) === 1);
+  r = await S({ token: 'x'.repeat(70), updates: true }, '7.7.7.5'); ok('app news: a token Google refuses gives a clear error', r.status === 502);
+  r = await S({ token: 'bad token', updates: true }, '7.7.7.6'); ok('app news: an invalid token is refused', r.status === 400);
+  const P = (b, uid = 'uo', ip = '7.7.6.' + (++TN)) => call('POST', '/api/admin/push/send', b, { ...A(uid), 'cf-connecting-ip': ip });
+  r = await call('POST', '/api/admin/push/send', { title: 'Hi', body: 'There' }); ok('app news: sending needs sign-in', r.status === 401);
+  r = await P({ title: 'Hello all', body: 'Outreach starts Monday', page: 'outreach' }, 'uf'); ok('app news: an accountant cannot send to app users', r.status === 403);
+  r = await P({ title: 'H', body: 'Outreach starts Monday', page: '' }); ok('app news: a too-short title is refused', r.status === 400);
+  r = await P({ title: 'Hello all', body: 'Outreach starts Monday', page: 'javascript:alert(1)' }); ok('app news: only known pages can be opened', r.status === 400);
+  const n0 = fcm.length;
+  r = await P({ title: 'Outreach update', body: 'Our outreach starts on Monday. Thank you!', page: 'outreach' }); j = await r.json();
+  const sent = fcm[fcm.length - 1].message;
+  ok('app news: the owner sends one message to the "updates" topic that opens the chosen page', r.status === 200 && fcm.length === n0 + 1 && sent.topic === 'updates' && !sent.token && sent.notification.title === 'Outreach update' && sent.webpush.fcm_options.link === 'https://site.test/?source=push#outreach');
+  r = await call('POST', '/api/admin/push/info', {}, A('uo')); j = await r.json();
+  ok('app news: the admin sees the phones count and the update just sent', r.status === 200 && j.subscribers === 1 && j.recent[0].title === 'Outreach update');
+  ok('app news: sending is written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && JSON.stringify(store.get(k).fields).includes('app_notification_sent')));
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

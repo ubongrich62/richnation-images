@@ -169,10 +169,29 @@ async function pushCustomer(env, path, token, title, body, link, tag) {
     return 'failed';
   } catch (e) { console.error('push customer', e.message); return 'failed'; }
 }
+// App news: people who switch on notifications in the website app join the FCM topic "updates", so the team can send
+// one message to every phone without keeping a list of tokens. A small record per device (appPushSubs, keyed by a hash
+// of the token) only keeps the "phones signed up" number right; appPush/info holds that number and the last updates sent.
+const PUSH_TOPIC = 'updates';
+async function topicJoin(env, tok, add) {
+  const r = await fetch('https://iid.googleapis.com/iid/v1:' + (add ? 'batchAdd' : 'batchRemove'), { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), access_token_auth: 'true', 'content-type': 'application/json' }, body: JSON.stringify({ to: '/topics/' + PUSH_TOPIC, registration_tokens: [tok] }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || (j.results && j.results[0] && j.results[0].error)) throw new HttpError(502, 'Could not switch on notifications right now. Please try again.');
+  const id = (await sha256(tok)).slice(0, 40);
+  try {
+    if (add) { await createDoc(env, 'appPushSubs', id, { at: new Date().toISOString() }); await commitIncrements(env, 'appPush/info', { incr: { subscribers: 1 } }); }
+    else if (await getDoc(env, 'appPushSubs/' + id)) { await deleteDoc(env, 'appPushSubs/' + id); await commitIncrements(env, 'appPush/info', { incr: { subscribers: -1 } }); }
+  } catch (e) { if (!(e instanceof FsError && e.code === 'exists')) console.error('push count', e.message); }
+}
 async function pushSubscribe(req, env) {
   await rateLimit(env, req, 'push', 10, 60);
   const b = await readJson(req, 2000), tok = String(b.token || '');
   if (!PUSH_TOK.test(tok)) throw new HttpError(400, 'Invalid request.');
+  if (b.updates === true || b.updates === false) {
+    await topicJoin(env, tok, b.updates);
+    if (b.updates && b.chatId) { try { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); } catch (_) { /* an old or ended chat does not stop the news sign-up */ } }
+    return { ok: true, kind: 'updates', on: b.updates };
+  }
   if (b.chatId) { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); return { ok: true, kind: 'chat' }; }
   let ref = String(b.reference || '');
   if (!ref && b.trackingNo) { const no = String(b.trackingNo).trim().toUpperCase().replace(/\s+/g, ''); const m = TRK_RE.test(no) ? await getDoc(env, 'bookTracking/' + no) : null; ref = m && m.data.orderId || ''; }
@@ -181,6 +200,31 @@ async function pushSubscribe(req, env) {
   if (!cur) throw new HttpError(404, 'We could not find this order.');
   await patchDoc(env, 'bookOrders/' + ref, { pushToken: tok });
   return { ok: true, kind: 'order' };
+}
+const APP_PAGES = ['', 'donate', 'books', 'outreach', 'stories', 'impact', 'involved', 'track', 'contact', 'chat'];
+async function adminPushInfo(req, env) {
+  await who(req, env, EDIT_ROLES);
+  const d = await getDoc(env, 'appPush/info');
+  return { subscribers: Math.max(0, (d && d.data.subscribers) || 0), recent: (d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15) };
+}
+async function adminPushSend(req, env) {
+  const me = await who(req, env, EDIT_ROLES);
+  await rateLimit(env, req, 'pushsend', 6, 600);
+  const b = await readJson(req, 4000);
+  const title = String(b.title || '').replace(/\s+/g, ' ').trim(), text = String(b.body || '').replace(/[ \t]+/g, ' ').trim(), page = String(b.page || '');
+  if (title.length < 2 || title.length > 65) throw new HttpError(400, 'Please write a title of 2 to 65 characters.');
+  if (text.length < 2 || text.length > 240) throw new HttpError(400, 'Please write a message of 2 to 240 characters.');
+  if (!APP_PAGES.includes(page)) throw new HttpError(400, 'Please choose a page to open.');
+  const base = (env.SITE_URL || '').replace(/\/$/, '');
+  const link = base + '/?source=push' + (page === 'chat' ? '&chat=open' : page === 'track' ? '#track' : page ? '#' + page : '');
+  const tag = 'ubong-news';
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: PUSH_TOPIC, notification: { title, body: text }, data: { link, tag }, webpush: { headers: { Urgency: 'high', TTL: '259200' }, notification: { tag, renotify: true, icon: '/img/logo-84305b4a.webp', badge: '/img/app-icon-192-df8ede50.png' }, fcm_options: { link } } } }) });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); console.error('push send', r.status, JSON.stringify(j).slice(0, 300)); throw new HttpError(502, 'Google did not accept the notification. Please try again in a minute.'); }
+  const d = await getDoc(env, 'appPush/info');
+  const recent = [{ title, body: text, page, at: new Date().toISOString(), by: me.email || me.uid || '' }].concat(d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15);
+  await commitIncrements(env, 'appPush/info', { set: { recent }, incr: { sent: 1 } });
+  await audit(env, me, 'app_notification_sent', title);
+  return { ok: true, subscribers: Math.max(0, (d && d.data.subscribers) || 0) };
 }
 const plain = (h) => String(h).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 // Alerts the foundation by email and by Telegram (instant phone alert). Never throws.
@@ -430,8 +474,8 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'donset', 'alerts', 'security', 'team', 'audit'];
-const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'donset', 'alerts', 'security', 'team', 'audit'];
+const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
 function areaOf(req) {
@@ -441,6 +485,7 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/chat/')) return ['chat'];
   if (p.startsWith('/api/admin/books/')) return ['books'];
   if (p.startsWith('/api/admin/analytics')) return ['analytics'];
+  if (p.startsWith('/api/admin/push/')) return ['appnotify'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
@@ -1610,6 +1655,8 @@ export default {
         case 'POST /api/admin/team/remove': return json(req, env, await teamRemove(req, env));
         case 'POST /api/admin/payments/sweep': return json(req, env, await adminPaySweep(req, env, ctx));
         case 'POST /api/push/subscribe': return json(req, env, await pushSubscribe(req, env));
+        case 'POST /api/admin/push/info': return json(req, env, await adminPushInfo(req, env));
+        case 'POST /api/admin/push/send': return json(req, env, await adminPushSend(req, env));
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });
         case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env, ctx));
