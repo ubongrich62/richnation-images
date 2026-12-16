@@ -546,4 +546,11 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('app news: the admin sees the phones count and the update just sent', r.status === 200 && j.subscribers === 1 && j.recent[0].title === 'Outreach update');
   ok('app news: sending is written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && JSON.stringify(store.get(k).fields).includes('app_notification_sent')));
 }
+{
+  const { readFileSync } = await import('node:fs'); const V = JSON.parse(readFileSync(new URL('../public/version.json', import.meta.url), 'utf8'));
+  const b = (p) => (/<meta name="ub-build" content="([^"]+)">/.exec(readFileSync(new URL(p, import.meta.url), 'utf8')) || [])[1];
+  ok('app updates: the website build matches version.json (so app users are not asked to update forever)', b('../public/index.html') === V.site.v);
+  ok('app updates: the admin build matches version.json', b('../public/admin/index.html') === V.admin.v);
+  ok('app updates: every release has short notes for users', [V.site, V.admin].every((x) => Array.isArray(x.notes) && x.notes.length && x.notes.every((n) => typeof n === 'string' && n.length < 140)));
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
