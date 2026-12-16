@@ -305,6 +305,10 @@ SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', 
   ok('suggested delivery fees are the same on the server, website and admin', u('./src/index.js') === u('../public/index.html') && u('./src/index.js') === u('../public/admin/index.html')); }
 { const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATTHEMES*/')[1];
   ok('chat themes are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html')); }
+{ const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATICONS*/')[1];
+  ok('chat question icons are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html'));
+  const ctx = {}; new Function('ctx', u('../public/index.html') + ';ctx.L=ucLabel;')(ctx);
+  ok('chat icons: emoji kept, brand swaps in a line icon, none shows text only, plain text untouched', ctx.L('🚚 Track my book', 'emoji').text === '🚚 Track my book' && /<svg class="ucic"/.test(ctx.L('🚚 Track my book', 'brand').html) && ctx.L('🚚 Track my book', 'brand').text === 'Track my book' && ctx.L('🚚 Track my book', 'none').html === 'Track my book' && ctx.L('Hello there', 'none').text === 'Hello there' && ctx.L('<b> x', 'none').html.includes('&lt;') === false); }
 SHIP.v = null; shq = await shipAt('g', { city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }); ok('suggested fees apply when none are saved: Uyo', shq.o && shq.o.fields.deliveryMinor.integerValue == 200000);
 shq = await shipAt('h', { city: 'Kano', state: 'Kano State', country: 'Nigeria' }); ok('suggested fees: Kano', shq.o && shq.o.fields.deliveryMinor.integerValue == 600000);
 shq = await shipAt('i', { city: 'Abuja', state: 'Abuja', country: 'Nigeria' }); ok('suggested fees: Abuja matches FCT', shq.o && shq.o.fields.deliveryMinor.integerValue == 500000 && shq.o.fields.shipZone.stringValue === 'FCT, Nigeria');
