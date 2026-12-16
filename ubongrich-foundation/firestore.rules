@@ -1,56 +1,63 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Roles live in Firestore documents admins/{uid}.role: owner, admin, finance (donor data) or editor (website content only).
-    function role() {
-      return exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role : '';
+    // Roles live in Firestore documents admins/{uid}.role: owner, admin, manager, finance (accountant), editor (website content)
+    // or viewer (read only). The owner can also limit a person to chosen areas in admins/{uid}.sections; owner and admin are never limited.
+    function me() {
+      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data : {};
     }
+    function role() { return me().get('disabled', false) == true ? '' : me().get('role', ''); }
+    function area(a) {
+      return role() in ['owner', 'admin'] || !(me().get('sections', []) is list) || me().get('sections', []).size() == 0 || a in me().get('sections', []);
+    }
+    function can(roles, a) { return request.auth != null && role() in roles && area(a); }
     function isStaff() { return request.auth != null && role() in ['owner', 'admin', 'finance']; }
     function isAdminRole() { return request.auth != null && role() in ['owner', 'admin']; }
+    function money(a) { return can(['owner', 'admin', 'manager', 'finance', 'viewer'], a); }
     // Visitors can never read or write donation data. The Worker writes with a service account (bypasses these rules).
-    match /admins/{uid} { allow read: if request.auth != null && (request.auth.uid == uid || isAdminRole()); allow write: if false; }
+    match /admins/{uid} { allow read: if request.auth != null && (request.auth.uid == uid || (isAdminRole() && area('team'))); allow write: if false; }
     // Website statistics, giving totals and recorded spending. Written only by the Worker.
-    match /analytics/{id} { allow read: if isAdminRole(); allow write: if false; }
-    match /stats/{id} { allow read: if isStaff(); allow write: if false; }
-    match /expenses/{id} { allow read: if isStaff(); allow write: if false; }
-    match /auditLog/{id} { allow read: if isAdminRole(); allow write: if false; }
-    match /donations/{id} { allow read: if isStaff(); allow write: if false; }
+    match /analytics/{id} { allow read: if can(['owner', 'admin', 'manager', 'viewer'], 'analytics'); allow write: if false; }
+    match /stats/{id} { allow read: if money('finance') || money('donations') || money('dashboard'); allow write: if false; }
+    match /expenses/{id} { allow read: if money('finance'); allow write: if false; }
+    match /auditLog/{id} { allow read: if can(['owner', 'admin', 'manager'], 'audit'); allow write: if false; }
+    match /donations/{id} { allow read: if money('donations') || money('dashboard'); allow write: if false; }
     // Supporter profiles are created and updated only by the Worker. Staff may read them and add internal notes.
     match /donationSupporters/{id} {
-      allow read: if isStaff();
-      allow update: if isStaff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['internalNotes']);
+      allow read: if money('supporters');
+      allow update: if can(['owner', 'admin', 'manager', 'finance'], 'supporters') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['internalNotes']);
       allow create, delete: if false;
       match /activity/{aid} {
-        allow read: if isStaff();
-        allow create: if isStaff() && request.resource.data.type == 'note' && request.resource.data.keys().hasOnly(['type', 'detail', 'by', 'at']);
+        allow read: if money('supporters');
+        allow create: if can(['owner', 'admin', 'manager', 'finance'], 'supporters') && request.resource.data.type == 'note' && request.resource.data.keys().hasOnly(['type', 'detail', 'by', 'at']);
         allow update, delete: if false;
       }
     }
     // Devices that receive Google push notifications (Firebase Cloud Messaging). Each staff member manages their own devices; the Worker reads them with the service account.
     match /pushTokens/{id} {
       allow read: if request.auth != null && (isAdminRole() || resource.data.uid == request.auth.uid);
-      allow create, update: if request.auth != null && role() in ['owner', 'admin', 'finance', 'editor'] && request.resource.data.uid == request.auth.uid
+      allow create, update: if request.auth != null && role() in ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'] && request.resource.data.uid == request.auth.uid
         && request.resource.data.token is string && request.resource.data.token.size() < 4096 && request.resource.data.keys().hasOnly(['token', 'uid', 'email', 'device', 'createdAt']);
       allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
     }
     // Live chat with website visitors. Written only by the Worker; every staff role may read and reply (replies go through the Worker).
     match /bookOrders/{id} {
-      allow read: if request.auth != null && role() in ['owner','admin','finance','editor'];
+      allow read: if can(['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'], 'books');
       allow write: if false;
     }
     match /bookFiles/{id} {
-      allow read: if request.auth != null && role() in ['owner','admin','editor'];
+      allow read: if can(['owner', 'admin', 'manager', 'editor'], 'books');
       allow write: if false;
     }
     match /bookReviews/{id} {
-      allow read: if request.auth != null && role() in ['owner','admin','editor'];
+      allow read: if can(['owner', 'admin', 'manager', 'editor', 'viewer'], 'books');
       allow write: if false;
     }
-    match /chats/{id} { allow read: if request.auth != null && role() in ['owner', 'admin', 'finance', 'editor']; allow write: if false; }
-    match /inKindDonations/{id} { allow read: if isStaff(); allow write: if false; }
-    match /corporateEnquiries/{id} { allow read: if isStaff(); allow write: if false; }
-    match /donationSettings/{id} { allow read: if isStaff(); allow write: if isAdminRole() && id == 'main'; }
+    match /chats/{id} { allow read: if can(['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'], 'chat'); allow write: if false; }
+    match /inKindDonations/{id} { allow read: if money('inkind'); allow write: if false; }
+    match /corporateEnquiries/{id} { allow read: if money('corporate'); allow write: if false; }
+    match /donationSettings/{id} { allow read: if money('donations') || money('donset'); allow write: if isAdminRole() && area('donset') && id == 'main'; }
     match /{document=**} { allow read, write: if false; }
   }
 }

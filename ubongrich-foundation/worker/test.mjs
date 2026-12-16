@@ -10,6 +10,7 @@ const PUBDB = { on: false, reads: [], d: {}, puts: {} }, REVMODE = { v: null }, 
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
+const IDT = { calls: [], users: {}, n: 0 }, RTA = {};
 globalThis.fetch = async (url, init = {}) => {
   url = String(url); const m = init.method || 'GET';
   const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
@@ -29,6 +30,11 @@ globalThis.fetch = async (url, init = {}) => {
     if (m === 'PUT') { if (init.headers['if-match'] !== 'e' + (ETAGS[id] || 0)) return R({ error: 'stale' }, 412); BOOKS[id] = JSON.parse(init.body); ETAGS[id] = (ETAGS[id] || 0) + 1; return R(BOOKS[id]); }
     return new Response(JSON.stringify(BOOKS[id] ?? null), { status: 200, headers: { ETag: 'e' + (ETAGS[id] || 0) } });
   }
+  if (url.startsWith('https://identitytoolkit.googleapis.com/')) { const b = JSON.parse(init.body); IDT.calls.push([url.split('/projects/p')[1], b]);
+    if (url.endsWith('/accounts:lookup')) return IDT.users[b.email[0]] ? R({ users: [{ localId: IDT.users[b.email[0]] }] }) : R({ error: { message: 'USER_NOT_FOUND' } }, 400);
+    if (url.endsWith('/accounts')) { const id = 'new' + (++IDT.n) + 'abcdef'; IDT.users[b.email] = id; return R({ localId: id }); }
+    return R({ localId: b.localId }); }
+  if (url.startsWith('https://rtdb.test/admins/') && (m === 'PUT' || m === 'DELETE')) { const k = url.slice(25).replace('.json', ''); if (m === 'PUT') RTA[k] = true; else delete RTA[k]; return R(null); }
   if (url.startsWith('https://rtdb.test/admins/')) return R(url.endsWith('/urt.json') && init.headers && init.headers.authorization === 'Bearer T' ? true : null);
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:runQuery')) {
@@ -128,7 +134,8 @@ ok('activity history logged (registered, started, verified)', ['registered', 'do
 const corpSup = [...store.keys()].find((k) => /^donationSupporters\/[0-9a-f]+$/.test(k) && store.get(k).fields.email.stringValue === 'c@church.org'); ok('corporate contact also gets a supporter profile', !!corpSup);
 
 // ---- admin API
-for (const [uid, role] of [['uf', 'finance'], ['ue', 'editor'], ['uo', 'owner']]) store.set('admins/' + uid, { name: 'x/admins/' + uid, fields: { role: { stringValue: role } }, updateTime: 't0' });
+let TN = 0;
+for (const [uid, role] of [['uf', 'finance'], ['ue', 'editor'], ['uo', 'owner'], ['ua', 'admin']]) store.set('admins/' + uid, { name: 'x/admins/' + uid, fields: { role: { stringValue: role } }, updateTime: 't0' });
 const A = (uid, over, key) => ({ 'cf-connecting-ip': '2.2.2.2', authorization: 'Bearer ' + tokenFor(uid, over, key) });
 const gift = { donor: { fullName: 'Chidi Eze', email: 'Chidi@Example.com', phone: '+234 802 000 0000', country: 'Nigeria', city: 'Uyo', state: 'Akwa Ibom' }, amount: 25000, currency: 'ngn', method: 'bank_transfer', date: '2027-01-08', externalReference: 'MP-123', note: 'Church offering', sendReceipt: true };
 r = await call('POST', '/api/admin/donations/manual', gift, { 'cf-connecting-ip': '2.2.2.2' }); ok('admin API needs a token', r.status === 401);
@@ -296,6 +303,8 @@ SHIP.v.zones.push({ country: 'Kenya', minDays: 6, maxDays: 8 }); shq = await shi
 SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', country: 'Peru' }); ok('no delivery to a country that is switched off', shq.r.status === 422);
 { const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*SHIPDEF*/')[1];
   ok('suggested delivery fees are the same on the server, website and admin', u('./src/index.js') === u('../public/index.html') && u('./src/index.js') === u('../public/admin/index.html')); }
+{ const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATTHEMES*/')[1];
+  ok('chat themes are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html')); }
 SHIP.v = null; shq = await shipAt('g', { city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }); ok('suggested fees apply when none are saved: Uyo', shq.o && shq.o.fields.deliveryMinor.integerValue == 200000);
 shq = await shipAt('h', { city: 'Kano', state: 'Kano State', country: 'Nigeria' }); ok('suggested fees: Kano', shq.o && shq.o.fields.deliveryMinor.integerValue == 600000);
 shq = await shipAt('i', { city: 'Abuja', state: 'Abuja', country: 'Nigeria' }); ok('suggested fees: Abuja matches FCT', shq.o && shq.o.fields.deliveryMinor.integerValue == 500000 && shq.o.fields.shipZone.stringValue === 'FCT, Nigeria');
@@ -482,5 +491,30 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('R2: an older Firebase picture is copied into R2 when first viewed (Firebase copy kept)', r.status === 200 && R2.has('media/old1') && PUBDB.d['media/old1/data']);
   delete env.MEDIA;
   PUBDB.on = false;
+}
+{
+  const T = (b, uid = 'uo') => call('POST', '/api/admin/team/save', b, { ...A(uid), 'cf-connecting-ip': '9.9.9.' + (++TN) });
+  let r = await call('POST', '/api/admin/team/save', { email: 'a@b.co', role: 'viewer' }); ok('team: needs sign-in', r.status === 401);
+  r = await T({ email: 'a@b.co', role: 'viewer' }, 'uf'); ok('team: an accountant cannot add people', r.status === 403);
+  r = await T({ email: 'mgr@x.co', role: 'admin' }, 'ua'); ok('team: an admin cannot make someone an admin (owner only)', r.status === 403);
+  r = await T({ email: 'bad', role: 'viewer' }); ok('team: bad email refused', r.status === 422);
+  r = await T({ email: 'a@b.co', role: 'viewer', password: 'short' }); ok('team: weak password refused', r.status === 422);
+  r = await T({ email: 'Acc@X.co', name: 'Ada', role: 'finance', sections: ['donations', 'finance', 'nonsense'], password: 'goodpass123' }); let j = await r.json();
+  const ad = store.get('admins/' + j.uid);
+  ok('team: owner adds an accountant with a password; account created in Firebase Auth', r.status === 200 && j.created && IDT.calls.some(([p, b]) => p === '/accounts' && b.email === 'acc@x.co' && b.password === 'goodpass123') && ad.fields.role.stringValue === 'finance');
+  ok('team: unknown areas are dropped and the password is never stored', JSON.stringify(ad.fields.sections).includes('donations') && !JSON.stringify(ad.fields).includes('nonsense') && !JSON.stringify(ad.fields).includes('goodpass'));
+  ok('team: an accountant gets no website editing flag', !RTA[j.uid]);
+  const acc = j.uid;
+  r = await call('POST', '/api/admin/chat/reply', { chatId: 'A'.repeat(24), text: 'hi' }, A(acc)); ok('team: area limits are enforced (accountant limited to donations cannot answer chat)', r.status === 403 && /access does not include/.test(await r.text()));
+  r = await T({ email: 'ed@x.co', role: 'editor' }); j = await r.json();
+  ok('team: editor without a password gets a set-up email prompt and website editing access', r.status === 200 && j.sendSetup && RTA[j.uid] === true);
+  const ed = j.uid;
+  r = await T({ uid: ed, role: 'viewer' }); ok('team: changing an editor to viewer removes website editing access', r.status === 200 && !RTA[ed] && store.get('admins/' + ed).fields.role.stringValue === 'viewer');
+  r = await T({ uid: 'uo', role: 'viewer' }); ok('team: nobody can change their own access', r.status === 409);
+  r = await call('POST', '/api/admin/team/remove', { uid: ed }, { ...A('uf'), 'cf-connecting-ip': '9.9.8.1' }); ok('team: an accountant cannot remove people', r.status === 403);
+  r = await call('POST', '/api/admin/team/remove', { uid: ed }, { ...A('uo'), 'cf-connecting-ip': '9.9.8.2' }); j = await r.json();
+  ok('team: removing someone deletes their access and blocks the sign-in (account kept)', r.status === 200 && !store.has('admins/' + ed) && IDT.calls.some(([p, b]) => p === '/accounts:update' && b.localId === ed && b.disableUser === true));
+  r = await call('POST', '/api/admin/team/remove', { uid: 'uo' }, { ...A('uo'), 'cf-connecting-ip': '9.9.8.3' }); ok('team: you cannot remove yourself', r.status === 409);
+  ok('team: changes are written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && JSON.stringify(store.get(k).fields).includes('team_member_added')));
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

@@ -425,7 +425,25 @@ async function corporate(req, env) {
 
 
 // ---------- admin API (Firebase sign-in required; role stored in Firestore admins/{uid}.role)
-const FIN = ['owner', 'admin', 'finance'];
+const FIN = ['owner', 'admin', 'manager', 'finance'];
+// Team roles. owner/admin: everything. manager: runs the day to day (donations, books, chat, website) but cannot manage
+// the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
+// viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
+const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'donset', 'alerts', 'security', 'team', 'audit'];
+const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site'];
+const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
+// Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
+function areaOf(req) {
+  const p = new URL(req.url).pathname;
+  if (/^\/api\/admin\/(donations|submissions)\//.test(p)) return ['donations', 'inkind', 'corporate'];
+  if (/^\/api\/admin\/(expenses|stats)/.test(p)) return ['finance'];
+  if (p.startsWith('/api/admin/chat/')) return ['chat'];
+  if (p.startsWith('/api/admin/books/')) return ['books'];
+  if (p.startsWith('/api/admin/analytics')) return ['analytics'];
+  return null;
+}
+const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
 async function who(req, env, roles) {
   const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
   if (!m) throw new HttpError(401, 'Please sign in.');
@@ -433,7 +451,9 @@ async function who(req, env, roles) {
   sessionRules(env, u);
   const d = await getDoc(env, 'admins/' + u.uid);
   const role = d && d.data.role;
-  if (!role || !roles.includes(role)) throw new HttpError(403, 'You do not have permission to do this.');
+  if (!role || !roles.includes(role) || d.data.disabled === true) throw new HttpError(403, 'You do not have permission to do this.');
+  const lim = limitedTo(d.data), area = areaOf(req);
+  if (lim && area && !area.some((a) => lim.includes(a))) throw new HttpError(403, 'Your access does not include this part of the admin portal.');
   return { ...u, role };
 }
 // Server-side session rules, enforced on every admin request whatever the browser says.
@@ -461,7 +481,7 @@ async function adminSession(req, env) {
   const u = await verifyIdToken(env, m[1]);
   sessionRules(env, u);
   const d = await getDoc(env, 'admins/' + u.uid);
-  const role = (d && d.data.role) || ((await rtdbAdmin(env, u.uid)) ? 'site-editor' : '');
+  const role = (d && d.data.disabled !== true && d.data.role) || ((await rtdbAdmin(env, u.uid)) ? 'site-editor' : '');
   if (!role) throw new HttpError(403, 'You do not have permission to do this.');
   const ua = (req.headers.get('user-agent') || '').slice(0, 300), country = cc(req);
   const dev = hex(await sha256('dev:' + u.uid + '|' + ua)).slice(0, 20);
@@ -473,7 +493,7 @@ async function adminSession(req, env) {
   const who_ = { uid: u.uid, email: u.email, role };
   await audit(env, who_, 'admin_login', u.uid, `country ${country}${u.mfa ? ', two-step' : ''}${newDev ? ', new device' : ''}`);
   if (st && (newDev || newCountry)) await notifyFoundation(env, 'Admin sign-in from a new ' + (newCountry ? 'country' : 'device'), `<p>${esc(maskEmail(u.email))} (${esc(role)}) signed in to the admin portal from <b>${esc(country)}</b> on a ${newDev ? 'new' : 'known'} device at ${new Date().toUTCString()}.</p><p>If this was not you or your team, change the password at once and remove the account's admin role.</p>`);
-  return { ok: true, newDevice: newDev, mfa: u.mfa, sessionHours: Math.min(168, Math.max(1, Number(env.ADMIN_SESSION_HOURS) || 12)), requireMfa: String(env.REQUIRE_MFA || '').toLowerCase() === 'true' };
+  return { ok: true, role, sections: (d && limitedTo(d.data)) || [], newDevice: newDev, mfa: u.mfa, sessionHours: Math.min(168, Math.max(1, Number(env.ADMIN_SESSION_HOURS) || 12)), requireMfa: String(env.REQUIRE_MFA || '').toLowerCase() === 'true' };
 }
 // The admin sign-in page reports failed attempts here (no password is ever sent). Repeated failures raise an alert.
 async function authFailed(req, env) {
@@ -493,6 +513,79 @@ async function authFailed(req, env) {
   if (n === 3 || n === 5 || n === 10) await audit(env, { uid: 'anonymous', email: '', role: 'none' }, 'admin_login_failed', maskEmail(email) || 'unknown', `${n} failed attempts in 15 minutes from one address (country ${cc(req)}, ${code})`);
   if (n === 5) await notifyFoundation(env, 'Warning: repeated failed admin sign-ins', `<p>${n} failed sign-in attempts to the admin portal in 15 minutes from one internet address in <b>${esc(cc(req))}</b>, for ${esc(maskEmail(email) || 'an unknown account')}.</p><p>If this was not you, make sure every admin uses a strong unique password and two-step sign-in.</p>`);
   return { ok: true };
+}
+// ---------- team: the owner (or an admin) adds people with an email and password, gives them a role and, if wanted,
+// limits them to chosen areas. Accounts are Firebase Authentication users; passwords go straight to Google and are never stored here.
+const IDT = (env) => `https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}`;
+async function idt(env, path, body) {
+  const r = await fetch(IDT(env) + path, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const msg = (j.error && j.error.message) || String(r.status); const e = new Error(msg); e.idt = msg; throw e; }
+  return j;
+}
+async function rtdbFlag(env, uid, on) {
+  if (!env.FIREBASE_DATABASE_URL) return;
+  const url = env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/admins/' + uid + '.json';
+  const r = await fetch(url, { method: on ? 'PUT' : 'DELETE', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: on ? 'true' : undefined });
+  if (!r.ok) throw new HttpError(502, 'Could not update website editing access. Please try again.');
+}
+const canEditSite = (role, sections) => EDIT_ROLES.includes(role) && (!sections.length || sections.some((x) => CONTENT_SECTIONS.includes(x)));
+async function teamSave(req, env) {
+  await rateLimit(env, req, 'team', 20, 60);
+  const u = await who(req, env, ['owner', 'admin']);
+  const b = await readJson(req, 4000);
+  const x = check({ uid: { re: /^[A-Za-z0-9]{2,128}$/ }, email: { max: 120 }, name: { max: 80 }, role: { req: 1, in: ROLES } }, b);
+  x.password = typeof b.password === 'string' ? b.password : '';
+  if (x.password.length > 128) throw new HttpError(422, 'Please check the highlighted fields.', { password: 'Password is too long.' });
+  const sections = Array.isArray(b.sections) ? [...new Set(b.sections.filter((k) => SECTIONS.includes(k)))] : [];
+  if (['owner', 'admin'].includes(x.role) && u.role !== 'owner') throw new HttpError(403, 'Only the owner can give someone the owner or admin role.');
+  let uid = x.uid || '', email = String(x.email || '').trim().toLowerCase(), created = false;
+  if (uid === u.uid) throw new HttpError(409, 'You cannot change your own access. Ask another owner.');
+  const cur = uid ? await getDoc(env, 'admins/' + uid) : null;
+  if (uid && !cur) throw new HttpError(404, 'This team member was not found.');
+  if (cur && ['owner', 'admin'].includes(cur.data.role) && u.role !== 'owner') throw new HttpError(403, 'Only the owner can change an owner or admin.');
+  if (cur && cur.data.role === 'owner' && x.role !== 'owner') {
+    const owners = await countWhere(env, 'admins', 'role', 'owner');
+    if (owners <= 1) throw new HttpError(409, 'There must always be at least one owner.');
+  }
+  if (!uid) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(422, 'Please check the highlighted fields.', { email: 'Enter a valid email address.' });
+    const pw = x.password;
+    if (pw && (pw.length < 10 || !/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw))) throw new HttpError(422, 'Please check the highlighted fields.', { password: 'Use at least 10 characters with letters and numbers, or leave it empty to send a set-up email.' });
+    let found = null;
+    try { const j = await idt(env, '/accounts:lookup', { email: [email] }); found = j.users && j.users[0]; } catch (e) { if (!/USER_NOT_FOUND/.test(e.idt || '')) throw new HttpError(502, 'Could not reach Firebase Authentication. Please try again.'); }
+    if (found) { uid = found.localId; if (pw) await idt(env, '/accounts:update', { localId: uid, password: pw }).catch(() => { throw new HttpError(502, 'Could not set the password. Please try again.'); }); }
+    else {
+      try { const j = await idt(env, '/accounts', { email, password: pw || rnd(24) + 'a1', displayName: x.name || undefined }); uid = j.localId; created = true; }
+      catch (e) { throw new HttpError(502, /EMAIL_EXISTS/.test(e.idt || '') ? 'This email already has an account.' : 'Could not create the account. Please try again.'); }
+    }
+    if (uid === u.uid) throw new HttpError(409, 'You cannot change your own access. Ask another owner.');
+    const ex = await getDoc(env, 'admins/' + uid);
+    if (ex && ['owner', 'admin'].includes(ex.data.role) && u.role !== 'owner') throw new HttpError(403, 'Only the owner can change an owner or admin.');
+  }
+  const now = new Date(), data = { role: x.role, sections, name: x.name || (cur && cur.data.name) || '', email: email || (cur && cur.data.email) || '', disabled: false, updatedAt: now, updatedBy: u.email || u.uid };
+  if (!cur) { data.addedAt = now; data.addedBy = u.email || u.uid; }
+  await patchDoc(env, 'admins/' + uid, data);
+  await rtdbFlag(env, uid, canEditSite(x.role, sections));
+  if (cur && cur.data.disabled) await idt(env, '/accounts:update', { localId: uid, disableUser: false }).catch(() => {});
+  await audit(env, u, cur ? 'team_member_changed' : 'team_member_added', uid, `${data.email}: ${x.role}${sections.length ? ' (' + sections.join(', ') + ')' : ' (all areas of the role)'}`);
+  return { ok: true, uid, created, email: data.email, sendSetup: !x.password && !cur };
+}
+async function teamRemove(req, env) {
+  await rateLimit(env, req, 'team', 20, 60);
+  const u = await who(req, env, ['owner', 'admin']);
+  const x = check({ uid: { req: 1, re: /^[A-Za-z0-9]{2,128}$/ } }, await readJson(req, 1000));
+  if (x.uid === u.uid) throw new HttpError(409, 'You cannot remove yourself.');
+  const cur = await getDoc(env, 'admins/' + x.uid);
+  if (!cur) throw new HttpError(404, 'This team member was not found.');
+  if (['owner', 'admin'].includes(cur.data.role) && u.role !== 'owner') throw new HttpError(403, 'Only the owner can remove an owner or admin.');
+  if (cur.data.role === 'owner' && (await countWhere(env, 'admins', 'role', 'owner')) <= 1) throw new HttpError(409, 'There must always be at least one owner.');
+  await rtdbFlag(env, x.uid, false);
+  await deleteDoc(env, 'admins/' + x.uid);
+  let signin = 'blocked';
+  try { await idt(env, '/accounts:update', { localId: x.uid, disableUser: true }); } catch { signin = 'not_blocked'; }
+  await audit(env, u, 'team_member_removed', x.uid, (cur.data.email || '') + ' (' + cur.data.role + ')');
+  return { ok: true, signin };
 }
 async function audit(env, u, action, target, detail) {
   try { await createDoc(env, 'auditLog', Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 8), { at: new Date(), by: u.email || u.uid, uid: u.uid, role: u.role, action, target: target || null, detail: detail || '' }); }
@@ -616,7 +709,7 @@ async function contactPing(req, env) {
 }
 
 // ---------- live chat: visitors message the foundation from any page; staff reply in the admin portal
-const CHAT_ID = /^[0-9A-HJKMNP-TV-Z]{24}$/, CHAT_TOK = /^[0-9A-HJKMNP-TV-Z]{32}$/, STAFF_ALL = ['owner', 'admin', 'finance', 'editor'];
+const CHAT_ID = /^[0-9A-HJKMNP-TV-Z]{24}$/, CHAT_TOK = /^[0-9A-HJKMNP-TV-Z]{32}$/, STAFF_ALL = ['owner', 'admin', 'manager', 'finance', 'editor'];
 const rnd = (n) => base32(crypto.getRandomValues(new Uint8Array(n)));
 const tokHash = async (t) => base32(await sha256('chat:' + t));
 const pubMsgs = (m) => (m || []).slice(-100).map((x) => ({ from: x.from === 'admin' ? 'admin' : 'visitor', text: String(x.text || ''), at: x.at }));
@@ -716,7 +809,9 @@ async function adminAnalytics(req, env) {
   const u = await verifyIdToken(env, m[1]);
   sessionRules(env, u);
   const d = await getDoc(env, 'admins/' + u.uid);
-  if (!(d && ['owner', 'admin'].includes(d.data.role)) && !(await rtdbAdmin(env, u.uid))) throw new HttpError(403, 'You do not have permission to do this.');
+  const lim = d && limitedTo(d.data);
+  if (d && (d.data.disabled === true || (lim && !lim.includes('analytics')))) throw new HttpError(403, 'Your access does not include this part of the admin portal.');
+  if (!(d && ['owner', 'admin', 'manager', 'viewer'].includes(d.data.role)) && !(await rtdbAdmin(env, u.uid))) throw new HttpError(403, 'You do not have permission to do this.');
   if (!env.DB) return { d1: false, days: [] };
   const n = Math.min(400, Math.max(1, Math.floor(Number(new URL(req.url).searchParams.get('days')) || 31))), today = dayKey();
   await d1Ready(env);
@@ -789,7 +884,7 @@ async function track(req, env, ctx) {
 
 // ---------- book shop: the admin lists books in Realtime Database site/books/items (public). Orders live in Firestore bookOrders,
 // soft-copy links in Firestore bookFiles (staff only). Prices are always read on the server, never taken from the browser.
-const BOOK_RE = /^UBK-[0-9A-Z]{16}$/, BOOK_ID = /^[A-Za-z0-9_-]{1,40}$/, BOOK_STAFF = ['owner', 'admin', 'editor'];
+const BOOK_RE = /^UBK-[0-9A-Z]{16}$/, BOOK_ID = /^[A-Za-z0-9_-]{1,40}$/, BOOK_STAFF = ['owner', 'admin', 'manager', 'editor'];
 const BOOK_STATUS = ['awaiting_payment', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'];
 const BUYER = { fullName: DONOR.fullName, email: DONOR.email, phone: { req: 1, max: 24, re: DONOR.phone.re } };
 const ADDR = { line: { req: 1, min: 3, max: 250 }, city: { req: 1, max: 80 }, state: { req: 1, max: 80 }, country: { req: 1, max: 80 }, notes: { max: 300 } };
@@ -1511,6 +1606,8 @@ export default {
         case 'POST /api/payments/webhook': return json(req, env, await webhook(req, env, ctx));
         case 'GET /api/payments/receipt': return await receipt(req, env);
         case 'POST /api/payments/cancel': return json(req, env, await payCancel(req, env, ctx));
+        case 'POST /api/admin/team/save': return json(req, env, await teamSave(req, env));
+        case 'POST /api/admin/team/remove': return json(req, env, await teamRemove(req, env));
         case 'POST /api/admin/payments/sweep': return json(req, env, await adminPaySweep(req, env, ctx));
         case 'POST /api/push/subscribe': return json(req, env, await pushSubscribe(req, env));
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });

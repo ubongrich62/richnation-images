@@ -11,14 +11,15 @@ await env.withSecurityRulesDisabled(async (c) => {
   const d = c.database(); await set(ref(d, 'admins/siteAdmin'), true); await set(ref(d, 'site/home/title'), 'Hello'); await set(ref(d, 'messages/m1'), { name: 'A', email: 'a@b.co', subject: 's', message: 'm', createdAt: 1 });
   await set(ref(d, 'finance/x'), 1); await set(ref(d, 'drafts/x'), 1); await set(ref(d, 'analytics/2026-12-14/pv'), 5); await set(ref(d, 'media/old'), { data: 'data:image/png;base64,AAAA' });
   const f = c.firestore();
-  for (const [u, r] of [['owner1', 'owner'], ['fin1', 'finance'], ['ed1', 'editor']]) await setDoc(doc(f, 'admins/' + u), { role: r });
+  for (const [u, r] of [['owner1', 'owner'], ['fin1', 'finance'], ['ed1', 'editor'], ['mgr1', 'manager'], ['view1', 'viewer']]) await setDoc(doc(f, 'admins/' + u), { role: r });
+  await setDoc(doc(f, 'admins/accChat'), { role: 'finance', sections: ['chat'] }); await setDoc(doc(f, 'admins/gone1'), { role: 'admin', disabled: true });
   await setDoc(doc(f, 'donations/d1'), { amount: 1, email: 'x@y.z' }); await setDoc(doc(f, 'auditLog/a1'), { action: 'x' }); await setDoc(doc(f, 'donationSettings/main'), { a: 1 });
   await setDoc(doc(f, 'bookOrders/o1'), { email: 'b@c.d' }); await setDoc(doc(f, 'chats/c1'), { tokenHash: 'h' }); await setDoc(doc(f, 'adminSecurity/owner1'), { devices: [] }); await setDoc(doc(f, 'loginFailures/x'), { count: 1 });
   await setDoc(doc(f, 'donationSupporters/s1'), { email: 'x@y.z', internalNotes: [] }); await setDoc(doc(f, 'bookFileChunks/c'), { data: 'x' });
 });
 const anon = env.unauthenticatedContext(), stranger = env.authenticatedContext('stranger'), site = env.authenticatedContext('siteAdmin');
 const owner = env.authenticatedContext('owner1'), fin = env.authenticatedContext('fin1'), ed = env.authenticatedContext('ed1');
-const D = (c) => c.database(), F = (c) => c.firestore();
+const DM = new Map(), FM = new Map(); const D = (c) => DM.get(c) || (DM.set(c, c.database()), DM.get(c)), F = (c) => FM.get(c) || (FM.set(c, c.firestore()), FM.get(c));
 // ---- Realtime Database
 await t('RTDB: visitors can read the public site', assertSucceeds(get(ref(D(anon), 'site'))));
 await t('RTDB: visitors cannot change the site', assertFails(set(ref(D(anon), 'site/home/title'), 'hacked')));
@@ -53,6 +54,17 @@ await t('Firestore: visitors cannot read donations', assertFails(getDoc(doc(F(an
 await t('Firestore: signed-in non-admin cannot read donations', assertFails(getDoc(doc(F(stranger), 'donations/d1'))));
 await t('Firestore: editor cannot read donations', assertFails(getDoc(doc(F(ed), 'donations/d1'))));
 await t('Firestore: finance can read donations', assertSucceeds(getDoc(doc(F(fin), 'donations/d1'))));
+{ const CX = {}; const C = (u) => F(CX[u] || (CX[u] = env.authenticatedContext(u)));
+await t('Firestore roles: a manager can read donations and book orders', Promise.all([assertSucceeds(getDoc(doc(C('mgr1'), 'donations/d1'))), assertSucceeds(getDoc(doc(C('mgr1'), 'bookOrders/o1')))]));
+await t('Firestore roles: a viewer can read donations', assertSucceeds(getDoc(doc(C('view1'), 'donations/d1'))));
+await t('Firestore roles: a viewer cannot add supporter notes', assertFails(updateDoc(doc(C('view1'), 'donationSupporters/s1'), { internalNotes: ['x'] })));
+await t('Firestore roles: a manager cannot change donation settings', assertFails(setDoc(doc(C('mgr1'), 'donationSettings/main'), { a: 2 })));
+await t('Firestore roles: a manager cannot read the team list', assertFails(getDoc(doc(C('mgr1'), 'admins/owner1'))));
+await t('Firestore roles: an accountant limited to chat cannot read donations', assertFails(getDoc(doc(C('accChat'), 'donations/d1'))));
+await t('Firestore roles: an accountant limited to chat can read chats', assertSucceeds(getDoc(doc(C('accChat'), 'chats/c1'))));
+await t('Firestore roles: a removed (disabled) admin can read nothing', assertFails(getDoc(doc(C('gone1'), 'donations/d1'))));
+await t('Firestore roles: the owner can read the team list', assertSucceeds(getDoc(doc(F(owner), 'admins/mgr1'))));
+}
 await t('Firestore: nobody can write donations from the browser (only the server)', assertFails(setDoc(doc(F(owner), 'donations/d2'), { amount: 999999 })));
 await t('Firestore: users cannot give themselves a role', assertFails(setDoc(doc(F(stranger), 'admins/stranger'), { role: 'owner' })));
 await t('Firestore: editor cannot raise own role', assertFails(updateDoc(doc(F(ed), 'admins/ed1'), { role: 'owner' })));

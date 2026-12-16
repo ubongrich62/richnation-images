@@ -50,6 +50,7 @@ html .popup{max-height:calc(100vh / var(--vz,1) - 24px)}
 html #bkm .bkbox{max-height:calc(92vh / var(--vz,1))}
 html #ucp{height:min(600px,calc(100vh / var(--vz,1) - 120px))}
 html body.hastick #ucp{height:min(600px,calc(100vh / var(--vz,1) - 160px))}
+html,body{overflow-x:hidden}@supports (overflow:clip){html,body{overflow-x:clip}}
 textarea{resize:none}
 
 /* homepage alignment: everything on the same left and right edges */
@@ -95,7 +96,7 @@ html .hp-s::after{background:linear-gradient(90deg,rgba(0,0,0,.82) 0%,rgba(0,0,0
 html .hp-arr{border:2px solid var(--o);background:rgba(17,17,17,.6);color:var(--o);box-shadow:0 0 0 4px rgba(245,130,32,.15)}
 html .hp-arr:hover,html .hp-arr:focus-visible{background:var(--o);border-color:var(--o);color:#111}
 /* slider arrows sit inside the page ruler: left arrow lines up with the text, right arrow with the right edge, both on the dots line */
-@media (min-width:701px){html .hp-arr{width:44px;height:44px;top:auto;bottom:5px;transform:none;box-shadow:0 0 0 3px rgba(245,130,32,.15)}html .hp-arr svg{width:20px;height:20px}html .hp-arr:hover,html .hp-arr:focus-visible{transform:scale(1.06)}html .hp-prev{left:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-next{right:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-num{right:max(24px,calc((100% - 1200px) / 2 + 24px))}}
+@media (min-width:701px){html .hp-arr{width:44px;height:44px;top:auto;bottom:5px;transform:none;box-shadow:0 0 0 3px rgba(245,130,32,.15)}html .hp-arr svg{width:20px;height:20px}html .hp-arr:hover,html .hp-arr:focus-visible{transform:scale(1.06)}html .hp-prev{left:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-next{right:max(24px,calc((100% - 1200px) / 2 + 24px))}html .hp-num{right:max(24px,calc((100% - 1200px) / 2 + 24px))}}@media (max-width:700px){html .hp-cap{padding-left:24px;padding-right:24px}html .hp-prev{left:24px}html .hp-next{right:24px}html .hp-num{right:24px}}
 html .srnav{border:2px solid var(--o);color:var(--o);background:rgba(17,17,17,.6)}
 html .srnav:hover,html .srnav:focus-visible{background:var(--o);color:#111}
 /* keep logo, theme and close button above the open phone menu */
@@ -2414,11 +2415,19 @@ function draw(){const c=cfg(),m=pn.querySelector('#ucm');if(!m)return;
  if(typing)h+='<div class="uctyp" aria-label="Typing"><span></span><span></span><span></span></div>';
  m.innerHTML=h;m.scrollTop=m.scrollHeight;
  const f=pn.querySelector('#ucf .who2');if(f)f.hidden=!!st.id}
+/*CHATTHEMES*/const UCT={classic:{n:'UbongRich classic',hd:'#1f1f1f',hdfg:'#ffffff',bg:'#e7dfd4',in:'#ffffff',infg:'#111111',out:'#effdde',outfg:'#111111',acc:'#F58220',accfg:'#111111',panel:'#ffffff',panelfg:'#111111',dots:1},telegram:{n:'Telegram blue',hd:'#517da2',hdfg:'#ffffff',bg:'#c8d7a8',in:'#ffffff',infg:'#111111',out:'#e1ffc7',outfg:'#111111',acc:'#3390ec',accfg:'#ffffff',panel:'#ffffff',panelfg:'#111111',dots:1},night:{n:'Telegram night',hd:'#17212b',hdfg:'#ffffff',bg:'#0e1621',in:'#182533',infg:'#ffffff',out:'#2b5278',outfg:'#ffffff',acc:'#5eb5f7',accfg:'#0e1621',panel:'#17212b',panelfg:'#ffffff',dots:0},orange:{n:'Bright orange',hd:'#F58220',hdfg:'#111111',bg:'#fff4e8',in:'#ffffff',infg:'#111111',out:'#ffd9b3',outfg:'#111111',acc:'#111111',accfg:'#ffffff',panel:'#ffffff',panelfg:'#111111',dots:1},blackorange:{n:'Black and orange',hd:'#000000',hdfg:'#F58220',bg:'#121212',in:'#242424',infg:'#ffffff',out:'#F58220',outfg:'#111111',acc:'#F58220',accfg:'#111111',panel:'#1a1a1a',panelfg:'#ffffff',dots:0},green:{n:'Green chat',hd:'#075e54',hdfg:'#ffffff',bg:'#ece5dd',in:'#ffffff',infg:'#111111',out:'#dcf8c6',outfg:'#111111',acc:'#25d366',accfg:'#ffffff',panel:'#f0f0f0',panelfg:'#111111',dots:1},clean:{n:'Clean white',hd:'#ffffff',hdfg:'#111111',bg:'#f4f4f4',in:'#ffffff',infg:'#111111',out:'#111111',outfg:'#ffffff',acc:'#F58220',accfg:'#111111',panel:'#ffffff',panelfg:'#111111',dots:0},purple:{n:'Royal purple',hd:'#4b2a7b',hdfg:'#ffffff',bg:'#efe8fa',in:'#ffffff',infg:'#111111',out:'#d9c8f5',outfg:'#111111',acc:'#7c4dcc',accfg:'#ffffff',panel:'#ffffff',panelfg:'#111111',dots:1}};function ucVars(t){t=t||{};const p=UCT[t.preset]||UCT.classic,c=Object.assign({},p,t.colors||{}),hx=v=>/^#[0-9a-fA-F]{6}$/.test(v||'')?v:null,o={};['hd','hdfg','bg','in','infg','out','outfg','acc','accfg','panel','panelfg'].forEach(k=>{o['--uc-'+k]=hx(c[k])||p[k]});o.dots=t.dots===true||t.dots===false?t.dots:!!p.dots;return o}/*CHATTHEMES*/
+let ucLogoU='';
+// The chat look chosen in the admin (Live chat > Chat button settings > Chat look). Nothing set = the original look.
+async function ucTheme(){const t=cfg().theme;if(!t||typeof t!=='object'){pn.removeAttribute('data-th');return}
+ const v=ucVars(t);Object.entries(v).forEach(([k,x])=>{if(k.startsWith('--'))pn.style.setProperty(k,x)});pn.dataset.th=t.preset||'custom';pn.dataset.shape=['round','square'].includes(t.shape)?t.shape:'';
+ let bi='none',bs='auto';if(t.bgImage){const u=await resolveSrc(t.bgImage);if(u){bi='url("'+String(u).replace(/["\\]/g,'')+'")';bs=t.bgTile?'auto':'cover'}}if(bi==='none'&&v.dots){bi='radial-gradient(color-mix(in srgb,var(--uc-acc) 22%,transparent) 1.5px,transparent 1.6px)';bs='22px 22px'}
+ pn.style.setProperty('--uc-bgimg',bi);pn.style.setProperty('--uc-bgsz',bs);
+ ucLogoU=t.logo?(await resolveSrc(t.logo))||'':'';const lg=ucLogoU||'/img/logo-84305b4a.webp';document.querySelectorAll('#ucp header .av img,#ucb .ucl,#uctip img').forEach(i=>{if(i.getAttribute('src')!==lg)i.src=lg})}
 function build(){const c=cfg();
  pn.innerHTML='<header><div class="av" aria-hidden="true"><img src="/img/logo-84305b4a.webp" alt="" width="30" height="30"></div><b>'+e(c.title||'UbongRich Foundation')+'<small>● online · we reply as soon as we can</small></b><button type="button" id="ucbell" aria-label="Get a pop-up on this phone when we reply" title="Get a pop-up when we reply">&#128276;</button><button type="button" id="ucx" aria-label="Close chat">&times;</button></header><div id="ucm" aria-live="polite"></div><div id="ucc">'+QTOP.map((i,k)=>'<button type="button" data-q="'+i+'" style="animation-delay:'+(k*.06)+'s">'+e(QA[i][0])+'</button>').join('')+'<button type="button" data-q="all" style="animation-delay:'+(QTOP.length*.06)+'s">'+e(QMORE)+'</button></div><form id="ucf"><div class="who2"><input id="ucn" maxlength="80" placeholder="Your name (optional)" autocomplete="name"><input id="ucw" maxlength="120" placeholder="Phone or email (optional)" autocomplete="email"></div><div class="row"><textarea id="uct" maxlength="1000" placeholder="Message..." required aria-label="Your message"></textarea><button type="submit" class="snd" id="ucb2" aria-label="Send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></div><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><div id="ucs">Messages go straight to the foundation team</div></form>';
  shown=0;
  pn.querySelector('#ucx').onclick=()=>open(false);
- pn.querySelector('#ucbell').onclick=()=>{const m=pn.querySelector('#ucs');if(!st.id){if(m)m.textContent='Send us a message first, then tap the bell to get a pop-up when we reply.';return}window.ubPush({chatId:st.id,chatToken:st.tok},m,pn.querySelector('#ucbell'))};
+ ucTheme().catch(()=>{});pn.querySelector('#ucbell').onclick=()=>{const m=pn.querySelector('#ucs');if(!st.id){if(m)m.textContent='Send us a message first, then tap the bell to get a pop-up when we reply.';return}window.ubPush({chatId:st.id,chatToken:st.tok},m,pn.querySelector('#ucbell'))};
  if(!pn.dataset.qd){pn.dataset.qd='1';pn.addEventListener('click',ev=>{const b=ev.target.closest('[data-q]');if(!b||!pn.contains(b))return;const all=b.dataset.q==='all',q=all?[QMORE,qAll]:QA[+b.dataset.q];if(!q)return;const now=new Date().toISOString();local.push({from:'visitor',text:q[0],at:now});typing=true;draw();setTimeout(()=>{typing=false;local.push({from:'bot',html:q[1](),at:new Date().toISOString()});draw()},700)})}
  const ta=pn.querySelector('#uct');ta.addEventListener('input',()=>{ta.style.height='44px';ta.style.height=Math.min(110,ta.scrollHeight)+'px'});
  ta.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();pn.querySelector('#ucf').requestSubmit()}});
@@ -2438,10 +2447,10 @@ function tipHide(){const t=document.getElementById('uctip');if(t)t.remove()}
 function open(on){tipHide();pn.hidden=!on;btn.classList.toggle('open',on);btn.setAttribute('aria-expanded',on?'true':'false');if(on){if(!pn.firstChild)build();else{pn.style.animation='none';void pn.offsetWidth;pn.style.animation='';draw()}setTimeout(()=>{const t=pn.querySelector('#uct');if(t&&matchMedia('(hover:hover)').matches)t.focus()},60)}poll()}
 btn.onclick=()=>open(pn.hidden);
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!pn.hidden)open(false)});
-window.ubongChatSync=()=>{const c=cfg();const off=!!c.off;btn.hidden=off;if(off){pn.hidden=true;tipHide()}if(!pn.hidden)build()};
+window.ubongChatSync=()=>{const c=cfg();const off=!!c.off;ucTheme().catch(()=>{});btn.hidden=off;if(off){pn.hidden=true;tipHide()}if(!pn.hidden)build()};
 setTimeout(()=>{window.ubongChatSync();poll();if(/[?&]chat=open\b/.test(location.search)){history.replaceState(null,'',location.pathname+location.hash);if(!btn.hidden)open(true)}},1500);
 // a friendly speech bubble next to the button, once per visit
-setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip')||document.body.classList.contains('editing'))return;sessionStorage.setItem('ubong_tip','1')}catch(_){return}const t=document.createElement('div');t.id='uctip';t.innerHTML='<img src="/img/logo-84305b4a.webp" alt="" width="30" height="30"><span>Hi there! <b>Need help?</b> Chat with us</span>';t.onclick=()=>open(true);document.body.append(t);setTimeout(tipHide,9000)},6000);
+setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip')||document.body.classList.contains('editing'))return;sessionStorage.setItem('ubong_tip','1')}catch(_){return}const t=document.createElement('div');t.id='uctip';t.innerHTML='<img src="'+(ucLogoU||'/img/logo-84305b4a.webp')+'" alt="" width="30" height="30"><span>Hi there! <b>Need help?</b> Chat with us</span>';t.onclick=()=>open(true);document.body.append(t);setTimeout(tipHide,9000)},6000);
 })();
 </script>
 <script>
@@ -2493,6 +2502,32 @@ new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(fu
 })();
 </script>
 <style>.ubpushm{font-size:.86rem;color:inherit;opacity:.85;min-height:1em;margin:.3em 0}.trkpm{color:#fff;opacity:.9;margin:6px 0 0}.trkpm:empty{display:none}.btn.ubpush.on{opacity:.75;pointer-events:none}</style>
+<style>
+/* chat look chosen in the admin (only when a theme is saved) */
+html body #ucp[data-th]{background:var(--uc-panel)}
+html body #ucp[data-th] header{background:var(--uc-hd);color:var(--uc-hdfg)}
+html body #ucp[data-th] header small{color:var(--uc-hdfg);opacity:.75}
+html body #ucp[data-th] header button{color:var(--uc-hdfg);background:color-mix(in srgb,var(--uc-hdfg) 14%,transparent)}
+html body #ucp[data-th] header .av{border-color:var(--uc-acc);background:var(--uc-hd)}
+html body #ucp[data-th] #ucm{background-color:var(--uc-bg);background-image:var(--uc-bgimg,none);background-size:var(--uc-bgsz,auto);background-position:center}
+html body #ucp[data-th] .ucq.bot,html body #ucp[data-th] .ucq.admin,html body #ucp[data-th] .uctyp{background:var(--uc-in);color:var(--uc-infg)}
+html body #ucp[data-th] .ucq.visitor{background:var(--uc-out);color:var(--uc-outfg)}
+html body #ucp[data-th] .ucq .tm,html body #ucp[data-th] .ucq.visitor .tm,html body #ucp[data-th] .ucq small{color:inherit;opacity:.65}
+html body #ucp[data-th] .ucq .who{color:var(--uc-acc)}
+html body #ucp[data-th] .ucq a{color:inherit;text-decoration:underline}
+html body #ucp[data-th] #ucc{background:color-mix(in srgb,var(--uc-panel) 92%,var(--uc-panelfg))}
+html body #ucp[data-th] #ucc button,html body #ucp[data-th] .ucfq button{background:var(--uc-panel);color:var(--uc-panelfg);border-color:var(--uc-acc)}
+html body #ucp[data-th] #ucc button:hover,html body #ucp[data-th] .ucfq button:hover,html body #ucp[data-th] .ucfq button:focus-visible{background:var(--uc-acc);color:var(--uc-accfg)}
+html body #ucp[data-th] #ucf{background:var(--uc-panel);border-top-color:color-mix(in srgb,var(--uc-panelfg) 12%,transparent)}
+html body #ucp[data-th] #ucf input,html body #ucp[data-th] #ucf textarea{background:color-mix(in srgb,var(--uc-panelfg) 6%,var(--uc-panel));color:var(--uc-panelfg);border-color:color-mix(in srgb,var(--uc-panelfg) 15%,transparent)}
+html body #ucp[data-th] #ucf input::placeholder,html body #ucp[data-th] #ucf textarea::placeholder{color:var(--uc-panelfg);opacity:.5}
+html body #ucp[data-th] #ucf .snd{background:var(--uc-acc);color:var(--uc-accfg);box-shadow:none}
+html body #ucp[data-th] #ucs{color:var(--uc-panelfg);opacity:.65}
+html body #ucp[data-th][data-shape=round] .ucq{border-radius:22px}
+html body #ucp[data-th][data-shape=square] .ucq{border-radius:6px}
+html body #ucp[data-th][data-shape] .ucq::before{display:none}
+html body #ucp[data-th][data-shape=""] .ucq::before{display:block}
+</style>
 <script>
 /* Pop-up alerts on this phone (Firebase Cloud Messaging): a book buyer gets order updates, a chat visitor gets the team's replies. */
 window.ubPush=async function(payload,msgEl,btn){
