@@ -1,5 +1,5 @@
 // ================= SITE ENGINE: everything the admin can switch on or change =================
-const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','cookies','thanks','books'];
+const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','cookies','thanks','books','map','proof','volunteer','partner','verify','listen'];
 let STATS=null;
 const mk=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e};
 const hrefOf=u=>{u=String(u||'').trim();if(!u)return'';if(PAGE_IDS.includes(u))return'#'+u;if(/^#[a-z0-9-]+$/.test(u))return u;if(/^(https:\/\/|mailto:|tel:)/.test(u))return u;return''};

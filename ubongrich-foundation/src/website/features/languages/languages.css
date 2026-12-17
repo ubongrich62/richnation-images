@@ -1,0 +1,11 @@
+/* language picker in the header */
+.lng{position:relative}
+.lngb{height:42px;display:flex;align-items:center;gap:5px;background:transparent;border:2px solid transparent;color:inherit;cursor:pointer;padding:0 6px;font:800 .72rem Manrope,sans-serif;letter-spacing:.06em}
+.lngb:hover,.lngb[aria-expanded=true]{border-color:var(--o)}
+.lngb svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lngm{position:absolute;right:0;top:calc(100% + 8px);list-style:none;margin:0;padding:6px;background:#111;border:1px solid #333;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.35);min-width:150px;z-index:200}
+.lngm button{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:10px 12px;border-radius:10px;font:700 .9rem Manrope,sans-serif;cursor:pointer}
+.lngm button:hover,.lngm button:focus-visible{background:#222;outline:none}
+.lngm button[aria-checked=true]{color:#F58220}
+.lngm button[aria-checked=true]:after{content:" \2713"}
+@media(max-width:420px){.lngb{padding:0 3px}.lngb svg{display:none}}

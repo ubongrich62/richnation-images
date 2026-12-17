@@ -13,7 +13,7 @@ window.ubPush=async function(payload,msgEl,btn){
   try{if(payload.chatId)localStorage.setItem('ub_push_chat',payload.chatId);if(payload.updates)localStorage.setItem('ubong_news','on')}catch(_){}
   ubPushRemember(payload,tok);
   if(btn)btn.classList.add('on');
-  say(payload.updates?'Done! Notifications are on for this phone.':payload.chatId?'Done! You will get a pop-up on this phone when we reply.':'Done! You will get a pop-up on this phone when your order moves.');return true
+  say(payload.updates?'Done! Notifications are on for this phone.':payload.follow?'Done! You will get a pop-up on this phone when there is news about the people you helped.':payload.chatId?'Done! You will get a pop-up on this phone when we reply.':'Done! You will get a pop-up on this phone when your order moves.');return true
  }catch(e){say('Could not switch on alerts right now. Please try again.');return false}
 };
 /* This phone's notification address (a Firebase Cloud Messaging token). */
@@ -36,7 +36,7 @@ window.ubPushNewsOff=async function(msgEl){
    cleared data). Each time the site or app opens, the phone checks its address; if it changed, or once a week, it
    quietly signs up again for everything it had switched on (news, its chats, its book orders). No buttons, no stress. */
 function ubPushSubs(){try{return JSON.parse(localStorage.getItem('ub_push_subs')||'[]')||[]}catch(_){return[]}}
-function ubPushRemember(p,tok){try{const key=p.updates!==undefined?'news':p.chatId?'chat:'+p.chatId:'order:'+(p.reference||p.trackingNo||'');
+function ubPushRemember(p,tok){try{const key=p.updates!==undefined?'news':p.follow?'follow:'+p.follow:p.chatId?'chat:'+p.chatId:'order:'+(p.reference||p.trackingNo||'');
  let L=ubPushSubs().filter(x=>x.k!==key);if(p.updates!==false){const q=Object.assign({},p);delete q.token;L.unshift({k:key,p:q})}
  localStorage.setItem('ub_push_subs',JSON.stringify(L.slice(0,12)));localStorage.setItem('ub_push_tok',tok);localStorage.setItem('ub_push_sync',String(Date.now()))}catch(_){}}
 window.ubPushHeal=async function(){

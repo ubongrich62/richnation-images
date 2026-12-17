@@ -88,40 +88,11 @@ export async function psVerify(env, reference) {
   return j.data;
 }
 
-// ---- minimal single-page PDF receipt (ASCII text only)
-export function receiptPdf(r) {
-  const A = (s) => String(s == null ? '' : s).replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&');
-  const L = [
-    { t: 'UBONGRICH FOUNDATION', s: 20, y: 810, b: 1, x: 50 },
-    { t: 'Donation Receipt', s: 18, y: 740, b: 1 },
-    { t: 'Receipt number: ' + r.receiptNumber, s: 12, y: 700 },
-    { t: 'Donation reference: ' + r.reference, s: 12, y: 680 },
-    { t: 'Date: ' + r.date, s: 12, y: 660 },
-    { t: 'Donor: ' + r.donor, s: 12, y: 640 },
-    { t: 'Amount charged: ' + r.amount, s: 14, y: 610, b: 1 },
-    { t: r.gift ? 'Gift value entered: ' + r.gift : '', s: 10, y: 596 },
-    { t: 'Support type: ' + r.type, s: 12, y: 585 },
-    { t: 'Project supported: ' + (r.project || 'General Foundation support'), s: 12, y: 565 },
-    { t: 'Payment status: Successful (verified)', s: 12, y: 545 },
-    { t: 'THANK YOU FOR MAKING A DIFFERENCE.', s: 14, y: 480, b: 1 },
-    { t: 'Seeing the Invisible. Hearing the Unheard. Restoring Hope.', s: 11, y: 458 },
-    { t: 'Questions about this receipt: ' + (r.contact || ''), s: 10, y: 80 },
-  ];
-  let c = '0.961 0.51 0.125 rg 0 790 595 52 re f\n0.961 0.51 0.125 rg 50 715 60 4 re f\n0 g\n';
-  for (const l of L) c += `BT /${l.b ? 'F2' : 'F1'} ${l.s} Tf ${l.x || 50} ${l.y} Td (${A(l.t)}) Tj ET\n`;
-  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R/F2 5 0 R>>>>/Contents 6 0 R>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>', `<</Length ${c.length}>>\nstream\n${c}endstream`];
-  let out = '%PDF-1.4\n'; const off = [];
-  objs.forEach((o, i) => { off.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-  const x = out.length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
-  return enc.encode(out);
-}
-
 // ---- transactional email (Resend). Returns 'sent' | 'failed' | 'not_configured'
-export async function sendEmail(env, { to, subject, html, text }) {
+export async function sendEmail(env, { to, subject, html, text, attachments }) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) return 'not_configured';
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined }) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, attachments: attachments && attachments.length ? attachments : undefined }) });
     return r.ok ? 'sent' : 'failed';
   } catch { return 'failed'; }
 }
@@ -152,6 +123,6 @@ export async function verifyIdToken(env, token) {
     if (!ok || pl.aud !== env.FIREBASE_PROJECT_ID || pl.iss !== 'https://securetoken.google.com/' + env.FIREBASE_PROJECT_ID || !(pl.exp > now) || !pl.sub) throw 0;
     if (typeof pl.iat === 'number' && pl.iat > now + 300) throw 0; // issued in the future: clock trick or forged
     const fb = pl.firebase || {};
-    return { uid: pl.sub, email: pl.email || '', authTime: Number(pl.auth_time) || 0, mfa: !!fb.sign_in_second_factor };
+    return { uid: pl.sub, email: pl.email || '', emailVerified: pl.email_verified === true, provider: fb.sign_in_provider || '', authTime: Number(pl.auth_time) || 0, mfa: !!fb.sign_in_second_factor };
   } catch (e) { if (e instanceof HttpError) throw e; throw bad(); }
 }

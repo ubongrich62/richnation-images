@@ -1,0 +1,25 @@
+/* My giving (Hope Partner page) */
+.pt-sign{max-width:520px;margin:0 auto;background:#fff;color:#111;border:1px solid #eee;border-radius:24px;padding:28px;box-shadow:0 14px 40px rgba(0,0,0,.08)}
+.pt-sign h2{margin:0 0 6px;font-size:1.5rem}.pt-sign p{margin:0 0 16px;color:#555}
+.pt-g{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;border:1.5px solid #111;background:#fff;color:#111;border-radius:40px;padding:13px 18px;font:800 .9rem Manrope,sans-serif;cursor:pointer}
+.pt-g:hover{background:#111;color:#fff}.pt-g svg{width:20px;height:20px}
+.pt-or{display:flex;align-items:center;gap:12px;margin:18px 0 6px;color:#888;font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em}.pt-or:before,.pt-or:after{content:"";flex:1;height:1px;background:#e5e5e5}
+.pt-badge{display:inline-flex;align-items:center;gap:8px;background:#F58220;color:#111;border-radius:40px;padding:8px 16px;font-weight:800;font-size:.82rem;letter-spacing:.04em;margin-top:18px}
+.pt-badge svg{color:#111}
+.pt-sec{margin:0 0 42px}.pt-sec>h2{display:flex;align-items:center;gap:10px;font-size:1.4rem;margin:0 0 16px}
+.pt-row{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;background:#fff;color:#111;border:1px solid #eee;border-radius:16px;padding:14px 16px;margin-bottom:10px}
+.pt-row b{display:block}.pt-row small{color:#666}
+.pt-row .pt-a{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.pt-amt{font-weight:800;font-size:1.05rem;color:#8a4100}
+.pt-chart{display:flex;align-items:flex-end;gap:6px;height:150px;padding:14px;background:#111;border-radius:18px;overflow-x:auto}
+.pt-chart div{flex:1 0 26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+.pt-chart i{display:block;width:100%;background:linear-gradient(#F58220,#c75f0a);border-radius:6px 6px 2px 2px;min-height:4px}
+.pt-chart span{font-size:.62rem;color:#bbb;font-weight:700;white-space:nowrap}
+.pt-set{display:grid;gap:12px}
+.pt-tog{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;color:#111;border:1px solid #eee;border-radius:16px;padding:14px 16px}
+.pt-tog button{min-width:96px}
+.pt-me{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:28px;color:#555}
+@media(max-width:560px){.pt-row{grid-template-columns:1fr}.pt-row .pt-a{justify-content:flex-start}}
+html[data-theme=dark] .pt-sign,html[data-theme=dark] .pt-row,html[data-theme=dark] .pt-tog{background:#1a1a1a;color:#fff;border-color:#2a2a2a}
+html[data-theme=dark] .pt-sign p,html[data-theme=dark] .pt-row small,html[data-theme=dark] .pt-me{color:#bbb}
+html[data-theme=dark] .pt-g{background:#111;color:#fff;border-color:#fff}html[data-theme=dark] .pt-amt{color:#ffb370}

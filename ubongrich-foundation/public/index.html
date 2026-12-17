@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.17.1">
+<meta name="ub-build" content="2026.12.17.2">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
 <meta name="description" content="UbongRich Foundation works toward supporting vulnerable children and vulnerable people through compassion, humanitarian initiatives, community outreach and opportunities for hope.">
@@ -505,6 +505,182 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
 .shtab td:nth-child(2){font-weight:700;color:#111}
 /* video sound button */
 .vidmute{display:inline-flex;align-items:center;gap:6px}.vidmute .ubic{color:currentColor}
+/* receipt check page */
+.rck .rckf{margin-top:22px;max-width:520px}.rck .rckrow{display:flex;gap:10px;flex-wrap:wrap}.rck .rckrow input{flex:1 1 220px;text-transform:uppercase;letter-spacing:.04em}
+.rckc{display:flex;gap:18px;align-items:flex-start;border-radius:18px;padding:22px;margin:18px 0;max-width:640px;border:2px solid #F58220;background:#fff7ef;color:#111}
+.rckc .rcki{color:#F58220;flex:0 0 auto}.rckc b{font-size:1.25rem}.rckc p{margin:6px 0 10px}.rckc.no{border-color:#c62828;background:#fff4f4}.rckc.no .rcki{color:#c62828}
+.rckc .dl{margin:0}.rckno{color:#c62828;font-weight:600}
+[data-theme=dark] .rckc{background:#2a1a0c;color:#fff}[data-theme=dark] .rckc.no{background:#2a1010}
+/* ===== New pages: Impact map, Where your gift goes, Volunteer, My giving, Audiobook (shared look) ===== */
+.np-hero{padding:clamp(56px,8vw,110px) 0 clamp(36px,5vw,64px);position:relative;overflow:hidden}
+.np-hero:after{content:"";position:absolute;right:-120px;top:-120px;width:380px;height:380px;border-radius:50%;background:radial-gradient(circle,rgba(245,130,32,.28),rgba(245,130,32,0) 70%);pointer-events:none}
+.np-hero h1{font-size:clamp(2.1rem,5.4vw,4rem);line-height:1.02;margin:0 0 14px;max-width:18ch}
+.np-hero p.lead{font-size:clamp(1.05rem,1.6vw,1.25rem);max-width:58ch;opacity:.9;margin:0}
+.np-sec{padding:clamp(40px,6vw,80px) 0}
+.np-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-top:30px}
+.np-stat{border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:18px 18px 16px;background:rgba(255,255,255,.04)}
+.np-stat b{display:block;font-size:clamp(1.7rem,3.4vw,2.5rem);line-height:1;color:var(--o);font-weight:800;letter-spacing:-.02em}
+.np-stat span{display:block;margin-top:8px;font-size:.82rem;letter-spacing:.08em;text-transform:uppercase;opacity:.75;font-weight:700}
+.np-light .np-stat{border-color:#e7e7e7;background:#fff}
+.np-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
+.np-chip{border:1.5px solid #d9d9d9;background:#fff;color:#111;border-radius:30px;padding:8px 16px;font:700 .8rem Manrope,sans-serif;cursor:pointer}
+.np-chip[aria-pressed=true]{background:#F58220;border-color:#F58220;color:#111}
+.np-empty{border:2px dashed #e0e0e0;border-radius:20px;padding:36px 24px;text-align:center;color:#666}
+.np-card{background:#fff;color:#111;border-radius:20px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.07);border:1px solid #eee;display:flex;flex-direction:column}
+.np-card .ph{aspect-ratio:4/3;background:#111 center/cover no-repeat;position:relative}
+.np-card .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.np-card .bd{padding:18px 18px 20px;display:flex;flex-direction:column;gap:8px;flex:1}
+.np-card h3{margin:0;font-size:1.12rem;line-height:1.25}
+.np-card .meta{font-size:.84rem;color:#666}
+.np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px}
+.np-btn-sm{padding:10px 16px!important;font-size:.74rem!important}
+.np-tag{display:inline-flex;align-items:center;gap:6px;background:#fff1e3;color:#8a4100;border-radius:30px;padding:4px 12px;font-size:.74rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;align-self:flex-start}
+.np-amt{font-size:1.5rem;font-weight:800;color:#111}
+.np-amt small{font-size:.8rem;color:#666;font-weight:600}
+.np-ic{width:18px;height:18px;vertical-align:-3px;color:#F58220;flex:0 0 auto}
+.np-form{display:grid;gap:12px;margin-top:12px}
+.np-form label{font-weight:700;font-size:.86rem}
+.np-form input,.np-form textarea{width:100%;box-sizing:border-box;border:1.5px solid #ddd;border-radius:12px;padding:12px 14px;font:inherit;background:#fff;color:#111}
+.np-form input:focus,.np-form textarea:focus{outline:none;border-color:#F58220;box-shadow:0 0 0 3px rgba(245,130,32,.2)}
+.np-msg{font-weight:600;min-height:1.2em}.np-msg.err{color:#c62828}
+.np-hp{position:absolute!important;left:-9999px!important}
+html[data-theme=dark] .np-card{background:#1a1a1a;color:#fff;border-color:#2a2a2a}
+html[data-theme=dark] .np-card .meta{color:#aaa}
+html[data-theme=dark] .np-chip{background:#1a1a1a;color:#fff;border-color:#333}
+html[data-theme=dark] .np-chip[aria-pressed=true]{background:#F58220;color:#111}
+html[data-theme=dark] .np-amt{color:#fff}
+html[data-theme=dark] .np-tag{background:#3a2410;color:#ffc58f}
+html[data-theme=dark] .np-form input,html[data-theme=dark] .np-form textarea{background:#111;color:#fff;border-color:#333}
+html[data-theme=dark] .np-empty{border-color:#333;color:#aaa}
+html[data-theme=dark] .np-light .np-stat{background:#1a1a1a;border-color:#2a2a2a}
+/* lightbox for photos and receipt pictures */
+.np-lb{position:fixed;inset:0;z-index:9990;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:56px 12px 70px}
+.np-lb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
+.np-lb button{position:absolute;background:#F58220;color:#111;border:0;border-radius:50%;width:46px;height:46px;font-size:1.4rem;font-weight:800;cursor:pointer}
+.np-lb .x{top:12px;right:12px}.np-lb .pv{left:12px;top:50%}.np-lb .nx{right:12px;top:50%}
+.np-lb .cap{position:absolute;bottom:16px;left:0;right:0;text-align:center;color:#fff;font-size:.9rem;padding:0 16px}
+@media (prefers-reduced-motion:reduce){.np-pin .pulse{animation:none!important}}
+.thfol{margin-top:28px;border:2px solid #F58220;border-radius:18px;padding:18px 20px;max-width:620px}
+.thfol b{font-size:1.1rem}.thfol p{margin:6px 0 12px}
+.btn .np-ic{color:currentColor}
+.bksmp{margin:10px 0}.bksmp audio{width:100%;margin-top:6px}
+/* volunteer shifts */
+.vl-list{display:grid;gap:16px}
+.vl-shift{display:grid;grid-template-columns:92px 1fr;gap:18px;background:#fff;color:#111;border:1px solid #eee;border-radius:20px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+.vl-date{background:#111;color:#fff;border-radius:16px;text-align:center;padding:12px 6px;align-self:start}
+.vl-date b{display:block;font-size:2rem;line-height:1;color:#F58220}.vl-date span{display:block;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:800;margin-top:4px}
+.vl-shift h3{margin:0 0 6px;font-size:1.2rem}
+.vl-meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.9rem;color:#444;margin-bottom:10px}
+.vl-bar{height:8px;border-radius:8px;background:#f1f1f1;overflow:hidden;margin:6px 0 4px;max-width:340px}.vl-bar i{display:block;height:100%;background:#F58220;border-radius:8px}
+.vl-left{font-size:.84rem;font-weight:700;color:#8a4100}
+.vl-act{margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.vl-full{font-weight:800;color:#666;text-transform:uppercase;letter-spacing:.06em;font-size:.8rem}
+.vl-done{background:#fff7ef;border:2px solid #F58220;border-radius:16px;padding:16px;margin-top:12px}
+.vl-done b{font-size:1.1rem}
+@media(max-width:560px){.vl-shift{grid-template-columns:1fr}.vl-date{display:flex;gap:10px;align-items:baseline;justify-content:center}}
+html[data-theme=dark] .vl-shift{background:#1a1a1a;color:#fff;border-color:#2a2a2a}html[data-theme=dark] .vl-meta{color:#ccc}html[data-theme=dark] .vl-bar{background:#2a2a2a}html[data-theme=dark] .vl-left{color:#ffc58f}html[data-theme=dark] .vl-done{background:#2a1a0c}
+/* impact map */
+.im-sec{padding-top:0}
+.im-wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:22px;align-items:start}
+.im-map{position:relative;background:#161616;border:1px solid #2a2a2a;border-radius:24px;padding:14px;min-height:300px}
+.im-map svg{width:100%;height:auto;display:block}
+.im-st{fill:#222;stroke:#3d3d3d;stroke-width:1;transition:fill .2s}
+.im-st.on{fill:#4a2a10;stroke:#F58220}
+.im-st:hover{fill:#2f2f2f}.im-st.on:hover{fill:#5c3414}
+.np-pin{cursor:pointer;outline:none}
+.np-pin .dot{fill:#F58220;stroke:#fff;stroke-width:2;transition:transform .2s}
+.np-pin .pulse{fill:#F58220;opacity:.35;transform-box:fill-box;transform-origin:center;animation:impulse 2.2s ease-out infinite}
+.np-pin:hover .dot,.np-pin:focus .dot,.np-pin.sel .dot{fill:#fff;stroke:#F58220;stroke-width:3}
+@keyframes impulse{0%{transform:scale(.6);opacity:.55}100%{transform:scale(2.6);opacity:0}}
+.im-det{background:#fff;color:#111;border-radius:24px;overflow:hidden;position:sticky;top:90px;min-height:200px}
+.im-det .ph{aspect-ratio:4/3;background:#111;position:relative}
+.im-det .ph img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.im-det .ph .cnt{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.7);color:#fff;border-radius:20px;padding:4px 10px;font-size:.78rem;font-weight:700}
+.im-det .bd{padding:18px 20px 22px}
+.im-det h3{margin:6px 0 8px;font-size:1.3rem;line-height:1.2}
+.im-det .ppl{font-size:2rem;font-weight:800;color:#F58220;line-height:1}
+.im-det .ppl small{display:block;font-size:.75rem;color:#666;letter-spacing:.08em;text-transform:uppercase;margin-top:4px}
+.im-det .meta{color:#555;font-size:.9rem;display:flex;flex-direction:column;gap:4px;margin:10px 0}
+.im-det .hint{padding:28px 22px;color:#444}
+.im-load{color:#aaa;padding:40px;text-align:center}
+.im-credit{font-size:.72rem;opacity:.55;margin:10px 0 0}
+.im-card{cursor:pointer}
+@media(max-width:860px){.im-wrap{grid-template-columns:1fr}.im-det{position:static}}
+html[data-theme=dark] .im-det{background:#1a1a1a;color:#fff}html[data-theme=dark] .im-det .meta{color:#bbb}html[data-theme=dark] .im-det .hint{color:#ccc}
+/* receipts wall */
+.pf-cats{display:grid;gap:10px;margin:0 0 28px;max-width:720px}
+.pf-cat{display:grid;grid-template-columns:150px 1fr 110px;gap:12px;align-items:center;font-size:.9rem}
+.pf-cat .bar{height:12px;border-radius:10px;background:#f1f1f1;overflow:hidden}.pf-cat .bar i{display:block;height:100%;background:linear-gradient(90deg,#F58220,#ffb066);border-radius:10px}
+.pf-cat b{text-align:right}
+.pf-card .ph{cursor:zoom-in}
+.pf-card .ph .n{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.72);color:#fff;border-radius:20px;padding:4px 10px;font-size:.76rem;font-weight:700}
+.pf-card .rc{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pf-stamp{position:absolute;right:10px;top:10px;background:#F58220;color:#111;border-radius:20px;padding:4px 10px;font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+@media(max-width:560px){.pf-cat{grid-template-columns:100px 1fr 90px}}
+html[data-theme=dark] .pf-cat .bar{background:#2a2a2a}
+/* My giving (Hope Partner page) */
+.pt-sign{max-width:520px;margin:0 auto;background:#fff;color:#111;border:1px solid #eee;border-radius:24px;padding:28px;box-shadow:0 14px 40px rgba(0,0,0,.08)}
+.pt-sign h2{margin:0 0 6px;font-size:1.5rem}.pt-sign p{margin:0 0 16px;color:#555}
+.pt-g{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;border:1.5px solid #111;background:#fff;color:#111;border-radius:40px;padding:13px 18px;font:800 .9rem Manrope,sans-serif;cursor:pointer}
+.pt-g:hover{background:#111;color:#fff}.pt-g svg{width:20px;height:20px}
+.pt-or{display:flex;align-items:center;gap:12px;margin:18px 0 6px;color:#888;font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em}.pt-or:before,.pt-or:after{content:"";flex:1;height:1px;background:#e5e5e5}
+.pt-badge{display:inline-flex;align-items:center;gap:8px;background:#F58220;color:#111;border-radius:40px;padding:8px 16px;font-weight:800;font-size:.82rem;letter-spacing:.04em;margin-top:18px}
+.pt-badge svg{color:#111}
+.pt-sec{margin:0 0 42px}.pt-sec>h2{display:flex;align-items:center;gap:10px;font-size:1.4rem;margin:0 0 16px}
+.pt-row{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;background:#fff;color:#111;border:1px solid #eee;border-radius:16px;padding:14px 16px;margin-bottom:10px}
+.pt-row b{display:block}.pt-row small{color:#666}
+.pt-row .pt-a{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.pt-amt{font-weight:800;font-size:1.05rem;color:#8a4100}
+.pt-chart{display:flex;align-items:flex-end;gap:6px;height:150px;padding:14px;background:#111;border-radius:18px;overflow-x:auto}
+.pt-chart div{flex:1 0 26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+.pt-chart i{display:block;width:100%;background:linear-gradient(#F58220,#c75f0a);border-radius:6px 6px 2px 2px;min-height:4px}
+.pt-chart span{font-size:.62rem;color:#bbb;font-weight:700;white-space:nowrap}
+.pt-set{display:grid;gap:12px}
+.pt-tog{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;color:#111;border:1px solid #eee;border-radius:16px;padding:14px 16px}
+.pt-tog button{min-width:96px}
+.pt-me{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:28px;color:#555}
+@media(max-width:560px){.pt-row{grid-template-columns:1fr}.pt-row .pt-a{justify-content:flex-start}}
+html[data-theme=dark] .pt-sign,html[data-theme=dark] .pt-row,html[data-theme=dark] .pt-tog{background:#1a1a1a;color:#fff;border-color:#2a2a2a}
+html[data-theme=dark] .pt-sign p,html[data-theme=dark] .pt-row small,html[data-theme=dark] .pt-me{color:#bbb}
+html[data-theme=dark] .pt-g{background:#111;color:#fff;border-color:#fff}html[data-theme=dark] .pt-amt{color:#ffb370}
+/* audiobook player */
+.ls-top{display:grid;grid-template-columns:160px 1fr;gap:28px;align-items:center}
+.ls-cover{width:160px;aspect-ratio:2/3;border-radius:14px;background:#222 center/cover no-repeat;box-shadow:0 20px 50px rgba(0,0,0,.5);overflow:hidden}
+.ls-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.ls-pl{background:#111;color:#fff;border-radius:24px;padding:22px;box-shadow:0 18px 50px rgba(0,0,0,.25);max-width:760px;margin:0 auto 26px}
+.ls-now{font-weight:800;font-size:1.1rem;margin:0 0 12px}.ls-now small{display:block;color:#F58220;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;margin-bottom:4px}
+.ls-bar{width:100%;accent-color:#F58220;margin:6px 0}
+.ls-tm{display:flex;justify-content:space-between;font-size:.8rem;color:#bbb;font-variant-numeric:tabular-nums}
+.ls-ctl{display:flex;align-items:center;justify-content:center;gap:14px;margin:14px 0 6px}
+.ls-ctl button{background:none;border:2px solid #333;color:#fff;border-radius:50%;width:52px;height:52px;display:grid;place-items:center;cursor:pointer;font:800 .7rem Manrope,sans-serif}
+.ls-ctl button:hover{border-color:#F58220}
+.ls-ctl .ls-pp{width:74px;height:74px;background:#F58220;border-color:#F58220;color:#111}
+.ls-ctl svg{width:24px;height:24px}.ls-ctl .ls-pp svg{width:32px;height:32px}
+.ls-sp{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+.ls-sp button{background:#1d1d1d;border:1px solid #333;color:#ddd;border-radius:30px;padding:6px 12px;font:700 .78rem Manrope,sans-serif;cursor:pointer}
+.ls-sp button[aria-pressed=true]{background:#F58220;color:#111;border-color:#F58220}
+.ls-ch{list-style:none;margin:0 auto;padding:0;max-width:760px}
+.ls-ch li button{width:100%;display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;text-align:left;background:#fff;color:#111;border:1px solid #eee;border-radius:14px;padding:12px 14px;margin-bottom:8px;font:600 .95rem Manrope,sans-serif;cursor:pointer}
+.ls-ch li button:hover{border-color:#F58220}
+.ls-ch li button[aria-current=true]{border-color:#F58220;background:#fff7ef}
+.ls-ch .n{width:30px;height:30px;border-radius:50%;background:#111;color:#fff;display:grid;place-items:center;font-size:.78rem;font-weight:800}
+.ls-ch [aria-current=true] .n{background:#F58220;color:#111}
+.ls-ch small{color:#777;font-variant-numeric:tabular-nums}
+.ls-ch .done .n{background:#e8e8e8;color:#555}
+html[data-theme=dark] .ls-ch li button{background:#1a1a1a;color:#fff;border-color:#2a2a2a}html[data-theme=dark] .ls-ch li button[aria-current=true]{background:#2a1a0c}
+@media(max-width:560px){.ls-top{grid-template-columns:96px 1fr;gap:16px}.ls-cover{width:96px}.ls-ctl{gap:8px}.ls-ctl button{width:46px;height:46px}.ls-ctl .ls-pp{width:66px;height:66px}}
+.ls-top.nocv{grid-template-columns:1fr}
+/* language picker in the header */
+.lng{position:relative}
+.lngb{height:42px;display:flex;align-items:center;gap:5px;background:transparent;border:2px solid transparent;color:inherit;cursor:pointer;padding:0 6px;font:800 .72rem Manrope,sans-serif;letter-spacing:.06em}
+.lngb:hover,.lngb[aria-expanded=true]{border-color:var(--o)}
+.lngb svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lngm{position:absolute;right:0;top:calc(100% + 8px);list-style:none;margin:0;padding:6px;background:#111;border:1px solid #333;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.35);min-width:150px;z-index:200}
+.lngm button{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:10px 12px;border-radius:10px;font:700 .9rem Manrope,sans-serif;cursor:pointer}
+.lngm button:hover,.lngm button:focus-visible{background:#222;outline:none}
+.lngm button[aria-checked=true]{color:#F58220}
+.lngm button[aria-checked=true]:after{content:" \2713"}
+@media(max-width:420px){.lngb{padding:0 3px}.lngb svg{display:none}}
 </style>
 <style id="motion-css">/* ================= Motion pack and shapes (chosen in Style studio: Motion pack, Shapes, Floating shapes) ================= */
 html[data-shape=round]{--rb:999px;--rc:22px;--rs:clamp(26px,4vw,56px)}
@@ -1090,9 +1266,9 @@ window.__aspHide=hide;setTimeout(hide,8000);var iv=setInterval(function(){if(!d.
 <a href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='8px'">Skip to content</a>
 <header id="hd"><div class="wrap bar">
 <a class="brand" href="#home" aria-label="UbongRich Foundation home"><img src="/img/logo-84305b4a.webp" alt="" width="46" height="46"><span>UbongRich<br>Foundation</span></a>
-<div class="hr"><button type="button" class="thmb" id="thmt" aria-label="Switch display mode" title="Display: Dark / Light"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1"/></svg></button><button class="burger" id="bg" aria-label="Open menu" aria-expanded="false" aria-controls="nv"><span></span><span></span><span></span></button></div>
+<div class="hr"><div class="lng" id="lng" data-noi18n hidden><button type="button" class="lngb" aria-haspopup="true" aria-expanded="false" aria-label="Choose language"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.7 5.7 3.7 9s-1.2 6.3-3.7 9c-2.5-2.7-3.7-5.7-3.7-9s1.2-6.3 3.7-9z"/></svg><span class="lngc">EN</span></button><ul class="lngm" role="menu" hidden></ul></div><button type="button" class="thmb" id="thmt" aria-label="Switch display mode" title="Display: Dark / Light"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1"/></svg></button><button class="burger" id="bg" aria-label="Open menu" aria-expanded="false" aria-controls="nv"><span></span><span></span><span></span></button></div>
 <nav id="nv" aria-label="Main"><ul>
-<li><a href="#home">Home</a></li><li class="ndd"><a href="#about">About</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub" aria-label="Show more About pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub"><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li></ul></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li class="ndd"><a href="#impact">Impact</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub2" aria-label="Show more Impact pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub2"><li><a href="#impact">Our Impact</a></li><li><a href="#involved">Get Involved</a></li></ul></li>
+<li><a href="#home">Home</a></li><li class="ndd"><a href="#about">About</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub" aria-label="Show more About pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub"><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li></ul></li><li><a href="#outreach">Outreach</a></li><li><a href="#founder">Founder</a></li><li class="ndd"><a href="#impact">Impact</a><button type="button" class="ndt" aria-expanded="false" aria-controls="nsub2" aria-label="Show more Impact pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><ul class="nsub" id="nsub2"><li><a href="#impact">Our Impact</a></li><li><a href="#map">Impact Map</a></li><li><a href="#proof">Where Your Gift Goes</a></li><li><a href="#involved">Get Involved</a></li><li><a href="#volunteer">Volunteer</a></li><li><a href="#partner">My Giving</a></li></ul></li>
 <li hidden><a href="#books">Books</a></li>
 <li><a class="btn" href="#donate">Donate</a></li></ul></nav>
 </div></header>
@@ -1158,7 +1334,7 @@ window.__aspHide=hide;setTimeout(hide,8000);var iv=setInterval(function(){if(!d.
 <div id="v-involved" data-t="Get Involved" hidden><div class="pgtop"></div><section class="dark"><div class="wrap"><h1 class="rv t">Be Part of the Change.</h1>
 <p class="rv">Compassion becomes stronger when people come together. There are many ways to support the vision of UbongRich Foundation.</p>
 <div class="ways rv" style="margin-top:40px">
-<a href="#contact" data-subject="Volunteering"><h3>Volunteer</h3><p>Share your time, skills and energy to support humanitarian activities.</p></a>
+<a href="#volunteer"><h3>Volunteer</h3><p>Share your time, skills and energy to support humanitarian activities.</p></a>
 <a href="#contact" data-subject="Partnership"><h3>Partner</h3><p>Explore meaningful partnerships that help support our humanitarian mission.</p></a>
 <a href="#donate"><h3>Support</h3><p>Help us work toward reaching vulnerable children and people facing difficult circumstances.</p></a>
 <a href="#share" id="share"><h3>Spread the word</h3><p>Share our mission and encourage others to join the journey.</p></a>
@@ -1255,11 +1431,29 @@ window.__aspHide=hide;setTimeout(hide,8000);var iv=setInterval(function(){if(!d.
 <form id="trkf" class="trkf" novalidate><input id="trkn" placeholder="UR-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" aria-label="Tracking number"><button class="btn" type="submit">Track</button></form>
 <div id="trkmine" class="trkmine" hidden></div><p id="trkerr" class="err" role="alert" hidden></p><div id="trkr" aria-live="polite"></div></div></section></div>
 <div id="v-thanks" class="dpg" data-t="Thank you" hidden><div class="pgtop"></div><section class="dmains"><div class="wrap"><div id="thx" aria-live="polite" style="margin-top:28px"></div></div></section></div>
+<div id="v-verify" data-t="Check a receipt" hidden><section class="pg rck"><div class="wrap"><span class="eyebrow">Receipt check</span><h1 class="t">Is this receipt real?</h1><div id="rckb" aria-live="polite"><p>Scan the QR code on any UbongRich Foundation receipt, or type the reference printed on it.</p></div>
+<form id="rckf" class="rckf"><label for="rcki">Reference on the receipt</label><div class="rckrow"><input id="rcki" maxlength="20" placeholder="URF-... or UBK-..." autocomplete="off" spellcheck="false"><button class="btn" type="submit">Check</button></div></form></div></section></div>
+<div id="v-map" data-t="Impact Map" hidden><div class="pgtop"></div>
+<section class="dark np-hero"><div class="wrap"><span class="eyebrow">Impact map</span><h1 class="t" id="imh">Every pin is a life we reached.</h1><p class="lead" id="imi">See where your support has gone: each outreach, the people helped and the photos from the day.</p><div class="np-stats" id="ims"></div></div></section>
+<section class="dark np-sec im-sec"><div class="wrap"><div class="im-wrap"><div class="im-map" id="imm" aria-label="Map of Nigeria with our outreaches"><p class="im-load">Loading the map...</p></div><aside class="im-det" id="imd" aria-live="polite"></aside></div><p class="im-credit">Map outline: @svg-maps/nigeria, licensed CC BY 4.0.</p></div></section>
+<section class="np-sec"><div class="wrap"><h2 class="t" style="margin-top:0">All outreaches</h2><div class="np-grid" id="iml"></div><div class="cta" style="margin-top:28px"><a class="btn" href="#donate">Help us reach the next place</a><a class="btn ghost" href="#volunteer">Volunteer</a></div></div></section></div>
+<div id="v-proof" data-t="Where Your Gift Goes" hidden><div class="pgtop"></div>
+<section class="dark np-hero"><div class="wrap"><span class="eyebrow">Where your gift goes</span><h1 class="t" id="pfh">Every naira, accounted for.</h1><p class="lead" id="pfi">Here is what your gifts bought, with photos from the field and pictures of the real receipts. No guesswork, just proof.</p><div class="np-stats" id="pfs"></div></div></section>
+<section class="np-sec"><div class="wrap"><div id="pfc"></div><div class="np-chips" id="pff" role="group" aria-label="Filter by project"></div><div class="np-grid" id="pfl"></div><div class="cta" style="margin-top:30px"><a class="btn" href="#donate">Give with confidence</a><a class="btn ghost" href="#map">See the impact map</a></div></div></section></div>
+<div id="v-volunteer" data-t="Volunteer With Us" hidden><div class="pgtop"></div>
+<section class="dark np-hero"><div class="wrap"><span class="eyebrow">Volunteer</span><h1 class="t" id="vlh">Give a few hours. Change someone's day.</h1><p class="lead" id="vli">Choose a shift below and book your place in under a minute. We will send you the details and a calendar reminder.</p></div></section>
+<section class="np-sec"><div class="wrap"><div id="vls" aria-live="polite"></div></div></section></div>
+<div id="v-partner" data-t="My Giving" hidden><div class="pgtop"></div>
+<section class="dark np-hero"><div class="wrap"><span class="eyebrow">Hope Partners</span><h1 class="t" id="ptH">Your giving, all in one place.</h1><p class="lead" id="ptL">Sign in with the email you used to give. See every gift, download your receipts, and follow the lives your kindness is changing.</p><div class="np-stats" id="ptS" hidden></div></div></section>
+<section class="np-sec"><div class="wrap" id="ptB" aria-live="polite"></div></section></div>
+<div id="v-listen" data-t="Listen" hidden><div class="pgtop"></div>
+<div class="dark np-hero ls-hero"><div class="wrap ls-top"><div class="ls-cover" id="lsc" aria-hidden="true"></div><div><span class="eyebrow">Audiobook</span><h1 class="t" id="lsh">Your audiobook</h1><p class="lead" id="lsa">Open the listening link from your email to start.</p></div></div></div>
+<div class="np-sec"><div class="wrap" id="lsb" aria-live="polite"></div></div></div>
 </main>
 
 <div id="bkm" hidden role="dialog" aria-modal="true" aria-labelledby="bkmt"><div class="bkbox"><button class="bkx" type="button" aria-label="Close">&times;</button><div id="bkmb"></div></div></div>
 <footer><div class="wrap"><div class="fg">
-<div><img src="/img/logo-84305b4a.webp" alt="UbongRich Foundation" width="120" height="120"><p style="color:var(--w);font-weight:800;margin:0">UBONGRICH FOUNDATION</p><p>Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p><p><a href="mailto:ubongrichfoundation1@gmail.com" style="color:var(--w)">ubongrichfoundation1@gmail.com</a><br><a href="tel:+2348132890774" style="color:var(--w)">+234 813 289 0774</a></p><ul id="social" class="soc" data-noedit></ul></div><ul class="fl"><li><a href="#home">Home</a></li><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li><li><a href="#founder">Founder’s Message</a></li><li><a href="#outreach">Outreach</a></li><li><a href="#stories">Stories and Updates</a></li><li><a href="#impact">Impact</a></li><li><a href="#involved">Get Involved</a></li><li><a href="#donate">Donate</a></li><li><a href="#faq">FAQ</a></li><li><a href="#transparency">Transparency</a></li><li><a href="#safeguarding">Safeguarding</a></li><li><a href="#contact">Contact</a></li><li><a href="#privacy">Privacy Policy</a></li><li><a href="#terms">Terms and Conditions</a></li><li><a href="#cookies">Cookie Policy</a></li><li><a href="#cookies" id="ckset">Cookie settings</a></li><li id="appli" hidden><a href="#" id="appget"><b>Get our app</b></a></li><li id="ntli" hidden><a href="#" id="ntset">Notifications</a></li></ul></div>
+<div><img src="/img/logo-84305b4a.webp" alt="UbongRich Foundation" width="120" height="120"><p style="color:var(--w);font-weight:800;margin:0">UBONGRICH FOUNDATION</p><p>Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p><p><a href="mailto:ubongrichfoundation1@gmail.com" style="color:var(--w)">ubongrichfoundation1@gmail.com</a><br><a href="tel:+2348132890774" style="color:var(--w)">+234 813 289 0774</a></p><ul id="social" class="soc" data-noedit></ul></div><ul class="fl"><li><a href="#home">Home</a></li><li><a href="#about">About Us</a></li><li><a href="#mission">Our Mission</a></li><li><a href="#focus">Our Focus</a></li><li><a href="#initiatives">Initiatives</a></li><li><a href="#founder">Founder’s Message</a></li><li><a href="#outreach">Outreach</a></li><li><a href="#stories">Stories and Updates</a></li><li><a href="#impact">Impact</a></li><li><a href="#map">Impact Map</a></li><li><a href="#proof">Where Your Gift Goes</a></li><li><a href="#involved">Get Involved</a></li><li><a href="#volunteer">Volunteer</a></li><li><a href="#donate">Donate</a></li><li><a href="#partner">My Giving</a></li><li><a href="#verify">Check a Receipt</a></li><li><a href="#faq">FAQ</a></li><li><a href="#transparency">Transparency</a></li><li><a href="#safeguarding">Safeguarding</a></li><li><a href="#contact">Contact</a></li><li><a href="#privacy">Privacy Policy</a></li><li><a href="#terms">Terms and Conditions</a></li><li><a href="#cookies">Cookie Policy</a></li><li><a href="#cookies" id="ckset">Cookie settings</a></li><li id="appli" hidden><a href="#" id="appget"><b>Get our app</b></a></li><li id="ntli" hidden><a href="#" id="ntset">Notifications</a></li></ul></div>
 <div class="copy">© <span id="yr"></span> UbongRich Foundation. All Rights Reserved. <a href="#privacy" style="color:var(--mg)">Privacy Policy</a></div>
 </div></footer>
 
@@ -1313,7 +1507,7 @@ document.querySelectorAll('.ph b[data-n]').forEach(b=>cuNum(b,+b.dataset.n));
 // FIREBASE Realtime Database. The web config is public by design; database rules protect the data.
 const FIREBASE_CONFIG={apiKey:"AIzaSyAAL22wc-_wpQC0iZydXhLk4PgVxHnjsNo",authDomain:"ubongrich-foundation.firebaseapp.com",databaseURL:"https://ubongrich-foundation-default-rtdb.firebaseio.com",projectId:"ubongrich-foundation",storageBucket:"ubongrich-foundation.firebasestorage.app",messagingSenderId:"597245337677",appId:"1:597245337677:web:1ab4aafe2ce6df627a7c04"};
 let db=null,FS=null,APP=null;
-async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);APP=a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);FS=/[?&]admin(=|&|$)/.test(location.search)?wrapFS(f):f;return db}catch(_){return null}}
+async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);APP=a.getApps().length?a.getApp():a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);FS=/[?&]admin(=|&|$)/.test(location.search)?wrapFS(f):f;return db}catch(_){return null}}
 // ---- saving Firebase downloads: admin saves write a tiny "pubver" stamp; visitors download the content only when it changed
 const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
 // Visitors get the site content and uploaded pictures from Cloudflare (cached, no Firebase download). If that fails, the Firebase way below is used.
@@ -1655,7 +1849,7 @@ async function verifyReturn(ref){const box=$('#thx');
 box.innerHTML='<h1 class="t">Confirming your payment...</h1><p>Please wait while we confirm your payment with Paystack. Please do not close this page.</p>';
 try{const r=await fetch(API+'/api/payments/verify?reference='+encodeURIComponent(ref)),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'');
 if(j.status==='successful'){const d=j.date?new Date(j.date).toLocaleDateString('en-GB',{dateStyle:'long'}):'';let dn={};try{dn=JSON.parse(sessionStorage.getItem('ubong_donor')||'{}')}catch(_){}const wa=waLink(waMsg({intro:'I have just made a donation through the website.',name:dn.name||j.donorName,email:dn.email,phone:dn.phone,country:dn.country,lines:['Amount: '+fmtM(j.amount,j.currency),'Donation reference: '+j.reference,'Receipt number: '+j.receiptNumber]}));
-box.innerHTML='<span class="eyebrow">Payment verified</span><h1 class="t">THANK YOU FOR MAKING A DIFFERENCE.</h1><p style="font-size:1.2rem;max-width:56ch">Your generosity is helping us continue the work of seeing the invisible, hearing the unheard and restoring hope.</p><dl class="dl"><dt>Donor</dt><dd>'+dE(j.donorName)+'</dd><dt>Verified amount</dt><dd>'+dE(fmtM(j.amount,j.currency))+'</dd>'+(j.displayCurrency&&j.displayCurrency!==j.currency?'<dt>Gift you entered</dt><dd>'+dE(fmtM(j.displayAmount,j.displayCurrency))+'</dd>':'')+'<dt>Currency</dt><dd>'+dE(j.currency)+'</dd><dt>Donation reference</dt><dd>'+dE(j.reference)+'</dd><dt>Receipt number</dt><dd>'+dE(j.receiptNumber)+'</dd><dt>Payment status</dt><dd>Successful</dd><dt>Date</dt><dd>'+dE(d)+'</dd>'+(j.project?'<dt>Project supported</dt><dd>'+dE(j.project)+'</dd>':'')+'</dl><div class="cta"><a class="btn" href="'+dE(API+'/api/payments/receipt?reference='+encodeURIComponent(ref))+'">Download receipt (PDF)</a><a class="btn ghost wab" href="'+dE(wa)+'" target="_blank" rel="noopener">Tell us on WhatsApp</a><a class="btn ghost" href="#home">Back to home</a></div>'}
+box.innerHTML='<span class="eyebrow">Payment verified</span><h1 class="t">THANK YOU FOR MAKING A DIFFERENCE.</h1><p style="font-size:1.2rem;max-width:56ch">Your generosity is helping us continue the work of seeing the invisible, hearing the unheard and restoring hope.</p><dl class="dl"><dt>Donor</dt><dd>'+dE(j.donorName)+'</dd><dt>Verified amount</dt><dd>'+dE(fmtM(j.amount,j.currency))+'</dd>'+(j.displayCurrency&&j.displayCurrency!==j.currency?'<dt>Gift you entered</dt><dd>'+dE(fmtM(j.displayAmount,j.displayCurrency))+'</dd>':'')+'<dt>Currency</dt><dd>'+dE(j.currency)+'</dd><dt>Donation reference</dt><dd>'+dE(j.reference)+'</dd><dt>Receipt number</dt><dd>'+dE(j.receiptNumber)+'</dd><dt>Payment status</dt><dd>Successful</dd><dt>Date</dt><dd>'+dE(d)+'</dd>'+(j.project?'<dt>Project supported</dt><dd>'+dE(j.project)+'</dd>':'')+'</dl><div class="cta"><a class="btn" href="'+dE(API+'/api/payments/receipt?reference='+encodeURIComponent(ref))+'">Download receipt (PDF)</a><a class="btn ghost" target="_blank" rel="noopener" href="'+dE(API+'/api/payments/receipt?view=1&reference='+encodeURIComponent(ref))+'">View receipt</a><a class="btn ghost wab" href="'+dE(wa)+'" target="_blank" rel="noopener">Tell us on WhatsApp</a><a class="btn ghost" href="#home">Back to home</a></div><div class="thfol"><b>Follow the story</b><p>Get a pop-up on this phone when the people your gift helped have news. You can also see all your gifts and receipts on <a href="#partner">My Giving</a>.</p><button type="button" class="btn ghost" id="thFol">Follow the story</button><p class="np-msg" id="thFm" role="status"></p></div>';const fb2=$('#thFol');if(fb2)fb2.onclick=()=>{if(window.ubPush)window.ubPush({follow:j.projectId||'all'},$('#thFm'),fb2)}}
 else if(j.status==='failed'||j.status==='refunded'||j.status==='cancelled'){box.innerHTML='<h1 class="t">'+(j.status==='refunded'?'This payment was refunded.':j.status==='cancelled'?'You cancelled the payment.':'Your payment was not completed.')+'</h1><p>'+(j.status==='refunded'?'No further action is needed.':'No donation has been recorded and you have not been charged by us. You can try again whenever you are ready.')+'</p><div class="cta"><a class="btn" href="#donate">Try again</a></div>'}
 else{box.innerHTML='<h1 class="t">We have not received confirmation yet.</h1><p>Your bank or Paystack may still be processing the payment. This can take a few minutes. We will email your receipt once it is confirmed. Your payment is not counted until it is verified.</p><div class="cta"><button type="button" class="btn" id="thr">Check again</button><a class="btn ghost" href="#home">Back to home</a></div>';$('#thr').onclick=()=>verifyReturn(ref)}}
 catch(e){box.innerHTML='<h1 class="t">We could not confirm your payment right now.</h1><p>Please try again in a moment. If you were charged, keep your reference <b>'+dE(ref)+'</b> and write to us at '+'ubongrichfoundation1@gmail.com'+'.</p><div class="cta"><button type="button" class="btn" id="thr">Try again</button></div>';$('#thr').onclick=()=>verifyReturn(ref)}}
@@ -1664,7 +1858,7 @@ catch(e){box.innerHTML='<h1 class="t">We could not confirm your payment right no
 try{const r=await fetch(API+'/api/donation-settings');if(r.ok){const j=await r.json();DS={...DD,...j};['itemCategories','corporateCategories','currencies'].forEach(k=>{if(!Array.isArray(DS[k])||!DS[k].length)DS[k]=DD[k]});if(D.type&&!D.busy){capture();render()}}}catch(_){}})();
 
 // ================= SITE ENGINE: everything the admin can switch on or change =================
-const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','cookies','thanks','books'];
+const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','cookies','thanks','books','map','proof','volunteer','partner','verify','listen'];
 let STATS=null;
 const mk=(t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e};
 const hrefOf=u=>{u=String(u||'').trim();if(!u)return'';if(PAGE_IDS.includes(u))return'#'+u;if(/^#[a-z0-9-]+$/.test(u))return u;if(/^(https:\/\/|mailto:|tel:)/.test(u))return u;return''};
@@ -1675,6 +1869,20 @@ const mImg=(v,alt,cls)=>{const i=document.createElement('img');i.alt=alt||'';i.l
 const ytId=u=>{const m=String(u||'').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);return m?m[1]:''};
 const withAuto=(src,ap)=>{if(!ap)return src;return src+(src.includes('?')?'&':'?')+(src.includes('youtube')?'autoplay=1&rel=0&modestbranding=1':src.includes('vimeo')?'autoplay=1':'autoplay=true')};
 function playerEl(url,o){o=o||{};const e=embed(url);if(!e)return null;let x;if(e.t==='i'){x=document.createElement('iframe');x.src=withAuto(e.s,o.auto);x.allowFullscreen=true;x.title=o.title||'Video';x.setAttribute('allow','autoplay; encrypted-media; picture-in-picture; fullscreen');x.referrerPolicy='strict-origin-when-cross-origin'}else{x=document.createElement('video');x.src=e.s;x.controls=true;x.playsInline=true;x.preload='metadata';if(o.loop)x.loop=true;if(o.auto){x.autoplay=true;x.muted=true}}return x}
+// ================= helpers shared by the new pages (map, gifts, volunteer, my giving, audiobook) =================
+const NPI={pin:'<path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',people:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.9.3 5.5 2.6 5.5 5.8"/>',cal:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',receipt:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',photo:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/>',heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',hand:'<path d="M7 11V6a1.5 1.5 0 0 1 3 0v4M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V11M16 11V8a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7 6 6 0 0 1-5.2-3L4.5 13.6a1.5 1.5 0 0 1 2.5-1.6L8 13"/>',ok:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',dl:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',book:'<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/>',headphones:'<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.7 5.7 3.7 9s-1.2 6.3-3.7 9c-2.5-2.7-3.7-5.7-3.7-9s1.2-6.3 3.7-9z"/>',star:'<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'};
+const npIc=(k,c)=>'<svg class="np-ic'+(c?' '+c:'')+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(NPI[k]||'')+'</svg>';
+const npDate=(d,o)=>{if(!d)return'';const x=new Date(/^\d{4}-\d{2}-\d{2}$/.test(d)?d+'T12:00:00Z':d);return isNaN(x)?'':x.toLocaleDateString('en-GB',Object.assign({day:'numeric',month:'long',year:'numeric',timeZone:'Africa/Lagos'},o||{}))};
+const npNum=n=>(+n||0).toLocaleString('en-US');
+const npMoney=(n,c)=>{c=String(c||'NGN').toUpperCase();const v=(+n||0).toLocaleString('en-US',{maximumFractionDigits:2});return(c==='NGN'?'\u20a6':c==='USD'?'$':c==='GBP'?'\u00a3':c==='EUR'?'\u20ac':c+' ')+v};
+const npList=o=>Object.entries(o||{}).filter(([,v])=>v&&typeof v==='object').map(([id,v])=>Object.assign({id},v));
+// photo viewer: list of picture values ("media:..." or links), opens at index i
+function npLightbox(list,i,caps){list=(list||[]).filter(Boolean);if(!list.length)return;let k=i||0;const w=mk('div','np-lb');w.setAttribute('role','dialog');w.setAttribute('aria-label','Photo viewer');
+const img=document.createElement('img'),cap=mk('div','cap');const show=()=>{img.removeAttribute('src');img.alt=(caps&&caps[k])||'Photo '+(k+1);resolveSrc(list[k]).then(u=>{if(u)img.src=u});cap.textContent=((caps&&caps[k])?caps[k]+' · ':'')+(k+1)+' of '+list.length};
+const x=mk('button','x','\u00d7');x.setAttribute('aria-label','Close');const pv=mk('button','pv','\u2039');pv.setAttribute('aria-label','Previous');const nx=mk('button','nx','\u203a');nx.setAttribute('aria-label','Next');
+if(list.length<2){pv.hidden=nx.hidden=true}w.append(img,x,pv,nx,cap);document.body.append(w);show();x.focus();
+const close=()=>{w.remove();removeEventListener('keydown',key)},key=e=>{if(e.key==='Escape')close();if(e.key==='ArrowRight'){k=(k+1)%list.length;show()}if(e.key==='ArrowLeft'){k=(k-1+list.length)%list.length;show()}};
+x.onclick=close;w.onclick=e=>{if(e.target===w)close()};pv.onclick=()=>{k=(k-1+list.length)%list.length;show()};nx.onclick=()=>{k=(k+1)%list.length;show()};addEventListener('keydown',key)}
 // ---- video showroom: one player at a time, thumbnails to switch
 function showroomInto(host,list,o){o=o||{};host.innerHTML='';if(!list.length)return;if(['cards','coverflow','reel','spotlight'].includes(o.layout))return srTemplate(host,list,o);const SZ={sm:480,md:720,lg:960,xl:1200};const w=mk('div','showroom'+(o.layout==='grid'?' grid':''));w.style.setProperty('--vw',(SZ[o.size]||720)+'px');
 if(o.title)w.append(mk('h2','t',dE(o.title)));if(o.subtitle)w.append(mk('p','vsub',dE(o.subtitle)));
@@ -1746,7 +1954,7 @@ DEF.forEach((id,n)=>{if(secs[id]&&!seen.has(id)){const prev=DEF.slice(0,n).rever
 Object.entries(S.blocks||{}).forEach(([id,b])=>{if(b&&!b.hide&&(b.page||'home')==='home'&&!order.some(x=>x.t==='blk'&&x.id===id))order.push({t:'blk',id})});
 order.forEach(x=>{if(x.t==='sec'){const e=secs[x.id];e.dataset.hide=x.hide?'1':'';e.hidden=!!x.hide||(x.id==='stats'&&!statsOn('home'))||e.dataset.empty==='1';e.style.display=e.hidden?'none':'';home.append(e)}else home.append(blockEl(x.id,S.blocks[x.id]))})}
 // Brand line icons (orange, no emoji) used in the book window, order messages and elsewhere on the site.
-const UBI={truck:'<path d="M3 6h11v10H3z"/><path d="M14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',tag:'<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',pen:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',check:'<path d="m5 12 5 5 9-10"/>',ok:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',box:'<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',ban:'<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',warn:'<path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18v.01"/>',heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',soundoff:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m17 9 4 6M21 9l-4 6"/>',soundon:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a5 5 0 0 1 0 8M19.5 5.5a8.5 8.5 0 0 1 0 13"/>'};
+const UBI={play:'<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/>',truck:'<path d="M3 6h11v10H3z"/><path d="M14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',tag:'<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',pen:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',check:'<path d="m5 12 5 5 9-10"/>',ok:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',box:'<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',ban:'<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',warn:'<path d="M12 3 2 21h20z"/><path d="M12 10v5M12 18v.01"/>',heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',soundoff:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m17 9 4 6M21 9l-4 6"/>',soundon:'<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8a5 5 0 0 1 0 8M19.5 5.5a8.5 8.5 0 0 1 0 13"/>'};
 function ubIc(k,sz){return'<svg class="ubic" width="'+(sz||18)+'" height="'+(sz||18)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(UBI[k]||'')+'</svg>'}
 // ---- book shop (admin: Books and orders) and partners band (admin: Partners and sponsors)
 const bkE=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1757,7 +1965,8 @@ const BKFX={cur:(()=>{try{return localStorage.getItem('ubong_bkcur')||''}catch(_
 const bkM2=(n,c)=>{try{return new Intl.NumberFormat('en',{style:'currency',currency:c,currencyDisplay:'narrowSymbol',maximumFractionDigits:n>=100?0:2}).format(n)}catch(_){return c+' '+n.toFixed(2)}};
 const bkDay=()=>new Date(Date.now()+3600e3).toISOString().slice(0,10);
 function bkDisc(b){const p=Math.floor(+b.discountPct||0);if(p<=0||p>90)return 0;if(b.discountEnds&&/^\d{4}-\d{2}-\d{2}$/.test(b.discountEnds)&&b.discountEnds<bkDay())return 0;return p}
-function bkUnit(b,soft){const base=Math.round((+(soft?b.softPrice:b.hardPrice)||0)*100),p=bkDisc(b);return(p?Math.round(base*(100-p)/100):base)/100}
+const bkAud=b=>b.audioOn===true&&(b.audioPrice>0||b.audioFree===true);
+function bkUnit(b,soft){const base=Math.round((+(soft==='audio'?b.audioPrice:soft?b.softPrice:b.hardPrice)||0)*100),p=bkDisc(b);return(p?Math.round(base*(100-p)/100):base)/100}
 function bkStock(b){const v=b.hardStock;return v===null||v===undefined||v===''||!isFinite(+v)?null:Math.max(0,Math.floor(+v))}
 function bkPre(b,q){const st=bkStock(b);return b.preorder===true||(st!==null&&st<(q||1))}
 function bkConv(n,c){const to=BKFX.cur;if(!to||to===c||!BKFX.rates||!BKFX.rates[to]||!BKFX.rates[c])return null;return{v:n*BKFX.rates[to]/BKFX.rates[c],to}}
@@ -1770,7 +1979,7 @@ function bkCurBar(){const w=mk('div','bkcur');w.setAttribute('role','group');w.s
 document.addEventListener('click',e=>{const t=e.target.closest('.bkcur [data-cur]');if(!t)return;BKFX.cur=t.dataset.cur;try{localStorage.setItem('ubong_bkcur',BKFX.cur)}catch(_){}bkLoadFx();bkRepaint();if(BKCUR&&!bkm.hidden&&$('#bkf'))$('#bkf').dispatchEvent(new Event('input'));document.querySelectorAll('.bkcur [data-cur]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.cur===BKFX.cur)))});
 function bkLoadFx(){if(BKFX.rates||BKFX.ld)return;BKFX.ld=1;fetch(API+'/api/donation-settings').then(r=>r.json()).then(j=>{if(j&&j.rates){BKFX.rates=j.rates;bkRepaint();if(BKCUR&&!bkm.hidden&&$('#bkf'))$('#bkf').dispatchEvent(new Event('input'))}}).catch(()=>{}).finally(()=>{if(!BKFX.rates)BKFX.ld=0})}
 function bkLoadRev(force){if((BKREV&&!force)||BKREVld)return Promise.resolve(BKREV);BKREVld=1;return fetch(API+'/api/books/reviews').then(r=>r.ok?r.json():null).then(j=>{if(j&&j.stats){BKREV=j;renderBooks()}return BKREV}).catch(()=>BKREV).finally(()=>{BKREVld=0})}
-function bkPriceHTML(b){const dp=bkDisc(b),cur=b.currency||'NGN';let h='';if(b.softPrice>0||b.softFree)h+='<span><em>E-book</em><i class="pv">'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'<b>Free</b>')+'</i></span>';if(b.hardPrice>0)h+='<span><em>Hard copy</em><i class="pv">'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+'</i></span>';return h}
+function bkPriceHTML(b){const dp=bkDisc(b),cur=b.currency||'NGN';let h='';if(b.softPrice>0||b.softFree)h+='<span><em>E-book</em><i class="pv">'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'<b>Free</b>')+'</i></span>';if(b.hardPrice>0)h+='<span><em>Hard copy</em><i class="pv">'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+'</i></span>';if(bkAud(b))h+='<span><em>Audiobook</em><i class="pv">'+(b.audioPrice>0?bkPrice(bkUnit(b,'audio'),cur,dp?+b.audioPrice:0):'<b>Free</b>')+'</i></span>';return h}
 // currency change: only the prices are rewritten, so the cards do not disappear and animate in again
 function bkRepaint(){const L=bookList();document.querySelectorAll('.bk[data-bid]').forEach(a=>{const b=L.find(x=>x.id===a.dataset.bid),p=a.querySelector('.bkp');if(b&&p)p.innerHTML=bkPriceHTML(b)})}
 function bookCard(b){const a=mk('article','bk');a.dataset.mo='rise';a.dataset.bid=b.id;const c=mk('button','bkc');c.type='button';c.dataset.bk=b.id;c.setAttribute('aria-label','About '+b.title);const t=mk('span','b3d');if(b.cover){const im=mk('img');im.alt='Cover of '+b.title;im.loading='lazy';t.append(im);setImg(im,b.cover)}else{const s=mk('span','bkt');s.textContent=b.title;t.append(s)}c.append(t);a.append(c);
@@ -1793,17 +2002,18 @@ function bkClose(){bkm.hidden=true;document.body.style.overflow='';BKCUR=null;ui
 bkm.querySelector('.bkx').onclick=bkClose;bkm.addEventListener('click',e=>{if(e.target===bkm)bkClose()});addEventListener('keydown',e=>{if(e.key==='Escape'&&!bkm.hidden)bkClose()});
 function bkOpen(html){bkb.innerHTML=html;bkm.hidden=false;document.body.style.overflow='hidden';setTimeout(()=>{const x=bkm.querySelector('.bkbox');x.tabIndex=-1;x.focus({preventScroll:true});x.scrollTop=0},60)}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-bk]');if(!t)return;const b=bookList().find(x=>x.id===t.dataset.bk);if(b){e.preventDefault();bookForm(b);if(t.dataset.bkr)setTimeout(()=>{const r=$('#bkrv');if(r)r.scrollIntoView({block:'start'})},120)}});
-function bookForm(b){BKCUR=b;uiSave({bk:b.id});const soft=b.softPrice>0||b.softFree,hard=b.hardPrice>0,cur=b.currency||'NGN',sv=(()=>{try{return JSON.parse(localStorage.getItem('ubong_buyer')||'{}')}catch(_){return{}}})();
+function bookForm(b){BKCUR=b;uiSave({bk:b.id});const soft=b.softPrice>0||b.softFree,hard=b.hardPrice>0,aud=bkAud(b),cur=b.currency||'NGN',sv=(()=>{try{return JSON.parse(localStorage.getItem('ubong_buyer')||'{}')}catch(_){return{}}})();
 const dp=bkDisc(b),rs=BKREV&&BKREV.stats&&BKREV.stats[b.id];
-bkOpen('<div class="bkhd"><span class="b3d" id="bkmc"></span><div><h2 id="bkmt">'+bkE(b.title)+'</h2>'+(b.author?'<p class="bka" style="margin:4px 0 0">by '+bkE(b.author)+'</p>':'')+'<div class="bkmeta"><a href="#bkrv" class="bkmeta1" data-jump="1"><b>'+(rs?rs.avg.toFixed(1)+' &#9733;':'New')+'</b><small>'+(rs?rs.count+' review'+(rs.count===1?'':'s'):'No reviews yet')+'</small></a>'+(+b.soldCount>0?'<span class="bkmeta1"><b>'+bkSold(b.soldCount)+'</b><small>sold</small></span>':'')+(b.softPrice>0||b.softFree?'<span class="bkmeta1"><b>E-book</b><small>available</small></span>':'')+(b.hardPrice>0?'<span class="bkmeta1"><b>Hard copy</b><small>available</small></span>':'')+'</div></div></div>'+(dp?'<div class="bkdeal">'+ubIc('tag')+' <b>'+dp+'% off</b>'+(b.discountEnds?' &middot; offer ends '+bkE(bkDate(b.discountEnds)):' &middot; limited time')+'</div>':'')+bkCurBar().outerHTML+(b.desc?'<p class="bkdesc">'+bkE(b.desc)+'</p>':'')+
-'<form id="bkf" novalidate><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><p style="font-weight:700;margin:10px 0 0">Choose a format</p><div class="fmt">'+(soft?'<label><input type="radio" name="fmt" value="soft"'+(soft?' checked':'')+'>Soft copy (e-book)<small>'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'Free')+' &middot; instant download</small></label>':'')+(hard?'<label><input type="radio" name="fmt" value="hard"'+(!soft?' checked':'')+'>Hard copy'+(bkPre(b,1)?' <span class="bkst pre">Pre-order</span>':'')+'<small>'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+(shCfg()?' + delivery (see below)':b.deliveryFee>0?' + '+bkE(bkM(b.deliveryFee,cur))+' delivery':'')+'</small><small>'+bkStockTxt(b)+'</small></label>':'')+'</div>'+(soft&&hard?'<p id="bkhint" style="font-size:.85rem;color:#8a3d00;margin:0">Choose <b>Hard copy</b> to have the printed book delivered to your address.</p>':'')+
+bkOpen('<div class="bkhd"><span class="b3d" id="bkmc"></span><div><h2 id="bkmt">'+bkE(b.title)+'</h2>'+(b.author?'<p class="bka" style="margin:4px 0 0">by '+bkE(b.author)+'</p>':'')+'<div class="bkmeta"><a href="#bkrv" class="bkmeta1" data-jump="1"><b>'+(rs?rs.avg.toFixed(1)+' &#9733;':'New')+'</b><small>'+(rs?rs.count+' review'+(rs.count===1?'':'s'):'No reviews yet')+'</small></a>'+(+b.soldCount>0?'<span class="bkmeta1"><b>'+bkSold(b.soldCount)+'</b><small>sold</small></span>':'')+(b.softPrice>0||b.softFree?'<span class="bkmeta1"><b>E-book</b><small>available</small></span>':'')+(b.hardPrice>0?'<span class="bkmeta1"><b>Hard copy</b><small>available</small></span>':'')+(aud?'<span class="bkmeta1"><b>Audiobook</b><small>read by the author</small></span>':'')+'</div></div></div>'+(dp?'<div class="bkdeal">'+ubIc('tag')+' <b>'+dp+'% off</b>'+(b.discountEnds?' &middot; offer ends '+bkE(bkDate(b.discountEnds)):' &middot; limited time')+'</div>':'')+bkCurBar().outerHTML+(b.desc?'<p class="bkdesc">'+bkE(b.desc)+'</p>':'')+(aud&&b.audioSample?'<div class="bksmp"><button type="button" class="btn ghost" id="bksmp">'+ubIc('play')+' Listen to a free sample</button><audio id="bksma" preload="none" controls hidden src="'+bkE(API+'/api/books/audio/sample?book='+encodeURIComponent(b.id))+'"></audio></div>':'')+
+'<form id="bkf" novalidate><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true"><p style="font-weight:700;margin:10px 0 0">Choose a format</p><div class="fmt">'+(soft?'<label><input type="radio" name="fmt" value="soft"'+(soft?' checked':'')+'>Soft copy (e-book)<small>'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'Free')+' &middot; instant download</small></label>':'')+(hard?'<label><input type="radio" name="fmt" value="hard"'+(!soft?' checked':'')+'>Hard copy'+(bkPre(b,1)?' <span class="bkst pre">Pre-order</span>':'')+'<small>'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+(shCfg()?' + delivery (see below)':b.deliveryFee>0?' + '+bkE(bkM(b.deliveryFee,cur))+' delivery':'')+'</small><small>'+bkStockTxt(b)+'</small></label>':'')+(aud?'<label><input type="radio" name="fmt" value="audio"'+(!soft&&!hard?' checked':'')+'>Audiobook<small>'+(b.audioPrice>0?bkPrice(bkUnit(b,'audio'),cur,dp?+b.audioPrice:0):'Free')+' &middot; listen straight away, as often as you like</small></label>':'')+'</div>'+(soft&&hard?'<p id="bkhint" style="font-size:.85rem;color:#8a3d00;margin:0">Choose <b>Hard copy</b> to have the printed book delivered to your address.</p>':'')+
 '<div class="g2"><div><label for="bkn">Full name</label><input id="bkn" required autocomplete="name" value="'+bkE(sv.fullName||'')+'"></div><div><label for="bke">Email</label><input id="bke" type="email" required autocomplete="email" value="'+bkE(sv.email||'')+'"></div></div><label for="bkp">Phone number</label><input id="bkp" type="tel" required autocomplete="tel" value="'+bkE(sv.phone||'')+'">'+
 '<div class="bkaddr" id="bka" hidden><label for="bkq">How many copies?</label><input id="bkq" type="number" min="1" max="50" value="1"><p id="bkpre" class="bkpre" hidden></p><p style="font-weight:800;margin:6px 0 0">'+ubIc('truck')+' Delivery address</p><label for="bkl">Home or office address</label><input id="bkl" autocomplete="street-address" placeholder="House number, street and area" value="'+bkE(sv.line||'')+'"><div class="g2"><div><label for="bkc">City or town</label><input id="bkc" autocomplete="address-level2" value="'+bkE(sv.city||'')+'"></div><div><label for="bks">State</label><input id="bks" autocomplete="address-level1" value="'+bkE(sv.state||'')+'"></div></div><label for="bkco">Country</label><input id="bkco" autocomplete="country-name" value="'+bkE(sv.country||'Nigeria')+'"><div id="bkship" class="bkship" aria-live="polite" hidden></div><label for="bkno">Nearest landmark or note (optional)</label><input id="bkno" placeholder="For example opposite the church, call before coming"></div>'+
 (hard&&b.payOnDelivery?'<div id="bkpw" hidden><p style="font-weight:700;margin:12px 0 0">How will you pay?</p><div class="fmt"><label><input type="radio" name="pay" value="online" checked>Pay online now<small>Card, bank or USSD</small></label><label><input type="radio" name="pay" value="delivery">Pay on delivery<small>Pay when it arrives</small></label></div></div>':'')+
 '<div class="bktot"><span>Total</span><span id="bkt"></span></div><p id="bkfx" class="bkfx" hidden></p><p class="err" id="bkerr" role="alert"></p><button class="btn" type="submit" style="width:100%" id="bkgo">Continue</button><p class="note" style="font-size:.82rem;color:#666;margin-top:8px">Payments are processed securely by Paystack. Your e-book link is shown here and sent to your email.</p></form><section class="bkrev" id="bkrv" aria-labelledby="bkrvh"><h3 id="bkrvh">Ratings and reviews</h3><div id="bkrvb"><p class="mute">Loading reviews...</p></div></section>');
 bkm.querySelectorAll('[data-jump]').forEach(x=>x.onclick=e=>{e.preventDefault();$('#bkrv').scrollIntoView({behavior:'smooth',block:'start'})});bkRevRender(b);bkLoadRev(true).then(()=>{if(BKCUR===b)bkRevRender(b)});
+const sb=$('#bksmp');if(sb)sb.onclick=()=>{const a=$('#bksma');a.hidden=false;sb.hidden=true;a.play().catch(()=>{})};
 const cv=$('#bkmc');if(b.cover){const im=mk('img');im.alt='';cv.append(im);setImg(im,b.cover)}
-const f=$('#bkf'),upd=()=>{const fm=(f.querySelector('[name=fmt]:checked')||{}).value,isH=fm==='hard',q=Math.min(50,Math.max(1,parseInt($('#bkq').value)||1));$('#bka').hidden=!isH;const hn=$('#bkhint');if(hn)hn.hidden=isH;const pw=$('#bkpw');if(pw)pw.hidden=!isH;shDatalists();const z=isH?shZone({country:$('#bkco').value,state:$('#bks').value,city:$('#bkc').value}):null,dfee=z&&!z.none&&z.fee!=null?z.fee:(+b.deliveryFee||0),sp=$('#bkship');if(sp){sp.hidden=!isH||!z;sp.classList.toggle('no',!!(z&&z.none));if(isH&&z)sp.innerHTML=z.none?'Sorry, we do not deliver to this country yet. Please contact us and we will find a way.':ubIc('truck')+' Delivery to <b>'+bkE(z.name)+'</b>: <b>'+(dfee>0?bkE(bkM(dfee,cur)):'Free')+'</b> &middot; arrives in <b>'+(z.minDays===z.maxDays?z.minDays:z.minDays+'&ndash;'+z.maxDays)+' working days</b> (about '+bkE(dShort(shWork(z.minDays).toISOString()))+(z.maxDays!==z.minDays?' &ndash; '+bkE(dShort(shWork(z.maxDays).toISOString())):'')+' after it is sent)<details><summary>See all delivery fees</summary>'+shTable(cur)+'</details>'}const tot=Math.round((isH?bkUnit(b,false)*q+dfee:bkUnit(b,true))*100)/100;$('#bkt').textContent=tot>0?bkM(tot,cur):'Free';const cx=tot>0&&bkConv(tot,cur),fx=$('#bkfx');fx.hidden=!cx;if(cx)fx.textContent='About '+bkM2(cx.v,cx.to)+'. You pay '+bkM(tot,cur)+'; your bank converts it at its own rate.';const pre=isH&&bkPre(b,q),st=bkStock(b),pn=$('#bkpre');pn.hidden=!pre;if(pre)pn.innerHTML=b.preorder===true?ubIc('cal')+' This is a <b>pre-order</b>. We send your copy as soon as it is ready'+(b.releaseDate?' (from '+bkE(bkDate(b.releaseDate))+')':'')+'.':st===0?ubIc('cal')+' Out of stock. Your order becomes a <b>pre-order</b> and we send it as soon as new copies arrive.':ubIc('cal')+' Only '+st+' in stock. Your order becomes a <b>pre-order</b> and we send it when enough copies are ready.';const pd=isH&&(f.querySelector('[name=pay]:checked')||{}).value==='delivery';$('#bkgo').textContent=tot===0?'Get it now':pre?(pd?'Place my pre-order':'Pre-order: pay '+bkM(tot,cur)):pd?'Place my order':'Pay '+bkM(tot,cur)};
+const f=$('#bkf'),upd=()=>{const fm=(f.querySelector('[name=fmt]:checked')||{}).value,isH=fm==='hard',q=Math.min(50,Math.max(1,parseInt($('#bkq').value)||1));$('#bka').hidden=!isH;const hn=$('#bkhint');if(hn)hn.hidden=isH;const pw=$('#bkpw');if(pw)pw.hidden=!isH;shDatalists();const z=isH?shZone({country:$('#bkco').value,state:$('#bks').value,city:$('#bkc').value}):null,dfee=z&&!z.none&&z.fee!=null?z.fee:(+b.deliveryFee||0),sp=$('#bkship');if(sp){sp.hidden=!isH||!z;sp.classList.toggle('no',!!(z&&z.none));if(isH&&z)sp.innerHTML=z.none?'Sorry, we do not deliver to this country yet. Please contact us and we will find a way.':ubIc('truck')+' Delivery to <b>'+bkE(z.name)+'</b>: <b>'+(dfee>0?bkE(bkM(dfee,cur)):'Free')+'</b> &middot; arrives in <b>'+(z.minDays===z.maxDays?z.minDays:z.minDays+'&ndash;'+z.maxDays)+' working days</b> (about '+bkE(dShort(shWork(z.minDays).toISOString()))+(z.maxDays!==z.minDays?' &ndash; '+bkE(dShort(shWork(z.maxDays).toISOString())):'')+' after it is sent)<details><summary>See all delivery fees</summary>'+shTable(cur)+'</details>'}const tot=Math.round((isH?bkUnit(b,false)*q+dfee:bkUnit(b,fm==='audio'?'audio':true))*100)/100;$('#bkt').textContent=tot>0?bkM(tot,cur):'Free';const cx=tot>0&&bkConv(tot,cur),fx=$('#bkfx');fx.hidden=!cx;if(cx)fx.textContent='About '+bkM2(cx.v,cx.to)+'. You pay '+bkM(tot,cur)+'; your bank converts it at its own rate.';const pre=isH&&bkPre(b,q),st=bkStock(b),pn=$('#bkpre');pn.hidden=!pre;if(pre)pn.innerHTML=b.preorder===true?ubIc('cal')+' This is a <b>pre-order</b>. We send your copy as soon as it is ready'+(b.releaseDate?' (from '+bkE(bkDate(b.releaseDate))+')':'')+'.':st===0?ubIc('cal')+' Out of stock. Your order becomes a <b>pre-order</b> and we send it as soon as new copies arrive.':ubIc('cal')+' Only '+st+' in stock. Your order becomes a <b>pre-order</b> and we send it when enough copies are ready.';const pd=isH&&(f.querySelector('[name=pay]:checked')||{}).value==='delivery';$('#bkgo').textContent=tot===0?'Get it now':pre?(pd?'Place my pre-order':'Pre-order: pay '+bkM(tot,cur)):pd?'Place my order':'Pay '+bkM(tot,cur)};
 f.addEventListener('input',upd);f.addEventListener('change',upd);$('#bkc').addEventListener('change',()=>{if(!$('#bks').value.trim()){const st=shStateOfCity($('#bkco').value||'Nigeria',$('#bkc').value);if(st){$('#bks').value=st;upd()}}});upd();
 f.onsubmit=async e=>{e.preventDefault();const er=$('#bkerr');er.textContent='';const fm=(f.querySelector('[name=fmt]:checked')||{}).value;if(!fm){er.textContent='Please choose a format.';return}
 const buyer={fullName:$('#bkn').value.trim(),email:$('#bke').value.trim(),phone:$('#bkp').value.trim()};if(buyer.fullName.length<2){er.textContent='Please enter your full name.';$('#bkn').focus();return}if(!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(buyer.email)){er.textContent='Please enter a valid email address.';$('#bke').focus();return}if(!/^\+?[0-9][0-9 ()\-.]{5,22}$/.test(buyer.phone)){er.textContent='Please enter a valid phone number.';$('#bkp').focus();return}
@@ -1824,15 +2034,18 @@ f.onsubmit=async e=>{e.preventDefault();const er=$('#rverr');er.textContent='';c
 if(!rating){er.textContent='Please choose 1 to 5 stars.';return}if(body.name.length<2){er.textContent='Please enter your name.';$('#rvn').focus();return}if(!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.email)){er.textContent='Please enter a valid email address. It is not shown.';$('#rve').focus();return}if(body.text.length<3){er.textContent='Please write a few words.';$('#rvt').focus();return}
 const go=$('#rvgo');go.disabled=true;go.textContent='Posting...';try{const r=await fetch(API+'/api/books/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),j=await r.json().catch(()=>({}));if(!r.ok){const fe=j.fields?Object.values(j.fields)[0]:'';throw new Error((j.error||'Something went wrong.')+(fe?' '+fe:''))}
 burst();const msg='<p class="rvok">'+ubIc('heart')+' Thank you! '+(j.status==='pending'?'Your review will show after a quick check.':'Your review is now live.')+'</p>';f.outerHTML=msg;$('#rvw')&&$('#rvw').remove();if(j.status!=='pending'){await bkLoadRev(true);if(BKCUR===b){bkRevRender(b);const bx=$('#bkrvb');if(bx){const rw=$('#rvw');if(rw)rw.remove();bx.insertAdjacentHTML('afterbegin',msg)}}}}catch(err){er.textContent=err.message||'Could not connect. Please try again.';go.disabled=false;go.textContent='Post my review'}}}
+// receipt buttons once an order is paid (online or free); pay-on-delivery orders get theirs by email after delivery
+const bkRcpt=j=>(j.paymentStatus==='successful'||j.paymentStatus==='free'||j.paymentStatus==='paid_on_delivery')&&/^UBK-[0-9A-Z]{16}$/.test(j.reference||'')?'<p class="bkrc"><a class="btn ghost" href="'+bkE(API+'/api/books/receipt?ref='+j.reference)+'">'+ubIc('box')+' Download receipt (PDF)</a> <a class="btn ghost" target="_blank" rel="noopener" href="'+bkE(API+'/api/books/receipt?view=1&ref='+j.reference)+'">View receipt</a></p>':'';
 function bookDone(j){const first=(j.name||'').split(' ')[0];burst&&burst();uiSave({res:j.reference});try{sessionStorage.removeItem('ubong_bkf')}catch(_){}
 // show the new "sold" number straight away (the server also updates it for everyone)
 try{const k='ubong_sold_'+j.reference,it=S.books&&S.books.items&&S.books.items[j.bookId];if(it&&!sessionStorage.getItem(k)&&(j.paymentStatus==='successful'||j.pay==='delivery'||j.paymentStatus==='free')){sessionStorage.setItem(k,'1');it.soldCount=(+it.soldCount||0)+(+j.quantity||1);bkSoldPaint(j.bookId,it.soldCount)}}catch(_){}
 if(j.format==='hard'){if(j.trackingNo)trkRemember(j.trackingNo,j.title);
 bkOpen('<div class="ok"><div class="big">'+ubIc('box',56)+'</div><h2 id="bkmt">Thank you'+(first?', '+bkE(first):'')+'!</h2><p>'+(j.pay==='delivery'?'Your order is confirmed. You pay when the book arrives.':'Your payment is confirmed.')+' We are getting your hard copy of <b>'+bkE(j.title||'')+'</b> ready'+(+j.quantity>1?' ('+(+j.quantity)+' copies)':'')+'.</p>'+
 (j.trackingNo?'<div class="trkcard"><small>Your tracking number</small><b>'+bkE(j.trackingNo)+'</b><div class="row"><button type="button" class="btn ghost" id="tkcp">Copy</button><a class="btn" href="#track/'+bkE(j.trackingNo)+'" id="tkgo">Track my book</a></div><small style="margin-top:8px">Saved on this device and sent to your email.</small></div>':'')+
-'<p>'+ubIc('truck')+' '+bkE(trkEtaTxt(j.eta))+'</p><p>We will call you before the delivery.</p><p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');
+'<p>'+ubIc('truck')+' '+bkE(trkEtaTxt(j.eta))+'</p><p>We will call you before the delivery.</p>'+bkRcpt(j)+'<p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');
 const cp=$('#tkcp');if(cp)cp.onclick=()=>{try{navigator.clipboard.writeText(j.trackingNo);cp.textContent='Copied!'}catch(_){}};const tg=$('#tkgo');if(tg)tg.addEventListener('click',()=>bkClose());return}
-if(j.downloadUrl){bkOpen('<div class="ok"><div class="big">'+ubIc('ok',56)+'</div><h2 id="bkmt">Thank you'+(first?', '+bkE(first):'')+'!</h2><p>Your e-book <b>'+bkE(j.title||'')+'</b> is ready.</p><p><a class="btn" id="bkdl" href="'+bkE(j.downloadUrl)+'" target="_blank" rel="noopener">Download your e-book</a></p><p class="bkdlnote">Each purchase includes <b>one download</b>. Save the file on the device where you want to keep it.</p><p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');
+if(j.listenUrl){bkOpen('<div class="ok"><div class="big">'+ubIc('ok',56)+'</div><h2 id="bkmt">Thank you'+(first?', '+bkE(first):'')+'!</h2><p>Your audiobook <b>'+bkE(j.title||'')+'</b> is ready.</p><p><a class="btn" id="bkls" href="'+bkE(j.listenUrl)+'">Start listening</a></p><p class="bkdlnote">Listen as often as you like. We have also emailed you your personal listening link; please keep it private.</p>'+bkRcpt(j)+'<p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');try{localStorage.setItem('ub_listen_'+j.reference,j.listenUrl)}catch(_){}return}
+if(j.downloadUrl){bkOpen('<div class="ok"><div class="big">'+ubIc('ok',56)+'</div><h2 id="bkmt">Thank you'+(first?', '+bkE(first):'')+'!</h2><p>Your e-book <b>'+bkE(j.title||'')+'</b> is ready.</p><p><a class="btn" id="bkdl" href="'+bkE(j.downloadUrl)+'" target="_blank" rel="noopener">Download your e-book</a></p><p class="bkdlnote">Each purchase includes <b>one download</b>. Save the file on the device where you want to keep it.</p>'+bkRcpt(j)+'<p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');
 const dl=$('#bkdl');dl.addEventListener('click',()=>{setTimeout(()=>{dl.removeAttribute('href');dl.removeAttribute('target');dl.setAttribute('aria-disabled','true');dl.style.opacity='.6';dl.style.pointerEvents='none';dl.textContent='Downloading... check your Downloads folder'},50)});return}
 if(j.downloaded){bkOpen('<div class="ok"><div class="big">'+ubIc('ok',56)+'</div><h2 id="bkmt">Your e-book has been downloaded</h2><p><b>'+bkE(j.title||'')+'</b> was downloaded already. Look for it in your Downloads folder or Files app.</p><p class="bkdlnote">Each purchase includes one download. If it did not finish, contact us with your reference '+bkE(j.reference)+' and we will help you.</p><p><button class="btn" type="button" onclick="document.querySelector(\'#bkm .bkx\').click()">Done</button></p></div>');return}
 bkOpen('<div class="ok"><div class="big">'+ubIc('box',56)+'</div><h2 id="bkmt">Order received!</h2><p>We will be in touch by email.</p><p><button class="btn ubpush" type="button" id="bkpush"><svg class="ucbellic" style="vertical-align:-3px;margin-right:6px" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>Get updates on this phone</button></p><p class="ubpushm" id="bkpushm" aria-live="polite"></p><p class="note" style="color:#666;font-size:.88rem">Reference '+bkE(j.reference)+'</p></div>');const pb=document.getElementById('bkpush');if(pb)pb.onclick=()=>window.ubPush({reference:j.reference},document.getElementById('bkpushm'),pb)}
@@ -1953,7 +2166,7 @@ const shp=['round','soft','sharp'].includes(s.shape)?s.shape:'round';r.dataset.s
 if(!$('#fxp'))['fxp','fxs','fxg','fxv','fxo','fxt'].forEach(id=>{const d=mk('div');d.id=id;d.setAttribute('aria-hidden','true');document.body.append(d)});
 const t=$('#fxt');t.style.background=hex(s.tint)?s.tint:'transparent';t.style.opacity=String(Math.min(.8,Math.max(0,g('tintOpacity',0))/100));t.style.mixBlendMode=['multiply','overlay','soft-light','color','screen'].includes(s.tintBlend)?s.tintBlend:'overlay';
 if(!fxBound){fxBound=true;const red=matchMedia('(prefers-reduced-motion:reduce)').matches;addEventListener('scroll',()=>{const R=document.documentElement;if(R.classList.contains('fx-progress')){const h=R.scrollHeight-innerHeight;$('#fxp').style.width=(h>0?scrollY/h*100:0)+'%'}if(R.classList.contains('fx-parallax')&&!red)document.querySelectorAll('.mark img,.dhero img').forEach(i=>{i.style.transform='translateY('+Math.min(40,scrollY*.06)+'px) scale(1.04)'})},{passive:true});addEventListener('pointermove',e=>{if(document.documentElement.classList.contains('fx-spotlight')){const x=$('#fxs').style;x.setProperty('--mx',e.clientX+'px');x.setProperty('--my',e.clientY+'px')}},{passive:true})}}
-function applyEngine(){applyStyle(S.style);renderOutreach();applyPageLayouts();renderBlocks();try{renderBooks();renderPartners()}catch(e){console.error(e)}applyLayout();renderShowroom();renderScriptures();applyElStyle();announce();runPopups();renderStatsAll();updateCd();applyMotion();if(window.ubongChatSync)window.ubongChatSync()}
+function applyEngine(){applyStyle(S.style);renderOutreach();applyPageLayouts();renderBlocks();try{renderBooks();renderPartners()}catch(e){console.error(e)}applyLayout();renderShowroom();renderScriptures();applyElStyle();announce();runPopups();renderStatsAll();updateCd();applyMotion();if(window.ubongChatSync)window.ubongChatSync();(window.ubNewPages||[]).forEach(f=>{try{f()}catch(e){console.error(e)}})}
 if(/[?&]stylepreview/.test(location.search)&&parent!==window)addEventListener('message',e=>{if(e.origin!==location.origin)return;const d=e.data||{};if(d.type==='ubong-style'){S.style=d.style;applyStyle(d.style);renderDeco();motionScan()}else if(d.type==='ubong-popup')showPopup(d.popup,{force:true,id:'preview'});else if(d.type==='ubong-announce'){S.announce=d.data;announce()}else if(d.type==='ubong-effects'){S.effects=d.effects;applyEffects()}else if(d.type==='ubong-ticker'){S.ticker=d.ticker;S.hero=d.hero;renderTicker();renderHeroVideo();scrollTo(0,0)}else if(d.type==='ubong-close'){closePopup();scrPopStop()}
 else if(d.type==='ubong-books'){S.books=d.books||{};renderBooks();applyLayout();if(d.page)location.hash='#'+d.page;else{const e=$('#bkhome');if(e&&!e.hidden)setTimeout(()=>e.scrollIntoView({block:'start'}),200)}}else if(d.type==='ubong-partners'){S.partners=d.partners||{};renderPartners();applyLayout();if(location.hash&&location.hash!=='#home')location.hash='#home';const e=$('#ptnhome');if(e&&!e.hidden)setTimeout(()=>e.scrollIntoView({block:'center'}),250)}
 else if(d.type==='ubong-showroom'){S.showroom=d.showroom||{};if(d.videos)S.videos=d.videos;renderShowroom();const e=document.querySelector('.showroom-sec');if(e){const v=e.closest('[id^="v-"]');if(v&&v.hidden)location.hash='#'+v.id.slice(2);setTimeout(()=>e.scrollIntoView({block:'center'}),200)}}
@@ -2544,6 +2757,244 @@ setTimeout(()=>{window.ubongChatSync();poll();if(/[?&]chat=open\b/.test(location
 // a friendly speech bubble next to the button, once per visit
 setTimeout(()=>{try{if(btn.hidden||!pn.hidden||sessionStorage.getItem('ubong_tip')||document.body.classList.contains('editing'))return;sessionStorage.setItem('ubong_tip','1')}catch(_){return}const t=document.createElement('div');t.id='uctip';t.innerHTML='<img src="'+(ucLogoU||'/img/logo-84305b4a.webp')+'" alt="" width="30" height="30"><span>Hi there! <b>Need help?</b> Chat with us</span>';t.onclick=()=>open(true);document.body.append(t);setTimeout(tipHide,9000)},6000);
 })();
+// ================= receipt check: the QR code on every PDF receipt opens /?verify=REF =================
+(function(){const RX=/^(URF|UBK)-[0-9A-Z]{16}$/;
+const ic=(ok)=>'<svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(ok?'<circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-7"/>':'<circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 16.5v.5"/>')+'</svg>';
+async function check(ref){const b=$('#rckb');if(!b)return;if(!RX.test(ref)){b.innerHTML='<p class="rckno">That does not look like a receipt reference. It starts with URF- or UBK- followed by 16 letters and numbers.</p>';return}
+b.innerHTML='<p>Checking '+dE(ref)+'...</p>';
+try{const r=await fetch(API+'/api/receipts/check?ref='+encodeURIComponent(ref)),j=await r.json();
+if(r.ok&&j.valid){b.innerHTML='<div class="rckc ok"><div class="rcki">'+ic(1)+'</div><div><b>Genuine receipt</b><p>This receipt was issued by the UbongRich Foundation and the payment is confirmed.</p><dl class="dl"><dt>Receipt number</dt><dd>'+dE(j.receiptNumber)+'</dd><dt>'+(j.kind==='book'?'Bought by':'Given by')+'</dt><dd>'+dE(j.name)+'</dd><dt>Amount</dt><dd>'+dE(j.amount)+'</dd><dt>For</dt><dd>'+dE(j.what)+'</dd><dt>Date</dt><dd>'+dE(j.date)+'</dd></dl></div></div>'}
+else if(r.ok){b.innerHTML='<div class="rckc no"><div class="rcki">'+ic(0)+'</div><div><b>We could not confirm this receipt</b><p>No confirmed payment has this reference. If you think this is a mistake, please <a href="#contact">contact us</a>.</p></div></div>'}
+else b.innerHTML='<p class="rckno">'+dE(j.error||'Please try again.')+'</p>'}catch(_){b.innerHTML='<p class="rckno">We could not reach the server. Please check your internet connection and try again.</p>'}}
+function fromHash(){const m=location.hash.match(/^#verify\/([A-Z0-9-]+)$/);if(m){const i=$('#rcki');if(i)i.value=m[1];check(m[1])}}
+const q=new URLSearchParams(location.search),v=(q.get('verify')||'').toUpperCase();if(v){history.replaceState(null,'',location.pathname+'#verify/'+encodeURIComponent(v));if(typeof route==='function')route()}
+addEventListener('hashchange',fromHash);fromHash();
+const f=$('#rckf');if(f)f.onsubmit=e=>{e.preventDefault();const x=$('#rcki').value.trim().toUpperCase();location.hash='#verify/'+x}})();
+// ================= Impact map: outreaches from the admin (site/impactMap/places) shown as pins on Nigeria's states =================
+(function(){const GEO='/data/nigeria-states-432a34ee.json';let G=null,SEL=null;
+const places=()=>npList((S.impactMap||{}).places).filter(p=>p.title).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+async function geo(){if(G)return G;try{const r=await fetch(GEO);G=await r.json()}catch(_){G=null}return G}
+const photos=p=>lns(p.photos);
+function stats(L){const ppl=L.reduce((s,p)=>s+(+p.people||0),0),st=new Set(L.map(p=>p.state).filter(x=>x&&x!=='other'));
+$('#ims').innerHTML=[[npNum(ppl),'People helped'],[npNum(L.length),'Outreaches'],[npNum(st.size),'States reached'],[npNum(L.reduce((s,p)=>s+photos(p).length,0)),'Photos shared']].map(x=>'<div class="np-stat"><b>'+x[0]+'</b><span>'+x[1]+'</span></div>').join('')}
+function detail(p){SEL=p&&p.id;const d=$('#imd');document.querySelectorAll('.np-pin').forEach(g=>g.classList.toggle('sel',g.dataset.id===SEL));
+if(!p){d.innerHTML='<div class="hint"><h3>Tap a pin</h3><p>Each orange pin is an outreach. Tap one to see the photos and how many people were helped.</p></div>';return}
+const ph=photos(p),stName=(G&&G.states.find(s=>s.id===p.state)||{}).name||'';
+d.innerHTML=(ph.length?'<div class="ph"><img alt="'+dE(p.title)+'"><span class="cnt">'+npIc('photo')+' '+ph.length+'</span></div>':'')+'<div class="bd">'+(p.people?'<div class="ppl">'+npNum(p.people)+'<small>people helped</small></div>':'')+'<h3>'+dE(p.title)+'</h3><div class="meta">'+(p.date?'<span>'+npIc('cal')+' '+dE(npDate(p.date))+'</span>':'')+'<span>'+npIc('pin')+' '+dE([p.town,stName||(p.state==='other'?p.country:'')].filter(Boolean).join(', '))+'</span></div>'+(p.summary?'<p>'+dE(p.summary)+'</p>':'')+(hrefOf(p.link)?'<a class="btn np-btn-sm" href="'+dE(hrefOf(p.link))+'"'+extA(hrefOf(p.link))+'>Read the story</a>':'')+'</div>';
+const im=d.querySelector('.ph img');if(im){resolveSrc(ph[0]).then(u=>{if(u)im.src=u});im.onclick=()=>npLightbox(ph,0)}}
+async function render(){if(location.hash!=='#map'||!$('#imm'))return;const M=S.impactMap||{};if(M.title)$('#imh').textContent=M.title;if(M.intro)$('#imi').textContent=M.intro;
+const L=places();stats(L);const g=await geo(),box=$('#imm');
+if(!g){box.innerHTML='<p class="im-load">The map could not load. Please check your connection.</p>'}else{
+const on=new Set(L.map(p=>p.state));
+box.innerHTML='<svg viewBox="'+g.viewBox+'" role="img" aria-label="Map of Nigeria"><g class="sts">'+g.states.map(s=>'<path class="im-st'+(on.has(s.id)?' on':'')+'" data-st="'+s.id+'" d="'+s.d+'"><title>'+dE(s.name)+'</title></path>').join('')+'</g><g class="pins"></g></svg>';
+const svg=box.querySelector('svg'),pg=svg.querySelector('.pins'),by={};
+L.filter(p=>p.state&&p.state!=='other').forEach(p=>{(by[p.state]=by[p.state]||[]).push(p)});
+Object.entries(by).forEach(([st,arr])=>{const el=svg.querySelector('[data-st="'+st+'"]');if(!el)return;const b=el.getBBox(),cx=b.x+b.width/2,cy=b.y+b.height/2;
+arr.forEach((p,i)=>{const a=i*2.4,rr=arr.length>1?Math.min(b.width,b.height)*0.18+i*2:0,x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr,r=Math.max(6,Math.min(15,5+Math.sqrt(+p.people||1)/3));
+const gp=document.createElementNS('http://www.w3.org/2000/svg','g');gp.setAttribute('class','np-pin');gp.dataset.id=p.id;gp.setAttribute('tabindex','0');gp.setAttribute('role','button');gp.setAttribute('aria-label',p.title+(p.people?', '+p.people+' people helped':''));gp.setAttribute('transform','translate('+x.toFixed(1)+' '+y.toFixed(1)+')');
+gp.innerHTML='<circle class="pulse" r="'+r+'" style="animation-delay:'+(i*0.4)+'s"></circle><circle class="dot" r="'+r+'"></circle>';gp.onclick=()=>detail(p);gp.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();detail(p)}};pg.append(gp)})})}
+detail(L.find(p=>p.id===SEL)||L[0]||null);if(!L.length)$('#imd').innerHTML='<div class="hint"><h3>Our first pins are coming soon.</h3><p>After each outreach we add it here with photos and the number of people helped.</p></div>';
+$('#iml').innerHTML=L.length?L.map(p=>{const ph=photos(p);return'<article class="np-card im-card" data-id="'+dE(p.id)+'" tabindex="0"><div class="ph" data-src="'+dE(ph[0]||'')+'"></div><div class="bd">'+(p.people?'<span class="np-tag">'+npIc('people')+' '+npNum(p.people)+' helped</span>':'')+'<h3>'+dE(p.title)+'</h3><div class="meta">'+dE([npDate(p.date),p.town].filter(Boolean).join(' · '))+'</div></div></article>'}).join(''):'<div class="np-empty">No outreaches on the map yet.</div>';
+$('#iml').querySelectorAll('.ph[data-src]').forEach(el=>{const v=el.dataset.src;if(v){const i=mImg(v,'');el.append(i)}});
+$('#iml').querySelectorAll('.im-card').forEach(c=>{const go=()=>{const p=L.find(x=>x.id===c.dataset.id);detail(p);$('#imm').scrollIntoView({behavior:'smooth',block:'center'})};c.onclick=go;c.onkeydown=e=>{if(e.key==='Enter')go()}})}
+(window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',()=>setTimeout(render,30));if(location.hash==='#map')setTimeout(render,600)})();
+// ================= Where your gift goes: spending with photos and receipt pictures (site/proof/items) =================
+(function(){let F='';
+function render(){const box=$('#pfl');if(!box)return;const P=S.proof||{};if(P.title)$('#pfh').textContent=P.title;if(P.intro)$('#pfi').textContent=P.intro;
+const all=npList(P.items).filter(x=>x.title).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+const cur=(all.find(x=>x.currency)||{}).currency||'NGN',main=all.filter(x=>(x.currency||'NGN')===cur),spent=main.reduce((s,x)=>s+(+x.amount||0),0);
+$('#pfs').innerHTML=[[npMoney(spent,cur),'Spent on people'],[npNum(all.length),'Purchases shown'],[npNum(all.reduce((s,x)=>s+(+x.people||0),0)),'People reached'],[npNum(all.reduce((s,x)=>s+lns(x.receipts).length,0)),'Receipts you can see']].map(x=>'<div class="np-stat"><b>'+x[0]+'</b><span>'+x[1]+'</span></div>').join('');
+const cats={};main.forEach(x=>{const k=x.category||'Other';cats[k]=(cats[k]||0)+(+x.amount||0)});const top=Object.entries(cats).sort((a,b)=>b[1]-a[1]);
+$('#pfc').innerHTML=top.length&&spent?'<h2 class="t" style="margin-top:0">How it was spent</h2><div class="pf-cats">'+top.map(([k,v])=>'<div class="pf-cat"><span>'+dE(k)+'</span><div class="bar" role="img" aria-label="'+dE(k)+': '+Math.round(v/spent*100)+' percent"><i style="width:'+Math.max(3,Math.round(v/spent*100))+'%"></i></div><b>'+dE(npMoney(v,cur))+'</b></div>').join('')+'</div>':'';
+const projs=[...new Set(all.map(x=>x.project).filter(Boolean))];
+$('#pff').innerHTML=projs.length>1?(['<button class="np-chip" type="button" data-p="" aria-pressed="'+(!F)+'">All</button>'].concat(projs.map(p=>'<button class="np-chip" type="button" data-p="'+dE(p)+'" aria-pressed="'+(F===p)+'">'+dE(p)+'</button>')).join('')):'';
+$('#pff').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{F=b.dataset.p;render()});
+const L=all.filter(x=>!F||x.project===F);
+box.innerHTML=L.length?L.map(x=>{const ph=lns(x.photos),rc=lns(x.receipts);return'<article class="np-card pf-card" data-id="'+dE(x.id)+'"><div class="ph">'+(rc.length?'<span class="pf-stamp">Receipt shown</span>':'')+(ph.length>1?'<span class="n">'+npIc('photo')+' '+ph.length+'</span>':'')+'</div><div class="bd">'+(x.category?'<span class="np-tag">'+dE(x.category)+'</span>':'')+'<h3>'+dE(x.title)+'</h3><div class="np-amt">'+dE(npMoney(x.amount,x.currency||cur))+(x.people?' <small>· '+npNum(x.people)+' people</small>':'')+'</div><div class="meta">'+dE([npDate(x.date),x.place,x.project].filter(Boolean).join(' · '))+'</div>'+(x.note?'<p style="margin:0">'+dE(x.note)+'</p>':'')+'<div class="rc">'+(rc.length?'<button class="btn np-btn-sm" type="button" data-r>'+npIc('receipt')+' See the receipt'+(rc.length>1?'s':'')+'</button>':'')+(ph.length?'<button class="btn ghost np-btn-sm" type="button" data-ph>'+npIc('photo')+' Photos</button>':'')+'</div></div></article>'}).join(''):'<div class="np-empty"><h3>Proof of spending is on its way.</h3><p>After each outreach we post what was bought, with photos and receipts.</p></div>';
+box.querySelectorAll('.pf-card').forEach(c=>{const x=L.find(y=>y.id===c.dataset.id),ph=lns(x.photos),rc=lns(x.receipts),cv=c.querySelector('.ph');if(ph[0]||rc[0])cv.prepend(mImg(ph[0]||rc[0],x.title));cv.onclick=()=>npLightbox(ph.length?ph:rc,0);
+const r=c.querySelector('[data-r]');if(r)r.onclick=()=>npLightbox(rc,0,rc.map((_,i)=>'Receipt '+(i+1)));const p=c.querySelector('[data-ph]');if(p)p.onclick=()=>npLightbox(ph,0)})}
+(window.ubNewPages=window.ubNewPages||[]).push(render)})();
+// ================= Volunteer shifts: visitors book a place (POST /api/volunteer/book), places left from /api/volunteer/counts =================
+(function(){let CNT=null,CNT_AT=0;
+async function counts(){if(CNT&&Date.now()-CNT_AT<20e3)return CNT;try{const r=await fetch(API+'/api/volunteer/counts');if(r.ok){CNT=(await r.json()).counts||{};CNT_AT=Date.now()}}catch(_){}return CNT||{}}
+const today=()=>new Date(Date.now()+3600e3).toISOString().slice(0,10);
+function ics(sh){const z=(d,t)=>new Date(d+'T'+(/^\d{2}:\d{2}$/.test(t||'')?t:'09:00')+':00+01:00').toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');const e=s=>String(s||'').replace(/[\\,;]/g,m=>'\\'+m).replace(/\n/g,'\\n');
+return['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//UbongRich Foundation//Volunteer//EN','BEGIN:VEVENT','UID:'+sh.id+'-'+Date.now()+'@ubongrichfoundation','DTSTAMP:'+z(today(),'00:00'),'DTSTART:'+z(sh.date,sh.start),'DTEND:'+z(sh.date,sh.end&&sh.end>(sh.start||'')?sh.end:String((parseInt(sh.start||'09',10)+3)%24).padStart(2,'0')+':00'),'SUMMARY:'+e('Volunteering: '+sh.title),'LOCATION:'+e(sh.place),'DESCRIPTION:'+e((sh.role?'Role: '+sh.role+'. ':'')+(sh.notes||'')),'END:VEVENT','END:VCALENDAR'].join('\r\n')}
+async function render(){const box=$('#vls');if(!box)return;const V=S.volunteer||{};if(V.title)$('#vlh').textContent=V.title;if(V.intro)$('#vli').textContent=V.intro;
+const list=V.active===false?[]:npList(V.shifts).filter(s=>s.title&&s.date&&s.date>=today()).sort((a,b)=>(a.date+(a.start||'')).localeCompare(b.date+(b.start||'')));
+if(!list.length){box.innerHTML='<div class="np-empty"><h3>No shifts are open right now.</h3><p>New volunteer shifts are added before every outreach. Leave your details and we will contact you.</p><a class="btn" href="#contact" data-subject="Volunteering">Tell us you want to help</a></div>';return}
+const c=await counts();
+box.innerHTML='<div class="vl-list">'+list.map(s=>{const d=new Date(s.date+'T12:00:00Z'),slots=Math.max(1,+s.slots||1),taken=Math.min(slots,c[s.id]||0),left=slots-taken,full=s.closed||left<=0;
+return'<article class="vl-shift" data-id="'+dE(s.id)+'"><div class="vl-date"><b>'+d.getUTCDate()+'</b><span>'+d.toLocaleDateString('en-GB',{month:'short',timeZone:'UTC'})+'</span><span>'+d.toLocaleDateString('en-GB',{weekday:'short',timeZone:'UTC'})+'</span></div><div><h3>'+dE(s.title)+'</h3><div class="vl-meta">'+(s.start?'<span>'+npIc('clock')+' '+dE(s.start+(s.end?' to '+s.end:''))+'</span>':'')+(s.place?'<span>'+npIc('pin')+' '+dE(s.place)+'</span>':'')+(s.role?'<span>'+npIc('hand')+' '+dE(s.role)+'</span>':'')+'</div>'+(s.notes?'<p style="margin:0 0 8px">'+dE(s.notes)+'</p>':'')+
+'<div class="vl-bar" aria-hidden="true"><i style="width:'+Math.round(taken/slots*100)+'%"></i></div><div class="vl-left">'+(full?'This shift is full':left+' of '+slots+' places left')+'</div><div class="vl-act">'+(full?'<span class="vl-full">Full</span><a class="btn ghost np-btn-sm" href="#contact" data-subject="Volunteering">Join the waiting list</a>':'<button class="btn np-btn-sm" type="button" data-book>Book my place</button>')+'</div><div class="vl-fw"></div></div></article>'}).join('')+'</div>';
+box.querySelectorAll('[data-book]').forEach(b=>b.onclick=()=>form(b.closest('.vl-shift'),list.find(x=>x.id===b.closest('.vl-shift').dataset.id)))}
+function form(card,sh){const w=card.querySelector('.vl-fw');if(w.firstChild){w.innerHTML='';return}
+w.innerHTML='<form class="np-form" novalidate><input class="np-hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><div><label for="vf-n-'+sh.id+'">Full name</label><input id="vf-n-'+sh.id+'" name="fullName" required maxlength="120" autocomplete="name"></div><div><label for="vf-e-'+sh.id+'">Email</label><input id="vf-e-'+sh.id+'" name="email" type="email" required maxlength="254" autocomplete="email"></div><div><label for="vf-p-'+sh.id+'">Phone (WhatsApp if possible)</label><input id="vf-p-'+sh.id+'" name="phone" type="tel" required maxlength="24" autocomplete="tel"></div><div><label for="vf-s-'+sh.id+'">Skills you can bring (optional)</label><input id="vf-s-'+sh.id+'" name="skills" maxlength="300" placeholder="For example nursing, cooking, driving, counselling"></div><div><button class="btn" type="submit">Confirm my place</button></div><p class="np-msg" aria-live="polite"></p></form>';
+const f=w.querySelector('form'),msg=f.querySelector('.np-msg');f.querySelector('input[name=fullName]').focus();
+f.onsubmit=async e=>{e.preventDefault();const g=n=>f.elements[n].value.trim();msg.className='np-msg';
+if(g('fullName').length<2||!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(g('email'))||g('phone').replace(/\D/g,'').length<6){msg.className='np-msg err';msg.textContent='Please enter your name, a valid email and a phone number.';return}
+const btn=f.querySelector('button');btn.disabled=true;msg.textContent='Booking your place...';
+try{const r=await fetch(API+'/api/volunteer/book',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({shiftId:sh.id,fullName:g('fullName'),email:g('email'),phone:g('phone'),skills:g('skills')||undefined,website:g('website')})}),j=await r.json().catch(()=>({}));
+if(!r.ok){msg.className='np-msg err';msg.textContent=j.error||'Please try again.';btn.disabled=false;if(r.status===409){CNT_AT=0}return}
+const url=URL.createObjectURL(new Blob([ics(sh)],{type:'text/calendar'}));CNT_AT=0;
+w.innerHTML='<div class="vl-done">'+npIc('ok')+' <b>You are booked, '+dE(g('fullName').split(' ')[0])+'!</b><p>'+dE(j.when||'')+(j.place?' · '+dE(j.place):'')+'</p><p>We have emailed you the details. Thank you for giving your time.</p><div class="vl-act"><a class="btn np-btn-sm" href="'+url+'" download="volunteer-shift.ics">'+npIc('cal')+' Add to my calendar</a><a class="btn ghost np-btn-sm" target="_blank" rel="noopener" href="'+dE(waLink('I just booked to volunteer with the UbongRich Foundation: '+sh.title+'. Join me! '+location.origin+'/#volunteer'))+'">Invite a friend</a></div></div>'}
+catch(_){msg.className='np-msg err';msg.textContent='We could not reach the server. Please check your connection and try again.';btn.disabled=false}}}
+(window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',()=>{if(location.hash==='#volunteer')render()})})();
+// ================= My giving (Hope Partner page): sign in with Firebase Auth, the Worker checks the token and returns only this person's gifts =================
+(function(){const FB='https://www.gstatic.com/firebasejs/10.14.1/';let AU=null,AM=null,WIRED=false,BUSY=false,ME=null;
+const box=()=>$('#ptB');
+// A sign-in link from the email opens /?partner=1&mode=signIn...: show this page.
+if(/[?&]partner=1/.test(location.search)&&location.hash!=='#partner'){history.replaceState(null,'',location.pathname+location.search+'#partner');if(typeof route==='function')route()}
+async function auth(){if(AU)return AU;const[a,m]=await Promise.all([import(FB+'firebase-app.js'),import(FB+'firebase-auth.js')]);const app=a.getApps().length?a.getApp():a.initializeApp(FIREBASE_CONFIG);AM=m;AU=m.getAuth(app);return AU}
+const ERR={'auth/invalid-email':'Please enter a valid email address.','auth/quota-exceeded':'We have sent too many sign-in emails today. Please use Google, or try again tomorrow.','auth/unauthorized-domain':'Sign-in is not switched on for this web address yet. Please contact us.','auth/unauthorized-continue-uri':'Sign-in is not switched on for this web address yet. Please contact us.','auth/operation-not-allowed':'This way of signing in is not switched on yet. Please try another way.','auth/popup-blocked':'Your browser blocked the sign-in window. Please allow pop-ups for this site and try again.','auth/invalid-action-code':'This sign-in link has expired or was already used. Please ask for a new one.','auth/expired-action-code':'This sign-in link has expired. Please ask for a new one.','auth/network-request-failed':'No internet connection. Please check your connection and try again.'};
+const errMsg=e=>ERR[e&&e.code]||'Something went wrong. Please try again.';
+const gIc='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3a7.2 7.2 0 0 1-10.8-3.8h-4v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1A7.2 7.2 0 0 1 12 4.8z"/></svg>';
+function hero(h,l){$('#ptH').textContent=h;$('#ptL').textContent=l}
+function signInView(note){ME=null;$('#ptS').hidden=true;$('#ptS').innerHTML='';hero('Your giving, all in one place.','Sign in with the email you used to give. See every gift, download your receipts, and follow the lives your kindness is changing.');
+const em=(()=>{try{return localStorage.getItem('ub_signin_email')||''}catch(_){return''}})();
+box().innerHTML='<div class="pt-sign"><h2>Sign in to My Giving</h2><p>Use the same email address you gave with. Nothing to remember: no password needed.</p>'+
+'<button type="button" class="pt-g" id="ptGo">'+gIc+'Continue with Google</button><div class="pt-or">or</div>'+
+'<form class="np-form" id="ptF" novalidate><label for="ptE">Email address</label><input id="ptE" type="email" autocomplete="email" required maxlength="120" value="'+dE(em)+'"><button class="btn" type="submit">Email me a sign-in link</button><p class="np-msg" id="ptM" role="status">'+(note?dE(note):'')+'</p></form>'+
+'<p style="margin:16px 0 0;font-size:.88rem">Not a Hope Partner yet? <a href="#donate">Become one today</a>. Only need one receipt? Use the link in your receipt email.</p></div>';
+const msg=(t,bad)=>{const m=$('#ptM');m.textContent=t;m.classList.toggle('err',!!bad)};
+$('#ptGo').onclick=async()=>{try{await auth();await AM.signInWithPopup(AU,new AM.GoogleAuthProvider())}catch(e){if(e&&/popup-closed|cancelled-popup/.test(e.code||''))return;msg(errMsg(e),1)}};
+$('#ptF').onsubmit=async ev=>{ev.preventDefault();const v=$('#ptE').value.trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)){msg('Please enter a valid email address.',1);return}
+const b=ev.target.querySelector('button');b.disabled=true;msg('Sending your link...');
+try{await auth();await AM.sendSignInLinkToEmail(AU,v,{url:location.origin+'/?partner=1',handleCodeInApp:true});try{localStorage.setItem('ub_signin_email',v)}catch(_){}msg('Done! Check your inbox (and spam folder) for an email from us, then tap the link in it on this device.')}catch(e){msg(errMsg(e),1)}b.disabled=false}}
+async function finishLink(){if(!AM.isSignInWithEmailLink(AU,location.href))return;let em='';try{em=localStorage.getItem('ub_signin_email')||''}catch(_){}
+const clean=()=>history.replaceState(null,'',location.pathname+'#partner');
+if(!em){box().innerHTML='<div class="pt-sign"><h2>One more step</h2><p>Please type the email address the sign-in link was sent to.</p><form class="np-form" id="ptC" novalidate><input id="ptCE" type="email" autocomplete="email" required maxlength="120"><button class="btn" type="submit">Sign me in</button><p class="np-msg" id="ptCM" role="status"></p></form></div>';
+await new Promise(res=>{$('#ptC').onsubmit=async ev=>{ev.preventDefault();try{await AM.signInWithEmailLink(AU,$('#ptCE').value.trim(),location.href);clean();res()}catch(e){$('#ptCM').textContent=errMsg(e);$('#ptCM').classList.add('err')}}});return}
+try{await AM.signInWithEmailLink(AU,em,location.href);try{localStorage.removeItem('ub_signin_email')}catch(_){}}catch(e){clean();signInView(errMsg(e));return}clean()}
+async function api(path,opt){const u=AU.currentUser;if(!u)throw new Error('signin');const t=await u.getIdToken();const r=await fetch(API+path,Object.assign({},opt,{headers:Object.assign({authorization:'Bearer '+t},(opt&&opt.headers)||{})}));const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not load your giving right now.');return j}
+const rcpt=ref=>API+'/api/payments/receipt?reference='+encodeURIComponent(ref);
+const bkRcpt=ref=>API+'/api/books/receipt?ref='+encodeURIComponent(ref);
+function chart(gifts){if(!gifts.length)return'';const by={};gifts.forEach(g=>{by[g.currency]=(by[g.currency]||0)+1});const cur=Object.keys(by).sort((a,b)=>by[b]-by[a])[0];
+const now=new Date(),months=[];for(let i=11;i>=0;i--){const d=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-i,1));months.push(d.toISOString().slice(0,7))}
+const sum={};gifts.filter(g=>g.currency===cur&&g.date).forEach(g=>{const k=String(g.date).slice(0,7);sum[k]=(sum[k]||0)+(+g.minor||0)});const max=Math.max(1,...months.map(m=>sum[m]||0));if(!months.some(m=>sum[m]))return'';
+return'<div class="pt-sec"><h2>'+npIc('star')+'Your last 12 months</h2><div class="pt-chart" role="img" aria-label="Your gifts in '+dE(cur)+' over the last 12 months">'+months.map(m=>{const v=sum[m]||0;return'<div title="'+dE(npMoney(v/100,cur))+'"><i style="height:'+(v?Math.max(4,Math.round(v/max*100)):0)+'%"></i><span>'+new Date(m+'-15T12:00:00Z').toLocaleDateString('en-GB',{month:'short',timeZone:'UTC'})+'</span></div>'}).join('')+'</div></div>'}
+function atWork(j){const pr=new Set((j.projects||[]).map(p=>String(p).toLowerCase()));const P=S.proof||{},M=S.impactMap||{};
+const items=npList(P.items).filter(x=>x.title).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));const mine=items.filter(x=>x.project&&pr.has(String(x.project).toLowerCase()));const show=(mine.length?mine:items).slice(0,3);
+const places=npList(M.places).filter(x=>x.title).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,3);
+if(!show.length&&!places.length)return'';
+const card=(t,d,meta,ph,href)=>'<a class="np-card" href="'+href+'" style="text-decoration:none">'+(ph?'<div class="ph" data-ph="'+dE(ph)+'"></div>':'')+'<div class="bd"><h3>'+dE(t)+'</h3><div class="meta">'+dE(meta)+'</div>'+(d?'<p style="margin:0">'+dE(String(d).slice(0,140))+'</p>':'')+'</div></a>';
+return'<div class="pt-sec"><h2>'+npIc('heart')+'Your gifts at work</h2><p style="margin:-6px 0 16px">'+(mine.length?'Here is what was bought for the projects you supported.':'Here is how gifts like yours are being used.')+'</p><div class="np-grid">'+
+show.map(x=>card(x.title,x.note,[npDate(x.date),x.place,x.amount?npMoney(x.amount,x.currency):''].filter(Boolean).join(' \u00b7 '),lns(x.photos)[0],'#proof')).join('')+
+places.map(x=>card(x.title,x.summary,[npDate(x.date),x.town||x.state,x.people?npNum(x.people)+' people helped':''].filter(Boolean).join(' \u00b7 '),lns(x.photos)[0],'#map')).join('')+
+'</div></div>'}
+function dash(j){ME=j;const nm=(j.name||'').trim().split(/\s+/)[0]||'friend',since=j.since?npDate(j.since,{day:undefined}):'';
+hero('Welcome back, '+nm+'.',j.count?'Thank you for standing with us. Every gift below is changing a real life.':'You are signed in. When you give with this email address, your gifts and receipts will appear here.');
+const st=$('#ptS');st.hidden=!j.count;st.innerHTML=(j.totals||[]).map(t=>'<div class="np-stat"><b>'+dE(npMoney(t.minor/100,t.currency))+'</b><span>Given in '+dE(t.currency)+'</span></div>').join('')+'<div class="np-stat"><b>'+npNum(j.count)+'</b><span>'+(j.count===1?'Gift':'Gifts')+'</span></div><div class="np-stat"><b>'+npNum(j.months)+'</b><span>'+(j.months===1?'Month of giving':'Months of giving')+'</span></div>'+((j.projects||[]).length?'<div class="np-stat"><b>'+npNum(j.projects.length)+'</b><span>Projects supported</span></div>':'');
+let h='<div class="pt-me"><span>Signed in as <b>'+dE(j.email)+'</b>'+(j.count&&since?'<br><span class="pt-badge">'+npIc('star')+'Hope Partner since '+dE(since)+'</span>':'')+'</span><button type="button" class="btn ghost np-btn-sm" id="ptOut">Sign out</button></div>';
+h+=chart(j.gifts||[]);
+h+='<div class="pt-sec"><h2>'+npIc('receipt')+'Your gifts and receipts</h2>'+((j.gifts||[]).length?(j.gifts.map(g=>'<div class="pt-row"><div><span class="pt-amt">'+dE(npMoney((+g.minor||0)/100,g.currency))+'</span><b>'+dE(g.type||'Gift')+(g.project?' \u00b7 '+dE(g.project):'')+'</b><small>'+dE(npDate(g.date))+(g.receiptNumber?' \u00b7 Receipt '+dE(g.receiptNumber):'')+'</small></div><div class="pt-a"><a class="btn ghost np-btn-sm" href="'+rcpt(g.ref)+'&view=1" target="_blank" rel="noopener">View receipt</a><a class="btn np-btn-sm" href="'+rcpt(g.ref)+'">'+npIc('dl')+' Download</a></div></div>').join('')):'<div class="np-empty"><h3>No gifts yet with this email.</h3><p>If you gave with a different email address, sign out and sign in with that one.</p><a class="btn" href="#donate">Make a gift</a></div>')+'</div>';
+if((j.pledges||[]).length)h+='<div class="pt-sec"><h2>'+npIc('cal')+'Your promises to give</h2>'+j.pledges.map(p=>'<div class="pt-row"><div><b>'+dE(p.type)+' \u00b7 '+dE(p.amount)+'</b><small>'+dE([p.frequency,p.day?'preferred day '+p.day:'',p.at?'set up '+npDate(p.at):''].filter(Boolean).join(' \u00b7 '))+'</small></div><div class="pt-a"><a class="btn np-btn-sm" href="#donate">Give now</a></div></div>').join('')+'</div>';
+h+=atWork(j);
+if((j.books||[]).length)h+='<div class="pt-sec"><h2>'+npIc('book')+'Your books</h2>'+j.books.map(b=>'<div class="pt-row"><div><b>'+dE(b.title||'Book')+' \u00b7 '+dE(b.format||'')+'</b><small>'+dE(npDate(b.date))+' \u00b7 '+dE(b.amount)+'</small></div><div class="pt-a">'+(b.trackingNo?'<a class="btn ghost np-btn-sm" href="#track/'+encodeURIComponent(b.trackingNo)+'">Track</a>':'')+'<a class="btn ghost np-btn-sm" href="'+bkRcpt(b.ref)+'&view=1" target="_blank" rel="noopener">View receipt</a><a class="btn np-btn-sm" href="'+bkRcpt(b.ref)+'">'+npIc('dl')+' Download</a></div></div>').join('')+'</div>';
+h+='<div class="pt-sec"><h2>'+npIc('bell')+'Follow the story</h2><div class="pt-set"><div class="pt-tog"><div><b>Email me updates</b><br><small>Short news when someone you helped has an update.</small></div><button type="button" class="btn np-btn-sm'+(j.updatesEmail?'':' ghost')+'" id="ptEm" aria-pressed="'+(!!j.updatesEmail)+'">'+(j.updatesEmail?'On':'Off')+'</button></div><div class="pt-tog"><div><b>Pop-up alerts on this phone</b><br><small id="ptPm">Get a notification the moment there is news.</small></div><button type="button" class="btn ghost np-btn-sm" id="ptPh">Turn on</button></div></div></div>';
+box().innerHTML=h;box().querySelectorAll('[data-ph]').forEach(e=>e.append(mImg(e.dataset.ph,'')));
+$('#ptOut').onclick=async()=>{try{await AM.signOut(AU)}catch(_){}};
+$('#ptEm').onclick=async ev=>{const b=ev.currentTarget,on=b.getAttribute('aria-pressed')!=='true';b.disabled=true;try{const r=await api('/api/partner/prefs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({updatesEmail:on})});b.setAttribute('aria-pressed',String(!!r.updatesEmail));b.textContent=r.updatesEmail?'On':'Off';b.classList.toggle('ghost',!r.updatesEmail)}catch(e){alert(e.message)}b.disabled=false};
+$('#ptPh').onclick=ev=>{if(window.ubPush)window.ubPush({follow:'all'},$('#ptPm'),ev.currentTarget)}}
+async function load(){if(BUSY)return;BUSY=true;box().innerHTML='<p class="np-msg">Loading your giving...</p>';try{dash(await api('/api/partner/me'))}catch(e){if(e.message==='signin')signInView();else box().innerHTML='<div class="np-empty"><h3>We could not load your giving.</h3><p>'+dE(e.message)+'</p><button class="btn" type="button" id="ptRe">Try again</button></div>',$('#ptRe')&&($('#ptRe').onclick=load)}BUSY=false}
+async function render(){if(location.hash!=='#partner'||!box())return;if(WIRED){if(!ME&&AU&&AU.currentUser)load();return}
+box().innerHTML='<p class="np-msg">Loading...</p>';
+try{await auth()}catch(_){box().innerHTML='<div class="np-empty"><h3>Sign-in could not load.</h3><p>Please check your internet connection and refresh the page.</p></div>';return}
+WIRED=true;await finishLink();AM.onAuthStateChanged(AU,u=>{if(u)load();else signInView()})}
+(window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',render);
+})();
+// ================= Audiobook player (#listen): plays the chapters of a bought audiobook, remembers where the listener stopped =================
+(function(){const KEYS='ub_listen_keys';let K=null,D=null,A=null,CI=0,SAVE=0;
+const getKeys=()=>{try{return JSON.parse(localStorage.getItem(KEYS)||'[]')}catch(_){return[]}};
+const putKey=k=>{try{const L=getKeys().filter(x=>x.ref!==k.ref);L.unshift(k);localStorage.setItem(KEYS,JSON.stringify(L.slice(0,10)))}catch(_){}};
+// the link in the email: /?listen=UBK-...&t=KEY  ->  #listen (the key stays on this device, not in the address bar)
+(function(){const q=new URLSearchParams(location.search),r=q.get('listen'),t=q.get('t');if(r&&t&&/^UBK-[0-9A-Z]{16}$/.test(r)&&/^[0-9A-Z]{32}$/.test(t)){putKey({ref:r,t});try{sessionStorage.setItem('ub_listen_now',r)}catch(_){}history.replaceState(null,'',location.pathname+'#listen');if(typeof route==='function')route()}})();
+const IC={play:'<path d="M8 5v14l11-7z" fill="currentColor"/>',pause:'<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>',back:'<path d="M11 17l-5-5 5-5M18 17l-5-5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',fwd:'<path d="M13 17l5-5-5-5M6 17l5-5-5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'};
+const ic=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+IC[k]+'</svg>';
+const tm=s=>{s=Math.max(0,Math.floor(+s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const posKey=()=>'ub_listen_pos_'+K.ref;
+const src=c=>API+'/api/books/audio?ref='+encodeURIComponent(K.ref)+'&t='+encodeURIComponent(K.t)+'&c='+encodeURIComponent(c.id);
+function savePos(){if(!A||!D)return;try{localStorage.setItem(posKey(),JSON.stringify({c:D.chapters[CI].id,p:Math.floor(A.currentTime),r:A.playbackRate,done:(JSON.parse(localStorage.getItem(posKey())||'{}').done||[])}))}catch(_){}}
+function markDone(id){try{const o=JSON.parse(localStorage.getItem(posKey())||'{}');o.done=[...new Set([...(o.done||[]),id])];localStorage.setItem(posKey(),JSON.stringify(o))}catch(_){}}
+function noKey(msg){const box=$('#lsb');$('#lsh').textContent='Your audiobook';$('#lsa').textContent=msg||'Open the listening link from your email to start.';const L=getKeys().filter(x=>x.title);
+box.innerHTML='<div class="np-empty"><h3>'+(L.length?'Your audiobooks on this device':'No audiobook opened yet')+'</h3>'+(L.length?'<p>'+L.map(x=>'<button type="button" class="btn ghost np-btn-sm" data-k="'+dE(x.ref)+'" style="margin:4px">'+dE(x.title)+'</button>').join('')+'</p>':'<p>After you buy the audiobook, tap <b>Start listening</b> in your email. The book is then saved on this device.</p>')+'<a class="btn" href="#books">Visit the book shop</a></div>';
+box.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{try{sessionStorage.setItem('ub_listen_now',b.dataset.k)}catch(_){}D=null;render()})}
+function chapters(){const box=$('#lsc2');if(!box)return;let done=[];try{done=JSON.parse(localStorage.getItem(posKey())||'{}').done||[]}catch(_){}
+box.innerHTML=D.chapters.map((c,i)=>'<li><button type="button" data-i="'+i+'"'+(i===CI?' aria-current="true"':'')+(done.includes(c.id)?' class="done"':'')+'><span class="n">'+(i+1)+'</span><span>'+dE(c.title)+'</span><small>'+(c.dur?tm(c.dur):'')+'</small></button></li>').join('');
+box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{load(+b.dataset.i,0,true)})}
+function load(i,pos,play){if(!D.chapters[i])return;CI=i;const c=D.chapters[i];A.src=src(c);$('#lsn').innerHTML='<small>Chapter '+(i+1)+' of '+D.chapters.length+'</small>'+dE(c.title);
+const set=()=>{if(pos)A.currentTime=Math.min(pos,(A.duration||pos+1)-1);A.removeEventListener('loadedmetadata',set)};A.addEventListener('loadedmetadata',set);
+if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:c.title,artist:D.author||'UbongRich Foundation',album:D.title,artwork:[{src:'/img/app-icon-192-df8ede50.png',sizes:'192x192',type:'image/png'}]})}catch(_){}}
+chapters();if(play)A.play().catch(()=>{});savePos()}
+function ui(){const box=$('#lsb'),rate=(()=>{try{return JSON.parse(localStorage.getItem(posKey())||'{}').r||1}catch(_){return 1}})();
+box.innerHTML='<div class="ls-pl"><p class="ls-now" id="lsn"></p><input type="range" class="ls-bar" id="lsr" min="0" max="1000" value="0" aria-label="Position in the chapter"><div class="ls-tm"><span id="lst0">0:00</span><span id="lst1">0:00</span></div>'+
+'<div class="ls-ctl"><button type="button" id="lsp" aria-label="Previous chapter">'+ic('back')+'</button><button type="button" id="lsm" aria-label="Back 15 seconds">-15</button><button type="button" class="ls-pp" id="lsg" aria-label="Play">'+ic('play')+'</button><button type="button" id="lsf" aria-label="Forward 15 seconds">+15</button><button type="button" id="lsx" aria-label="Next chapter">'+ic('fwd')+'</button></div>'+
+'<div class="ls-sp" role="group" aria-label="Speed">'+[0.75,1,1.25,1.5,2].map(r=>'<button type="button" data-r="'+r+'" aria-pressed="'+(r===rate)+'">'+r+'x</button>').join('')+'</div><audio id="lsau" preload="metadata"></audio></div><h2 style="max-width:760px;margin:0 auto 12px">Chapters</h2><ol class="ls-ch" id="lsc2"></ol>'+
+'<p style="max-width:760px;margin:18px auto 0;font-size:.85rem;opacity:.75">This listening link is your personal key. Please do not share it. Lost it? Contact us with your order reference '+dE(K.ref)+'.</p>';
+A=$('#lsau');A.playbackRate=rate;const g=$('#lsg'),bar=$('#lsr');let drag=false;
+const pp=()=>{g.innerHTML=ic(A.paused?'play':'pause');g.setAttribute('aria-label',A.paused?'Play':'Pause')};
+g.onclick=()=>{A.paused?A.play().catch(()=>{}):A.pause()};A.onplay=pp;A.onpause=()=>{pp();savePos()};
+$('#lsm').onclick=()=>{A.currentTime=Math.max(0,A.currentTime-15)};$('#lsf').onclick=()=>{A.currentTime=Math.min(A.duration||0,A.currentTime+15)};
+$('#lsp').onclick=()=>{if(A.currentTime>5)A.currentTime=0;else load(Math.max(0,CI-1),0,!A.paused)};$('#lsx').onclick=()=>load(Math.min(D.chapters.length-1,CI+1),0,!A.paused);
+box.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{A.playbackRate=+b.dataset.r;box.querySelectorAll('[data-r]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));savePos()});
+A.ontimeupdate=()=>{if(!drag&&A.duration)bar.value=Math.round(A.currentTime/A.duration*1000);$('#lst0').textContent=tm(A.currentTime);$('#lst1').textContent=tm(A.duration||D.chapters[CI].dur);if(Date.now()-SAVE>5000){SAVE=Date.now();savePos()}};
+bar.oninput=()=>{drag=true;if(A.duration)$('#lst0').textContent=tm(bar.value/1000*A.duration)};bar.onchange=()=>{drag=false;if(A.duration)A.currentTime=bar.value/1000*A.duration};
+A.onended=()=>{markDone(D.chapters[CI].id);if(CI<D.chapters.length-1)load(CI+1,0,true);else{chapters();savePos()}};
+A.onerror=()=>{if(A.src)$('#lsn').insertAdjacentHTML('beforeend','<br><small style="color:#ffb3b3;letter-spacing:0;text-transform:none">This chapter could not play. Check your connection and press play again.</small>')};
+if('mediaSession' in navigator){const ms=navigator.mediaSession;try{ms.setActionHandler('play',()=>A.play());ms.setActionHandler('pause',()=>A.pause());ms.setActionHandler('seekbackward',()=>{A.currentTime=Math.max(0,A.currentTime-15)});ms.setActionHandler('seekforward',()=>{A.currentTime=A.currentTime+15});ms.setActionHandler('previoustrack',()=>load(Math.max(0,CI-1),0,true));ms.setActionHandler('nexttrack',()=>load(Math.min(D.chapters.length-1,CI+1),0,true))}catch(_){}}
+addEventListener('pagehide',savePos);
+let st={};try{st=JSON.parse(localStorage.getItem(posKey())||'{}')}catch(_){}const i=Math.max(0,D.chapters.findIndex(c=>c.id===st.c));load(i,st.c?st.p||0:0,false)}
+async function render(){if(location.hash!=='#listen'||!$('#lsb'))return;if(D&&A)return;const L=getKeys();let want='';try{want=sessionStorage.getItem('ub_listen_now')||''}catch(_){}
+K=L.find(x=>x.ref===want)||L[0]||null;if(!K){noKey();return}$('#lsb').innerHTML='<p class="np-msg">Loading your audiobook...</p>';
+try{const r=await fetch(API+'/api/books/audio/list?ref='+encodeURIComponent(K.ref)+'&t='+encodeURIComponent(K.t)),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not open your audiobook.');D=j}
+catch(e){if(/not valid/.test(e.message)){try{localStorage.setItem(KEYS,JSON.stringify(L.filter(x=>x.ref!==K.ref)))}catch(_){}}noKey(e.message);return}
+putKey({ref:K.ref,t:K.t,title:D.title});$('#lsh').textContent=D.title;$('#lsa').textContent=D.author?'Read by '+D.author:'Audiobook';
+const it=S.books&&S.books.items&&S.books.items[D.bookId],cv=$('#lsc');cv.innerHTML='';const hc=!!(it&&it.cover);cv.hidden=!hc;cv.parentElement.classList.toggle('nocv',!hc);if(hc)cv.append(mImg(it.cover,''));
+if(!D.chapters.length){$('#lsb').innerHTML='<div class="np-empty"><h3>The chapters are on their way.</h3><p>We are still adding the recordings. Please check back soon; your link will keep working.</p></div>';D=null;return}ui()}
+(window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',render);// the chapter keeps playing while the visitor browses other pages
+})();
+// ================= Languages: English, Nigerian Pidgin, Ibibio =================
+// The page is written in English. When a visitor picks another language, each piece of text that has a translation
+// is swapped in place (and put back when they return to English). Translations: the Pidgin starter file (/data/i18n-pcm-*.json, loaded only when Pidgin is picked)
+// plus the team's own wording from Admin > Website > Languages (site/i18n). A language is offered only when it is
+// switched on there; Ibibio stays off until a native speaker has filled it in.
+(function(){
+const NOI18N=/[?&](admin|edit)(=|&|$)/.test(location.search)||/\/admin(\/|$)/.test(location.pathname);
+const LANGS=[['en','English','EN'],['pcm','Pidgin','PCM'],['ibb','Ibibio','IBB']];
+const SKIP='script,style,noscript,textarea,input,select,code,[data-noi18n],#lng,[contenteditable=""],[contenteditable=true]';
+const norm=t=>String(t||'').replace(/\s+/g,' ').trim();
+const PCM_URL='/data/i18n-pcm-d01daba7.json';let SEED=null;let LANG='en',DICT={},ORIG=new WeakMap(),SET=new WeakMap(),MO=null,Q=new Set(),RAF=0;
+const COLLECT=/[?&]i18n=collect/.test(location.search);let SEEN=null;
+function seen(t){if(!COLLECT||!/[A-Za-z]{2}/.test(t)||t.length>300)return;if(!SEEN){try{SEEN=new Set(JSON.parse(localStorage.getItem('ub_i18n_seen')||'[]'))}catch(_){SEEN=new Set()}}if(SEEN.has(t)||SEEN.size>=3000)return;SEEN.add(t);clearTimeout(seen.t);seen.t=setTimeout(()=>{try{localStorage.setItem('ub_i18n_seen',JSON.stringify([...SEEN]))}catch(_){}},800)}
+function conf(){const I=(typeof S!=='undefined'&&S&&S.i18n)||{};return{pcm:I.pcm||{},ibb:I.ibb||{}}}
+async function seed(){if(SEED)return SEED;try{const r=await fetch(PCM_URL);SEED=r.ok?await r.json():{}}catch(_){SEED=null;return{}}return SEED}
+function dictFor(l){const d={};if(l==='pcm'&&SEED)Object.assign(d,SEED);const st=(conf()[l]||{}).strings||{};for(const k in st){const x=st[k]||{},en=norm(x.en),tr=norm(x.tr);if(en&&tr)d[en]=tr;else if(en&&x.off)delete d[en]}return d}
+function offered(){const C=conf();return LANGS.filter(([k])=>k==='en'||(k==='pcm'?C.pcm.enabled!==false:C.ibb.enabled===true&&Object.values(C.ibb.strings||{}).some(x=>x&&x.tr)))}
+// one text node: show the translation if there is one, otherwise the original English
+function doNode(n){const p=n.parentElement;if(!p||p.closest(SKIP))return;let en=ORIG.get(n);
+if(en!==undefined&&n.nodeValue!==SET.get(n)){ORIG.delete(n);SET.delete(n);en=undefined}// the page changed this text itself
+if(en===undefined)en=n.nodeValue;const key=norm(en);if(!key)return;if(LANG==='en'){seen(key);if(ORIG.has(n)){const v=ORIG.get(n);ORIG.delete(n);SET.delete(n);if(n.nodeValue!==v)n.nodeValue=v}return}
+const tr=DICT[key];if(tr){const v=en.replace(key,tr);ORIG.set(n,en);SET.set(n,v);if(n.nodeValue!==v)n.nodeValue=v}else if(ORIG.has(n)){const v=ORIG.get(n);ORIG.delete(n);SET.delete(n);if(n.nodeValue!==v)n.nodeValue=v}}
+function walk(root){if(!root)return;if(root.nodeType===3){doNode(root);return}if(root.nodeType!==1||root.closest&&root.closest(SKIP))return;const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;while((n=w.nextNode()))doNode(n);
+if(LANG!=='en')root.querySelectorAll&&root.querySelectorAll('[placeholder]').forEach(e=>{if(e.closest('#lng,[data-noi18n]'))return;const o=e.dataset.i18nPh||e.getAttribute('placeholder'),t=DICT[norm(o)];if(t){e.dataset.i18nPh=o;e.setAttribute('placeholder',t)}});
+else root.querySelectorAll&&root.querySelectorAll('[data-i18n-ph]').forEach(e=>{e.setAttribute('placeholder',e.dataset.i18nPh);delete e.dataset.i18nPh})}
+function flush(){RAF=0;const L=[...Q];Q.clear();L.forEach(walk)}
+function watch(){if(MO||(!COLLECT&&LANG==='en'))return;MO=new MutationObserver(ms=>{for(const m of ms){if(m.type==='characterData')Q.add(m.target);else m.addedNodes.forEach(x=>Q.add(x))}if(!RAF)RAF=requestAnimationFrame(flush)});MO.observe(document.body,{subtree:true,childList:true,characterData:true})}
+async function setLang(l,save){if(!offered().some(x=>x[0]===l))l='en';if(l==='pcm')await seed();LANG=l;DICT=l==='en'?{}:dictFor(l);document.documentElement.lang=l==='en'?'en':l;if(save){try{localStorage.setItem('ub_lang',l)}catch(_){}}walk(document.body);watch();btn()}
+function btn(){const w=document.getElementById('lng');if(!w)return;const o=offered();w.hidden=o.length<2;const cur=LANGS.find(x=>x[0]===LANG)||LANGS[0];w.querySelector('.lngc').textContent=cur[2];
+w.querySelector('.lngm').innerHTML=o.map(x=>'<li><button type="button" role="menuitemradio" aria-checked="'+(x[0]===LANG)+'" data-l="'+x[0]+'">'+x[1]+'</button></li>').join('')}
+function wire(){const w=document.getElementById('lng');if(!w||w.dataset.on)return;w.dataset.on=1;const b=w.querySelector('.lngb'),m=w.querySelector('.lngm');
+const close=()=>{m.hidden=true;b.setAttribute('aria-expanded','false')};b.onclick=e=>{e.stopPropagation();const o=m.hidden;m.hidden=!o;b.setAttribute('aria-expanded',String(o));if(o){const f=m.querySelector('[aria-checked=true]');if(f)f.focus()}};
+m.onclick=e=>{const x=e.target.closest('[data-l]');if(!x)return;setLang(x.dataset.l,true);close();b.focus()};document.addEventListener('click',e=>{if(!w.contains(e.target))close()});w.addEventListener('keydown',e=>{if(e.key==='Escape'){close();b.focus()}})}
+function start(){if(NOI18N){const w=document.getElementById('lng');if(w)w.hidden=true;return}wire();let l='en';try{l=localStorage.getItem('ub_lang')||'en'}catch(_){}
+const q=/[?&]lang=(en|pcm|ibb)\b/.exec(location.search);if(q)l=q[1];setLang(l,!!q)}
+window.ubLang=()=>LANG;
+(window.ubNewPages=window.ubNewPages||[]).push(start);
+if(document.readyState!=='loading')start();else document.addEventListener('DOMContentLoaded',start);
+})();
+// Draw the new pages once at start: when the content came from this device's copy, the style engine may already
+// have run before these pages were loaded. Each page draws again whenever fresh content arrives.
+(window.ubNewPages||[]).forEach(f=>{try{f()}catch(e){console.error(e)}});
 </script>
 <script>
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.fth');if(!b)return;var c=b.closest('.fa>div'),m=c&&c.querySelector('.fmain');if(!m||m.getAttribute('src')===b.dataset.src)return;m.style.opacity=0;setTimeout(function(){m.src=b.dataset.src;m.parentNode.style.setProperty('--bg','url('+b.dataset.src+')');m.alt=b.dataset.alt;m.onload=function(){m.style.opacity=1};setTimeout(function(){m.style.opacity=1},400)},250);c.querySelectorAll('.fth').forEach(function(x){x.classList.toggle('on',x===b)})});
@@ -2636,7 +3087,7 @@ window.ubPush=async function(payload,msgEl,btn){
   try{if(payload.chatId)localStorage.setItem('ub_push_chat',payload.chatId);if(payload.updates)localStorage.setItem('ubong_news','on')}catch(_){}
   ubPushRemember(payload,tok);
   if(btn)btn.classList.add('on');
-  say(payload.updates?'Done! Notifications are on for this phone.':payload.chatId?'Done! You will get a pop-up on this phone when we reply.':'Done! You will get a pop-up on this phone when your order moves.');return true
+  say(payload.updates?'Done! Notifications are on for this phone.':payload.follow?'Done! You will get a pop-up on this phone when there is news about the people you helped.':payload.chatId?'Done! You will get a pop-up on this phone when we reply.':'Done! You will get a pop-up on this phone when your order moves.');return true
  }catch(e){say('Could not switch on alerts right now. Please try again.');return false}
 };
 /* This phone's notification address (a Firebase Cloud Messaging token). */
@@ -2659,7 +3110,7 @@ window.ubPushNewsOff=async function(msgEl){
    cleared data). Each time the site or app opens, the phone checks its address; if it changed, or once a week, it
    quietly signs up again for everything it had switched on (news, its chats, its book orders). No buttons, no stress. */
 function ubPushSubs(){try{return JSON.parse(localStorage.getItem('ub_push_subs')||'[]')||[]}catch(_){return[]}}
-function ubPushRemember(p,tok){try{const key=p.updates!==undefined?'news':p.chatId?'chat:'+p.chatId:'order:'+(p.reference||p.trackingNo||'');
+function ubPushRemember(p,tok){try{const key=p.updates!==undefined?'news':p.follow?'follow:'+p.follow:p.chatId?'chat:'+p.chatId:'order:'+(p.reference||p.trackingNo||'');
  let L=ubPushSubs().filter(x=>x.k!==key);if(p.updates!==false){const q=Object.assign({},p);delete q.token;L.unshift({k:key,p:q})}
  localStorage.setItem('ub_push_subs',JSON.stringify(L.slice(0,12)));localStorage.setItem('ub_push_tok',tok);localStorage.setItem('ub_push_sync',String(Date.now()))}catch(_){}}
 window.ubPushHeal=async function(){

@@ -1,0 +1,53 @@
+/* ===== New pages: Impact map, Where your gift goes, Volunteer, My giving, Audiobook (shared look) ===== */
+.np-hero{padding:clamp(56px,8vw,110px) 0 clamp(36px,5vw,64px);position:relative;overflow:hidden}
+.np-hero:after{content:"";position:absolute;right:-120px;top:-120px;width:380px;height:380px;border-radius:50%;background:radial-gradient(circle,rgba(245,130,32,.28),rgba(245,130,32,0) 70%);pointer-events:none}
+.np-hero h1{font-size:clamp(2.1rem,5.4vw,4rem);line-height:1.02;margin:0 0 14px;max-width:18ch}
+.np-hero p.lead{font-size:clamp(1.05rem,1.6vw,1.25rem);max-width:58ch;opacity:.9;margin:0}
+.np-sec{padding:clamp(40px,6vw,80px) 0}
+.np-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-top:30px}
+.np-stat{border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:18px 18px 16px;background:rgba(255,255,255,.04)}
+.np-stat b{display:block;font-size:clamp(1.7rem,3.4vw,2.5rem);line-height:1;color:var(--o);font-weight:800;letter-spacing:-.02em}
+.np-stat span{display:block;margin-top:8px;font-size:.82rem;letter-spacing:.08em;text-transform:uppercase;opacity:.75;font-weight:700}
+.np-light .np-stat{border-color:#e7e7e7;background:#fff}
+.np-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
+.np-chip{border:1.5px solid #d9d9d9;background:#fff;color:#111;border-radius:30px;padding:8px 16px;font:700 .8rem Manrope,sans-serif;cursor:pointer}
+.np-chip[aria-pressed=true]{background:#F58220;border-color:#F58220;color:#111}
+.np-empty{border:2px dashed #e0e0e0;border-radius:20px;padding:36px 24px;text-align:center;color:#666}
+.np-card{background:#fff;color:#111;border-radius:20px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.07);border:1px solid #eee;display:flex;flex-direction:column}
+.np-card .ph{aspect-ratio:4/3;background:#111 center/cover no-repeat;position:relative}
+.np-card .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.np-card .bd{padding:18px 18px 20px;display:flex;flex-direction:column;gap:8px;flex:1}
+.np-card h3{margin:0;font-size:1.12rem;line-height:1.25}
+.np-card .meta{font-size:.84rem;color:#666}
+.np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:20px}
+.np-btn-sm{padding:10px 16px!important;font-size:.74rem!important}
+.np-tag{display:inline-flex;align-items:center;gap:6px;background:#fff1e3;color:#8a4100;border-radius:30px;padding:4px 12px;font-size:.74rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;align-self:flex-start}
+.np-amt{font-size:1.5rem;font-weight:800;color:#111}
+.np-amt small{font-size:.8rem;color:#666;font-weight:600}
+.np-ic{width:18px;height:18px;vertical-align:-3px;color:#F58220;flex:0 0 auto}
+.np-form{display:grid;gap:12px;margin-top:12px}
+.np-form label{font-weight:700;font-size:.86rem}
+.np-form input,.np-form textarea{width:100%;box-sizing:border-box;border:1.5px solid #ddd;border-radius:12px;padding:12px 14px;font:inherit;background:#fff;color:#111}
+.np-form input:focus,.np-form textarea:focus{outline:none;border-color:#F58220;box-shadow:0 0 0 3px rgba(245,130,32,.2)}
+.np-msg{font-weight:600;min-height:1.2em}.np-msg.err{color:#c62828}
+.np-hp{position:absolute!important;left:-9999px!important}
+html[data-theme=dark] .np-card{background:#1a1a1a;color:#fff;border-color:#2a2a2a}
+html[data-theme=dark] .np-card .meta{color:#aaa}
+html[data-theme=dark] .np-chip{background:#1a1a1a;color:#fff;border-color:#333}
+html[data-theme=dark] .np-chip[aria-pressed=true]{background:#F58220;color:#111}
+html[data-theme=dark] .np-amt{color:#fff}
+html[data-theme=dark] .np-tag{background:#3a2410;color:#ffc58f}
+html[data-theme=dark] .np-form input,html[data-theme=dark] .np-form textarea{background:#111;color:#fff;border-color:#333}
+html[data-theme=dark] .np-empty{border-color:#333;color:#aaa}
+html[data-theme=dark] .np-light .np-stat{background:#1a1a1a;border-color:#2a2a2a}
+/* lightbox for photos and receipt pictures */
+.np-lb{position:fixed;inset:0;z-index:9990;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:56px 12px 70px}
+.np-lb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
+.np-lb button{position:absolute;background:#F58220;color:#111;border:0;border-radius:50%;width:46px;height:46px;font-size:1.4rem;font-weight:800;cursor:pointer}
+.np-lb .x{top:12px;right:12px}.np-lb .pv{left:12px;top:50%}.np-lb .nx{right:12px;top:50%}
+.np-lb .cap{position:absolute;bottom:16px;left:0;right:0;text-align:center;color:#fff;font-size:.9rem;padding:0 16px}
+@media (prefers-reduced-motion:reduce){.np-pin .pulse{animation:none!important}}
+.thfol{margin-top:28px;border:2px solid #F58220;border-radius:18px;padding:18px 20px;max-width:620px}
+.thfol b{font-size:1.1rem}.thfol p{margin:6px 0 12px}
+.btn .np-ic{color:currentColor}
+.bksmp{margin:10px 0}.bksmp audio{width:100%;margin-top:6px}

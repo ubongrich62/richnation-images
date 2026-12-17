@@ -1,7 +1,7 @@
 // FIREBASE Realtime Database. The web config is public by design; database rules protect the data.
 const FIREBASE_CONFIG={apiKey:"AIzaSyAAL22wc-_wpQC0iZydXhLk4PgVxHnjsNo",authDomain:"ubongrich-foundation.firebaseapp.com",databaseURL:"https://ubongrich-foundation-default-rtdb.firebaseio.com",projectId:"ubongrich-foundation",storageBucket:"ubongrich-foundation.firebasestorage.app",messagingSenderId:"597245337677",appId:"1:597245337677:web:1ab4aafe2ce6df627a7c04"};
 let db=null,FS=null,APP=null;
-async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);APP=a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);FS=/[?&]admin(=|&|$)/.test(location.search)?wrapFS(f):f;return db}catch(_){return null}}
+async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B='https://www.gstatic.com/firebasejs/10.14.1/';const[a,f]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-database.js')]);APP=a.getApps().length?a.getApp():a.initializeApp(FIREBASE_CONFIG);db=f.getDatabase(APP);FS=/[?&]admin(=|&|$)/.test(location.search)?wrapFS(f):f;return db}catch(_){return null}}
 // ---- saving Firebase downloads: admin saves write a tiny "pubver" stamp; visitors download the content only when it changed
 const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
 // Visitors get the site content and uploaded pictures from Cloudflare (cached, no Firebase download). If that fails, the Firebase way below is used.

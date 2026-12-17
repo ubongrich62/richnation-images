@@ -69,7 +69,7 @@ globalThis.fetch = async (url, init = {}) => {
 const SECRET = 'sk_test_abc';
 const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test', TRACK_FLUSH_MS: '0', GIVING_CACHE_MS: '0' };
 const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
-const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
+const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
 const donor = { fullName: 'Ada Obi', email: 'Ada@Example.com', phone: '+234 801 234 5678', country: 'Nigeria' };
 const key = 'k'.repeat(20) + Math.random();
@@ -571,5 +571,45 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('phone alerts: the service worker always shows the notification (also with the app open) and opens the right page', stopped && shown.length === 1 && shown[0][0] === 'Outreach update' && shown[0][1].data.link === 'https://site.test/#outreach');
   ok('phone alerts: the notification icon and badge files exist', [shown[0][1].icon, shown[0][1].badge].every((f) => existsSync(new URL('../public' + f, import.meta.url))));
   ok('phone alerts: our push handler is registered before Firebase loads (so it runs first)', code.indexOf("addEventListener('push'") < code.indexOf('importScripts('));
+}
+// audiobook
+{
+  const R2 = new Map();
+  const body = async (v) => new Uint8Array(v instanceof ReadableStream ? await new Response(v).arrayBuffer() : typeof v === 'string' ? Buffer.from(v) : v);
+  const obj = (x, b) => ({ size: x.b.length, httpMetadata: x.o.httpMetadata, body: new Response(b).body, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) });
+  env.MEDIA = {
+    put: async (k, v, o) => { R2.set(k, { b: await body(v), o: o || {} }); },
+    head: async (k) => { const x = R2.get(k); return x ? { size: x.b.length, httpMetadata: x.o.httpMetadata } : null; },
+    get: async (k, o) => { const x = R2.get(k); if (!x) return null; const r = o && o.range; return obj(x, r ? x.b.slice(r.offset, r.offset + r.length) : x.b); },
+    delete: async (k) => { R2.delete(k); },
+  };
+  BOOKS.b1.audioOn = true; BOOKS.b1.audioPrice = 1500;
+  const ab = { fullName: 'Ada Listener', email: 'ada@example.com', phone: '08031234568' };
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'audio', buyer: ab, idempotencyKey: 'bk-audio-000000001' }, BK);
+  ok('audiobook: cannot be bought before any chapter is uploaded', r.status === 422 || r.status === 400 || r.status === 404);
+  const mp3 = Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'), Buffer.alloc(990, 7)]);
+  const up = (h, b, uid = 'ue', q = 'book=b1&title=Intro&dur=60') => call('POST', '/api/admin/books/audio/upload?' + q, b, { ...A(uid), 'content-type': h, 'content-length': String(b.length) });
+  r = await up('audio/mpeg', mp3, 'uf'); ok('audiobook: finance cannot upload recordings', r.status === 403);
+  r = await up('application/pdf', mp3); ok('audiobook: non-audio types are refused', r.status === 415);
+  r = await up('audio/mpeg', Buffer.from('MZ\x90\x00 this is a program renamed to mp3')); ok('audiobook: a fake audio file is refused and removed', r.status === 415 && R2.size === 0);
+  r = await up('audio/mpeg', mp3); j = await r.json(); const cid = j.chapter && j.chapter.id;
+  ok('audiobook: editor uploads a chapter to private storage', r.status === 200 && R2.has('audio/b1/' + cid));
+  r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'audio', buyer: ab, idempotencyKey: 'bk-audio-000000002', price: 1 }, BK); j = await r.json();
+  const aref = j.reference; ok('audiobook: order starts Paystack at the audiobook price', r.status === 200 && ps.get(aref) && ps.get(aref).amount === 150000);
+  ps.set(aref, { ...ps.get(aref), status: 'success', paid_at: new Date().toISOString() }); emails = [];
+  r = await call('GET', '/api/books/verify?reference=' + aref, undefined, BK); j = await r.json();
+  const lu = j.listenUrl || ''; const lt = (/[?&]t=([0-9A-Z]{32})/.exec(lu) || [])[1];
+  ok('audiobook: paid order gives a listening link and emails it', /^\/\?listen=UBK-/.test(lu) && lt && emails.some((e) => e.to[0] === 'ada@example.com' && /Start listening/.test(e.html)));
+  r = await call('GET', '/api/books/audio/list?ref=' + aref + '&t=' + lt, undefined, BK); j = await r.json();
+  ok('audiobook: the listening key lists the chapters', r.status === 200 && JSON.stringify(j).includes(cid));
+  r = await call('GET', '/api/books/audio/list?ref=' + aref + '&t=' + 'A'.repeat(32), undefined, BK); ok('audiobook: a wrong key is refused', r.status === 403);
+  r = await call('GET', '/api/books/audio?ref=' + aref + '&t=' + lt + '&c=' + cid, undefined, { ...BK, range: 'bytes=0-99' });
+  ok('audiobook: the player can seek (range request)', r.status === 206 && r.headers.get('content-range') === 'bytes 0-99/' + mp3.length && (await r.arrayBuffer()).byteLength === 100);
+  r = await call('GET', '/api/books/audio?ref=' + aref + '&t=' + lt + '&c=' + cid, undefined, { ...BK, range: 'bytes=999999-' }); ok('audiobook: an impossible range is refused', r.status === 416);
+  r = await call('GET', '/api/books/audio/sample?book=b1', undefined, BK); ok('audiobook: no free sample until one is chosen', r.status === 404);
+  r = await call('POST', '/api/admin/books/audio/save', { bookId: 'b1', chapters: [{ id: cid, title: 'Chapter 1' }], sample: cid }, A('ue')); ok('audiobook: editor renames a chapter and picks the sample', r.status === 200);
+  r = await call('GET', '/api/books/audio/sample?book=b1', undefined, BK); ok('audiobook: the free sample plays for anyone', r.status === 200 && (await r.arrayBuffer()).byteLength === mp3.length);
+  r = await call('POST', '/api/admin/books/audio/save', { bookId: 'b1', chapters: [], sample: null }, A('ue')); ok('audiobook: removing a chapter deletes the recording', r.status === 200 && !R2.has('audio/b1/' + cid));
+  delete env.MEDIA; delete BOOKS.b1.audioOn; delete BOOKS.b1.audioPrice;
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

@@ -1,6 +1,7 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
 import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, listWhere, countWhere, FsError, token as gToken } from './firestore.js';
-import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, receiptPdf, sendEmail, emailShell, esc, money } from './lib.js';
+import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, sendEmail, emailShell, esc, money } from './lib.js';
+import { receiptPdf, b64 } from './receipt.js';
 
 const DEFAULTS = {
   amounts: { NGN: [5000, 10000, 25000, 50000, 100000] },
@@ -209,6 +210,13 @@ async function pushSubscribe(req, env) {
     if (b.updates && b.chatId) { try { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); } catch (_) { /* an old or ended chat does not stop the news sign-up */ } }
     return { ok: true, kind: 'updates', on: b.updates };
   }
+  if (b.follow) {
+    // a project that has since ended still joins the general followers list
+    const f = String(b.follow).slice(0, 60), proj = f !== 'all' && activeProjects(await settings(env)).some((p) => p.id === f);
+    await topicAdd(env, tok, 'followers');
+    if (proj) await topicAdd(env, tok, PROJ_TOPIC(f));
+    return { ok: true, kind: 'follow', follow: proj ? f : 'all' };
+  }
   if (b.chatId) { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); return { ok: true, kind: 'chat' }; }
   let ref = String(b.reference || '');
   if (!ref && b.trackingNo) { const no = String(b.trackingNo).trim().toUpperCase().replace(/\s+/g, ''); const m = TRK_RE.test(no) ? await getDoc(env, 'bookTracking/' + no) : null; ref = m && m.data.orderId || ''; }
@@ -336,13 +344,13 @@ async function initialize(req, env, ctx) {
   return { authorizationUrl: init.authorization_url, reference };
 }
 
-async function nextReceipt(env) {
+async function nextReceipt(env, counter = 'receiptCounter', prefix = 'URF-REC') {
   for (let i = 0; i < 8; i++) {
-    const cur = await getDoc(env, 'donationSettings/receiptCounter'); let n;
+    const cur = await getDoc(env, 'donationSettings/' + counter); let n;
     try {
-      if (!cur) { await createDoc(env, 'donationSettings', 'receiptCounter', { n: 1, updatedAt: new Date() }); n = 1; }
-      else { n = (cur.data.n || 0) + 1; await patchDoc(env, 'donationSettings/receiptCounter', { n, updatedAt: new Date() }, cur.updateTime); }
-      return `URF-REC-${new Date().getUTCFullYear()}-${String(n).padStart(6, '0')}`;
+      if (!cur) { await createDoc(env, 'donationSettings', counter, { n: 1, updatedAt: new Date() }); n = 1; }
+      else { n = (cur.data.n || 0) + 1; await patchDoc(env, 'donationSettings/' + counter, { n, updatedAt: new Date() }, cur.updateTime); }
+      return `${prefix}-${new Date().getUTCFullYear()}-${String(n).padStart(6, '0')}`;
     } catch (e) { if (e.code !== 'conflict' && e.code !== 'exists') throw e; }
   }
   throw new Error('receipt counter busy');
@@ -351,7 +359,8 @@ async function nextReceipt(env) {
 async function emailReceipt(env, d) {
   const link = (env.SITE_URL || '').replace(/\/$/, '') + '/api/payments/receipt?reference=' + d.paymentReference;
   const html = emailShell('Thank you for making a difference.', `<p>Dear ${esc(d.fullName)},</p><p>We have received and verified your gift of <b>${esc(money(d.amountMinor, d.currency))}</b>${d.displayCurrency && d.displayCurrency !== d.currency ? ' (you entered ' + esc(d.displayCurrency + ' ' + d.displayAmount) + ', converted at the exchange rate shown at checkout)' : ''}. Your generosity is helping us continue the work of seeing the invisible, hearing the unheard and restoring hope.</p><p>Receipt number: <b>${esc(d.receiptNumber)}</b><br>Reference: ${esc(d.paymentReference)}</p><p><a href="${esc(link)}">Download your receipt (PDF)</a></p>`);
-  const st = await sendEmail(env, { to: d.email, subject: 'Your UbongRich Foundation donation receipt ' + d.receiptNumber, html, text: `Thank you. Receipt ${d.receiptNumber}, reference ${d.paymentReference}. Download: ${link}` });
+  const pdf = donationReceiptPdf(env, d);
+  const st = await sendEmail(env, { to: d.email, subject: 'Your UbongRich Foundation donation receipt ' + d.receiptNumber, html, text: `Thank you. Receipt ${d.receiptNumber}, reference ${d.paymentReference}. Download: ${link}`, attachments: [{ filename: d.receiptNumber + '.pdf', content: b64(pdf) }] });
   await patchDoc(env, 'donations/' + d.paymentReference, { receiptEmail: st }).catch(() => {});
   await notifyFoundation(env, 'New verified donation ' + d.receiptNumber, `<p>${esc(d.fullName)} gave ${esc(money(d.amountMinor, d.currency))} (${esc(d.donationType)}).</p>`);
 }
@@ -383,7 +392,7 @@ async function finalize(env, ctx, id, ps) {
   return last ? last.data : null;
 }
 
-const publicReceipt = (d) => ({ status: 'successful', donorName: d.fullName, amount: d.amountMinor / 100, currency: d.currency, reference: d.paymentReference, receiptNumber: d.receiptNumber, date: iso(d.verifiedAt), project: d.projectName || null, donationType: d.donationType, displayAmount: d.displayAmount ?? null, displayCurrency: d.displayCurrency ?? null });
+const publicReceipt = (d) => ({ status: 'successful', donorName: d.fullName, amount: d.amountMinor / 100, currency: d.currency, reference: d.paymentReference, receiptNumber: d.receiptNumber, date: iso(d.verifiedAt), project: d.projectName || null, projectId: d.projectId || null, donationType: d.donationType, displayAmount: d.displayAmount ?? null, displayCurrency: d.displayCurrency ?? null });
 
 async function verify(req, env, ctx) {
   await rateLimit(env, req, 'verify', 30, 60);
@@ -430,8 +439,92 @@ async function receipt(req, env) {
   const cur = await getDoc(env, 'donations/' + ref);
   if (!cur || cur.data.paymentStatus !== 'successful') throw new HttpError(404, 'A receipt is only available for verified donations.');
   const d = cur.data;
-  const bytes = receiptPdf({ receiptNumber: d.receiptNumber, reference: d.paymentReference, date: iso(d.verifiedAt).slice(0, 10), donor: d.fullName, amount: money(d.amountMinor, d.currency), gift: d.displayCurrency && d.displayCurrency !== d.currency ? `${d.displayCurrency} ${d.displayAmount}` : '', type: d.donationType.replace('_', ' '), project: d.projectName, contact: env.REPLY_TO || '' });
-  return new Response(bytes, { headers: headers(req, env, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${d.receiptNumber}.pdf"` }) });
+  const bytes = donationReceiptPdf(env, d);
+  const inline = new URL(req.url).searchParams.get('view') === '1';
+  return new Response(bytes, { headers: headers(req, env, { 'content-type': 'application/pdf', 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${d.receiptNumber}.pdf"`, 'cache-control': 'private, no-store' }) });
+}
+
+// ---- branded PDF receipts (design in receipt.js)
+const LAGOS = { timeZone: 'Africa/Lagos' };
+const longDate = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', ...LAGOS }) : '');
+const longDateTime = (d) => (d ? longDate(d) + ', ' + new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, ...LAGOS }) + ' (Lagos time)' : '');
+const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || 'friend';
+const siteBase = (env) => (env.SITE_URL || '').replace(/\/$/, '');
+const verifyLink = (env, ref) => (siteBase(env) || 'https://ubongrich-foundation.ubongrichfoundation1.workers.dev') + '/?verify=' + ref;
+const receiptCommon = (env) => ({ contact: env.REPLY_TO || '', site: siteBase(env).replace(/^https?:\/\//, '') });
+const DTYPE = { one_time: 'One-time gift', hope_partner: 'Hope Partner', monthly: 'Monthly giving', project: 'Project gift' };
+const PMETHOD = (m) => (m === 'paystack' ? 'Paid online (Paystack)' : /^manual_/.test(m || '') ? 'Recorded by our team (' + String(m).slice(7).replace(/_/g, ' ') + ')' : m || '');
+function donationReceiptPdf(env, d) {
+  const conv = d.displayCurrency && d.displayCurrency !== d.currency && d.displayAmount != null ? `${d.displayCurrency} ${Number(d.displayAmount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (converted at checkout)` : '';
+  return receiptPdf({
+    ...receiptCommon(env), title: 'Donation receipt', number: d.receiptNumber, date: longDate(d.verifiedAt || d.paidAt),
+    intro: `Thank you, ${firstName(d.fullName)}. This is the official record of your gift to the UbongRich Foundation.`,
+    amount: money(d.amountMinor, d.currency), badge: 'PAID \u00b7 VERIFIED', badgeNote: PMETHOD(d.paymentMethod), stamp: 'PAID',
+    rows: [['Received from', d.fullName], ['Email', d.email], ['Support type', (DTYPE[d.donationType] || String(d.donationType || '').replace(/_/g, ' ')) + (d.frequency && d.frequency !== 'one_time' ? ' (' + d.frequency + ')' : '')], ['Project supported', d.projectName || 'Where it is needed most'], ['Payment reference', d.paymentReference], ['Paid on', longDateTime(d.paidAt || d.verifiedAt)], ['Gift entered', conv], ['Status', 'Successful and verified']],
+    thanks: 'Thank you for making a difference.',
+    message: 'Your gift brings food, care and hope to people society forgets: prisoners, widows, orphans and families in crisis. We will share stories and photos from the work you made possible.',
+    verifyUrl: verifyLink(env, d.paymentReference),
+  });
+}
+const BOOK_FMT = { soft: 'e-book', hard: 'hard copy', audio: 'audiobook' };
+function bookReceiptPdf(env, o) {
+  const pod = o.paymentStatus === 'paid_on_delivery', free = o.paymentStatus === 'free';
+  const goods = (o.unitMinor || 0) * (o.quantity || 1), cur = o.currency, items = [{ name: `${o.title} (${BOOK_FMT[o.format] || o.format})`, qty: o.quantity || 1, unit: money(o.unitMinor || 0, cur), amount: money(goods, cur) }];
+  const totals = [['Subtotal', money(goods, cur)]];
+  if (o.amountMinor - (o.deliveryMinor || 0) < goods) totals.push(['Discount', '-' + money(goods - (o.amountMinor - (o.deliveryMinor || 0)), cur)]);
+  if (o.deliveryMinor) totals.push(['Delivery' + (o.address && o.address.state ? ' to ' + o.address.state : ''), money(o.deliveryMinor, cur)]);
+  totals.push([free ? 'Total' : 'Total paid', money(o.amountMinor, cur), 1]);
+  const st = { paid: 'Paid, preparing your order', processing: 'Paid, preparing your order', shipped: 'Paid, on its way', delivered: 'Paid and delivered' }[o.status] || 'Paid';
+  return receiptPdf({
+    ...receiptCommon(env), title: o.format === 'hard' ? 'Book purchase receipt' : 'Purchase receipt', number: o.receiptNumber || o.orderId, date: longDate(o.paidAt || o.updatedAt || o.createdAt),
+    intro: `Thank you, ${firstName(o.fullName)}. Here is the record of your book purchase.`,
+    amount: money(o.amountMinor, cur), amountLabel: free ? 'AMOUNT' : 'AMOUNT RECEIVED', badge: free ? 'FREE \u00b7 CONFIRMED' : pod ? 'PAID ON DELIVERY' : 'PAID \u00b7 VERIFIED', badgeNote: free ? 'No payment needed' : pod ? 'Paid when the book was delivered' : 'Paid online (Paystack)', stamp: free ? 'FREE' : 'PAID',
+    items, totals,
+    rows: [['Bought by', o.fullName], ['Email', o.email], ['Order reference', o.orderId], ['Tracking number', o.trackingNo || ''], ['Deliver to', o.address ? [o.address.city, o.address.state, o.address.country].filter(Boolean).join(', ') : ''], ['Status', o.format === 'hard' ? st : 'Paid, ready to ' + (o.format === 'audio' ? 'listen' : 'download')]],
+    thanks: 'Thank you for supporting our mission.',
+    message: 'Every copy you buy helps fund our outreaches to prisoners, widows, orphans and families in crisis. We hope this book blesses you.',
+    verifyUrl: verifyLink(env, o.orderId),
+  });
+}
+// Gives a paid book order its own receipt number the first time one is needed.
+const withReceiptNote = (html) => html.replace('<p style="color:#808080', '<p style="background:#fff7ef;border-left:4px solid #F58220;padding:10px 12px">Your receipt is attached to this email as a PDF.</p><p style="color:#808080');
+async function bookReceiptAttach(env, o) {
+  if (!bookIsPaid(o) || !o.email) return undefined;
+  try { const r = await bookReceiptNo(env, o); return [{ filename: r.receiptNumber + '.pdf', content: b64(bookReceiptPdf(env, r)) }]; } catch (e) { console.error('book receipt', e.message); return undefined; }
+}
+async function bookReceiptNo(env, o) {
+  if (o.receiptNumber) return o;
+  const rn = await nextReceipt(env, 'bookReceiptCounter', 'URF-BKR');
+  await patchDoc(env, 'bookOrders/' + o.orderId, { receiptNumber: rn }).catch(() => {});
+  return { ...o, receiptNumber: rn };
+}
+async function bookReceipt(req, env) {
+  await rateLimit(env, req, 'receipt', 20, 60);
+  const q = new URL(req.url).searchParams, ref = q.get('ref') || q.get('reference') || '';
+  if (!BOOK_RE.test(ref)) throw new HttpError(400, 'Invalid reference.');
+  const cur = await getDoc(env, 'bookOrders/' + ref);
+  if (!cur || !bookIsPaid(cur.data)) throw new HttpError(404, 'A receipt is ready once the order is paid.');
+  const o = await bookReceiptNo(env, cur.data);
+  return new Response(bookReceiptPdf(env, o), { headers: headers(req, env, { 'content-type': 'application/pdf', 'content-disposition': `${q.get('view') === '1' ? 'inline' : 'attachment'}; filename="${o.receiptNumber}.pdf"`, 'cache-control': 'private, no-store' }) });
+}
+// Anyone can scan the QR code on a receipt to check it is real. Shows only what is printed on the receipt, never the email.
+async function receiptCheck(req, env) {
+  await rateLimit(env, req, 'rcheck', 30, 60);
+  const ref = new URL(req.url).searchParams.get('ref') || '';
+  const initials = (s) => String(s || '').trim().split(/\s+/).map((w, i) => (i === 0 ? w : w[0] + '.')).join(' ');
+  if (REF_RE.test(ref)) {
+    const cur = await getDoc(env, 'donations/' + ref);
+    if (!cur || cur.data.paymentStatus !== 'successful') return { valid: false };
+    const d = cur.data;
+    return { valid: true, kind: 'donation', receiptNumber: d.receiptNumber, name: initials(d.fullName), amount: money(d.amountMinor, d.currency), date: longDate(d.verifiedAt || d.paidAt), what: d.projectName || DTYPE[d.donationType] || 'Donation' };
+  }
+  if (BOOK_RE.test(ref)) {
+    const cur = await getDoc(env, 'bookOrders/' + ref);
+    if (!cur || !bookIsPaid(cur.data)) return { valid: false };
+    const o = cur.data;
+    return { valid: true, kind: 'book', receiptNumber: o.receiptNumber || o.orderId, name: initials(o.fullName), amount: money(o.amountMinor, o.currency), date: longDate(o.paidAt || o.updatedAt), what: `${o.quantity} x ${o.title} (${BOOK_FMT[o.format] || o.format})` };
+  }
+  throw new HttpError(400, 'Invalid reference.');
 }
 
 // ---------- pledges, in-kind, corporate
@@ -491,8 +584,8 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'donset', 'alerts', 'security', 'team', 'audit'];
-const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'donset', 'alerts', 'security', 'team', 'audit'];
+const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
 function areaOf(req) {
@@ -503,6 +596,8 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/books/')) return ['books'];
   if (p.startsWith('/api/admin/analytics')) return ['analytics'];
   if (p.startsWith('/api/admin/push/')) return ['appnotify'];
+  if (p.startsWith('/api/admin/volunteers')) return ['volunteers'];
+  if (p.startsWith('/api/admin/followup/')) return ['followups'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
@@ -959,7 +1054,7 @@ function bookDisc(b) {
   if (b.discountEnds && /^\d{4}-\d{2}-\d{2}$/.test(b.discountEnds) && b.discountEnds < lagosDay()) return 0;
   return p;
 }
-const bookUnit = (b, soft) => { const base = minor(soft ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
+const bookUnit = (b, fmt) => { const base = minor(fmt === 'audio' ? b.audioPrice : fmt === true || fmt === 'soft' ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
 const bookStock = (b) => (b.hardStock === null || b.hardStock === undefined || b.hardStock === '' || !Number.isFinite(Number(b.hardStock)) ? null : Math.max(0, Math.floor(Number(b.hardStock))));
 async function bookInfo(env, id) {
   if (!BOOK_ID.test(id || '')) throw new HttpError(422, 'Please check the highlighted fields.', { bookId: 'Please choose a book.' });
@@ -1076,12 +1171,15 @@ async function bookOrder(req, env) {
   await rateLimit(env, req, 'book', 10, 60);
   const b = await readJson(req);
   if (b.website) throw new HttpError(400, 'Invalid request.');
-  const top = check({ bookId: { req: 1, max: 40 }, format: { req: 1, in: ['soft', 'hard'] }, pay: { in: ['online', 'delivery'] }, quantity: { type: 'number', min: 1, max: 50 }, idempotencyKey: { req: 1, min: 16, max: 100 } }, b);
+  const top = check({ bookId: { req: 1, max: 40 }, format: { req: 1, in: ['soft', 'hard', 'audio'] }, pay: { in: ['online', 'delivery'] }, quantity: { type: 'number', min: 1, max: 50 }, idempotencyKey: { req: 1, min: 16, max: 100 } }, b);
   const buyer = check(BUYER, b.buyer || {}); buyer.email = buyer.email.toLowerCase();
   const book = await bookInfo(env, top.bookId);
-  const soft = top.format === 'soft';
-  const unit = bookUnit(book, soft);
-  if (!(soft ? book.softPrice > 0 || book.softFree : book.hardPrice > 0)) throw new HttpError(422, 'Please check the highlighted fields.', { format: soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
+  // "soft" here means any copy that is not posted: the e-book or the audiobook
+  const fmt = top.format, soft = fmt !== 'hard';
+  const unit = bookUnit(book, fmt);
+  const forSale = fmt === 'audio' ? book.audioOn === true && (book.audioPrice > 0 || book.audioFree === true) : fmt === 'soft' ? book.softPrice > 0 || book.softFree : book.hardPrice > 0;
+  if (forSale && fmt === 'audio' && !(await audioInfo(env, top.bookId)).chapters.length) throw new HttpError(422, 'Please check the highlighted fields.', { format: 'The audiobook is not ready yet. Please choose another format.' });
+  if (!forSale) throw new HttpError(422, 'Please check the highlighted fields.', { format: fmt === 'audio' ? 'This book has no audiobook for sale.' : soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
   const qty = soft ? 1 : Math.floor(top.quantity || 1);
   const address = soft ? null : check(ADDR, b.address || {});
   const zone = soft ? null : shipZone(await shipSettings(env), address);
@@ -1115,16 +1213,21 @@ async function bookOrder(req, env) {
   await patchDoc(env, 'bookOrders/' + reference, { authorizationUrl: init.authorization_url, updatedAt: new Date() });
   return { authorizationUrl: init.authorization_url, reference };
 }
+const listenPath = (ref, tok) => '/?listen=' + ref + '&t=' + tok;
 const dlLink = (env, ref, tok) => (env.SITE_URL || '').replace(/\/$/, '') + '/api/books/download?ref=' + ref + '&t=' + tok;
-const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, bookId: o.bookId, pay: o.pay, downloadUrl: o.format === 'soft' && o.dlToken && !o.firstDlAt ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null, downloaded: o.format === 'soft' && !!o.firstDlAt, trackingNo: o.format === 'hard' ? o.trackingNo || null : null, eta: o.format === 'hard' ? trkEta(o) : null, preorder: !!o.preorder });
+const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, bookId: o.bookId, pay: o.pay, downloadUrl: o.format === 'soft' && o.dlToken && !o.firstDlAt ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null, listenUrl: o.format === 'audio' && o.dlToken ? listenPath(o.orderId, o.dlToken) : null, downloaded: o.format === 'soft' && !!o.firstDlAt, trackingNo: o.format === 'hard' ? o.trackingNo || null : null, eta: o.format === 'hard' ? trkEta(o) : null, preorder: !!o.preorder });
 async function bookNotify(env, o) {
-  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : 'hard copy'} of "${o.title}"${o.preorder ? ' (PRE-ORDER: not enough copies in stock)' : ''}`;
+  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : o.format === 'audio' ? 'audiobook' : 'hard copy'} of "${o.title}"${o.preorder ? ' (PRE-ORDER: not enough copies in stock)' : ''}`;
   const addr = o.address ? `<p><b>Deliver to:</b> ${esc(o.fullName)}, ${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}. Phone ${esc(o.phone || '')}${o.address.notes ? '<br>Note: ' + esc(o.address.notes) : ''}</p>` : '';
-  await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
+  await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : o.format === 'audio' ? 'New audiobook sale ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
 }
 async function bookEmail(env, o) {
   let html, subject;
-  if (o.format === 'soft') {
+  if (o.format === 'audio') {
+    const link = siteBase(env) + listenPath(o.orderId, o.dlToken);
+    subject = 'Your audiobook: ' + o.title;
+    html = emailShell('Your audiobook is ready', `<p>Dear ${esc(o.fullName)},</p><p>Your ${o.paymentStatus === 'free' ? 'copy' : 'payment for the audiobook'} of <b>${esc(o.title)}</b>${o.author ? ', read by ' + esc(o.author) + ',' : ''} is ${o.paymentStatus === 'free' ? 'ready' : 'confirmed'}.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Start listening</a></p><p>Listen as often as you like, on your phone or computer. Keep this email: the button is your personal key to the audiobook, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+  } else if (o.format === 'soft') {
     const link = dlLink(env, o.orderId, o.dlToken);
     subject = 'Your e-book: ' + o.title;
     html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book <b>${esc(o.title)}</b> is confirmed.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Each purchase includes <b>one download</b>, so please download it on the device where you want to keep the book. If the download fails, reply to this email and we will help you.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
@@ -1132,7 +1235,9 @@ async function bookEmail(env, o) {
     subject = 'We received your book order ' + o.orderId;
     html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>${o.preorder ? 'This is a pre-order: we will send it as soon as new copies are ready. ' : ''}We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p>${o.trackingNo ? `<div style="background:#fff3e6;border-radius:14px;padding:14px 16px;margin:14px 0"><p style="margin:0 0 4px">Your tracking number</p><p style="font-size:22px;font-weight:800;letter-spacing:2px;margin:0">${esc(o.trackingNo)}</p><p style="margin:8px 0 0">${esc(trkEtaText(trkEta(o)))}</p></div><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p>` : ''}<p>Order reference: ${esc(o.orderId)}</p>`);
   }
-  const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId });
+  const attachments = await bookReceiptAttach(env, o);
+  if (attachments) html = withReceiptNote(html);
+  const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId, attachments });
   await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st }).catch(() => {});
   return st;
 }
@@ -1147,8 +1252,8 @@ async function bookPaid(env, id, ps) {
       await patchDoc(env, 'bookOrders/' + id, { paymentStatus: 'failed', failureReason: 'verification_mismatch', updatedAt: new Date() }, cur.updateTime).catch(() => {});
       return { ...o, paymentStatus: 'failed' };
     }
-    const tok = o.format === 'soft' ? rnd(20) : null;
-    const up = { paymentStatus: ps.id === 'free' ? 'free' : 'successful', status: o.format === 'soft' ? 'delivered' : 'paid', paidAt: new Date(), paystackTransactionId: String(ps.id), chargedMinor: Number(ps.amount) || 0, dlToken: tok, downloads: 0, updatedAt: new Date() };
+    const tok = o.format !== 'hard' ? rnd(20) : null;
+    const up = { paymentStatus: ps.id === 'free' ? 'free' : 'successful', status: o.format !== 'hard' ? 'delivered' : 'paid', paidAt: new Date(), paystackTransactionId: String(ps.id), chargedMinor: Number(ps.amount) || 0, dlToken: tok, downloads: 0, updatedAt: new Date() };
     try {
       await patchDoc(env, 'bookOrders/' + id, up, cur.updateTime);
       let done = { ...o, ...up };
@@ -1427,7 +1532,8 @@ async function adminBookTrack(req, env) {
   if (moved && body.notify !== false && o.email) {
     const st = x.stage || t.stage, done = { ...o, ...up }, title = st === 'delivered' ? 'Your book has been delivered' : (x.stage ? TRK_LABEL[st] : 'Update on your book') + ': ' + o.title;
     const rider = t.rider && ['out_for_delivery', 'shipped', 'in_transit'].includes(st) ? `<p>Your delivery: <b>${esc(t.rider.name)}</b>${t.rider.phone ? ' (' + esc(t.rider.phone) + ')' : ''}</p>` : '';
-    email = await sendEmail(env, { to: o.email, subject: title + ' (' + o.trackingNo + ')', html: emailShell(title, `<p>Dear ${esc(o.fullName)},</p><p>Update on your order of <b>${o.quantity} x ${esc(o.title)}</b>: <b>${esc(TRK_LABEL[st])}</b>.</p>${x.place ? '<p>Now at: <b>' + esc(x.place) + '</b></p>' : ''}${x.note ? '<p>' + esc(x.note) + '</p>' : ''}${rider}<p>${esc(st === 'delivered' ? 'Thank you for supporting the UbongRich Foundation. We would love to hear what you think of the book.' : trkEtaText(trkEta(done)) + (t.etaWindow ? ' Time: ' + t.etaWindow + '.' : ''))}</p><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p><p>Tracking number: ${esc(o.trackingNo)}</p>`), text: title + '. Track: ' + trkLink(env, o.trackingNo) }).catch(() => 'failed');
+    const att = up.paymentStatus === 'paid_on_delivery' ? await bookReceiptAttach(env, done) : undefined;
+    email = await sendEmail(env, { attachments: att, to: o.email, subject: title + ' (' + o.trackingNo + ')', html: (att ? withReceiptNote : (h) => h)(emailShell(title, `<p>Dear ${esc(o.fullName)},</p><p>Update on your order of <b>${o.quantity} x ${esc(o.title)}</b>: <b>${esc(TRK_LABEL[st])}</b>.</p>${x.place ? '<p>Now at: <b>' + esc(x.place) + '</b></p>' : ''}${x.note ? '<p>' + esc(x.note) + '</p>' : ''}${rider}<p>${esc(st === 'delivered' ? 'Thank you for supporting the UbongRich Foundation. We would love to hear what you think of the book.' : trkEtaText(trkEta(done)) + (t.etaWindow ? ' Time: ' + t.etaWindow + '.' : ''))}</p><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p><p>Tracking number: ${esc(o.trackingNo)}</p>`)), text: title + '. Track: ' + trkLink(env, o.trackingNo) }).catch(() => 'failed');
   }
   await audit(env, u, 'book_track_' + (x.action || x.stage || (x.place ? 'location' : 'details')), x.id, x.note || x.place || (undone ? 'undid ' + undone.stage : ''));
   return { ok: true, trackingNo: o.trackingNo, tracking: t, status: up.status || o.status, email, link: trkLink(env, o.trackingNo) };
@@ -1550,7 +1656,8 @@ async function adminBookStatus(req, env) {
   if (pt && o.pushToken) await pushCustomer(env, 'bookOrders/' + x.id, o.pushToken, pt, o.title + (x.note ? ': ' + x.note : '') + ' (' + x.id + ')', o.trackingNo ? trkLink(env, o.trackingNo) : bookLink(env, x.id), 'ubong-order-' + x.id);
   if (['shipped', 'delivered'].includes(x.status) && o.format === 'hard') {
     const t = x.status === 'shipped' ? 'Your book is on its way' : 'Your book has been delivered';
-    await sendEmail(env, { to: o.email, subject: t + ' (' + x.id + ')', html: emailShell(t, `<p>Dear ${esc(o.fullName)},</p><p>${x.status === 'shipped' ? 'We have sent' : 'We have delivered'} <b>${o.quantity} x ${esc(o.title)}</b>.${x.note ? ' ' + esc(x.note) : ''}</p><p>Thank you for supporting the UbongRich Foundation.</p>${o.trackingNo ? `<p><a href="${esc(trkLink(env, o.trackingNo))}">Track your book</a> (tracking number ${esc(o.trackingNo)})</p>` : ''}<p>Order reference: ${esc(x.id)}</p>`), text: t + '. Reference ' + x.id });
+    const att = up.paymentStatus === 'paid_on_delivery' ? await bookReceiptAttach(env, { ...o, ...up }) : undefined;
+    await sendEmail(env, { attachments: att, to: o.email, subject: t + ' (' + x.id + ')', html: (att ? withReceiptNote : (h) => h)(emailShell(t, `<p>Dear ${esc(o.fullName)},</p><p>${x.status === 'shipped' ? 'We have sent' : 'We have delivered'} <b>${o.quantity} x ${esc(o.title)}</b>.${x.note ? ' ' + esc(x.note) : ''}</p><p>Thank you for supporting the UbongRich Foundation.</p>${o.trackingNo ? `<p><a href="${esc(trkLink(env, o.trackingNo))}">Track your book</a> (tracking number ${esc(o.trackingNo)})</p>` : ''}<p>Order reference: ${esc(x.id)}</p>`)), text: t + '. Reference ' + x.id });
   }
   await audit(env, u, 'book_order_' + x.status, x.id, x.note);
   return { ok: true, status: x.status };
@@ -1565,10 +1672,11 @@ async function adminBookResend(req, env) {
   if (!['successful', 'free'].includes(o.paymentStatus) && o.pay !== 'delivery') throw new HttpError(409, 'This order is not paid yet.');
   let up = {};
   if (o.format === 'soft') up = { dlToken: rnd(20), downloads: 0, firstDlAt: null, updatedAt: new Date() };
+  if (o.format === 'audio') up = { dlToken: rnd(20), updatedAt: new Date() }; // a fresh key: the old listening link stops working
   if (Object.keys(up).length) await patchDoc(env, 'bookOrders/' + x.id, up);
   const st = await bookEmail(env, { ...o, ...up });
   await audit(env, u, 'book_email_resent', x.id, st);
-  return { ok: true, email: st, downloadUrl: up.dlToken ? dlLink(env, x.id, up.dlToken) : null };
+  return { ok: true, email: st, downloadUrl: up.dlToken ? (o.format === 'audio' ? siteBase(env) + listenPath(x.id, up.dlToken) : dlLink(env, x.id, up.dlToken)) : null };
 }
 
 // ---- Public site content and uploaded pictures, served by Cloudflare so visitors never download them from Firebase.
@@ -1647,6 +1755,294 @@ async function adminMediaUpload(req, env) {
   return { ok: true, id, stored: 'r2' };
 }
 
+// ================= Volunteer shifts =================
+// The team lists shifts in the admin (Realtime Database site/volunteer, served with the site content). Visitors book a
+// place through the Worker; bookings live in Firestore "volunteers" (never readable by the browser) and the number of
+// places taken per shift in "volunteerShifts/<id>".
+async function siteData(env) {
+  let c = PUB_MEM && Date.now() - PUB_MEM.at < PUB_TTL ? PUB_MEM : null;
+  if (!c) { PUB_P = PUB_P || pubLoad(env).finally(() => { PUB_P = null; }); c = await PUB_P; }
+  if (!c.parsed) c.parsed = JSON.parse(c.body);
+  return c.parsed.site || {};
+}
+const SHIFT_ID = /^[A-Za-z0-9_-]{1,40}$/;
+let VOL_MEM = { at: 0, counts: null };
+async function volCounts(env, fresh) {
+  if (!fresh && VOL_MEM.counts && Date.now() - VOL_MEM.at < 30e3) return VOL_MEM.counts;
+  const counts = {}; let next = null, n = 0;
+  do { const r = await listDocs(env, 'volunteerShifts', next); r.docs.forEach((d) => { counts[d.id] = Math.max(0, Number(d.data.booked) || 0); }); next = r.next; } while (next && ++n < 3);
+  VOL_MEM = { at: Date.now(), counts };
+  return counts;
+}
+const lagosDate = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+function icsFor(sh, id) {
+  const z = (d, t) => { const x = new Date(d + 'T' + (/^\d{2}:\d{2}$/.test(t || '') ? t : '09:00') + ':00+01:00'); return x.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); };
+  const e = (s) => String(s || '').replace(/[\\,;]/g, (m) => '\\' + m).replace(/\r?\n/g, '\\n');
+  const end = sh.end && sh.end > (sh.start || '') ? sh.end : null;
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//UbongRich Foundation//Volunteer//EN', 'BEGIN:VEVENT', 'UID:' + id + '@ubongrichfoundation', 'DTSTAMP:' + z(lagosDate(), '00:00'),
+    'DTSTART:' + z(sh.date, sh.start), 'DTEND:' + (end ? z(sh.date, end) : z(sh.date, String((parseInt(sh.start || '09', 10) + 3) % 24).padStart(2, '0') + ':00')),
+    'SUMMARY:' + e('Volunteering: ' + sh.title), 'LOCATION:' + e(sh.place), 'DESCRIPTION:' + e((sh.role ? 'Role: ' + sh.role + '. ' : '') + (sh.notes || '') + ' UbongRich Foundation'), 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+const VOL = { shiftId: { req: 1, re: SHIFT_ID }, fullName: { req: 1, min: 2, max: 120 }, email: DONOR.email, phone: { req: 1, max: 24, re: /^\+?[0-9][0-9 ()\-.]{5,22}$/ }, skills: { max: 300 }, note: { max: 500 } };
+async function volunteerBook(req, env) {
+  await rateLimit(env, req, 'vol', 6, 600);
+  const b = await readJson(req, 4000);
+  if (b.website) throw new HttpError(400, 'Invalid request.');
+  const x = check(VOL, b); x.email = x.email.toLowerCase();
+  const v = (await siteData(env)).volunteer || {}, sh = v.shifts && v.shifts[x.shiftId];
+  if (!sh || sh.closed || v.active === false) throw new HttpError(404, 'This volunteer shift is no longer open.');
+  if (!sh.date || sh.date < lagosDate()) throw new HttpError(409, 'This shift has already taken place.');
+  const slots = Math.max(1, Number(sh.slots) || 1), id = x.shiftId + '_' + hex(await sha256('vol:' + x.email)).slice(0, 16);
+  if (await getDoc(env, 'volunteers/' + id)) throw new HttpError(409, 'You have already booked a place on this shift. We look forward to seeing you!');
+  let ok = false;
+  for (let i = 0; i < 5 && !ok; i++) {
+    const cur = await getDoc(env, 'volunteerShifts/' + x.shiftId), booked = cur ? Number(cur.data.booked) || 0 : 0;
+    if (booked >= slots) throw new HttpError(409, 'Sorry, this shift is full. Please choose another one.');
+    try {
+      if (cur) await patchDoc(env, 'volunteerShifts/' + x.shiftId, { booked: booked + 1, updatedAt: new Date() }, cur.updateTime);
+      else await createDoc(env, 'volunteerShifts', x.shiftId, { booked: 1, title: String(sh.title || '').slice(0, 120), date: sh.date, updatedAt: new Date() });
+      ok = true;
+    } catch (e) { if (e.code !== 'conflict' && e.code !== 'exists') throw e; }
+  }
+  if (!ok) throw new HttpError(409, 'Many people are booking right now. Please try again.');
+  const doc = { bookingId: id, shiftId: x.shiftId, shiftTitle: String(sh.title || '').slice(0, 120), shiftDate: sh.date, fullName: x.fullName, email: x.email, phone: x.phone, skills: x.skills || null, note: x.note || null, status: 'booked', createdAt: new Date() };
+  try { await createDoc(env, 'volunteers', id, doc); }
+  catch (e) { await commitIncrements(env, 'volunteerShifts/' + x.shiftId, { incr: { booked: -1 } }).catch(() => {}); if (e.code === 'exists') throw new HttpError(409, 'You have already booked a place on this shift.'); throw e; }
+  VOL_MEM.at = 0;
+  const when = `${longDate(sh.date + 'T12:00:00Z')}${sh.start ? ', ' + sh.start + (sh.end ? ' to ' + sh.end : '') : ''}`;
+  const ics = icsFor(sh, id);
+  await sendEmail(env, { to: x.email, subject: 'You are booked: ' + sh.title, html: emailShell('Thank you for volunteering', `<p>Dear ${esc(x.fullName)},</p><p>Your place is booked. Thank you for giving your time to people who are too often forgotten.</p><p><b>${esc(sh.title)}</b><br>${esc(when)}<br>${esc(sh.place || '')}${sh.role ? '<br>Role: ' + esc(sh.role) : ''}</p>${sh.notes ? '<p>' + esc(sh.notes) + '</p>' : ''}<p>The calendar invitation is attached. If you can no longer come, please reply to this email so someone else can take your place.</p>`), text: 'You are booked: ' + sh.title + ', ' + when, attachments: [{ filename: 'volunteer-shift.ics', content: btoa(unescape(encodeURIComponent(ics))) }] }).catch(() => {});
+  await notifyFoundation(env, 'New volunteer: ' + sh.title, `<p>${esc(x.fullName)} (${esc(x.email)}, ${esc(x.phone)}) booked <b>${esc(sh.title)}</b> on ${esc(when)}.</p>${x.skills ? '<p>Skills: ' + esc(x.skills) + '</p>' : ''}`).catch(() => {});
+  return { ok: true, booking: id, title: sh.title, when, place: sh.place || '' };
+}
+async function adminVolunteers(req, env) {
+  await who(req, env, EDIT_ROLES.concat(['viewer']));
+  const sid = new URL(req.url).searchParams.get('shift') || '';
+  if (sid && !SHIFT_ID.test(sid)) throw new HttpError(400, 'Invalid request.');
+  const list = sid ? await listWhere(env, 'volunteers', 'shiftId', sid, 300) : (await listDocs(env, 'volunteers')).docs.map((d) => d.data);
+  return { counts: await volCounts(env, true), bookings: list.map((d) => ({ ...d, createdAt: iso(d.createdAt) })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))) };
+}
+async function adminVolunteerStatus(req, env) {
+  const u = await who(req, env, EDIT_ROLES);
+  const x = check({ id: { req: 1, re: /^[A-Za-z0-9_-]{1,60}$/ }, status: { req: 1, in: ['booked', 'confirmed', 'attended', 'no_show', 'cancelled'] } }, await readJson(req));
+  const cur = await getDoc(env, 'volunteers/' + x.id);
+  if (!cur) throw new HttpError(404, 'Booking not found.');
+  const was = cur.data.status, gone = (s) => s === 'cancelled';
+  await patchDoc(env, 'volunteers/' + x.id, { status: x.status, updatedAt: new Date() }, cur.updateTime);
+  if (gone(x.status) !== gone(was)) await commitIncrements(env, 'volunteerShifts/' + cur.data.shiftId, { incr: { booked: gone(x.status) ? -1 : 1 } });
+  VOL_MEM.at = 0;
+  await audit(env, u, 'volunteer_' + x.status, x.id, cur.data.fullName);
+  return { ok: true };
+}
+
+// ================= My giving (Hope Partner page) =================
+// A donor signs in with Google or an email link (Firebase Authentication). The Worker checks the sign-in token and
+// shows only the gifts and book orders made with that verified email address.
+async function donorFromToken(req, env) {
+  const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
+  if (!m) throw new HttpError(401, 'Please sign in.');
+  const u = await verifyIdToken(env, m[1]);
+  if (!u.email || !u.emailVerified) throw new HttpError(403, 'Please sign in with a verified email address.');
+  return { ...u, email: u.email.toLowerCase() };
+}
+async function partnerMe(req, env) {
+  await rateLimit(env, req, 'partner', 20, 60);
+  const u = await donorFromToken(req, env), sid = await supporterId(u.email);
+  const [gifts, books, sup] = await Promise.all([listWhere(env, 'donations', 'supporterId', sid, 200), listWhere(env, 'bookOrders', 'email', u.email, 100), getDoc(env, 'supporters/' + sid)]);
+  const paid = gifts.filter((d) => d.paymentStatus === 'successful').sort((a, b) => String(iso(b.verifiedAt || b.createdAt)).localeCompare(String(iso(a.verifiedAt || a.createdAt))));
+  const totals = {}; paid.forEach((d) => { totals[d.currency] = (totals[d.currency] || 0) + (d.amountMinor || 0); });
+  const first = paid.length ? iso(paid[paid.length - 1].verifiedAt || paid[paid.length - 1].createdAt) : null;
+  const pledges = gifts.filter((d) => d.pledge && ['monthly', 'hope_partner'].includes(d.donationType)).map((d) => ({ amount: money(d.amountMinor, d.currency), type: DTYPE[d.donationType] || d.donationType, frequency: d.frequency || null, day: d.preferredDay || null, at: iso(d.createdAt) }));
+  const projects = [...new Set(paid.map((d) => d.projectName).filter(Boolean))];
+  return {
+    email: u.email, name: (paid[0] && paid[0].fullName) || (sup && sup.data.fullName) || '', since: first,
+    count: paid.length, totals: Object.entries(totals).map(([c, v]) => ({ currency: c, amount: money(v, c), minor: v })),
+    months: [...new Set(paid.map((d) => String(iso(d.verifiedAt || d.createdAt)).slice(0, 7)))].length,
+    gifts: paid.slice(0, 100).map((d) => ({ ref: d.paymentReference, receiptNumber: d.receiptNumber, amount: money(d.amountMinor, d.currency), minor: d.amountMinor || 0, currency: d.currency, date: iso(d.verifiedAt || d.paidAt), type: DTYPE[d.donationType] || d.donationType, project: d.projectName || null, projectId: d.projectId || null })),
+    pledges, projects,
+    books: books.filter(bookIsPaid).map((o) => ({ ref: o.orderId, title: o.title, format: BOOK_FMT[o.format] || o.format, amount: money(o.amountMinor, o.currency), date: iso(o.paidAt || o.createdAt), trackingNo: o.trackingNo || null })),
+    updatesEmail: !!(sup && sup.data.updatesEmail),
+  };
+}
+async function partnerPrefs(req, env) {
+  await rateLimit(env, req, 'partner', 20, 60);
+  const u = await donorFromToken(req, env), b = await readJson(req, 500);
+  const sid = await supporterId(u.email), on = b.updatesEmail === true;
+  await commitIncrements(env, 'supporters/' + sid, { set: { email: u.email, updatesEmail: on, updatesAt: new Date() } });
+  return { ok: true, updatesEmail: on };
+}
+
+// ================= Story follow-ups =================
+// After giving, a donor can "follow the story": their phone joins the FCM topic "followers" (and one per project).
+// The team posts an update from the admin, and it reaches those phones, plus (if email is set up) donors who chose
+// "email me updates" on their giving page.
+const PROJ_TOPIC = (id) => 'proj_' + String(id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+async function topicAdd(env, tok, topic) {
+  const r = await fetch('https://iid.googleapis.com/iid/v1:batchAdd', { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), access_token_auth: 'true', 'content-type': 'application/json' }, body: JSON.stringify({ to: '/topics/' + topic, registration_tokens: [tok] }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || (j.results && j.results[0] && j.results[0].error)) throw new HttpError(502, 'Could not switch on updates right now. Please try again.');
+}
+async function adminFollowInfo(req, env) {
+  await who(req, env, EDIT_ROLES);
+  const [d, emails] = await Promise.all([getDoc(env, 'followups/info'), countWhere(env, 'supporters', 'updatesEmail', true).catch(() => null)]);
+  return { recent: (d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15), emailFollowers: emails, emailReady: !!(env.RESEND_API_KEY && env.EMAIL_FROM), projects: activeProjects(await settings(env)).map((p) => ({ id: p.id, name: p.name })) };
+}
+async function adminFollowSend(req, env) {
+  const me = await who(req, env, EDIT_ROLES);
+  await rateLimit(env, req, 'followsend', 6, 600);
+  const b = await readJson(req, 6000);
+  const title = String(b.title || '').replace(/\s+/g, ' ').trim(), text = String(b.body || '').replace(/[ \t]+/g, ' ').trim(), page = String(b.page || 'impact'), proj = String(b.project || '');
+  if (title.length < 2 || title.length > 65) throw new HttpError(400, 'Please write a title of 2 to 65 characters.');
+  if (text.length < 2 || text.length > 600) throw new HttpError(400, 'Please write a message of 2 to 600 characters.');
+  if (!['impact', 'stories', 'outreach', 'map', 'proof', 'partner', 'volunteer', ''].includes(page)) throw new HttpError(400, 'Please choose a page to open.');
+  const projects = activeProjects(await settings(env)), p = proj ? projects.find((x) => x.id === proj) : null;
+  if (proj && !p) throw new HttpError(400, 'Please choose a project from the list.');
+  const link = siteBase(env) + '/?source=followup' + (page ? '#' + page : ''), tag = 'ubong-story';
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: p ? PROJ_TOPIC(p.id) : 'followers', notification: { title, body: text.slice(0, 240) }, data: { link, tag }, webpush: { headers: { Urgency: 'normal', TTL: '604800' }, notification: { tag, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
+  const push = r.ok ? 'sent' : 'failed';
+  if (!r.ok) console.error('followup push', r.status);
+  let emailed = 0;
+  if (b.email === true && env.RESEND_API_KEY && env.EMAIL_FROM) {
+    const list = (await listWhere(env, 'supporters', 'updatesEmail', true, 100)).filter((s) => s.email);
+    const html = emailShell(title, `<p>${esc(text).replace(/\n/g, '<br>')}</p>${p ? '<p style="color:#808080">You are receiving this because you supported ' + esc(p.name) + '.</p>' : ''}<p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">See the update</a></p><p style="font-size:12px;color:#808080">To stop these emails, open your giving page on our website and switch off "Email me updates".</p>`);
+    for (const s of list) { if ((await sendEmail(env, { to: s.email, subject: title, html, text: title + '. ' + text + ' ' + link })) === 'sent') emailed++; }
+  }
+  const d = await getDoc(env, 'followups/info');
+  const recent = [{ title, body: text.slice(0, 240), page, project: p ? p.name : 'Everyone who follows', push, emailed, at: new Date().toISOString(), by: me.email || me.uid || '' }].concat(d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15);
+  await commitIncrements(env, 'followups/info', { set: { recent }, incr: { sent: 1 } });
+  await audit(env, me, 'story_followup_sent', title);
+  if (push === 'failed' && !emailed) throw new HttpError(502, 'Google did not accept the notification. Please try again in a minute.');
+  return { ok: true, push, emailed };
+}
+
+
+// ================= Audiobook =================
+// Chapters are private files in R2 (audio/<bookId>/<chapterId>), listed in Firestore bookAudio/<bookId>.
+// A buyer listens with the key from their order (ref + dlToken); one chapter can be a free sample for everyone.
+const AUDIO_TYPES = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/webm': 'webm' };
+const CHAP_ID = /^[0-9A-Z]{8,20}$/, AUDIO_MAX = 95 * 1024 * 1024;
+const audioKey = (bookId, cid) => 'audio/' + bookId + '/' + cid;
+const AUD_MEM = new Map(), AUD_OK = new Map();
+async function audioInfo(env, bookId, fresh) {
+  const m = AUD_MEM.get(bookId);
+  if (!fresh && m && Date.now() - m.at < 60e3) return m.v;
+  const d = await getDoc(env, 'bookAudio/' + bookId);
+  const v = d ? { chapters: Array.isArray(d.data.chapters) ? d.data.chapters : [], sample: d.data.sample || null, updateTime: d.updateTime } : { chapters: [], sample: null, updateTime: null };
+  AUD_MEM.set(bookId, { at: Date.now(), v });
+  return v;
+}
+// checks the first bytes, so only real audio files are kept
+function audioSigOk(b) {
+  const h = (i) => b[i], s = (a, n) => String.fromCharCode(...b.slice(a, a + n));
+  if (s(0, 3) === 'ID3') return true; // MP3 with tags
+  if (h(0) === 0xff && (h(1) & 0xe0) === 0xe0) return true; // MP3 or AAC frame
+  if (s(4, 4) === 'ftyp') return true; // M4A / MP4
+  if (s(0, 4) === 'OggS') return true;
+  return h(0) === 0x1a && h(1) === 0x45 && h(2) === 0xdf && h(3) === 0xa3; // WebM
+}
+async function audioStream(req, env, key, cache) {
+  if (!env.MEDIA) throw new HttpError(503, 'Audio is not set up yet.');
+  const head = await env.MEDIA.head(key);
+  if (!head) throw new HttpError(404, 'This chapter is not available.');
+  const size = head.size, m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+  let start = 0, end = size - 1, part = false;
+  if (m && (m[1] || m[2])) {
+    if (m[1] === '') start = Math.max(0, size - Number(m[2])); else { start = Number(m[1]); if (m[2]) end = Math.min(size - 1, Number(m[2])); }
+    if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': 'bytes */' + size } });
+    part = true;
+  }
+  const o = await env.MEDIA.get(key, part ? { range: { offset: start, length: end - start + 1 } } : {});
+  if (!o) throw new HttpError(404, 'This chapter is not available.');
+  const hd = { 'content-type': (head.httpMetadata && head.httpMetadata.contentType) || 'audio/mpeg', 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': cache, 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' };
+  if (part) hd['content-range'] = `bytes ${start}-${end}/${size}`;
+  return new Response(o.body, { status: part ? 206 : 200, headers: hd });
+}
+// the order behind a listening key; remembered for 10 minutes so a player's many small requests cost one database read
+async function audioOrder(env, ref, t) {
+  if (!BOOK_RE.test(ref) || !/^[0-9A-Z]{32}$/.test(t)) throw new HttpError(403, 'This listening link is not valid.');
+  const k = ref + ':' + t, m = AUD_OK.get(k);
+  if (m && Date.now() - m.at < 600e3) return m.o;
+  const cur = await getDoc(env, 'bookOrders/' + ref), o = cur && cur.data;
+  if (!o || o.format !== 'audio' || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) throw new HttpError(403, 'This listening link is not valid, or the order is not paid yet.');
+  if (AUD_OK.size > 2000) AUD_OK.clear();
+  AUD_OK.set(k, { at: Date.now(), o });
+  return o;
+}
+async function audioList(req, env) {
+  await rateLimit(env, req, 'audl', 30, 60);
+  const u = new URL(req.url), o = await audioOrder(env, u.searchParams.get('ref') || '', u.searchParams.get('t') || '');
+  const a = await audioInfo(env, o.bookId);
+  return { title: o.title, author: o.author || '', bookId: o.bookId, name: o.fullName, chapters: a.chapters.map((c) => ({ id: c.id, title: c.title, dur: c.dur || null })) };
+}
+async function audioPlay(req, env) {
+  await rateLimit(env, req, 'aud', 240, 60);
+  const u = new URL(req.url), o = await audioOrder(env, u.searchParams.get('ref') || '', u.searchParams.get('t') || ''), c = u.searchParams.get('c') || '';
+  if (!CHAP_ID.test(c) || !(await audioInfo(env, o.bookId)).chapters.some((x) => x.id === c)) throw new HttpError(404, 'This chapter is not available.');
+  return audioStream(req, env, audioKey(o.bookId, c), 'private, max-age=3600');
+}
+async function audioSample(req, env) {
+  await rateLimit(env, req, 'auds', 240, 60);
+  const id = new URL(req.url).searchParams.get('book') || '';
+  if (!BOOK_ID.test(id)) throw new HttpError(404, 'No sample.');
+  const a = await audioInfo(env, id);
+  if (!a.sample || !a.chapters.some((x) => x.id === a.sample)) throw new HttpError(404, 'No sample.');
+  return audioStream(req, env, audioKey(id, a.sample), 'public, max-age=3600');
+}
+async function adminAudioList(req, env) {
+  await who(req, env, BOOK_STAFF.concat(['viewer']));
+  const x = check({ bookId: { req: 1, re: BOOK_ID } }, await readJson(req));
+  const a = await audioInfo(env, x.bookId, true);
+  return { chapters: a.chapters, sample: a.sample, ready: !!env.MEDIA };
+}
+async function adminAudioUpload(req, env) {
+  await rateLimit(env, req, 'audup', 30, 600);
+  const u = await who(req, env, BOOK_STAFF);
+  if (!env.MEDIA) throw new HttpError(503, 'Cloudflare R2 storage is not connected, so audio cannot be uploaded yet.');
+  const q = new URL(req.url).searchParams, bookId = q.get('book') || '', type = String(req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const title = String(q.get('title') || '').replace(/\s+/g, ' ').trim().slice(0, 120), dur = Math.max(0, Math.min(36000, Math.round(Number(q.get('dur')) || 0)));
+  const len = Number(req.headers.get('content-length') || 0);
+  if (!BOOK_ID.test(bookId)) throw new HttpError(400, 'Please choose a book.');
+  if (!AUDIO_TYPES[type]) throw new HttpError(415, 'Please upload an MP3, M4A, AAC, OGG or WebM audio file.');
+  if (!(len > 0) || len > AUDIO_MAX) throw new HttpError(413, 'Each chapter must be smaller than 95 MB. Please split long recordings into chapters.');
+  if (!title) throw new HttpError(400, 'Please give the chapter a title.');
+  const cid = rnd(10), key = audioKey(bookId, cid);
+  await env.MEDIA.put(key, req.body, { httpMetadata: { contentType: type }, customMetadata: { by: u.uid, title } });
+  const first = await env.MEDIA.get(key, { range: { offset: 0, length: 16 } });
+  const bytes = first ? new Uint8Array(await first.arrayBuffer()) : new Uint8Array(0);
+  if (bytes.length < 8 || !audioSigOk(bytes)) { await env.MEDIA.delete(key).catch(() => {}); throw new HttpError(415, 'This file does not look like an audio recording. Please export it as MP3 or M4A and try again.'); }
+  for (let i = 0; i < 4; i++) {
+    const a = await audioInfo(env, bookId, true), ch = { id: cid, title, dur: dur || null, type, size: len, at: new Date().toISOString() };
+    try {
+      if (a.updateTime) await patchDoc(env, 'bookAudio/' + bookId, { chapters: a.chapters.concat([ch]), updatedAt: new Date() }, a.updateTime);
+      else await createDoc(env, 'bookAudio', bookId, { chapters: [ch], sample: null, updatedAt: new Date() });
+      AUD_MEM.delete(bookId);
+      await audit(env, u, 'audiobook_chapter_added', bookId, title);
+      return { ok: true, chapter: ch };
+    } catch (e) { if (e.code !== 'conflict' && e.code !== 'exists') { await env.MEDIA.delete(key).catch(() => {}); throw e; } }
+  }
+  await env.MEDIA.delete(key).catch(() => {});
+  throw new HttpError(409, 'Please try the upload again.');
+}
+async function adminAudioSave(req, env) {
+  const u = await who(req, env, BOOK_STAFF);
+  const b = await readJson(req, 20000), bookId = String(b.bookId || '');
+  if (!BOOK_ID.test(bookId) || !Array.isArray(b.chapters) || b.chapters.length > 200) throw new HttpError(400, 'Invalid request.');
+  const a = await audioInfo(env, bookId, true), have = new Map(a.chapters.map((c) => [c.id, c])), keep = [];
+  for (const c of b.chapters) {
+    const old = c && have.get(String(c.id));
+    if (!old || keep.some((k) => k.id === old.id)) continue;
+    keep.push({ ...old, title: String(c.title || old.title).replace(/\s+/g, ' ').trim().slice(0, 120) || old.title });
+  }
+  const sample = keep.some((c) => c.id === b.sample) ? b.sample : null;
+  if (a.updateTime) await patchDoc(env, 'bookAudio/' + bookId, { chapters: keep, sample, updatedAt: new Date() }, a.updateTime);
+  else if (keep.length) throw new HttpError(409, 'Please refresh and try again.');
+  AUD_MEM.delete(bookId);
+  const gone = a.chapters.filter((c) => !keep.some((k) => k.id === c.id));
+  if (env.MEDIA) for (const c of gone) await env.MEDIA.delete(audioKey(bookId, c.id)).catch((e) => console.error('audio delete', e.message));
+  await audit(env, u, 'audiobook_saved', bookId, keep.length + ' chapters');
+  return { ok: true, chapters: keep, sample };
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -1667,6 +2063,16 @@ export default {
         case 'GET /api/payments/verify': return json(req, env, await verify(req, env, ctx));
         case 'POST /api/payments/webhook': return json(req, env, await webhook(req, env, ctx));
         case 'GET /api/payments/receipt': return await receipt(req, env);
+        case 'GET /api/books/receipt': return await bookReceipt(req, env);
+        case 'GET /api/volunteer/counts': return json(req, env, { counts: await volCounts(env) }, 200, { 'cache-control': 'public, max-age=20' });
+        case 'POST /api/volunteer/book': return json(req, env, await volunteerBook(req, env));
+        case 'POST /api/admin/volunteers': return json(req, env, await adminVolunteers(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/admin/volunteers/status': return json(req, env, await adminVolunteerStatus(req, env));
+        case 'GET /api/partner/me': return json(req, env, await partnerMe(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/partner/prefs': return json(req, env, await partnerPrefs(req, env));
+        case 'POST /api/admin/followup/info': return json(req, env, await adminFollowInfo(req, env));
+        case 'POST /api/admin/followup/send': return json(req, env, await adminFollowSend(req, env));
+        case 'GET /api/receipts/check': return json(req, env, await receiptCheck(req, env), 200, { 'cache-control': 'no-store' });
         case 'POST /api/payments/cancel': return json(req, env, await payCancel(req, env, ctx));
         case 'POST /api/admin/team/save': return json(req, env, await teamSave(req, env));
         case 'POST /api/admin/team/remove': return json(req, env, await teamRemove(req, env));
@@ -1694,6 +2100,12 @@ export default {
         case 'POST /api/books/order': return json(req, env, await bookOrder(req, env));
         case 'GET /api/books/verify': return json(req, env, await bookVerify(req, env));
         case 'GET /api/books/download': return await bookDownload(req, env);
+        case 'GET /api/books/audio': return await audioPlay(req, env);
+        case 'GET /api/books/audio/list': return json(req, env, await audioList(req, env), 200, { 'cache-control': 'no-store' });
+        case 'GET /api/books/audio/sample': return await audioSample(req, env);
+        case 'POST /api/admin/books/audio/list': return json(req, env, await adminAudioList(req, env));
+        case 'POST /api/admin/books/audio/upload': return json(req, env, await adminAudioUpload(req, env));
+        case 'POST /api/admin/books/audio/save': return json(req, env, await adminAudioSave(req, env));
         case 'GET /api/books/track': return json(req, env, await bookTrack(req, env), 200, { 'cache-control': 'no-store' });
         case 'POST /api/admin/books/track': return json(req, env, await adminBookTrack(req, env));
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });

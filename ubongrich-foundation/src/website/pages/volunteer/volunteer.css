@@ -1,0 +1,15 @@
+/* volunteer shifts */
+.vl-list{display:grid;gap:16px}
+.vl-shift{display:grid;grid-template-columns:92px 1fr;gap:18px;background:#fff;color:#111;border:1px solid #eee;border-radius:20px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.06)}
+.vl-date{background:#111;color:#fff;border-radius:16px;text-align:center;padding:12px 6px;align-self:start}
+.vl-date b{display:block;font-size:2rem;line-height:1;color:#F58220}.vl-date span{display:block;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:800;margin-top:4px}
+.vl-shift h3{margin:0 0 6px;font-size:1.2rem}
+.vl-meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.9rem;color:#444;margin-bottom:10px}
+.vl-bar{height:8px;border-radius:8px;background:#f1f1f1;overflow:hidden;margin:6px 0 4px;max-width:340px}.vl-bar i{display:block;height:100%;background:#F58220;border-radius:8px}
+.vl-left{font-size:.84rem;font-weight:700;color:#8a4100}
+.vl-act{margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.vl-full{font-weight:800;color:#666;text-transform:uppercase;letter-spacing:.06em;font-size:.8rem}
+.vl-done{background:#fff7ef;border:2px solid #F58220;border-radius:16px;padding:16px;margin-top:12px}
+.vl-done b{font-size:1.1rem}
+@media(max-width:560px){.vl-shift{grid-template-columns:1fr}.vl-date{display:flex;gap:10px;align-items:baseline;justify-content:center}}
+html[data-theme=dark] .vl-shift{background:#1a1a1a;color:#fff;border-color:#2a2a2a}html[data-theme=dark] .vl-meta{color:#ccc}html[data-theme=dark] .vl-bar{background:#2a2a2a}html[data-theme=dark] .vl-left{color:#ffc58f}html[data-theme=dark] .vl-done{background:#2a1a0c}

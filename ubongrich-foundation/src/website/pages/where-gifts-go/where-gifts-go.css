@@ -1,0 +1,11 @@
+/* receipts wall */
+.pf-cats{display:grid;gap:10px;margin:0 0 28px;max-width:720px}
+.pf-cat{display:grid;grid-template-columns:150px 1fr 110px;gap:12px;align-items:center;font-size:.9rem}
+.pf-cat .bar{height:12px;border-radius:10px;background:#f1f1f1;overflow:hidden}.pf-cat .bar i{display:block;height:100%;background:linear-gradient(90deg,#F58220,#ffb066);border-radius:10px}
+.pf-cat b{text-align:right}
+.pf-card .ph{cursor:zoom-in}
+.pf-card .ph .n{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.72);color:#fff;border-radius:20px;padding:4px 10px;font-size:.76rem;font-weight:700}
+.pf-card .rc{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pf-stamp{position:absolute;right:10px;top:10px;background:#F58220;color:#111;border-radius:20px;padding:4px 10px;font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+@media(max-width:560px){.pf-cat{grid-template-columns:100px 1fr 90px}}
+html[data-theme=dark] .pf-cat .bar{background:#2a2a2a}

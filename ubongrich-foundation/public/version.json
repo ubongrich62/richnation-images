@@ -1,19 +1,19 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.17.1",
+    "v": "2026.12.17.2",
     "notes": [
-      "Notifications now pop up on your phone every time, even while the app is open.",
-      "The book order form has new icons and colours that match our brand.",
-      "The live chat has a cleaner look."
+      "Every payment now comes with a beautiful PDF receipt you can download or get by email.",
+      "New pages: Impact Map, Where Your Gift Goes, Volunteer sign-up and My Giving.",
+      "Read the site in Pidgin, and listen to the audiobook read by the author."
     ]
   },
   "admin": {
-    "v": "2026.12.17.1",
+    "v": "2026.12.17.2",
     "notes": [
-      "Phone alerts now pop up every time, even while the admin app is open.",
-      "Live chat now looks like the chat on the website, with one window for each conversation.",
-      "The delivery desk uses new brand icons."
+      "New areas: Impact Map, Receipts wall, Volunteers, Story follow-ups and Languages.",
+      "Upload audiobook chapters for each book and pick a free sample.",
+      "Payment emails now include a branded PDF receipt."
     ]
   }
 }

@@ -1,0 +1,6 @@
+/* receipt check page */
+.rck .rckf{margin-top:22px;max-width:520px}.rck .rckrow{display:flex;gap:10px;flex-wrap:wrap}.rck .rckrow input{flex:1 1 220px;text-transform:uppercase;letter-spacing:.04em}
+.rckc{display:flex;gap:18px;align-items:flex-start;border-radius:18px;padding:22px;margin:18px 0;max-width:640px;border:2px solid #F58220;background:#fff7ef;color:#111}
+.rckc .rcki{color:#F58220;flex:0 0 auto}.rckc b{font-size:1.25rem}.rckc p{margin:6px 0 10px}.rckc.no{border-color:#c62828;background:#fff4f4}.rckc.no .rcki{color:#c62828}
+.rckc .dl{margin:0}.rckno{color:#c62828;font-weight:600}
+[data-theme=dark] .rckc{background:#2a1a0c;color:#fff}[data-theme=dark] .rckc.no{background:#2a1010}
