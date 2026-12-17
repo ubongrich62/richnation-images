@@ -1,19 +1,18 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.17.2",
+    "v": "2026.12.17.3",
     "notes": [
-      "Every payment now comes with a beautiful PDF receipt you can download or get by email.",
-      "New pages: Impact Map, Where Your Gift Goes, Volunteer sign-up and My Giving.",
-      "Read the site in Pidgin, and listen to the audiobook read by the author."
+      "Read our website in Yoruba, Igbo, Hausa, French, Spanish or Portuguese, as well as English and Pidgin.",
+      "Tap the globe at the top to choose your language."
     ]
   },
   "admin": {
-    "v": "2026.12.17.2",
+    "v": "2026.12.17.3",
     "notes": [
-      "New areas: Impact Map, Receipts wall, Volunteers, Story follow-ups and Languages.",
-      "Upload audiobook chapters for each book and pick a free sample.",
-      "Payment emails now include a branded PDF receipt."
+      "The dashboard no longer reloads while you are using it. It updates quietly only when you are not.",
+      "Live chat updates only when there is a new message, so the screen stays still.",
+      "Languages now has Yoruba, Igbo, Hausa, French, Spanish and Portuguese to check and correct."
     ]
   }
 }

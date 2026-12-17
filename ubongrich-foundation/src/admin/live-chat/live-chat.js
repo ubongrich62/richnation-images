@@ -1,10 +1,12 @@
 // ---------- live chat (visitors write from the chat button on the website; any staff member can answer)
-let CHATN=0,CHATT=0;
+let CHATN=0,CHATT=0,CHATSIG='';
 async function chatCount(){const was=chatCount.n;try{CHATN=(await getCountFromServer(query(collection(fs,'chats'),where('unread','==',true)))).data().count}catch(_){return}chatCount.n=CHATN;if(was!==undefined&&CHATN>was)alertNew('New chat message from a visitor');const e=document.querySelector('[data-b="chat"]');if(e){e.textContent=CHATN;e.hidden=!CHATN}paintBadges(NCUR)}
-async function vChat(open){clearTimeout(CHATT);const m=$('#main');let rows=[];
+async function vChat(open,quiet){clearTimeout(CHATT);const m=$('#main');let rows=[];
 try{const s=await getDocs(query(collection(fs,'chats'),orderBy('updatedAt','desc'),limit(100)));rows=s.docs.map(d=>({_id:d.id,...conv(d.data())}))}catch(err){m.innerHTML='<div class="card"><p>Could not load chats: '+esc(err.message)+'</p><p class="mute">If this says "permission", publish the latest firestore.rules in Firebase (Firestore Database &gt; Rules).</p></div>';return}
 let cfg={};try{cfg=(await get(ref(rt,'site/chat'))).val()||{}}catch(_){}CTH=JSON.parse(JSON.stringify(cfg.theme||{preset:'classic'}));
 const cur=open&&rows.find(r=>r._id===open);
+// a background check that finds nothing new leaves the screen exactly as it is
+const sig=JSON.stringify([open||'',rows.map(r=>[r._id,String(r.updatedAt||''),r.status||'',!!r.unread,(r.msgs||r.messages||[]).length])]);if(quiet&&sig===CHATSIG){chatTick(cur);return}CHATSIG=sig;
 const when=t=>t?new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
 const ini=n=>esc((String(n||'V').trim()[0]||'V').toUpperCase());
 const list='<ul class="achl">'+(rows.map(r=>'<li tabindex="0" role="button" class="'+(cur&&cur._id===r._id?'on':'')+(r.unread?' un':'')+'" data-o="'+esc(r._id)+'"><span class="achl-av">'+ini(r.name)+'</span><span class="achl-b"><span class="achl-t"><b>'+esc(r.name||'Visitor')+'</b><small>'+esc(when(r.updatedAt))+'</small></span><span class="achl-p">'+(r.status==='closed'?'<em>Closed</em> ':'')+(r.lastFrom==='admin'?'You: ':'')+esc(r.lastText||'')+'</span></span>'+(r.unread?'<i class="achl-n" aria-label="New">new</i>':'')+'</li>').join('')||'<li class="achl-e mute">No chats yet. When a visitor uses the chat button on the website, the conversation shows here and the team is alerted.</li>')+'</ul>';
@@ -31,8 +33,10 @@ if(cur){const b=$('#chm');b.scrollTop=b.scrollHeight;$('#chback').onclick=()=>vC
  const t=$('#cht');const fine=matchMedia('(pointer:fine)').matches;t.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey||(fine&&!ev.shiftKey))){ev.preventDefault();$('#chf').requestSubmit()}});t.addEventListener('input',()=>{t.style.height='auto';t.style.height=Math.min(140,t.scrollHeight)+'px'});
  $('#chf').onsubmit=async ev=>{ev.preventDefault();const text=t.value.trim();if(!text)return;const sb=ev.target.querySelector('button');sb.disabled=true;try{const rr=await api('/chat/reply',{id:cur._id,text});t.value='';if(rr&&rr.push==='sent')toast('Sent. The visitor also got a pop-up on their phone.');vChat(cur._id)}catch(err){toast('Not sent: '+err.message);sb.disabled=false}}}
 chatCount();
-// refresh every 15 seconds while this screen is open, unless a reply is being typed
-CHATT=setTimeout(()=>{if(location.hash.slice(1)==='chat'&&!(($('#cht')||{}).value)&&!document.querySelector('#main details[open]'))vChat(cur&&cur._id)},15000)}
+chatTick(cur)}
+// check for new messages every 15 seconds while this screen is open; the screen is redrawn only when something changed,
+// and never while a reply is being typed or the admin is scrolling or tapping
+function chatTick(cur){clearTimeout(CHATT);CHATT=setTimeout(()=>{if(location.hash.slice(1)!=='chat')return;if((($('#cht')||{}).value)||document.querySelector('#main details[open],.mdl')||(typeof UIT!=='undefined'&&Date.now()-UIT<8000))return chatTick(cur);vChat(cur&&cur._id,true)},15000)}
 // The admin chat screen uses the same look as the chat window on the website (Chat look: colours, background, logo, bubble shape).
 function achLook(){const pv=document.getElementById('ach');if(!pv)return;const v=ucVars(CTH);Object.entries(v).forEach(([k,x])=>{if(k.startsWith('--'))pv.style.setProperty(k,x)});
  pv.dataset.shape=['round','square'].includes(CTH.shape)?CTH.shape:'';const u=ctSrc(CTH.bgImage);let bi='none',bs='auto';

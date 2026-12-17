@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.17.2"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ub-build" content="2026.12.17.3"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Admin portal | UbongRich Foundation</title>
 <link rel="manifest" href="/admin/manifest.webmanifest"><meta name="theme-color" content="#111111">
@@ -391,12 +391,19 @@ const probe=()=>{if(probing)return;probing=true;const ac=window.AbortController?
 window.fetch=function(){const a=arguments,sig=a[1]&&a[1].signal;let slowT=setTimeout(()=>{if(navigator.onLine&&!kind)show('slowreq','Your internet connection seems slow. Still working on it...')},9000);
 return of.apply(this,a).then(r=>{clearTimeout(slowT);if(kind==='slowreq'||kind==='weak')clear();return r},e=>{clearTimeout(slowT);if(kind==='slowreq')clear();if(!(sig&&sig.aborted)&&!(e&&e.name==='AbortError')){if(!navigator.onLine)show('off','You are offline. Check your internet connection (Wi-Fi or mobile data).');else probe()}throw e})}})();
 
-async function route(){const k=VIEWS[location.hash.slice(1)]&&allowed(location.hash.slice(1))?location.hash.slice(1):'dashboard';document.querySelectorAll('#side a.nav').forEach(a=>a.classList.toggle('on',a.dataset.k===k));$('#side').classList.remove('open');$('#title').textContent=VIEWS[k][0];const m=$('#main');m.innerHTML='<p class="mute">Loading...</p>';markSeen(k);const slow=setTimeout(()=>{if(/^Loading/.test(m.textContent.trim()))m.innerHTML='<div class="card slowbox"><h2>'+(navigator.onLine?'Still loading...':'You are offline')+'</h2><p>'+esc(window.netWhy?netWhy():'Check your internet connection.')+'</p><p class="mute">Your work is safe. This page tries again by itself when your connection comes back.</p><div class="row"><button class="btn" id="rtry">Try again now</button></div></div>',$('#rtry').onclick=()=>route();const back=()=>{removeEventListener('online',back);if($('#rtry'))route()};addEventListener('online',back)},20000);try{await VIEWS[k][1]()}catch(e){m.innerHTML='<div class="card"><h2>Something went wrong</h2><p>'+esc(e.code==='permission-denied'?'You do not have permission to see this. Ask the owner to check your role.':e.message)+'</p><div class="row"><button class="btn" onclick="location.reload()">Try again</button></div></div>'}finally{clearTimeout(slow)}}
+async function route(quiet){const k=VIEWS[location.hash.slice(1)]&&allowed(location.hash.slice(1))?location.hash.slice(1):'dashboard';document.querySelectorAll('#side a.nav').forEach(a=>a.classList.toggle('on',a.dataset.k===k));if(!quiet)$('#side').classList.remove('open');$('#title').textContent=VIEWS[k][0];const m=$('#main');if(!quiet)m.innerHTML='<p class="mute">Loading...</p>';markSeen(k);const slow=setTimeout(()=>{if(/^Loading/.test(m.textContent.trim()))m.innerHTML='<div class="card slowbox"><h2>'+(navigator.onLine?'Still loading...':'You are offline')+'</h2><p>'+esc(window.netWhy?netWhy():'Check your internet connection.')+'</p><p class="mute">Your work is safe. This page tries again by itself when your connection comes back.</p><div class="row"><button class="btn" id="rtry">Try again now</button></div></div>',$('#rtry').onclick=()=>route();const back=()=>{removeEventListener('online',back);if($('#rtry'))route()};addEventListener('online',back)},20000);try{await VIEWS[k][1]()}catch(e){m.innerHTML='<div class="card"><h2>Something went wrong</h2><p>'+esc(e.code==='permission-denied'?'You do not have permission to see this. Ask the owner to check your role.':e.message)+'</p><div class="row"><button class="btn" onclick="location.reload()">Try again</button></div></div>'}finally{clearTimeout(slow)}}
 addEventListener('hashchange',()=>{if(U)route()});
-let RFT=Date.now();async function refreshView(auto){if(!U)return;if(auto&&(document.hidden||document.querySelector('.mdl')||(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#main')&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))))return;RFT=Date.now();DON=null;const y=scrollY;await route();requestAnimationFrame(()=>scrollTo(0,y))}
+/* Background refresh: the open page is brought up to date only while the admin is NOT using it (no tap, typing,
+   scrolling or reading for 2 minutes, nothing open or half-filled), and without the "Loading..." screen, so it never
+   jumps under their fingers. The Refresh button still updates at once. */
+let RFT=Date.now(),UIT=Date.now();['pointerdown','keydown','wheel','touchstart','input','scroll'].forEach(ev=>addEventListener(ev,()=>{UIT=Date.now()},{capture:true,passive:true}));
+function busy(){const a=document.activeElement,m=$('#main');if(document.hidden||document.querySelector('.mdl,dialog[open],#upc,#side.open'))return true;
+if(a&&a!==document.body&&(/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)||a.isContentEditable))return true;const sel=getSelection&&getSelection();if(sel&&String(sel).trim())return true;
+if(!m||m.querySelector('details[open]'))return true;return [...m.querySelectorAll('input,textarea,select')].some(e=>e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected):e.value!==e.defaultValue)}
+async function refreshView(auto){if(!U)return;if(auto&&busy())return;RFT=Date.now();DON=null;const y=scrollY;await route(!!auto);requestAnimationFrame(()=>scrollTo(0,y))}
 document.addEventListener('click',e=>{if(e.target.closest('#rfr')){refreshView(false);toast('Updated.')}});
-setInterval(()=>{const k=location.hash.slice(1)||'dashboard';if(['dashboard','donations','inkind','corporate','supporters','messages'].includes(k)&&Date.now()-RFT>=60000)refreshView(true)},15000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-RFT>60000)refreshView(true)});
+setInterval(()=>{const k=location.hash.slice(1)||'dashboard';if(['dashboard','donations','inkind','corporate','supporters','messages'].includes(k)&&Date.now()-RFT>=120000&&Date.now()-UIT>=120000)refreshView(true)},30000);
+let AWAY=0;document.addEventListener('visibilitychange',()=>{if(document.hidden){AWAY=Date.now();return}if(AWAY&&Date.now()-AWAY>300000&&Date.now()-RFT>300000)refreshView(true);AWAY=0});
 $('#menu').onclick=()=>$('#side').classList.toggle('open');$('#out').onclick=()=>secureSignOut('You have signed out.');
 $('#thm').onclick=()=>{const t=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('ubong_theme',t)}catch(_){}};
 // ---------- data
@@ -514,12 +521,14 @@ function ctWire(){if(!$('#ctpv'))return;$('#ctsh').value=CTH.shape||'';$('#ctic'
  up('#ctbgf','bgImage',false);up('#ctlgf','logo',true);ctPaint()}
 function ctClean(){const t=CTH||{},c={};Object.entries(t.colors||{}).forEach(([k,v])=>{if(/^#[0-9a-fA-F]{6}$/.test(v)&&CTC.some(x=>x[0]===k))c[k]=v});return{preset:UCT[t.preset]?t.preset:'classic',colors:c,dots:t.dots===true||t.dots===false?t.dots:null,bgImage:/^media:[A-Za-z0-9_-]{1,40}$|^https:\/\//.test(t.bgImage||'')?t.bgImage:'',bgTile:!!t.bgTile,logo:/^media:[A-Za-z0-9_-]{1,40}$|^https:\/\//.test(t.logo||'')?t.logo:'',shape:['round','square'].includes(t.shape)?t.shape:'',icons:['emoji','none'].includes(t.icons)?t.icons:''}}
 // ---------- live chat (visitors write from the chat button on the website; any staff member can answer)
-let CHATN=0,CHATT=0;
+let CHATN=0,CHATT=0,CHATSIG='';
 async function chatCount(){const was=chatCount.n;try{CHATN=(await getCountFromServer(query(collection(fs,'chats'),where('unread','==',true)))).data().count}catch(_){return}chatCount.n=CHATN;if(was!==undefined&&CHATN>was)alertNew('New chat message from a visitor');const e=document.querySelector('[data-b="chat"]');if(e){e.textContent=CHATN;e.hidden=!CHATN}paintBadges(NCUR)}
-async function vChat(open){clearTimeout(CHATT);const m=$('#main');let rows=[];
+async function vChat(open,quiet){clearTimeout(CHATT);const m=$('#main');let rows=[];
 try{const s=await getDocs(query(collection(fs,'chats'),orderBy('updatedAt','desc'),limit(100)));rows=s.docs.map(d=>({_id:d.id,...conv(d.data())}))}catch(err){m.innerHTML='<div class="card"><p>Could not load chats: '+esc(err.message)+'</p><p class="mute">If this says "permission", publish the latest firestore.rules in Firebase (Firestore Database &gt; Rules).</p></div>';return}
 let cfg={};try{cfg=(await get(ref(rt,'site/chat'))).val()||{}}catch(_){}CTH=JSON.parse(JSON.stringify(cfg.theme||{preset:'classic'}));
 const cur=open&&rows.find(r=>r._id===open);
+// a background check that finds nothing new leaves the screen exactly as it is
+const sig=JSON.stringify([open||'',rows.map(r=>[r._id,String(r.updatedAt||''),r.status||'',!!r.unread,(r.msgs||r.messages||[]).length])]);if(quiet&&sig===CHATSIG){chatTick(cur);return}CHATSIG=sig;
 const when=t=>t?new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
 const ini=n=>esc((String(n||'V').trim()[0]||'V').toUpperCase());
 const list='<ul class="achl">'+(rows.map(r=>'<li tabindex="0" role="button" class="'+(cur&&cur._id===r._id?'on':'')+(r.unread?' un':'')+'" data-o="'+esc(r._id)+'"><span class="achl-av">'+ini(r.name)+'</span><span class="achl-b"><span class="achl-t"><b>'+esc(r.name||'Visitor')+'</b><small>'+esc(when(r.updatedAt))+'</small></span><span class="achl-p">'+(r.status==='closed'?'<em>Closed</em> ':'')+(r.lastFrom==='admin'?'You: ':'')+esc(r.lastText||'')+'</span></span>'+(r.unread?'<i class="achl-n" aria-label="New">new</i>':'')+'</li>').join('')||'<li class="achl-e mute">No chats yet. When a visitor uses the chat button on the website, the conversation shows here and the team is alerted.</li>')+'</ul>';
@@ -546,8 +555,10 @@ if(cur){const b=$('#chm');b.scrollTop=b.scrollHeight;$('#chback').onclick=()=>vC
  const t=$('#cht');const fine=matchMedia('(pointer:fine)').matches;t.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey||(fine&&!ev.shiftKey))){ev.preventDefault();$('#chf').requestSubmit()}});t.addEventListener('input',()=>{t.style.height='auto';t.style.height=Math.min(140,t.scrollHeight)+'px'});
  $('#chf').onsubmit=async ev=>{ev.preventDefault();const text=t.value.trim();if(!text)return;const sb=ev.target.querySelector('button');sb.disabled=true;try{const rr=await api('/chat/reply',{id:cur._id,text});t.value='';if(rr&&rr.push==='sent')toast('Sent. The visitor also got a pop-up on their phone.');vChat(cur._id)}catch(err){toast('Not sent: '+err.message);sb.disabled=false}}}
 chatCount();
-// refresh every 15 seconds while this screen is open, unless a reply is being typed
-CHATT=setTimeout(()=>{if(location.hash.slice(1)==='chat'&&!(($('#cht')||{}).value)&&!document.querySelector('#main details[open]'))vChat(cur&&cur._id)},15000)}
+chatTick(cur)}
+// check for new messages every 15 seconds while this screen is open; the screen is redrawn only when something changed,
+// and never while a reply is being typed or the admin is scrolling or tapping
+function chatTick(cur){clearTimeout(CHATT);CHATT=setTimeout(()=>{if(location.hash.slice(1)!=='chat')return;if((($('#cht')||{}).value)||document.querySelector('#main details[open],.mdl')||(typeof UIT!=='undefined'&&Date.now()-UIT<8000))return chatTick(cur);vChat(cur&&cur._id,true)},15000)}
 // The admin chat screen uses the same look as the chat window on the website (Chat look: colours, background, logo, bubble shape).
 function achLook(){const pv=document.getElementById('ach');if(!pv)return;const v=ucVars(CTH);Object.entries(v).forEach(([k,x])=>{if(k.startsWith('--'))pv.style.setProperty(k,x)});
  pv.dataset.shape=['round','square'].includes(CTH.shape)?CTH.shape:'';const u=ctSrc(CTH.bgImage);let bi='none',bs='auto';
@@ -898,20 +909,20 @@ const sel=$('#fup');if(sel.options.length===1)(j.projects||[]).forEach(p=>sel.in
 $('#fur').innerHTML=(j.recent||[]).length?'<div class="scroll"><table><thead><tr><th>Sent</th><th>Update</th><th>To</th><th>Phones</th><th>Emails</th></tr></thead><tbody>'+j.recent.map(x=>'<tr><td>'+esc(String(x.at||'').slice(0,16).replace('T',' '))+'</td><td><b>'+esc(x.title)+'</b><br><span class="mute">'+esc(x.body)+'</span></td><td>'+esc(x.project||'')+'</td><td>'+pill(x.push||'')+'</td><td>'+Number(x.emailed||0)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="mute">Nothing sent yet.</p>'}catch(e){$('#fui').textContent=e.message}};
 $('#fus').onclick=async()=>{const t=T.value.trim(),b=B.value.trim();if(t.length<2||b.length<2){$('#fum').textContent='Please write a title and an update.';return}if(!confirm('Send this update now? It cannot be taken back.'))return;
 const btn=$('#fus');btn.disabled=true;$('#fum').textContent='Sending...';try{const r=await api('/followup/send',{title:t,body:b,project:$('#fup').value,page:$('#fug').value,email:$('#fue').checked});$('#fum').textContent='Sent.'+(r.emailed?' '+r.emailed+' email(s) sent.':'');T.value='';B.value='';upd();load()}catch(e){$('#fum').textContent=e.message}btn.disabled=false};load()}
-// ---------- Languages (Realtime Database site/i18n/<pcm|ibb>): the team writes the Pidgin and Ibibio wording for each English line
-const I18N_L=[['pcm','Pidgin'],['ibb','Ibibio']];
+// ---------- Languages (Realtime Database site/i18n/<code>): the team checks and corrects the wording for each English line
+const I18N_L=[['pcm','Pidgin'],['yo','Yoruba'],['ig','Igbo'],['ha','Hausa'],['fr','French'],['es','Spanish'],['pt','Portuguese'],['ibb','Ibibio']];
 const i18nKey=t=>{let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0}return'k'+h.toString(16)+t.length.toString(36)};
 const i18nNorm=t=>String(t||'').replace(/\s+/g,' ').trim();
-const I18N_SEED='/data/i18n-pcm-d01daba7.json';
-async function vLanguages(){let UBS={};try{const r=await fetch(I18N_SEED);if(r.ok)UBS=await r.json()}catch(_){}const all=(await get(ref(rt,'site/i18n'))).val()||{},m=$('#main');let L='pcm',rows=[],shown=150;
-m.innerHTML='<div class="card"><h2>Languages</h2><p>Visitors can read the website in English, Pidgin or Ibibio using the globe button at the top. For each English line, write how it should read. Lines left empty stay in English.</p>'+
-'<p class="mute">Ibibio stays hidden from visitors until you switch it on below. Please ask a fluent Ibibio speaker to write or check the wording before you switch it on. The Pidgin starter wording was prepared for you; please read it through and correct anything that does not sound right.</p>'+
-'<div class="row" role="tablist">'+I18N_L.map(x=>'<button type="button" class="btn g sm" role="tab" data-lt="'+x[0]+'">'+x[1]+'</button>').join('')+'</div>'+
+const I18N_SEEDS={pcm:'/data/i18n-pcm-d01daba7.json',yo:'/data/i18n-yo-cee546a6.json',ig:'/data/i18n-ig-c04e9162.json',ha:'/data/i18n-ha-99049ac7.json',fr:'/data/i18n-fr-605de245.json',es:'/data/i18n-es-563f45bf.json',pt:'/data/i18n-pt-f5a95b91.json'};
+async function vLanguages(){const UBS={};await Promise.all(Object.entries(I18N_SEEDS).map(async([k,u])=>{try{const r=await fetch(u);UBS[k]=r.ok?await r.json():{}}catch(_){UBS[k]={}}}));const all=(await get(ref(rt,'site/i18n'))).val()||{},m=$('#main');let L='pcm',rows=[],shown=150;
+m.innerHTML='<div class="card"><h2>Languages</h2><p>Visitors can read the website in English, Pidgin, Yoruba, Igbo, Hausa, French, Spanish or Portuguese using the globe button at the top. For each English line, check or write how it should read. Lines left empty stay in English.</p>'+
+'<p class="mute">Starter wording was prepared for every language except Ibibio. Please ask a fluent speaker to read each one and correct anything that does not sound natural, especially Yoruba, Igbo and Hausa. You can switch any language off until it has been checked. Ibibio stays hidden until a fluent speaker writes it and you switch it on.</p>'+
+'<div class="row" role="tablist" style="flex-wrap:wrap">'+I18N_L.map(x=>'<button type="button" class="btn g sm" role="tab" data-lt="'+x[0]+'">'+x[1]+'</button>').join('')+'</div>'+
 '<label class="chk" style="margin-top:12px"><input type="checkbox" id="i18on"> <span id="i18onl"></span></label>'+
 '<div class="row" style="margin-top:10px"><input id="i18q" placeholder="Search the English or the translation" style="flex:1;min-width:200px"><label class="chk"><input type="checkbox" id="i18e"> Only lines without a translation</label></div>'+
 '<p class="mute" id="i18c"></p><div id="i18r"></div><p id="i18m" role="alert"></p><div class="row"><button type="button" class="btn" id="i18s">Save and publish</button></div></div>'+
 '<div class="card"><h2>Add more lines from the website</h2><p>1. Press <b>Open the website to collect text</b>. 2. In that tab, visit every page you want translated (open menus, forms and pop-ups too). 3. Come back here and press <b>Add the text I collected</b>.</p><div class="row"><a class="btn g" href="/?i18n=collect#home" target="_blank" rel="noopener">Open the website to collect text</a><button type="button" class="btn g" id="i18a">Add the text I collected</button></div></div>';
-const seed=()=>L==='pcm'?UBS:{};
+const seed=()=>UBS[L]||{};
 const build=()=>{const st=((all[L]||{}).strings)||{},sd=seed(),map=new Map();Object.keys(sd).forEach(en=>map.set(en,{en,tr:sd[en],seed:sd[en]}));
 Object.values(st).forEach(x=>{const en=i18nNorm(x&&x.en);if(!en)return;const r=map.get(en)||{en,tr:'',seed:''};r.tr=x.off?'':i18nNorm(x.tr);map.set(en,r)});
 (all._extra||[]).forEach(en=>{if(!map.has(en))map.set(en,{en,tr:'',seed:''})});rows=[...map.values()]};
@@ -921,7 +932,7 @@ $('#i18c').textContent=rows.filter(r=>r.tr).length+' of '+rows.length+' lines tr
 $('#i18r').innerHTML=F.length?'<div class="scroll"><table><thead><tr><th style="width:45%">English</th><th>'+esc(I18N_L.find(x=>x[0]===L)[1])+'</th></tr></thead><tbody>'+F.slice(0,shown).map(([r,i])=>'<tr><td>'+esc(r.en)+'</td><td><textarea data-i="'+i+'" rows="'+(r.en.length>90?3:1)+'" style="width:100%" aria-label="Translation">'+esc(r.tr)+'</textarea></td></tr>').join('')+'</tbody></table></div>'+(F.length>shown?'<p><button type="button" class="btn g sm" id="i18more">Show more</button></p>':''):'<p class="mute">No lines match.</p>';
 const mo=$('#i18more');if(mo)mo.onclick=()=>{read();shown+=150;draw()}};
 const tab=l=>{if(rows.length)read();L=l;shown=150;build();m.querySelectorAll('[data-lt]').forEach(b=>{b.setAttribute('aria-selected',String(b.dataset.lt===L));b.classList.toggle('g',b.dataset.lt!==L)});
-const c=all[L]||{};$('#i18on').checked=L==='pcm'?c.enabled!==false:c.enabled===true;$('#i18onl').textContent='Offer '+I18N_L.find(x=>x[0]===L)[1]+' to visitors';draw()};
+const c=all[L]||{};$('#i18on').checked=I18N_SEEDS[L]?c.enabled!==false:c.enabled===true;$('#i18onl').textContent='Offer '+I18N_L.find(x=>x[0]===L)[1]+' to visitors';draw()};
 m.querySelectorAll('[data-lt]').forEach(b=>b.onclick=()=>{saveLocal();tab(b.dataset.lt)});
 let qt=0;$('#i18q').oninput=()=>{read();clearTimeout(qt);qt=setTimeout(()=>{shown=150;draw()},250)};$('#i18e').onchange=()=>{read();draw()};
 const pack=()=>{read();const sd=seed(),strings={};rows.forEach(r=>{if(r.tr&&r.tr!==r.seed)strings[i18nKey(r.en)]={en:r.en,tr:r.tr};else if(!r.tr&&r.seed)strings[i18nKey(r.en)]={en:r.en,off:true};else if(!r.tr&&!r.seed)strings[i18nKey(r.en)]={en:r.en}});return{enabled:$('#i18on').checked,strings}};
