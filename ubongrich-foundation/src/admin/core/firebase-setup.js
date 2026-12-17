@@ -24,7 +24,7 @@ let U=null,ROLE='',RT=false,LM='',DON=null,SET=null,SEC=[];
 // Roles: owner, admin, manager, finance (shown as Accountant), editor, viewer. SEC = the areas a person is limited to (empty = every area of the role).
 const fin=()=>['owner','admin','manager','finance','viewer'].includes(ROLE),finW=()=>['owner','admin','manager','finance'].includes(ROLE),adm=()=>['owner','admin'].includes(ROLE);
 const RNAME={owner:'Owner',admin:'Admin',manager:'Manager',finance:'Accountant',editor:'Editor',viewer:'Viewer','site-editor':'Website editor'};
-const inA=k=>adm()||!SEC.length||SEC.includes(k)||['dashboard','alerts','security'].includes(k);
+const inA=k=>adm()||!SEC.length||SEC.includes(k==='appusers'?'appnotify':k)||['dashboard','alerts','security'].includes(k);
 const toast=t=>{const e=$('#toast');e.textContent=t;e.className='on';clearTimeout(toast.t);toast.t=setTimeout(()=>e.className='',3800)};
 const conv=v=>v&&typeof v.toDate==='function'?v.toDate().toISOString():Array.isArray(v)?v.map(conv):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,conv(x)])):v;
 const dt=x=>x?String(x).slice(0,16).replace('T',' '):'';

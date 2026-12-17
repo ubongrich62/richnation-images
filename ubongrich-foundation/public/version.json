@@ -1,18 +1,19 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.17.4",
+    "v": "2026.12.17.5",
     "notes": [
-      "Chat: one tick means your message was sent; two orange ticks mean our team has seen it.",
-      "The Back button on the donation form is now easy to see.",
-      "Our chat assistant can now answer questions about receipts, My Giving, the Impact Map, volunteering, audiobooks and languages."
+      "Some free books are now for our app users: install the app and turn on notifications to get them.",
+      "The book page shows the steps you still need to do.",
+      "Our chat assistant can now help with the app, free books and notifications."
     ]
   },
   "admin": {
-    "v": "2026.12.17.4",
+    "v": "2026.12.17.5",
     "notes": [
-      "Closing a chat now closes it and takes you back to the list of chats.",
-      "Visitors now see two ticks once you have opened their chat."
+      "New App users page: installs, people online now, last visit, place and notification status.",
+      "See how many phones received and opened each notification.",
+      "Books can now require the app and notifications for free copies."
     ]
   }
 }

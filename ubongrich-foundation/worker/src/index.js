@@ -226,6 +226,94 @@ async function pushSubscribe(req, env) {
   await patchDoc(env, 'bookOrders/' + ref, { pushToken: tok });
   return { ok: true, kind: 'order' };
 }
+// ---------- App users (Cloudflare D1, approved by the owner Dec 2026). One anonymous row per phone or browser that has
+// installed the website app or turned on notifications: a random ID made on the phone, no name, no IP address.
+// Location is the approximate city/region/country Cloudflare already knows for the request (no GPS, never asked).
+// The site pings when the app opens and every few minutes while it is on screen; "online now" = seen in the last 5 minutes.
+const DEV_ID = /^[0-9A-Z]{22}$/, MSG_ID = /^[0-9A-Z]{16}$/, ONLINE_MS = 5 * 60e3;
+let appSchemaOk = false;
+async function appSchema(env) {
+  if (appSchemaOk) return;
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS app_devices (id TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, opens INTEGER NOT NULL DEFAULT 0, app_opens INTEGER NOT NULL DEFAULT 0, installed INTEGER NOT NULL DEFAULT 0, installed_at INTEGER, last_app INTEGER, perm TEXT, news INTEGER NOT NULL DEFAULT 0, ever_on INTEGER NOT NULL DEFAULT 0, platform TEXT, country TEXT, region TEXT, city TEXT, ver TEXT)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS app_devices_seen ON app_devices (last_seen)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS app_devices_inst ON app_devices (installed, last_seen)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS app_push_msgs (mid TEXT PRIMARY KEY, title TEXT, at INTEGER NOT NULL, sent_to INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS app_push_msgs_at ON app_push_msgs (at)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS app_push_events (mid TEXT NOT NULL, dev TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mid, kind, dev))'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS app_free_claims (book TEXT NOT NULL, dev TEXT NOT NULL, ref TEXT, at INTEGER NOT NULL, PRIMARY KEY (book, dev))'),
+  ]);
+  appSchemaOk = true;
+}
+const place = (req) => { const c = req.cf || {}; const t = (v, n) => String(v || '').replace(/[^\p{L}\p{N} .'-]/gu, '').slice(0, n); return { country: t(c.country, 2).toUpperCase(), region: t(c.region, 60), city: t(c.city, 60) }; };
+async function appPing(req, env) {
+  await rateLimit(env, req, 'appping', 40, 600);
+  const b = await readJson(req, 1000), id = String(b.d || '');
+  if (!DEV_ID.test(id)) throw new HttpError(400, 'Invalid request.');
+  if (!env.DB) return { ok: true, stored: false };
+  await appSchema(env);
+  const now = Date.now(), sa = b.s ? 1 : 0, inst = sa || b.i ? 1 : 0, open = b.o ? 1 : 0;
+  const perm = ['granted', 'denied', 'default'].includes(b.p) ? b.p : 'none', news = b.n && perm === 'granted' ? 1 : 0;
+  const pf = ['android', 'ios', 'desktop'].includes(b.pf) ? b.pf : 'other', ver = String(b.v || '').replace(/[^0-9.]/g, '').slice(0, 20), L = place(req);
+  await env.DB.prepare('INSERT INTO app_devices (id, first_seen, last_seen, opens, app_opens, installed, installed_at, last_app, perm, news, ever_on, platform, country, region, city, ver) VALUES (?1, ?2, ?2, ?3, ?4, ?5, CASE WHEN ?5 = 1 THEN ?2 END, CASE WHEN ?6 = 1 THEN ?2 END, ?7, ?8, ?8, ?9, ?10, ?11, ?12, ?13) '
+    + 'ON CONFLICT(id) DO UPDATE SET last_seen = ?2, opens = opens + ?3, app_opens = app_opens + ?4, installed = MAX(installed, ?5), installed_at = COALESCE(installed_at, CASE WHEN ?5 = 1 THEN ?2 END), last_app = CASE WHEN ?6 = 1 THEN ?2 ELSE last_app END, perm = ?7, news = ?8, ever_on = MAX(ever_on, ?8), platform = ?9, '
+    + "country = CASE WHEN ?10 <> '' THEN ?10 ELSE country END, region = CASE WHEN ?10 <> '' THEN ?11 ELSE region END, city = CASE WHEN ?10 <> '' THEN ?12 ELSE city END, ver = ?13")
+    .bind(id, now, open, open && sa ? 1 : 0, inst, sa, perm, news, pf, L.country, L.region, L.city, ver).run();
+  return { ok: true };
+}
+// the phone's service worker reports when a notification arrived and when it was tapped
+async function appPushEvent(req, env) {
+  await rateLimit(env, req, 'appev', 60, 600);
+  const b = await readJson(req, 500), id = String(b.d || ''), mid = String(b.m || ''), kind = b.k === 'opened' ? 'opened' : 'received';
+  if (!DEV_ID.test(id) || !MSG_ID.test(mid)) throw new HttpError(400, 'Invalid request.');
+  if (!env.DB) return { ok: true, stored: false };
+  await appSchema(env);
+  const now = Date.now(), ins = (k) => env.DB.prepare('INSERT OR IGNORE INTO app_push_events (mid, dev, kind, at) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM app_push_msgs WHERE mid = ?1)').bind(mid, id, k, now);
+  await env.DB.batch(kind === 'opened' ? [ins('received'), ins('opened')] : [ins('received')]);
+  return { ok: true };
+}
+const DEV_FILTERS = {
+  all: '1 = 1',
+  online: 'last_seen > ?1',
+  installed: 'installed = 1',
+  notopened: 'installed = 1 AND app_opens = 0',
+  inactive: 'last_seen < ?2',
+  notifon: "perm = 'granted' AND news = 1",
+  notifoff: "ever_on = 1 AND NOT (perm = 'granted' AND news = 1)",
+  blocked: "perm = 'denied'",
+};
+async function adminAppUsers(req, env) {
+  await who(req, env, EDIT_ROLES);
+  if (!env.DB) return { d1: false };
+  await appSchema(env);
+  const b = await readJson(req, 500), now = Date.now(), on = now - ONLINE_MS, old = now - 30 * 864e5;
+  const filter = DEV_FILTERS[b.filter] ? b.filter : 'all', offset = Math.max(0, Math.min(100000, Math.floor(Number(b.offset) || 0)));
+  const t = await env.DB.prepare("SELECT COUNT(*) AS devices, SUM(installed) AS installed, SUM(CASE WHEN app_opens > 0 THEN 1 ELSE 0 END) AS opened, SUM(CASE WHEN installed = 1 AND app_opens = 0 THEN 1 ELSE 0 END) AS notopened, "
+    + "SUM(CASE WHEN last_seen > ?1 THEN 1 ELSE 0 END) AS online, SUM(CASE WHEN last_seen > ?3 THEN 1 ELSE 0 END) AS day, SUM(CASE WHEN last_seen > ?4 THEN 1 ELSE 0 END) AS week, SUM(CASE WHEN last_seen < ?2 THEN 1 ELSE 0 END) AS inactive, "
+    + "SUM(CASE WHEN perm = 'granted' AND news = 1 THEN 1 ELSE 0 END) AS notifon, SUM(CASE WHEN ever_on = 1 AND NOT (perm = 'granted' AND news = 1) THEN 1 ELSE 0 END) AS notifoff, SUM(CASE WHEN perm = 'denied' THEN 1 ELSE 0 END) AS blocked, "
+    + "SUM(CASE WHEN perm IS NULL OR perm IN ('default', 'none') THEN 1 ELSE 0 END) AS notasked, SUM(CASE WHEN installed = 1 AND perm = 'granted' AND news = 1 THEN 1 ELSE 0 END) AS appnotif FROM app_devices")
+    .bind(on, old, now - 864e5, now - 7 * 864e5).first();
+  const totals = {}; for (const [k, v] of Object.entries(t || {})) totals[k] = Number(v) || 0;
+  const plat = (await env.DB.prepare('SELECT platform, COUNT(*) AS n FROM app_devices GROUP BY platform ORDER BY n DESC LIMIT 6').all()).results || [];
+  const places = (await env.DB.prepare("SELECT country, region, COUNT(*) AS n, SUM(CASE WHEN last_seen > ?1 THEN 1 ELSE 0 END) AS online FROM app_devices WHERE country <> '' GROUP BY country, region ORDER BY n DESC LIMIT 15").bind(on).all()).results || [];
+  const rows = (await env.DB.prepare('SELECT id, first_seen, last_seen, opens, app_opens, installed, installed_at, last_app, perm, news, ever_on, platform, country, region, city FROM app_devices WHERE ' + DEV_FILTERS[filter] + ' ORDER BY last_seen DESC LIMIT 50 OFFSET ?3')
+    .bind(on, old, offset).all()).results || [];
+  const msgs = (await env.DB.prepare("SELECT m.mid, m.title, m.at, m.sent_to, (SELECT COUNT(*) FROM app_push_events e WHERE e.mid = m.mid AND e.kind = 'received') AS received, (SELECT COUNT(*) FROM app_push_events e WHERE e.mid = m.mid AND e.kind = 'opened') AS opened FROM app_push_msgs m ORDER BY m.at DESC LIMIT 15").all()).results || [];
+  return { d1: true, now, onlineMs: ONLINE_MS, totals, platforms: plat, places, filter, offset, devices: rows.map((r) => ({ ...r, id: String(r.id).slice(0, 6), online: r.last_seen > on })), messages: msgs };
+}
+// Free books can require the app: installed, opened as the app, notifications on, and seen in the last 15 minutes.
+async function freeBookCheck(env, bookId, dev, ref) {
+  if (!DEV_ID.test(String(dev || ''))) return 'Please open this page from the UbongRich Foundation app on your phone to get this free book.';
+  if (!env.DB) return 'We cannot check the app right now. Please try again later.';
+  await appSchema(env);
+  const d = await env.DB.prepare('SELECT installed, app_opens, perm, news, last_seen FROM app_devices WHERE id = ?1').bind(dev).first();
+  if (!d || !d.installed || !d.app_opens) return 'Please install our app, open it, and get the book from inside the app.';
+  if (!(d.perm === 'granted' && d.news)) return 'Please turn on notifications in the app, then try again.';
+  if (Date.now() - d.last_seen > 15 * 60e3) return 'Please open the app again, then try again.';
+  const c = await env.DB.prepare('SELECT ref FROM app_free_claims WHERE book = ?1 AND dev = ?2').bind(bookId, dev).first();
+  if (c && c.ref !== ref) return 'This phone has already received this free book. Please check your email for the link.';
+  return '';
+}
 const APP_PAGES = ['', 'donate', 'books', 'outreach', 'stories', 'impact', 'involved', 'track', 'contact', 'chat'];
 async function adminPushInfo(req, env) {
   await who(req, env, EDIT_ROLES);
@@ -242,11 +330,13 @@ async function adminPushSend(req, env) {
   if (!APP_PAGES.includes(page)) throw new HttpError(400, 'Please choose a page to open.');
   const base = (env.SITE_URL || '').replace(/\/$/, '');
   const link = base + '/?source=push' + (page === 'chat' ? '&chat=open' : page === 'track' ? '#track' : page ? '#' + page : '');
-  const tag = 'ubong-news';
-  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: PUSH_TOPIC, notification: { title, body: text }, data: { link, tag }, webpush: { headers: { Urgency: 'high', TTL: '259200' }, notification: { tag, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
+  const tag = 'ubong-news', mid = rnd(10);
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: PUSH_TOPIC, notification: { title, body: text }, data: { link, tag, mid }, webpush: { headers: { Urgency: 'high', TTL: '259200' }, notification: { tag, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
   if (!r.ok) { const j = await r.json().catch(() => ({})); console.error('push send', r.status, JSON.stringify(j).slice(0, 300)); throw new HttpError(502, 'Google did not accept the notification. Please try again in a minute.'); }
   const d = await getDoc(env, 'appPush/info');
-  const recent = [{ title, body: text, page, at: new Date().toISOString(), by: me.email || me.uid || '' }].concat(d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15);
+  let sentTo = null;
+  if (env.DB) { try { await appSchema(env); sentTo = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM app_devices WHERE perm = 'granted' AND news = 1").first() || {}).n) || 0; await env.DB.prepare('INSERT OR IGNORE INTO app_push_msgs (mid, title, at, sent_to) VALUES (?1, ?2, ?3, ?4)').bind(mid, title, Date.now(), sentTo).run(); } catch (e) { console.error('push stats', e.message); } }
+  const recent = [{ mid, title, body: text, page, at: new Date().toISOString(), by: me.email || me.uid || '' }].concat(d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15);
   await commitIncrements(env, 'appPush/info', { set: { recent }, incr: { sent: 1 } });
   await audit(env, me, 'app_notification_sent', title);
   return { ok: true, subscribers: Math.max(0, (d && d.data.subscribers) || 0) };
@@ -1193,6 +1283,9 @@ async function bookOrder(req, env) {
   if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
   const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
   const free = amountMinor === 0;
+  // a free copy can require the app (set per book by staff): installed, opened, notifications on
+  const needApp = free && book.freeNeedsApp === true, dev = String(b.device || '');
+  if (needApp) { const why = await freeBookCheck(env, top.bookId, dev, reference); if (why) throw new HttpError(422, why); }
   const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
@@ -1204,6 +1297,7 @@ async function bookOrder(req, env) {
     throw new HttpError(409, 'Please refresh the page and try again.');
   }
   if (pay === 'delivery' || free) {
+    if (needApp) await env.DB.prepare('INSERT OR IGNORE INTO app_free_claims (book, dev, ref, at) VALUES (?1, ?2, ?3, ?4)').bind(top.bookId, dev, reference, Date.now()).run();
     let done = free ? await bookPaid(env, reference, { amount: 0, currency, id: 'free', channel: 'free' }) : doc;
     if (!free) { done = { ...doc, ...(await bookTrackStart(env, doc)) }; await bookNotify(env, done); await bookCount(env, done); await bookEmail(env, done).catch((e) => console.error('book email', e.message)); }
     return { ...publicBook(done), reference, status: done.status, pay };
@@ -2081,6 +2175,9 @@ export default {
         case 'POST /api/push/subscribe': return json(req, env, await pushSubscribe(req, env));
         case 'POST /api/admin/push/info': return json(req, env, await adminPushInfo(req, env));
         case 'POST /api/admin/push/send': return json(req, env, await adminPushSend(req, env));
+        case 'POST /api/admin/push/devices': return json(req, env, await adminAppUsers(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/app/ping': return json(req, env, await appPing(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/app/push-event': return json(req, env, await appPushEvent(req, env), 200, { 'cache-control': 'no-store' });
         case 'GET /api/stats/giving': return json(req, env, await givingStats(env), 200, { 'cache-control': 'public, max-age=30' });
         case 'GET /api/health': return json(req, env, await health(env));
         case 'POST /api/track': return json(req, env, await track(req, env, ctx));

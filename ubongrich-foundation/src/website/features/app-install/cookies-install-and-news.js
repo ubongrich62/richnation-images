@@ -33,8 +33,8 @@ var btns=!canPush||blocked?'<button type="button" class="pri" data-n="x">OK</but
 c.innerHTML='<div class="top">'+bell+'<div><h3>'+(on?'Notifications are on':'Stay in the loop')+'</h3><p>'+txt+'</p></div></div><p class="ntm" aria-live="polite"></p><div class="row">'+btns+'</div>';
 c.addEventListener('click',function(e){var b=e.target.closest('[data-n]');if(!b)return;var a=b.dataset.n,m=c.querySelector('.ntm');
  if(a==='on'){b.disabled=true;var p={updates:true};try{var cs=JSON.parse(ls.getItem('ubong_chat')||'{}');if(cs&&cs.id&&cs.tok){p.chatId=cs.id;p.chatToken=cs.tok}}catch(_){}
-  window.ubPush(p,m).then(function(ok){b.disabled=false;if(ok){c.querySelector('h3').textContent='Notifications are on';c.querySelector('.row').innerHTML='<button type="button" class="pri" data-n="x">Done</button>';setTimeout(function(){if(c.isConnected)c.remove()},3500)}})}
- else if(a==='off'){b.disabled=true;window.ubPushNewsOff(m).then(function(ok){b.disabled=false;if(ok)setTimeout(function(){if(c.isConnected)c.remove()},2500)})}
+  window.ubPush(p,m).then(function(ok){b.disabled=false;if(window.ubAppPing)window.ubAppPing();if(ok){c.querySelector('h3').textContent='Notifications are on';c.querySelector('.row').innerHTML='<button type="button" class="pri" data-n="x">Done</button>';setTimeout(function(){if(c.isConnected)c.remove()},3500)}})}
+ else if(a==='off'){b.disabled=true;window.ubPushNewsOff(m).then(function(ok){b.disabled=false;if(window.ubAppPing)window.ubAppPing();if(ok)setTimeout(function(){if(c.isConnected)c.remove()},2500)})}
  else{if(a==='later'){try{ls.setItem('ubong_news_no',String(Date.now()))}catch(_){}}c.remove()}});
 document.body.appendChild(c)}
 function newsOffer(){if(!canPush||!chosen()||newsOn()||/[?&](admin|edit)/.test(location.search))return;try{if(Notification.permission==='denied')return;if(Date.now()-(+ls.getItem('ubong_news_no')||0)<14*864e5)return;if(ls.getItem('ubong_news')==='off')return}catch(_){return}
@@ -44,6 +44,7 @@ function newsLater(){setTimeout(newsOffer,standalone()?5000:25000)}
 document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('#ntset')){e.preventDefault();newsCard()}});
 (function(){var li=document.getElementById('ntli');if(li&&(canPush||isIOS))li.hidden=false})();
 function start(){if(/[?&](admin|edit)/.test(location.search))return;if(!chosen())setTimeout(cookieBar,standalone()?2600:1200);else{if(iosSafari)setTimeout(appOffer,25000);newsLater()}}
+window.ubAppInstall=function(){if(deferred||iosSafari){install();return true}return false};window.ubNewsCard=newsCard;
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 // the app needs the site's service worker (the same file that delivers pop-up alerts)
 if('serviceWorker' in navigator)addEventListener('load',function(){setTimeout(function(){navigator.serviceWorker.getRegistration('/').then(function(r){if(!r)navigator.serviceWorker.register('/firebase-messaging-sw.js').catch(function(){})}).catch(function(){})},3000)});

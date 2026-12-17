@@ -7,6 +7,21 @@
    page, so the admin portal can refresh its bell straight away. */
 const ICON = '/img/app-icon-192-df8ede50.png';
 const BADGE = '/img/badge-96-df481e8e.png';
+// News messages carry an ID (mid). The phone tells the server once that it arrived, and again if it was tapped,
+// using the app's anonymous ID (kept in Cache Storage by the website; made here if the app was never opened).
+const DEV_RE = /^[0-9A-Z]{22}$/, MID_RE = /^[0-9A-Z]{16}$/;
+function devId() {
+  return caches.open('ub-dev').then((c) => c.match('/__ub_dev').then((r) => (r ? r.text() : '')).then((t) => {
+    if (DEV_RE.test(t || '')) return t;
+    const A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', a = new Uint8Array(22); crypto.getRandomValues(a);
+    let s = ''; for (let i = 0; i < 22; i++) s += A[a[i] % 36];
+    return c.put('/__ub_dev', new Response(s)).then(() => s);
+  }));
+}
+function report(mid, kind) {
+  if (!MID_RE.test(mid || '')) return Promise.resolve();
+  return devId().then((d) => fetch('/api/app/push-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ d, m: mid, k: kind }) })).catch(() => {});
+}
 self.addEventListener('push', (e) => {
   let p = null;
   try { p = e.data ? e.data.json() : null; } catch (_) { p = null; }
@@ -25,7 +40,7 @@ self.addEventListener('push', (e) => {
     requireInteraction: !!n.requireInteraction,
     vibrate: [200, 100, 200],
     timestamp: Date.now(),
-    data: { link },
+    data: { link, mid: d.mid || '' },
   };
   if (n.image) opts.image = n.image;
   e.waitUntil(
@@ -33,6 +48,7 @@ self.addEventListener('push', (e) => {
       .then(() => clients.matchAll({ type: 'window', includeUncontrolled: true }))
       .then((list) => list.forEach((c) => c.postMessage({ type: 'ub-push', title, body: opts.body, link, admin })))
       .catch(() => {})
+      .then(() => report(d.mid, 'received'))
   );
 });
 
@@ -60,6 +76,7 @@ self.addEventListener('notificationclick', (e) => {
   const data = e.notification.data || {};
   const link = data.link || (data.FCM_MSG && data.FCM_MSG.fcmOptions && data.FCM_MSG.fcmOptions.link) || '/admin/';
   const admin = link.includes('/admin');
+  if (data.mid) e.waitUntil(report(data.mid, 'opened'));
   e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const c of list) {
       const isAdmin = c.url.includes('/admin');

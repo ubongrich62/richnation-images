@@ -229,6 +229,7 @@ r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'Than
 r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'closed' }, A('ue')); ok('staff can close a chat', r.status === 200 && store.get('chats/' + cid).fields.status.stringValue === 'closed');
 { const pq = () => call('GET', '/api/chat/poll?chatId=' + cid + '&token=' + ctok, undefined, CH).then((x) => x.json());
   let pj = await pq(); ok('chat: the visitor sees that the team closed the chat and when they saw it', pj.status === 'closed' && pj.seenAt && pj.msgs.filter((m) => m.from === 'visitor').every((m) => Date.parse(m.at) <= Date.parse(pj.seenAt)));
+  await new Promise((res) => setTimeout(res, 5));
   r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'One more question' }, CH); j = await r.json();
   const last = j.msgs[j.msgs.length - 1]; ok('chat: a new visitor message reopens the chat and is not yet seen (one tick)', j.status === 'open' && Date.parse(last.at) > Date.parse(j.seenAt));
   r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'read' }, A('ue')); pj = await pq();
@@ -553,6 +554,55 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/admin/push/info', {}, A('uo')); j = await r.json();
   ok('app news: the admin sees the phones count and the update just sent', r.status === 200 && j.subscribers === 1 && j.recent[0].title === 'Outreach update');
   ok('app news: sending is written to the audit log', [...store.keys()].some((k) => k.startsWith('auditLog/') && JSON.stringify(store.get(k).fields).includes('app_notification_sent')));
+}
+{
+  // App users, notification delivery and free books that need the app (Cloudflare D1)
+  const mkD1b = () => { const db = new DatabaseSync(':memory:'); const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), run: async () => { db.prepare(sql).run(...args); return { success: true }; }, all: async () => ({ results: db.prepare(sql).all(...args).map((x) => ({ ...x })) }), first: async () => { const x = db.prepare(sql).get(...args); return x ? { ...x } : null; } });
+    return { raw: db, prepare: (sql) => st(sql), batch: async (L) => { db.exec('BEGIN'); try { const o = []; for (const x of L) o.push(await x.run()); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } }; };
+  let ipn = 0; const IP = () => ({ 'cf-connecting-ip': '9.9.1.' + (++ipn) });
+  const D1 = 'A'.repeat(21) + '1', D2 = 'B'.repeat(21) + '2', D3 = 'C'.repeat(21) + '3';
+  const ping = (b, cf) => { const rq = new Request('https://site.test/api/app/ping', { method: 'POST', body: JSON.stringify(b), headers: IP() }); if (cf) Object.defineProperty(rq, 'cf', { value: cf }); return worker.fetch(rq, env, ctx); };
+  r = await ping({ d: D1, s: 1, o: 1 }); j = await r.json(); ok('app users: without D1 the ping is accepted but not stored', r.status === 200 && j.stored === false);
+  env.DB = mkD1b();
+  r = await ping({ d: 'short', s: 1 }); ok('app users: an invalid app ID is refused', r.status === 400);
+  r = await ping({ d: D1, s: 1, o: 1, p: 'granted', n: 1, pf: 'android', v: '2026.12.17.5' }, { country: 'NG', region: 'Akwa Ibom', city: 'Uyo' });
+  r = await ping({ d: D2, i: 1, p: 'default', pf: 'ios' }, { country: 'NG', region: 'Lagos', city: 'Ikeja' });
+  r = await ping({ d: D3, s: 0, p: 'denied', pf: 'desktop' }); ok('app users: pings are stored', r.status === 200 && env.DB.raw.prepare('SELECT COUNT(*) AS c FROM app_devices').get().c === 3);
+  const row1 = env.DB.raw.prepare('SELECT * FROM app_devices WHERE id = ?').get(D1);
+  ok('app users: an app open is recorded with its place (no IP address kept)', row1.installed === 1 && row1.app_opens === 1 && row1.city === 'Uyo' && row1.news === 1 && !JSON.stringify(row1).includes('9.9.1.'));
+  await ping({ d: D1, s: 1, p: 'granted', n: 1, pf: 'android' }); ok('app users: a heartbeat is not counted as a new open', env.DB.raw.prepare('SELECT app_opens FROM app_devices WHERE id = ?').get(D1).app_opens === 1);
+  r = await call('POST', '/api/admin/push/devices', {}); ok('app users: the admin list needs sign-in', r.status === 401);
+  r = await call('POST', '/api/admin/push/devices', {}, A('uf')); ok('app users: an accountant cannot see app users', r.status === 403);
+  r = await call('POST', '/api/admin/push/devices', {}, A('uo')); j = await r.json(); const t = j.totals || {};
+  ok('app users: the admin sees installs, online now, never opened and notification status', r.status === 200 && t.devices === 3 && t.installed === 2 && t.opened === 1 && t.notopened === 1 && t.online === 3 && t.notifon === 1 && t.blocked === 1 && t.notasked === 1 && t.appnotif === 1, t);
+  ok('app users: places are counted by region and country', j.places.some((p) => p.region === 'Akwa Ibom' && p.country === 'NG' && p.n === 1));
+  ok('app users: the list shows only a short ID', j.devices.length === 3 && j.devices.every((d) => d.id.length === 6) && j.devices.every((d) => d.online === true));
+  r = await call('POST', '/api/admin/push/devices', { filter: 'notopened' }, A('ue')); j = await r.json(); ok('app users: filter "installed, never opened"', j.devices.length === 1 && j.devices[0].id === D2.slice(0, 6));
+  env.DB.raw.prepare('UPDATE app_devices SET last_seen = ? WHERE id = ?').run(Date.now() - 40 * 864e5, D3);
+  r = await call('POST', '/api/admin/push/devices', { filter: 'inactive' }, A('uo')); j = await r.json(); ok('app users: filter "not seen for 30 days"', j.devices.length === 1 && j.devices[0].id === D3.slice(0, 6) && j.totals.online === 2);
+  // notification delivery
+  r = await call('POST', '/api/admin/push/send', { title: 'Free book week', body: 'Get a free copy in the app.', page: 'books' }, { ...A('uo'), 'cf-connecting-ip': '9.9.2.1' });
+  const mid = fcm[fcm.length - 1].message.data.mid, m0 = env.DB.raw.prepare('SELECT * FROM app_push_msgs WHERE mid = ?').get(mid);
+  ok('push stats: each message gets an ID and the number of phones it was sent to', r.status === 200 && /^[0-9A-Z]{16}$/.test(mid) && m0 && m0.sent_to === 1);
+  const ev = (b) => call('POST', '/api/app/push-event', b, IP());
+  r = await ev({ d: D1, m: mid, k: 'received' }); await ev({ d: D1, m: mid, k: 'received' }); await ev({ d: D2, m: mid, k: 'opened' }); await ev({ d: D1, m: 'Z'.repeat(16), k: 'received' });
+  r = await ev({ d: D1, m: 'bad', k: 'received' }); ok('push stats: an invalid message ID is refused', r.status === 400);
+  r = await call('POST', '/api/admin/push/devices', {}, A('uo')); j = await r.json(); const ms = j.messages.find((x) => x.mid === mid);
+  ok('push stats: received and opened are counted once per phone; opened also counts as received', ms && ms.received === 2 && ms.opened === 1 && ms.sent_to === 1, ms);
+  ok('push stats: reports for unknown messages are not stored', env.DB.raw.prepare('SELECT COUNT(*) AS c FROM app_push_events WHERE mid = ?').get('Z'.repeat(16)).c === 0);
+  // free book that needs the app
+  BOOKS.fa = { title: 'App Gift Book', softFree: true, freeNeedsApp: true, currency: 'NGN' };
+  const FB = (dev, k) => call('POST', '/api/books/order', { bookId: 'fa', format: 'soft', buyer, device: dev, idempotencyKey: 'bk-free-app-' + k + '-000000' }, IP());
+  r = await FB(undefined, 1); j = await r.json(); ok('free book: refused without the app', r.status === 422 && /app/i.test(j.error));
+  r = await FB(D2, 2); j = await r.json(); ok('free book: refused when the app was installed but never opened', r.status === 422 && /install our app, open it/.test(j.error));
+  env.DB.raw.prepare("UPDATE app_devices SET perm = 'default', news = 0 WHERE id = ?").run(D1);
+  r = await FB(D1, 3); j = await r.json(); ok('free book: refused when notifications are off', r.status === 422 && /notifications/.test(j.error));
+  await ping({ d: D1, s: 1, p: 'granted', n: 1, pf: 'android' });
+  r = await FB(D1, 4); j = await r.json(); ok('free book: given when the app is installed, opened and notifications are on', r.status === 200 && j.reference);
+  r = await FB(D1, 4); j = await r.json(); ok('free book: the same order sent twice is not refused by the app rule', !/already/.test(j.error || ''), [r.status, j]);
+  r = await FB(D1, 5); j = await r.json(); ok('free book: one free copy per phone', r.status === 422 && /already/.test(j.error));
+  BOOKS.fa.freeNeedsApp = false; r = await FB(undefined, 6); ok('free book: books without the rule stay free for everyone', r.status === 200);
+  delete BOOKS.fa; delete env.DB;
 }
 {
   const { readFileSync } = await import('node:fs'); const V = JSON.parse(readFileSync(new URL('../public/version.json', import.meta.url), 'utf8'));
