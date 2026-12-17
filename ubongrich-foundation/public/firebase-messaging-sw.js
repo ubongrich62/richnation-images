@@ -1,6 +1,42 @@
 /* Google push notifications (Firebase Cloud Messaging) for the UbongRich Foundation.
    The admin portal gets alerts about new orders, chats and payments; customers who tap the bell on the website
-   get updates about their book order or replies in the live chat. */
+   get updates about their book order or replies in the live chat; app users who turned on news get our updates.
+
+   Our own "push" handler runs first and ALWAYS shows the notification on the phone, also when the app or site is
+   open on the screen (Firebase on its own hides it then and passes it to the page instead). It also tells any open
+   page, so the admin portal can refresh its bell straight away. */
+const ICON = '/img/app-icon-192-df8ede50.png';
+const BADGE = '/img/badge-96-df481e8e.png';
+self.addEventListener('push', (e) => {
+  let p = null;
+  try { p = e.data ? e.data.json() : null; } catch (_) { p = null; }
+  if (!p || (!p.notification && !p.data)) return; // not a Firebase message: leave it to any other handler
+  e.stopImmediatePropagation();
+  const n = p.notification || {}, d = p.data || {};
+  const link = (p.fcmOptions && p.fcmOptions.link) || d.link || '/';
+  const admin = link.includes('/admin');
+  const title = n.title || d.title || 'UbongRich Foundation';
+  const opts = {
+    body: n.body || d.body || (admin ? 'New activity in the admin portal' : 'You have an update from UbongRich Foundation'),
+    icon: n.icon && !/\.webp$/i.test(n.icon) ? n.icon : ICON,
+    badge: BADGE,
+    tag: n.tag || d.tag || (admin ? 'ubong-admin' : 'ubong'),
+    renotify: true,
+    requireInteraction: !!n.requireInteraction,
+    vibrate: [200, 100, 200],
+    timestamp: Date.now(),
+    data: { link },
+  };
+  if (n.image) opts.image = n.image;
+  e.waitUntil(
+    self.registration.showNotification(title, opts)
+      .then(() => clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .then((list) => list.forEach((c) => c.postMessage({ type: 'ub-push', title, body: opts.body, link, admin })))
+      .catch(() => {})
+  );
+});
+
+// Firebase still looks after the phone's push address (it renews it when the browser changes it).
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 firebase.initializeApp({
@@ -12,23 +48,23 @@ firebase.initializeApp({
   messagingSenderId: '597245337677',
   appId: '1:597245337677:web:1ab4aafe2ce6df627a7c04'
 });
-const messaging = firebase.messaging();
-// Messages with a "notification" part are shown by the browser automatically.
-// Data-only messages are shown here.
-messaging.onBackgroundMessage(p => {
-  if (p.notification) return;
-  const d = p.data || {};
-  const admin = !d.link || d.link.includes('/admin');
-  self.registration.showNotification(d.title || 'UbongRich Foundation', { body: d.body || (admin ? 'New activity in the admin portal' : 'You have an update'), icon: '/img/logo-84305b4a.webp', tag: d.tag || 'ubong-admin', renotify: true, data: { link: d.link || '/admin/' } });
-});
-// Tapping a notification opens the right page: the admin portal for staff alerts, the order or chat for customers.
-self.addEventListener('notificationclick', e => {
+firebase.messaging();
+
+// A new version of this file takes over straight away, so a fix reaches every phone on its next visit.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+
+// Tapping a notification opens the right page: the admin portal for staff alerts, the order, chat or news for others.
+self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const data = e.notification.data || {};
   const link = data.link || (data.FCM_MSG && data.FCM_MSG.fcmOptions && data.FCM_MSG.fcmOptions.link) || '/admin/';
   const admin = link.includes('/admin');
-  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    if (admin) { for (const c of list) if (c.url.includes('/admin') && 'focus' in c) return c.focus(); }
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      const isAdmin = c.url.includes('/admin');
+      if (isAdmin === admin && 'focus' in c) { if (!admin && 'navigate' in c) c.navigate(link).catch(() => {}); return c.focus(); }
+    }
     return clients.openWindow(link);
   }));
 });

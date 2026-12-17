@@ -1,18 +1,19 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.16.1",
+    "v": "2026.12.17.1",
     "notes": [
-      "Turn on notifications to get our replies, book order updates and news on your phone.",
-      "The app now opens faster with a smoother welcome screen.",
-      "Choose your cookie settings any time from the footer."
+      "Notifications now pop up on your phone every time, even while the app is open.",
+      "The book order form has new icons and colours that match our brand.",
+      "The live chat has a cleaner look."
     ]
   },
   "admin": {
-    "v": "2026.12.16.1",
+    "v": "2026.12.17.1",
     "notes": [
-      "New page: App notifications. Send news to everyone who turned on notifications in the app.",
-      "The admin app opens faster with a smoother welcome screen."
+      "Phone alerts now pop up every time, even while the admin app is open.",
+      "Live chat now looks like the chat on the website, with one window for each conversation.",
+      "The delivery desk uses new brand icons."
     ]
   }
 }

@@ -7,7 +7,7 @@ let pass = 0, fail = 0; const ok = (n, c, x) => { if (c) { pass++; console.log('
   const calls = []; let sessionReply = { status: 200, body: { ok: true, sessionHours: 12 } };
   await ctx.route('**/*', async (r) => {
     const u = new URL(r.request().url());
-    if (u.hostname === 'www.gstatic.com' && u.pathname.includes('/firebasejs/')) return r.fulfill({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(STUB + '/' + path.basename(u.pathname)) });
+    if (u.hostname === 'www.gstatic.com' && u.pathname.includes('/firebasejs/')) return r.fulfill({ status: 200, contentType: 'application/javascript', body: (fs.existsSync(STUB + '/' + path.basename(u.pathname)) ? fs.readFileSync(STUB + '/' + path.basename(u.pathname)) : '') });
     if (u.hostname !== 'site.test') return r.abort();
     if (u.pathname === '/api/admin/session' || u.pathname === '/api/auth/failed') { calls.push({ p: u.pathname, auth: r.request().headers().authorization || '', body: r.request().postData() }); const rep = u.pathname === '/api/admin/session' ? sessionReply : { status: 200, body: { ok: true } }; return r.fulfill({ status: rep.status, contentType: 'application/json', body: JSON.stringify(rep.body) }); }
     if (u.pathname.startsWith('/api/')) return r.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });

@@ -533,6 +533,8 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('app news: turning off leaves the topic and lowers the count', r.status === 200 && IID.some(([op, , tok]) => op === 'batchRemove' && tok === TK2) && Number(store.get('appPush/info').fields.subscribers.integerValue) === 1);
   r = await S({ token: 'x'.repeat(70), updates: true }, '7.7.7.5'); ok('app news: a token Google refuses gives a clear error', r.status === 502);
   r = await S({ token: 'bad token', updates: true }, '7.7.7.6'); ok('app news: an invalid token is refused', r.status === 400);
+  const TK3 = 'tokC'.repeat(20); r = await S({ token: TK3, updates: true, oldToken: TK }, '7.7.7.7');
+  ok('app news: when a phone gets a new address it signs up again and is still counted once', r.status === 200 && Number(store.get('appPush/info').fields.subscribers.integerValue) === 1);
   const P = (b, uid = 'uo', ip = '7.7.6.' + (++TN)) => call('POST', '/api/admin/push/send', b, { ...A(uid), 'cf-connecting-ip': ip });
   r = await call('POST', '/api/admin/push/send', { title: 'Hi', body: 'There' }); ok('app news: sending needs sign-in', r.status === 401);
   r = await P({ title: 'Hello all', body: 'Outreach starts Monday', page: 'outreach' }, 'uf'); ok('app news: an accountant cannot send to app users', r.status === 403);
@@ -559,5 +561,15 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('code folders: public/index.html is exactly the files in src/website joined together (run: node build.mjs)', same('src/website/index.html', 'public/index.html'));
   ok('code folders: public/admin/index.html is exactly the files in src/admin joined together (run: node build.mjs)', same('src/admin/index.html', 'public/admin/index.html'));
   ok('code folders: every section file is used by its page map', !render('src/website/index.html').unused.length && !render('src/admin/index.html').unused.length);
+}
+{
+  const vm = await import('node:vm'), { readFileSync, existsSync } = await import('node:fs');
+  const code = readFileSync(new URL('../public/firebase-messaging-sw.js', import.meta.url), 'utf8'), L = {}, shown = [];
+  const ctx = { self: { addEventListener: (t, f) => (L[t] = L[t] || []).push(f), registration: { showNotification: async (t, o) => shown.push([t, o]) }, skipWaiting() {} }, importScripts() {}, firebase: { initializeApp() {}, messaging() {} }, clients: { matchAll: async () => [], claim: async () => {} }, Date, console };
+  vm.runInNewContext(code, ctx);
+  let stopped = false, wait; L.push[0]({ data: { json: () => ({ notification: { title: 'Outreach update', body: 'See you Monday' }, fcmOptions: { link: 'https://site.test/#outreach' } }) }, stopImmediatePropagation() { stopped = true; }, waitUntil(p) { wait = p; } }); await wait;
+  ok('phone alerts: the service worker always shows the notification (also with the app open) and opens the right page', stopped && shown.length === 1 && shown[0][0] === 'Outreach update' && shown[0][1].data.link === 'https://site.test/#outreach');
+  ok('phone alerts: the notification icon and badge files exist', [shown[0][1].icon, shown[0][1].badge].every((f) => existsSync(new URL('../public' + f, import.meta.url))));
+  ok('phone alerts: our push handler is registered before Firebase loads (so it runs first)', code.indexOf("addEventListener('push'") < code.indexOf('importScripts('));
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

@@ -7,7 +7,7 @@ async function run(blockAll) {
   await ctx.addInitScript(() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o) });
   await ctx.route('**/*', async (r) => {
     const u = new URL(r.request().url());
-    if (u.hostname === 'www.gstatic.com' && u.pathname.includes('/firebasejs/')) return r.fulfill({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(STUB + '/' + path.basename(u.pathname)) });
+    if (u.hostname === 'www.gstatic.com' && u.pathname.includes('/firebasejs/')) return r.fulfill({ status: 200, contentType: 'application/javascript', body: (fs.existsSync(STUB + '/' + path.basename(u.pathname)) ? fs.readFileSync(STUB + '/' + path.basename(u.pathname)) : '') });
     if (u.hostname !== 'site.test') return r.abort();
     if (u.pathname.startsWith('/api/')) { if (blockAll) return r.abort(); if (u.pathname === '/api/health') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, worker: true, firestore: 'ok', payments: 'live', version: 'security1' }) }); return r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"sessionHours":12}' }) }
     let f = PUB + decodeURIComponent(u.pathname); if (f.endsWith('/')) f += 'index.html'; if (!fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });

@@ -3,14 +3,14 @@ var KEY='ubong_consent',ls=function(){try{return localStorage}catch(e){return nu
 function chosen(){return ls&&ls.getItem(KEY)}
 function cookieBar(){if(document.getElementById('ckb'))return;var d=document.createElement('div');d.id='ckb';d.setAttribute('role','dialog');d.setAttribute('aria-label','Cookie choices');
 d.innerHTML='<h3><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F58220" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 4 4 0 0 1-5-4 4 4 0 0 1-4-5z"/><path d="M8.5 11.5v.01M12 16v.01M15.5 13.5v.01M8 15.5v.01"/></svg>We value your privacy</h3><p>We use a few cookies to keep this site working and remember your choices. With your permission we also count returning visitors. We never use advertising cookies. <a href="#cookies">Cookie Policy</a></p><div class="row"><button type="button" class="pri" data-c="all">Accept all</button><button type="button" data-c="essential">Essential only</button></div>';
-d.addEventListener('click',function(e){var b=e.target.closest('[data-c]');if(b){try{ls.setItem(KEY,b.dataset.c);ls.setItem(KEY+'_at',new Date().toISOString().slice(0,10));if(b.dataset.c!=='all'){ls.removeItem('ubong_vid');ls.removeItem('ubong_day')}}catch(_){}d.remove();setTimeout(appOffer,1500);setTimeout(newsOffer,2500)}});
+d.addEventListener('click',function(e){var b=e.target.closest('[data-c]');if(b){try{ls.setItem(KEY,b.dataset.c);ls.setItem(KEY+'_at',new Date().toISOString().slice(0,10));if(b.dataset.c!=='all'){ls.removeItem('ubong_vid');ls.removeItem('ubong_day')}}catch(_){}d.remove();setTimeout(appOffer,1500);if(standalone())setTimeout(newsOffer,2500);else newsLater()}});
 document.body.appendChild(d)}
 function openSettings(e){if(e)e.preventDefault();var b=document.getElementById('ckb');if(b)b.remove();cookieBar();location.hash='#cookies'}
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('#ckset,.ckset2');if(a)openSettings(e)});
 // ---- install as an app (Android/Chrome gets a real prompt; iPhone gets simple steps)
 var deferred=null,isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!window.MSStream,iosSafari=isIOS&&/safari/i.test(navigator.userAgent)&&!/crios|fxios|edgios/i.test(navigator.userAgent);
 addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;var li=document.getElementById('appli');if(li)li.hidden=false;setTimeout(appOffer,20000)});
-addEventListener('appinstalled',function(){deferred=null;var c=document.getElementById('appc');if(c)c.remove();var li=document.getElementById('appli');if(li)li.hidden=true;try{ls.setItem('ubong_app','installed')}catch(_){}});
+addEventListener('appinstalled',function(){deferred=null;var c=document.getElementById('appc');if(c)c.remove();var li=document.getElementById('appli');if(li)li.hidden=true;try{ls.setItem('ubong_app','installed')}catch(_){}setTimeout(newsOffer,2000)});
 if(iosSafari&&!standalone()){var li0=document.getElementById('appli');if(li0)li0.hidden=false}
 function install(){if(deferred){deferred.prompt();deferred.userChoice.then(function(){deferred=null;var c=document.getElementById('appc');if(c)c.remove()})}else if(iosSafari){showCard(true)}}
 document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('#appget')){e.preventDefault();install()}});
@@ -37,11 +37,13 @@ c.addEventListener('click',function(e){var b=e.target.closest('[data-n]');if(!b)
  else if(a==='off'){b.disabled=true;window.ubPushNewsOff(m).then(function(ok){b.disabled=false;if(ok)setTimeout(function(){if(c.isConnected)c.remove()},2500)})}
  else{if(a==='later'){try{ls.setItem('ubong_news_no',String(Date.now()))}catch(_){}}c.remove()}});
 document.body.appendChild(c)}
-function newsOffer(){if(!standalone()||!canPush||!chosen()||newsOn()||/[?&](admin|edit)/.test(location.search))return;try{if(Notification.permission==='denied')return;if(Date.now()-(+ls.getItem('ubong_news_no')||0)<14*864e5)return;if(ls.getItem('ubong_news')==='off')return}catch(_){return}
+function newsOffer(){if(!canPush||!chosen()||newsOn()||/[?&](admin|edit)/.test(location.search))return;try{if(Notification.permission==='denied')return;if(Date.now()-(+ls.getItem('ubong_news_no')||0)<14*864e5)return;if(ls.getItem('ubong_news')==='off')return}catch(_){return}
  if(busy()){setTimeout(newsOffer,4000);return}newsCard()}
+// in the phone or computer browser (not only in the app) the card waits until the visitor has looked around a little
+function newsLater(){setTimeout(newsOffer,standalone()?5000:25000)}
 document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('#ntset')){e.preventDefault();newsCard()}});
 (function(){var li=document.getElementById('ntli');if(li&&(canPush||isIOS))li.hidden=false})();
-function start(){if(/[?&](admin|edit)/.test(location.search))return;if(!chosen())setTimeout(cookieBar,standalone()?2600:1200);else{if(iosSafari)setTimeout(appOffer,25000);setTimeout(newsOffer,5000)}}
+function start(){if(/[?&](admin|edit)/.test(location.search))return;if(!chosen())setTimeout(cookieBar,standalone()?2600:1200);else{if(iosSafari)setTimeout(appOffer,25000);newsLater()}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 // the app needs the site's service worker (the same file that delivers pop-up alerts)
 if('serviceWorker' in navigator)addEventListener('load',function(){setTimeout(function(){navigator.serviceWorker.getRegistration('/').then(function(r){if(!r)navigator.serviceWorker.register('/firebase-messaging-sw.js').catch(function(){})}).catch(function(){})},3000)});

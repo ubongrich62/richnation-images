@@ -1,0 +1,21 @@
+/* ===== brand polish: black, white and orange everywhere ===== */
+/* number boxes (amount, copies): no up/down arrows, people type the number */
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;appearance:none;margin:0}
+/* brand line icons used instead of emoji */
+.ubic{display:inline-block;vertical-align:-3px;color:#F58220;flex:none}
+.ok .big{display:grid;place-items:center;width:96px;height:96px;margin:0 auto 10px;border-radius:50%;background:rgba(245,130,32,.12);color:#F58220;font-size:0}
+.ok .big .ubic{vertical-align:0}
+.bkpre .ubic,.bkdeal .ubic{color:#F58220}
+/* delivery box in the book window */
+.bkship{border-left:4px solid #F58220!important}
+.bkship summary{color:#b85a0a;list-style:none;display:inline-flex;align-items:center;gap:6px}
+.bkship summary::-webkit-details-marker{display:none}
+.bkship summary::before{content:"";width:0;height:0;border:5px solid transparent;border-left-color:#F58220;border-right:0;transition:transform .2s}
+.bkship details[open] summary::before{transform:rotate(90deg)}
+.shtw{scrollbar-width:thin;scrollbar-color:#F58220 transparent;border-radius:10px}
+.shtw::-webkit-scrollbar{width:6px;height:6px}.shtw::-webkit-scrollbar-thumb{background:#F58220;border-radius:6px}.shtw::-webkit-scrollbar-track{background:transparent}
+.shtab th{position:sticky;top:0;background:#fff7ef;color:#111;font-weight:800}
+.shtab td:nth-child(2){font-weight:700;color:#111}
+/* video sound button */
+.vidmute{display:inline-flex;align-items:center;gap:6px}.vidmute .ubic{color:currentColor}

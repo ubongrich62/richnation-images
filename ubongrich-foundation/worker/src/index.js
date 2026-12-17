@@ -130,16 +130,17 @@ async function telegram(env, text) {
 }
 // Google push notifications (Firebase Cloud Messaging). Admins switch them on in the portal (Alerts); their device
 // tokens are stored in Firestore pushTokens/{id} or Realtime Database pushTokens/{uid}/{id}. Never throws.
+const PUSH_ICON = '/img/app-icon-192-df8ede50.png', PUSH_BADGE = '/img/badge-96-df481e8e.png';
 async function pushTokens(env) {
   const out = [];
   try { let t = null; do { const r = await listDocs(env, 'pushTokens', t); t = r.next; r.docs.forEach((d) => d.data.token && out.push({ token: d.data.token, fsId: d.id })); } while (t); } catch (e) { console.error('pushTokens fs', e.message); }
   if (env.FIREBASE_DATABASE_URL) {
     try {
       const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/pushTokens.json', { headers: { authorization: 'Bearer ' + (await gToken(env)) } });
-      if (r.ok) { const j = await r.json(); Object.values(j || {}).forEach((u) => Object.values(u || {}).forEach((x) => x && x.token && out.push({ token: x.token }))); }
+      if (r.ok) { const j = await r.json(); Object.entries(j || {}).forEach(([uid, u]) => Object.entries(u || {}).forEach(([id, x]) => x && x.token && out.push({ token: x.token, rtPath: 'pushTokens/' + uid + '/' + id }))); }
     } catch (e) { console.error('pushTokens rtdb', e.message); }
   }
-  const seen = new Set(); return out.filter((x) => !seen.has(x.token) && seen.add(x.token));
+  const by = new Map(); out.forEach((x) => by.set(x.token, Object.assign(by.get(x.token) || {}, x))); return [...by.values()];
 }
 async function pushNotify(env, title, body) {
   const list = await pushTokens(env);
@@ -148,9 +149,16 @@ async function pushNotify(env, title, body) {
   let sent = 0;
   for (const t of list.slice(0, 50)) {
     try {
-      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token: t.token, notification: { title: title.slice(0, 120), body: body.slice(0, 400) }, data: { link }, webpush: { headers: { Urgency: 'high' }, notification: { requireInteraction: true, tag: 'ubong-admin', renotify: true }, fcm_options: { link } } } }) });
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token: t.token, notification: { title: title.slice(0, 120), body: body.slice(0, 400) }, data: { link }, webpush: { headers: { Urgency: 'high' }, notification: { requireInteraction: true, tag: 'ubong-admin', renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
       if (r.ok) sent++;
-      else if ((r.status === 404 || r.status === 400) && t.fsId) { const j = await r.json().catch(() => ({})); if (/UNREGISTERED|INVALID_ARGUMENT|not a valid FCM/i.test(JSON.stringify(j))) await deleteDoc(env, 'pushTokens/' + t.fsId).catch(() => {}); }
+      else if (r.status === 404 || r.status === 400) {
+        const j = await r.json().catch(() => ({}));
+        if (/UNREGISTERED|INVALID_ARGUMENT|not a valid FCM/i.test(JSON.stringify(j))) {
+          // this phone no longer accepts alerts (app removed or permission taken away): forget it
+          if (t.fsId) await deleteDoc(env, 'pushTokens/' + t.fsId).catch(() => {});
+          if (t.rtPath && env.FIREBASE_DATABASE_URL) await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/' + t.rtPath + '.json', { method: 'DELETE', headers: { authorization: 'Bearer ' + (await gToken(env)) } }).catch(() => {});
+        }
+      }
     } catch (e) { console.error('push', e.message); }
   }
   return sent ? 'sent' : 'failed';
@@ -162,7 +170,7 @@ const bookLink = (env, ref) => (env.SITE_URL || '').replace(/\/$/, '') + '/?book
 async function pushCustomer(env, path, token, title, body, link, tag) {
   if (!token || !PUSH_TOK.test(token)) return 'none';
   try {
-    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token, notification: { title: String(title).slice(0, 120), body: String(body).slice(0, 300) }, data: { link, tag }, webpush: { headers: { Urgency: 'high' }, notification: { tag, renotify: true, icon: '/img/logo-84305b4a.webp' }, fcm_options: { link } } } }) });
+    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { token, notification: { title: String(title).slice(0, 120), body: String(body).slice(0, 300) }, data: { link, tag }, webpush: { headers: { Urgency: 'high' }, notification: { tag, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
     if (r.ok) return 'sent';
     const j = await r.json().catch(() => ({}));
     if ((r.status === 404 || r.status === 400) && /UNREGISTERED|not a valid FCM|INVALID_ARGUMENT/i.test(JSON.stringify(j))) { await patchDoc(env, path, { pushToken: null }).catch(() => {}); return 'gone'; }
@@ -183,12 +191,21 @@ async function topicJoin(env, tok, add) {
     else if (await getDoc(env, 'appPushSubs/' + id)) { await deleteDoc(env, 'appPushSubs/' + id); await commitIncrements(env, 'appPush/info', { incr: { subscribers: -1 } }); }
   } catch (e) { if (!(e instanceof FsError && e.code === 'exists')) console.error('push count', e.message); }
 }
+async function forgetSub(env, tok) {
+  try {
+    const id = (await sha256(tok)).slice(0, 40);
+    if (await getDoc(env, 'appPushSubs/' + id)) { await deleteDoc(env, 'appPushSubs/' + id); await commitIncrements(env, 'appPush/info', { incr: { subscribers: -1 } }); }
+  } catch (e) { console.error('push forget', e.message); }
+}
 async function pushSubscribe(req, env) {
   await rateLimit(env, req, 'push', 10, 60);
   const b = await readJson(req, 2000), tok = String(b.token || '');
   if (!PUSH_TOK.test(tok)) throw new HttpError(400, 'Invalid request.');
   if (b.updates === true || b.updates === false) {
     await topicJoin(env, tok, b.updates);
+    // the phone's address changed: count the phone once, not twice
+    const oldTok = String(b.oldToken || '');
+    if (b.updates && oldTok !== tok && PUSH_TOK.test(oldTok)) await forgetSub(env, oldTok);
     if (b.updates && b.chatId) { try { await chatAuth(env, b.chatId, b.chatToken); await patchDoc(env, 'chats/' + b.chatId, { pushToken: tok }); } catch (_) { /* an old or ended chat does not stop the news sign-up */ } }
     return { ok: true, kind: 'updates', on: b.updates };
   }
@@ -218,7 +235,7 @@ async function adminPushSend(req, env) {
   const base = (env.SITE_URL || '').replace(/\/$/, '');
   const link = base + '/?source=push' + (page === 'chat' ? '&chat=open' : page === 'track' ? '#track' : page ? '#' + page : '');
   const tag = 'ubong-news';
-  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: PUSH_TOPIC, notification: { title, body: text }, data: { link, tag }, webpush: { headers: { Urgency: 'high', TTL: '259200' }, notification: { tag, renotify: true, icon: '/img/logo-84305b4a.webp', badge: '/img/app-icon-192-df8ede50.png' }, fcm_options: { link } } } }) });
+  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message: { topic: PUSH_TOPIC, notification: { title, body: text }, data: { link, tag }, webpush: { headers: { Urgency: 'high', TTL: '259200' }, notification: { tag, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } } }) });
   if (!r.ok) { const j = await r.json().catch(() => ({})); console.error('push send', r.status, JSON.stringify(j).slice(0, 300)); throw new HttpError(502, 'Google did not accept the notification. Please try again in a minute.'); }
   const d = await getDoc(env, 'appPush/info');
   const recent = [{ title, body: text, page, at: new Date().toISOString(), by: me.email || me.uid || '' }].concat(d && Array.isArray(d.data.recent) ? d.data.recent : []).slice(0, 15);
