@@ -227,6 +227,12 @@ r = await call('GET', '/api/chat/poll?chatId=' + cid + '&token=' + ctok, undefin
 ok('visitor sees the reply', j.msgs.length === 2 && j.msgs[1].from === 'admin' && !('by' in j.msgs[1]));
 r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'Thank you' }, CH); j = await r.json(); ok('visitor continues the chat', j.msgs.length === 3 && j.token === undefined);
 r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'closed' }, A('ue')); ok('staff can close a chat', r.status === 200 && store.get('chats/' + cid).fields.status.stringValue === 'closed');
+{ const pq = () => call('GET', '/api/chat/poll?chatId=' + cid + '&token=' + ctok, undefined, CH).then((x) => x.json());
+  let pj = await pq(); ok('chat: the visitor sees that the team closed the chat and when they saw it', pj.status === 'closed' && pj.seenAt && pj.msgs.filter((m) => m.from === 'visitor').every((m) => Date.parse(m.at) <= Date.parse(pj.seenAt)));
+  r = await call('POST', '/api/chat/send', { chatId: cid, token: ctok, text: 'One more question' }, CH); j = await r.json();
+  const last = j.msgs[j.msgs.length - 1]; ok('chat: a new visitor message reopens the chat and is not yet seen (one tick)', j.status === 'open' && Date.parse(last.at) > Date.parse(j.seenAt));
+  r = await call('POST', '/api/admin/chat/status', { id: cid, status: 'read' }, A('ue')); pj = await pq();
+  ok('chat: once the team opens it, the new message shows as seen (two ticks)', Date.parse(pj.msgs[pj.msgs.length - 1].at) <= Date.parse(pj.seenAt)); }
 // book shop
 env.PAYSTACK_SECRET_KEY = SECRET;
 const BK = { 'cf-connecting-ip': '8.8.8.8' }, buyer = { fullName: 'Tola Ade', email: 'Tola@Example.com', phone: '08031234567' };

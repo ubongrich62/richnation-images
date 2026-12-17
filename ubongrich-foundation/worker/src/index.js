@@ -907,18 +907,18 @@ async function chatSend(req, env, ctx) {
     await createDoc(env, 'chats', id, data);
   }
   if (isNew) ctx.waitUntil(notifyFoundation(env, 'New chat message' + (data.name ? ' from ' + data.name : ''), '<p><b>' + esc(data.name || 'A visitor') + '</b>' + (data.contact ? ' (' + esc(data.contact) + ')' : '') + ' wrote:</p><blockquote>' + esc(x.text) + '</blockquote><p>Open the admin portal, Live chat, to reply.</p>').catch((e) => console.error('chat notify', e.message)));
-  return { chatId: id, token: b.chatId ? undefined : tok, msgs: pubMsgs(data.msgs), status: 'open' };
+  return { chatId: id, token: b.chatId ? undefined : tok, msgs: pubMsgs(data.msgs), status: 'open', seenAt: data.seenAt || null };
 }
 async function chatPoll(req, env) {
   await rateLimit(env, req, 'chatp', 40, 60);
   const u = new URL(req.url), cur = await chatAuth(env, u.searchParams.get('chatId'), u.searchParams.get('token'));
-  return { msgs: pubMsgs(cur.data.msgs), status: cur.data.status || 'open' };
+  return { msgs: pubMsgs(cur.data.msgs), status: cur.data.status || 'open', seenAt: cur.data.seenAt || null };
 }
 async function adminChatReply(req, env) {
   await rateLimit(env, req, 'adm', 60, 60);
   const u = await who(req, env, STAFF_ALL);
   const x = check({ id: { req: 1, re: CHAT_ID }, text: { req: 1, min: 1, max: 2000 } }, await readJson(req));
-  const d = await chatAppend(env, x.id, { from: 'admin', text: x.text, at: new Date(), by: u.email || u.uid }, { unread: false, status: 'open' });
+  const d = await chatAppend(env, x.id, { from: 'admin', text: x.text, at: new Date(), by: u.email || u.uid }, { unread: false, status: 'open', seenAt: new Date() });
   const push = d.pushToken ? await pushCustomer(env, 'chats/' + x.id, d.pushToken, 'New reply from UbongRich Foundation', x.text.slice(0, 160), (env.SITE_URL || '').replace(/\/$/, '') + '/?chat=open', 'ubong-chat') : 'none';
   return { ok: true, msgs: d.msgs.length, push };
 }
@@ -927,7 +927,8 @@ async function adminChatStatus(req, env) {
   await who(req, env, STAFF_ALL);
   const x = check({ id: { req: 1, re: CHAT_ID }, status: { req: 1, in: ['open', 'closed', 'read'] } }, await readJson(req));
   if (!(await getDoc(env, 'chats/' + x.id))) throw new HttpError(404, 'Chat not found.');
-  const up = x.status === 'read' ? { unread: false } : { status: x.status, unread: false };
+  // seenAt: when the team last opened the chat; the visitor's messages up to then show two ticks (seen)
+  const up = x.status === 'read' ? { unread: false, seenAt: new Date() } : { status: x.status, unread: false, seenAt: new Date() };
   await patchDoc(env, 'chats/' + x.id, { ...up, updatedAt: new Date() });
   return { ok: true };
 }

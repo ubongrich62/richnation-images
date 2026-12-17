@@ -29,7 +29,7 @@ ctWire();$('#ccs').onclick=async()=>{try{await set(ref(rt,'site/chat'),{off:!$('
 m.querySelectorAll('[data-o]').forEach(li=>{li.onclick=()=>vChat(li.dataset.o);li.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();vChat(li.dataset.o)}}});
 if(cur){const b=$('#chm');b.scrollTop=b.scrollHeight;$('#chback').onclick=()=>vChat();
  if(cur.unread)api('/chat/status',{id:cur._id,status:'read'}).then(chatCount).catch(()=>{});
- $('#chs').onclick=async()=>{try{await api('/chat/status',{id:cur._id,status:cur.status==='closed'?'open':'closed'});vChat(cur._id)}catch(err){toast(err.message)}};
+ $('#chs').onclick=async()=>{const closing=cur.status!=='closed',b=$('#chs');b.disabled=true;try{await api('/chat/status',{id:cur._id,status:closing?'closed':'open'});CHATSIG='';if(closing){toast('Chat closed. The visitor sees that it was closed and can write again to reopen it.');vChat()}else{toast('Chat reopened.');vChat(cur._id)}}catch(err){b.disabled=false;toast('Could not change the chat: '+err.message)}};
  const t=$('#cht');const fine=matchMedia('(pointer:fine)').matches;t.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&(ev.ctrlKey||ev.metaKey||(fine&&!ev.shiftKey))){ev.preventDefault();$('#chf').requestSubmit()}});t.addEventListener('input',()=>{t.style.height='auto';t.style.height=Math.min(140,t.scrollHeight)+'px'});
  $('#chf').onsubmit=async ev=>{ev.preventDefault();const text=t.value.trim();if(!text)return;const sb=ev.target.querySelector('button');sb.disabled=true;try{const rr=await api('/chat/reply',{id:cur._id,text});t.value='';if(rr&&rr.push==='sent')toast('Sent. The visitor also got a pop-up on their phone.');vChat(cur._id)}catch(err){toast('Not sent: '+err.message);sb.disabled=false}}}
 chatCount();

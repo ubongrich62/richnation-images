@@ -1,18 +1,18 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.17.3",
+    "v": "2026.12.17.4",
     "notes": [
-      "Read our website in Yoruba, Igbo, Hausa, French, Spanish or Portuguese, as well as English and Pidgin.",
-      "Tap the globe at the top to choose your language."
+      "Chat: one tick means your message was sent; two orange ticks mean our team has seen it.",
+      "The Back button on the donation form is now easy to see.",
+      "Our chat assistant can now answer questions about receipts, My Giving, the Impact Map, volunteering, audiobooks and languages."
     ]
   },
   "admin": {
-    "v": "2026.12.17.3",
+    "v": "2026.12.17.4",
     "notes": [
-      "The dashboard no longer reloads while you are using it. It updates quietly only when you are not.",
-      "Live chat updates only when there is a new message, so the screen stays still.",
-      "Languages now has Yoruba, Igbo, Hausa, French, Spanish and Portuguese to check and correct."
+      "Closing a chat now closes it and takes you back to the list of chats.",
+      "Visitors now see two ticks once you have opened their chat."
     ]
   }
 }
