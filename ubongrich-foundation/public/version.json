@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.18.1",
+    "v": "2026.12.18.2",
     "notes": [
-      "Each audiobook now says who reads it: the author, another reader or an AI voice."
+      "Books marked free now show as free and need no payment.",
+      "Our new email address is info@richnationfoundation.com."
     ]
   },
   "admin": {
-    "v": "2026.12.18.1",
+    "v": "2026.12.18.2",
     "notes": [
-      "New: make an audiobook chapter from the book text with a computer voice (Books, then Audiobook).",
-      "Choose who reads each audiobook so buyers are told honestly."
+      "Ticking \"Give the e-book away free\" now always makes it free, even if a price is still filled in."
     ]
   }
 }

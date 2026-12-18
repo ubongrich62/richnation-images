@@ -4,7 +4,9 @@ function ubIc(k,sz){return'<svg class="ubic" width="'+(sz||18)+'" height="'+(sz|
 // ---- book shop (admin: Books and orders) and partners band (admin: Partners and sponsors)
 const bkE=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const bkM=(n,c)=>{try{return new Intl.NumberFormat('en-NG',{style:'currency',currency:c||'NGN',maximumFractionDigits:n%1?2:0}).format(n)}catch(_){return(c||'NGN')+' '+n}};
-function bookList(){const B=S.books||{};return Object.entries(B.items||{}).map(([id,b])=>({id,...b})).filter(b=>b&&b.title&&b.active!==false).sort((a,b)=>(a.order||0)-(b.order||0))}
+// A ticked "free" box always wins over an old price left in the price box
+function bkFreeFix(b){if(b.softFree)b.softPrice=0;if(b.audioFree)b.audioPrice=0;return b}
+function bookList(){const B=S.books||{};return Object.entries(B.items||{}).map(([id,b])=>bkFreeFix({id,...b})).filter(b=>b&&b.title&&b.active!==false).sort((a,b)=>(a.order||0)-(b.order||0))}
 const BKCURS=[['NGN','₦','Nigerian naira'],['USD','$','US dollar'],['GBP','£','British pound'],['EUR','€','Euro'],['CAD','C$','Canadian dollar'],['GHS','₵','Ghana cedi'],['KES','KSh','Kenyan shilling'],['ZAR','R','South African rand']];
 const BKFX={cur:(()=>{try{return localStorage.getItem('ubong_bkcur')||''}catch(_){return''}})(),rates:null,ld:0};let BKREV=null,BKREVld=0;
 const bkM2=(n,c)=>{try{return new Intl.NumberFormat('en',{style:'currency',currency:c,currencyDisplay:'narrowSymbol',maximumFractionDigits:n>=100?0:2}).format(n)}catch(_){return c+' '+n.toFixed(2)}};

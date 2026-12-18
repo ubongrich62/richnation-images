@@ -1,5 +1,5 @@
 # How to report a security problem with this website
-Contact: mailto:ubongrichfoundation1@gmail.com
+Contact: mailto:info@richnationfoundation.com
 Expires: 2027-12-31T23:59:00.000Z
 Preferred-Languages: en
 Policy: https://richnationfoundation.com/#terms

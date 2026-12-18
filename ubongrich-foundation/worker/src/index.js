@@ -1153,6 +1153,9 @@ async function bookInfo(env, id) {
   let b = null;
   try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + id + '.json'); if (r.ok) b = await r.json(); } catch (e) { console.error('book', e.message); }
   if (!b || b.active === false || !b.title) throw new HttpError(404, 'This book is not available right now.');
+  // a ticked "free" box always wins over an old price left in the price box
+  if (b.softFree) b.softPrice = 0;
+  if (b.audioFree) b.audioPrice = 0;
   return b;
 }
 // Delivery fees and days per place, set by staff in Shop settings (site/books/shipping). Most specific match wins:

@@ -602,6 +602,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await FB(D1, 4); j = await r.json(); ok('free book: the same order sent twice is not refused by the app rule', !/already/.test(j.error || ''), [r.status, j]);
   r = await FB(D1, 5); j = await r.json(); ok('free book: one free copy per phone', r.status === 422 && /already/.test(j.error));
   BOOKS.fa.freeNeedsApp = false; r = await FB(undefined, 6); ok('free book: books without the rule stay free for everyone', r.status === 200);
+  BOOKS.fa.softPrice = 3000; r = await FB(undefined, 7); j = await r.json(); ok('free book: the free tick wins over an old price left in the price box', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
   delete BOOKS.fa; delete env.DB;
 }
 {

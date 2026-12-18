@@ -25,7 +25,7 @@ const w=document.createElement('div');w.className='vid';if(v.title){const h=docu
 const f=document.createElement('div');f.className='vwrap';
 if(e.t==='i'){const i=document.createElement('iframe');i.src=e.s;i.loading='lazy';i.allowFullscreen=true;i.title=v.title||'Video';i.referrerPolicy='strict-origin-when-cross-origin';i.setAttribute('allow','encrypted-media; picture-in-picture; fullscreen');f.append(i)}else{const m=document.createElement('video');m.src=e.s;m.controls=true;m.preload='metadata';f.append(m)}
 w.append(f);box.firstChild.append(w)})}
-const DEF={email:'ubongrichfoundation1@gmail.com',phone:'+234 813 289 0774'};
+const DEF={email:'info@richnationfoundation.com',phone:'+234 813 289 0774'};
 function swapAll(a,b){const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns=[];while(w.nextNode())ns.push(w.currentNode);ns.forEach(n=>{if(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('script,style'))return;if(n.nodeValue.includes(a))n.nodeValue=n.nodeValue.split(a).join(b)});document.querySelectorAll('a[href]').forEach(l=>{const h=l.getAttribute('href');if(h&&h.includes(a))l.setAttribute('href',h.split(a).join(b))})}
 function updateCd(){const O=S.outreach||{},st=O.start||(S.settings&&S.settings.outreachStart)||'2027-01-06',en=O.end||(S.settings&&S.settings.outreachEnd)||'2027-01-09';const a=new Date(st+'T00:00:00+01:00'),z=new Date(new Date(en+'T00:00:00+01:00').getTime()+864e5),n=new Date(),d=Math.ceil((a-n)/864e5),c=$('#cd');if(c)c.textContent=isNaN(a)?'':n<a?d+(d===1?' day':' days')+' to go':n<z?'Happening now':''}
 function applySettings(){const s=S.settings||{};
