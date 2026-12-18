@@ -24,4 +24,4 @@ Disallow: /
 User-agent: meta-externalagent
 Disallow: /
 
-Sitemap: https://richnationfoundation.com/sitemap.xml
+Sitemap: https://ubongrichfoundation.com/sitemap.xml

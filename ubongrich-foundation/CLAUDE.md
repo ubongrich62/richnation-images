@@ -134,10 +134,15 @@ Brand colours: black, white and orange.
 - Honesty rule: each book has "Who reads the audiobook" (`audioNarrator`: author, ai, clone, person + `audioReader`). The Worker refuses to make AI audio unless it is set to `ai`. `narratorLine()` / `bkNarr()` show it on the book page, the listening page (`narr` on the order) and the email. Never label AI narration as read by the author; `clone` (AI copy of the author's voice) only with his written permission.
 
 ## Own domain (Dec 2026)
-- The site's address is https://richnationfoundation.com (registered at Cloudflare, attached to the Worker as a Custom Domain; www redirects to it). `SITE_URL` in `wrangler.jsonc` makes every email, receipt, push and payment link use it. The old `*.workers.dev` address stays on so apps installed from it keep working.
-- Firebase Auth > Authorized domains must list richnationfoundation.com and www.richnationfoundation.com (admin sign-in, My Giving).
+- The site's address is https://ubongrichfoundation.com (registered at Cloudflare, attached to the Worker as a Custom Domain; www redirects to it). `SITE_URL` in `wrangler.jsonc` makes every email, receipt, push and payment link use it. The old `*.workers.dev` address stays on so apps installed from it keep working.
+- Firebase Auth > Authorized domains must list ubongrichfoundation.com and www.ubongrichfoundation.com (admin sign-in, My Giving).
 
 ## Announcement times, search logo and speed (Dec 2026, release 2026.12.18.3)
 - Announcement bar (`site/announce`): besides the dates, the admin can set start/end times and "Or keep it showing for" N seconds/minutes/hours/days. Saving stores exact moments `startAt`/`endAt` (ms; the earliest end wins; `durFrom` keeps the duration's start when only the wording is edited). The site (`announce()`) uses them when present, else the old date-only fields, and shows or hides the bar on time with a timer.
-- Search and tabs: `/favicon.ico`, `/img/favicon-96-*.png`, canonical and og tags, Organization/WebSite structured data with the logo, and `/sitemap.xml` (listed in robots.txt) all use https://richnationfoundation.com.
+- Search and tabs: `/favicon.ico`, `/img/favicon-96-*.png`, canonical and og tags, Organization/WebSite structured data with the logo, and `/sitemap.xml` (listed in robots.txt) all use https://ubongrichfoundation.com.
 - Speed: smaller picture copies (`logo-256-*`, `mark-520/760-*`, `photos/hope/hNN-800.webp` via srcset); `/api/content` starts downloading from an inline script in the head (`window.__ubCP`); effects pause when off screen or the tab is hidden, the pointer canvas only runs while there is something to draw, CSS animations pause in sections that are off screen (`.ub-offs`), and the slider progress bar animates with transform (no layout every frame). New admin uploads are saved as WebP when the browser supports it. Keep animations on transform/opacity where possible.
+
+## New main address (Dec 2026, release 2026.12.18.4)
+- The main address is now https://ubongrichfoundation.com and the email is info@ubongrichfoundation.com (Cloudflare Email Routing to the Gmail). Firebase email domain, Resend domain, DMARC and the www redirect are set up for it.
+- The old name richnationfoundation.com is kept and redirects to the new one with a Cloudflare Redirect Rule, so old links, flyers and installed apps keep working. Do not delete it.
+- Payment webhooks (POST) must point at the new name or the workers.dev address, never at a redirected address.

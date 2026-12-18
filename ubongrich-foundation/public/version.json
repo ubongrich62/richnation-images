@@ -1,17 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.18.3",
+    "v": "2026.12.18.4",
     "notes": [
-      "The site loads faster and uses less battery on phones.",
-      "Our logo now shows in browser tabs and search results."
+      "Our new website address is ubongrichfoundation.com.",
+      "Our new email is info@ubongrichfoundation.com."
     ]
   },
   "admin": {
-    "v": "2026.12.18.3",
+    "v": "2026.12.18.4",
     "notes": [
-      "Announcement bar: set exact start and end times, or keep it for a number of seconds, minutes, hours or days.",
-      "New pictures upload smaller (WebP), so pages load faster."
+      "The site now uses ubongrichfoundation.com and info@ubongrichfoundation.com."
     ]
   }
 }
