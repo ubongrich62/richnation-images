@@ -89,12 +89,20 @@ export async function psVerify(env, reference) {
 }
 
 // ---- transactional email (Resend). Returns 'sent' | 'failed' | 'not_configured'
+// Why the last email failed (Resend's own words), so the admin can see it next to the order.
+export let lastEmailError = '';
 export async function sendEmail(env, { to, subject, html, text, attachments }) {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) return 'not_configured';
+  lastEmailError = '';
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) { lastEmailError = 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).'; return 'not_configured'; }
   try {
     const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, attachments: attachments && attachments.length ? attachments : undefined }) });
-    return r.ok ? 'sent' : 'failed';
-  } catch { return 'failed'; }
+    if (r.ok) return 'sent';
+    let why = '';
+    try { const j = await r.json(); why = String(j.message || j.error || j.name || ''); } catch { /* not JSON */ }
+    lastEmailError = ('Resend said (' + r.status + '): ' + (why || 'no reason given')).slice(0, 300);
+    console.error('email', lastEmailError);
+    return 'failed';
+  } catch (e) { lastEmailError = 'Could not reach Resend: ' + String(e && e.message || e).slice(0, 200); console.error('email', lastEmailError); return 'failed'; }
 }
 export const emailShell = (title, bodyHtml) => `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#111"><div style="background:#F58220;padding:18px 22px;font-weight:700;font-size:18px">UBONGRICH FOUNDATION</div><div style="padding:22px;border:1px solid #F2F2F2"><h2 style="margin:0 0 12px">${esc(title)}</h2>${bodyHtml}<p style="color:#808080;font-size:13px;margin-top:24px">Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p></div></div>`;
 

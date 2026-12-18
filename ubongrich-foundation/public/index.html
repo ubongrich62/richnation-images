@@ -843,6 +843,12 @@ html.fx-tilt3d .hero .mark::before{content:"";position:absolute;inset:0;z-index:
 
 /* decorations off screen stop animating (saves phone battery); they carry on when scrolled back into view */
 .ub-offs,.ub-offs *,.ub-offs *::before,.ub-offs *::after{animation-play-state:paused!important}
+
+/* Motion pack "Off" (Style Studio): nothing moves anywhere, the fastest setting for slow phones.
+   Animations jump straight to their end, so nothing stays hidden. The opening screen is left alone. */
+html[data-motion=off] body *:not(#asp):not(#asp *),html[data-motion=off] body *:not(#asp):not(#asp *)::before,html[data-motion=off] body *:not(#asp):not(#asp *)::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.001s!important;transition-delay:0s!important}
+html[data-motion=off]{scroll-behavior:auto!important}
+html[data-motion=off] #fxaur,html[data-motion=off] .deco{display:none!important}
 </style>
 <style id="sr2-css">
 /* ===== showroom templates: cards, 3D gallery, reel, spotlight ===== */
@@ -2194,7 +2200,7 @@ r.style.setProperty('--o',hex(s.accent)?s.accent:'#F58220');r.style.setProperty(
 const F={manrope:'Manrope,sans-serif',serif:"'DM Serif Display',Georgia,serif",system:'system-ui,-apple-system,Segoe UI,sans-serif',georgia:'Georgia,serif'};r.style.setProperty('--hf',F[s.font]||F.manrope);
 const g=(k,d)=>s[k]==null||s[k]===''?d:Number(s[k]),b=g('gBright',100),c=g('gContrast',100),sa=g('gSaturate',100),hu=g('gHue',0),se=g('gSepia',0),bl=g('gBlur',0);
 r.style.setProperty('--grade',(b===100&&c===100&&sa===100&&hu===0&&se===0&&bl===0)?'none':'brightness('+b+'%) contrast('+c+'%) saturate('+sa+'%) hue-rotate('+hu+'deg) sepia('+se+'%) blur('+bl+'px)');
-const shp=['round','soft','sharp'].includes(s.shape)?s.shape:'round';r.dataset.shape=shp;r.dataset.motion=['lively','calm','off'].includes(s.motion)?s.motion:'lively';r.style.setProperty('--radius',Math.min(40,Math.max(0,g('radius',0)||({round:22,soft:10}[shp]||0)))+'px');r.dataset.reveal=s.reveal||'fade-up';r.dataset.speed=s.speed||'normal';r.dataset.ih=s.imgHover||'none';r.dataset.vf=s.videoFrame||'none';
+const shp=['round','soft','sharp'].includes(s.shape)?s.shape:'round';r.dataset.shape=shp;r.dataset.motion=['lively','calm','off'].includes(s.motion)?s.motion:'lively';try{const nc=navigator.connection||{};if(r.dataset.motion==='lively'&&(nc.saveData||(navigator.deviceMemory&&navigator.deviceMemory<=2)))r.dataset.motion='calm'}catch(_){}r.style.setProperty('--radius',Math.min(40,Math.max(0,g('radius',0)||({round:22,soft:10}[shp]||0)))+'px');r.dataset.reveal=s.reveal||'fade-up';r.dataset.speed=s.speed||'normal';r.dataset.ih=s.imgHover||'none';r.dataset.vf=s.videoFrame||'none';
 ['grain','vignette','glow','kb','shimmer','progress','spotlight','parallax'].forEach(k=>r.classList.toggle('fx-'+k,!!s[k]));
 if(!$('#fxp'))['fxp','fxs','fxg','fxv','fxo','fxt'].forEach(id=>{const d=mk('div');d.id=id;d.setAttribute('aria-hidden','true');document.body.append(d)});
 const t=$('#fxt');t.style.background=hex(s.tint)?s.tint:'transparent';t.style.opacity=String(Math.min(.8,Math.max(0,g('tintOpacity',0))/100));t.style.mixBlendMode=['multiply','overlay','soft-light','color','screen'].includes(s.tintBlend)?s.tintBlend:'overlay';

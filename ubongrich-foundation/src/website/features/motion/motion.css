@@ -149,3 +149,9 @@ html.fx-tilt3d .hero .mark::before{content:"";position:absolute;inset:0;z-index:
 
 /* decorations off screen stop animating (saves phone battery); they carry on when scrolled back into view */
 .ub-offs,.ub-offs *,.ub-offs *::before,.ub-offs *::after{animation-play-state:paused!important}
+
+/* Motion pack "Off" (Style Studio): nothing moves anywhere, the fastest setting for slow phones.
+   Animations jump straight to their end, so nothing stays hidden. The opening screen is left alone. */
+html[data-motion=off] body *:not(#asp):not(#asp *),html[data-motion=off] body *:not(#asp):not(#asp *)::before,html[data-motion=off] body *:not(#asp):not(#asp *)::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.001s!important;transition-delay:0s!important}
+html[data-motion=off]{scroll-behavior:auto!important}
+html[data-motion=off] #fxaur,html[data-motion=off] .deco{display:none!important}

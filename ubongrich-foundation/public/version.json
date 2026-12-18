@@ -10,7 +10,8 @@
   "admin": {
     "v": "2026.12.18.5",
     "notes": [
-      "Book shop settings: choose how many free books each email can get, and send free books by email only."
+      "Book shop settings: choose how many free books each email can get.",
+      "Each book order now shows whether the email reached the buyer, and why not."
     ]
   }
 }

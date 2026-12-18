@@ -18,7 +18,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.includes('securetoken@system.gserviceaccount.com')) return R({ keys: [jwk] });
   if (url.startsWith('https://oauth2.googleapis.com')) return R({ access_token: 'T', expires_in: 3600 });
   if (url.startsWith('https://open.er-api.com')) return R({ result: 'success', rates: { USD: 1, NGN: 1500, GBP: 0.8, JPY: 150, EUR: 0.9 }, time_last_update_utc: 'today' });
-  if (url.startsWith('https://api.resend.com')) { emails.push(JSON.parse(init.body)); return R({ id: 'e' }); }
+  if (url.startsWith('https://api.resend.com')) { if (FREE.mailFail) return R({ statusCode: 403, name: 'validation_error', message: 'This API key is restricted to another domain.' }, 403); emails.push(JSON.parse(init.body)); return R({ id: 'e' }); }
   if (url.startsWith('https://api.paystack.co/transaction/initialize')) { const b = JSON.parse(init.body); ps.set(b.reference, { id: 99, status: 'abandoned', reference: b.reference, amount: b.amount, currency: b.currency, paid_at: null, channel: 'card', metadata: b.metadata }); return R({ status: true, data: { authorization_url: 'https://checkout.paystack.com/x_' + b.reference, access_code: 'AC' } }); }
   if (url.startsWith('https://api.paystack.co/transaction/verify/')) { const r = decodeURIComponent(url.split('/').pop()); return ps.has(r) ? R({ status: true, data: ps.get(r) }) : R({ status: false }, 400); }
   if (url.startsWith('https://api.telegram.org/bot')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
@@ -617,7 +617,10 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await FE('fa', 'new.reader@gmail.com', 1); j = await r.json(); ok('free book: the same order sent again is not refused', r.status === 200, [r.status, j]);
   FREE.per = 1; FREE.only = false; r = await FE('fc', 'third@outlook.com', 6); j = await r.json(); ok('free book: the admin can show the download link on the screen again', r.status === 200 && j.downloadUrl, j);
   BOOKS.fc.softFree = false; BOOKS.fc.softPrice = 1500; r = await FE('fc', 'newreader@gmail.com', 7); j = await r.json(); ok('free book: paid books are never limited by the free rule', r.status === 200 && j.authorizationUrl, [r.status, j]);
-  FREE.only = null; delete BOOKS.fb; delete BOOKS.fc;
+  FREE.only = null; FREE.mailFail = true; BOOKS.fd = { title: 'Mail Test', softFree: true, currency: 'NGN' };
+  r = await FE('fd', 'mail.fail@example.net', 9); j = await r.json(); FREE.mailFail = false;
+  const fo = store.get('bookOrders/' + j.reference).fields; ok('free book: if the email fails, the link shows on the screen and the reason is saved for the admin', r.status === 200 && j.downloadUrl && fo.buyerEmail.stringValue === 'failed' && /restricted to another domain/.test(fo.buyerEmailError.stringValue), [j, fo && fo.buyerEmailError]);
+  delete BOOKS.fb; delete BOOKS.fc; delete BOOKS.fd;
   BOOKS.fa.softPrice = 3000; r = await FE('fa', 'price.box@example.org', 8); j = await r.json(); ok('free book: the free tick wins over an old price left in the price box', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
   delete BOOKS.fa; delete env.DB;
 }

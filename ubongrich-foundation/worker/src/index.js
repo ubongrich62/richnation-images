@@ -1,5 +1,6 @@
 // UbongRich Foundation donation API (Cloudflare Worker). Serves /api/* and falls through to static assets.
 import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, listWhere, countWhere, FsError, token as gToken } from './firestore.js';
+import * as LIB from './lib.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, sendEmail, emailShell, esc, money } from './lib.js';
 import { receiptPdf, b64 } from './receipt.js';
 
@@ -1372,7 +1373,7 @@ async function bookEmail(env, o) {
   const attachments = await bookReceiptAttach(env, o);
   if (attachments) html = withReceiptNote(html);
   const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId, attachments });
-  await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st }).catch(() => {});
+  await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st, buyerEmailError: st === 'sent' ? null : LIB.lastEmailError || null, buyerEmailAt: new Date() }).catch(() => {});
   return st;
 }
 // Marks a book order paid once Paystack confirms the amount. Safe to call more than once.
@@ -1810,7 +1811,7 @@ async function adminBookResend(req, env) {
   if (Object.keys(up).length) await patchDoc(env, 'bookOrders/' + x.id, up);
   const st = await bookEmail(env, { ...o, ...up });
   await audit(env, u, 'book_email_resent', x.id, st);
-  return { ok: true, email: st, downloadUrl: up.dlToken ? (o.format === 'audio' ? siteBase(env) + listenPath(x.id, up.dlToken) : dlLink(env, x.id, up.dlToken)) : null };
+  return { ok: true, email: st, why: st === 'sent' ? '' : LIB.lastEmailError, downloadUrl: up.dlToken ? (o.format === 'audio' ? siteBase(env) + listenPath(x.id, up.dlToken) : dlLink(env, x.id, up.dlToken)) : null };
 }
 
 // ---- Public site content and uploaded pictures, served by Cloudflare so visitors never download them from Firebase.
