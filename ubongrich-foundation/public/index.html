@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.18.5">
+<meta name="ub-build" content="2026.12.18.6">
 <script>/* start downloading the site content straight away, while the page is still loading (used once by cfContent) */if(!/[?&](admin|edit)(=|&|$)/.test(location.search)&&!window.UBONG_API_BASE)window.__ubCP=fetch('/api/content',{headers:{accept:'application/json'}}).catch(function(){return null});</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
@@ -1538,7 +1538,7 @@ const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
 // Visitors get the site content and uploaded pictures from Cloudflare (cached, no Firebase download). If that fails, the Firebase way below is used.
 const CFAPI=(window.UBONG_API_BASE||'').replace(/\/$/,''),CF_ADM=/[?&]admin(=|&|$)/.test(location.search);let MOK=null;
 async function cfContent(){const pre=!CFAPI&&window.__ubCP;window.__ubCP=null;const r=(pre&&await pre)||await fetch(CFAPI+'/api/content',{headers:{accept:'application/json'}});if(!r.ok||!/json/.test(r.headers.get('content-type')||''))throw 0;const j=await r.json();if(!j||typeof j!=='object'||!j.site||typeof j.site!=='object')throw 0;return j}
-async function cfMedia(id){if(CF_ADM||MOK===false)return null;const u=CFAPI+'/api/media/'+encodeURIComponent(id);try{const r=await fetch(u);const t=r.headers.get('x-media');if(r.ok&&t==='ok'&&/^image\//.test(r.headers.get('content-type')||'')){MOK=true;return u}if(r.status===404&&t==='none'){MOK=true;return ''}}catch(_){}MOK=false;return null}
+async function cfMedia(id){if(CF_ADM||MOK===false)return null;const u=CFAPI+'/api/media/'+encodeURIComponent(id);try{const r=await fetch(u+'?w=160');const t=r.headers.get('x-media');if(r.ok&&t==='ok'&&/^image\//.test(r.headers.get('content-type')||'')){MOK=true;return u}if(r.status===404&&t==='none'){MOK=true;return ''}}catch(_){}MOK=false;return null}
 function refPath(r){try{return decodeURIComponent(new URL(r.toString()).pathname)}catch(_){return(r&&r.path)||''}}
 function wrapFS(f){let t=null;const touch=ps=>{if(!ps.some(p=>PUB_RE.test(p)))return;clearTimeout(t);t=setTimeout(()=>f.set(f.ref(db,'pubver'),Date.now()).catch(()=>{}),300)};
 return{...f,set:(r,v)=>f.set(r,v).then(x=>{touch([refPath(r)]);return x}),remove:r=>f.remove(r).then(x=>{touch([refPath(r)]);return x}),
@@ -1556,7 +1556,7 @@ async function loadContent(){let P=null,d=null;if(!CF_ADM){try{const j=await cfC
 if(!P){d=await fb();if(!d)return;P=await pubData(d)}await loadSite(d,P.site);
 try{const L=Object.values(P.stories||{}).filter(x=>x&&x.published!==false).sort((a,b)=>+new Date(b.date)-+new Date(a.date));
 const box=$('#story-list');if(L.length){$('#story-empty').hidden=true;L.forEach(x=>{const a=document.createElement('article');
-if(x.imageUrl){const i=document.createElement('img');i.alt=x.imageAlt||'';i.loading='lazy';resolveSrc(x.imageUrl).then(u=>{if(u)i.src=u;else i.remove()});a.append(i)}
+if(x.imageUrl){const i=document.createElement('img');i.alt=x.imageAlt||'';i.loading='lazy';resolveSrc(x.imageUrl).then(u=>{if(u)mSrc(i,u);else i.remove()});a.append(i)}
 const m=document.createElement('small'),dt=new Date(x.date);m.textContent=[x.category,isNaN(dt)?'':dt.toLocaleDateString('en-GB',{dateStyle:'long',timeZone:'UTC'})].filter(Boolean).join(' · ');
 const h=document.createElement('h3');h.textContent=x.title||'';const p=document.createElement('p');p.textContent=x.intro||'';a.append(m,h,p);
 if(/^https:\/\//.test(x.url||'')){const l=document.createElement('a');l.href=x.url;l.textContent='Read more';l.target='_blank';l.rel='noopener';a.append(l)}box.append(a)})}}catch(_){}
@@ -1603,7 +1603,9 @@ if(s.heroLine1||s.heroLine2){const h=$('.hero h1');h.innerHTML='';[s.heroLine1,s
 const so=$('#social');so.innerHTML='';[['facebook','Facebook'],['x','X'],['instagram','Instagram'],['youtube','YouTube'],['tiktok','TikTok']].forEach(([k,n])=>{if(/^https:\/\//.test(s[k]||'')){const li=document.createElement('li'),a=document.createElement('a');a.href=s[k];a.textContent=n;a.target='_blank';a.rel='noopener';li.append(a);so.append(li)}});
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
-async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)im.src=u}
+// Pictures from /api/media get a srcset, so phones download a small WebP copy (160-1280 px) instead of the full upload.
+const MW=[160,320,480,640,960,1280];function mSrc(im,u){if(/\/api\/media\/[A-Za-z0-9_-]+$/.test(u)){const z='(max-width:700px) 100vw, 50vw';im.sizes=im.dataset.sz||(im.loading==='lazy'?'auto, '+z:z);im.srcset=MW.map(w=>u+'?w='+w+' '+w+'w').join(', ');im._ms=1}else if(im._ms){im.removeAttribute('srcset');im.removeAttribute('sizes');im._ms=0}im.src=u}
+async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)mSrc(im,u)}
 async function loadSite(d,raw){if(raw===undefined){siteReveal();return}
 const js=JSON.stringify(raw);let same=false;try{same=localStorage.getItem(SITE_CACHE)===js;localStorage.setItem(SITE_CACHE,js)}catch(_){}
 if(same&&S._cached){siteReveal();return}
@@ -1890,7 +1892,7 @@ const hrefOf=u=>{u=String(u||'').trim();if(!u)return'';if(PAGE_IDS.includes(u))r
 const extA=h=>/^https:/.test(h)?' target="_blank" rel="noopener"':'';
 const paras=t=>String(t||'').split(/\n{2,}/).filter(x=>x.trim()).map(x=>'<p>'+dE(x).replace(/\n/g,'<br>')+'</p>').join('');
 const lns=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean);
-const mImg=(v,alt,cls)=>{const i=document.createElement('img');i.alt=alt||'';i.loading='lazy';if(cls)i.className=cls;resolveSrc(v).then(u=>{if(u)i.src=u;else i.remove()});return i};
+const mImg=(v,alt,cls)=>{const i=document.createElement('img');i.alt=alt||'';i.loading='lazy';if(cls)i.className=cls;resolveSrc(v).then(u=>{if(u)mSrc(i,u);else i.remove()});return i};
 const ytId=u=>{const m=String(u||'').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);return m?m[1]:''};
 const withAuto=(src,ap)=>{if(!ap)return src;return src+(src.includes('?')?'&':'?')+(src.includes('youtube')?'autoplay=1&rel=0&modestbranding=1':src.includes('vimeo')?'autoplay=1':'autoplay=true')};
 function playerEl(url,o){o=o||{};const e=embed(url);if(!e)return null;let x;if(e.t==='i'){x=document.createElement('iframe');x.src=withAuto(e.s,o.auto);x.allowFullscreen=true;x.title=o.title||'Video';x.setAttribute('allow','autoplay; encrypted-media; picture-in-picture; fullscreen');x.referrerPolicy='strict-origin-when-cross-origin'}else{x=document.createElement('video');x.src=e.s;x.controls=true;x.playsInline=true;x.preload='metadata';if(o.loop)x.loop=true;if(o.auto){x.autoplay=true;x.muted=true}}return x}
@@ -2010,7 +2012,7 @@ function bkLoadRev(force){if((BKREV&&!force)||BKREVld)return Promise.resolve(BKR
 function bkPriceHTML(b){const dp=bkDisc(b),cur=b.currency||'NGN';let h='';if(b.softPrice>0||b.softFree)h+='<span><em>E-book</em><i class="pv">'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):'<b>Free</b>')+'</i></span>';if(b.hardPrice>0)h+='<span><em>Hard copy</em><i class="pv">'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+'</i></span>';if(bkAud(b))h+='<span><em>Audiobook</em><i class="pv">'+(b.audioPrice>0?bkPrice(bkUnit(b,'audio'),cur,dp?+b.audioPrice:0):'<b>Free</b>')+'</i></span>';return h}
 // currency change: only the prices are rewritten, so the cards do not disappear and animate in again
 function bkRepaint(){const L=bookList();document.querySelectorAll('.bk[data-bid]').forEach(a=>{const b=L.find(x=>x.id===a.dataset.bid),p=a.querySelector('.bkp');if(b&&p)p.innerHTML=bkPriceHTML(b)})}
-function bookCard(b){const a=mk('article','bk');a.dataset.mo='rise';a.dataset.bid=b.id;const c=mk('button','bkc');c.type='button';c.dataset.bk=b.id;c.setAttribute('aria-label','About '+b.title);const t=mk('span','b3d');if(b.cover){const im=mk('img');im.alt='Cover of '+b.title;im.loading='lazy';t.append(im);setImg(im,b.cover)}else{const s=mk('span','bkt');s.textContent=b.title;t.append(s)}c.append(t);a.append(c);
+function bookCard(b){const a=mk('article','bk');a.dataset.mo='rise';a.dataset.bid=b.id;const c=mk('button','bkc');c.type='button';c.dataset.bk=b.id;c.setAttribute('aria-label','About '+b.title);const t=mk('span','b3d');if(b.cover){const im=mk('img');im.alt='Cover of '+b.title;im.loading='lazy';im.width=190;im.height=285;im.dataset.sz='190px';t.append(im);setImg(im,b.cover)}else{const s=mk('span','bkt');s.textContent=b.title;t.append(s)}c.append(t);a.append(c);
 const dp=bkDisc(b);if(dp){const g=mk('span','bkoff');g.textContent='-'+dp+'%';a.append(g)}
 if(b.badge){const g=mk('span','bkbadge');g.textContent=b.badge;a.append(g)}
 const h=mk('h3');h.textContent=b.title;a.append(h);if(b.author){const p=mk('p','bka');p.textContent='by '+b.author;a.append(p)}
@@ -2045,7 +2047,7 @@ bkOpen('<div class="bkhd"><span class="b3d" id="bkmc"></span><div><h2 id="bkmt">
 (b.freeNeedsApp===true?'<div class="bkpre bkreq" id="bkreq" hidden></div>':'')+'<div class="bktot"><span>Total</span><span id="bkt"></span></div><p id="bkfx" class="bkfx" hidden></p><p class="err" id="bkerr" role="alert"></p><button class="btn" type="submit" style="width:100%" id="bkgo">Continue</button><p class="note" style="font-size:.82rem;color:#666;margin-top:8px">Payments are processed securely by Paystack. Your e-book link is shown here and sent to your email.</p></form><section class="bkrev" id="bkrv" aria-labelledby="bkrvh"><h3 id="bkrvh">Ratings and reviews</h3><div id="bkrvb"><p class="mute">Loading reviews...</p></div></section>');
 bkm.querySelectorAll('[data-jump]').forEach(x=>x.onclick=e=>{e.preventDefault();$('#bkrv').scrollIntoView({behavior:'smooth',block:'start'})});bkRevRender(b);bkLoadRev(true).then(()=>{if(BKCUR===b)bkRevRender(b)});
 const sb=$('#bksmp');if(sb)sb.onclick=()=>{const a=$('#bksma');a.hidden=false;sb.hidden=true;a.play().catch(()=>{})};
-const cv=$('#bkmc');if(b.cover){const im=mk('img');im.alt='';cv.append(im);setImg(im,b.cover)}
+const cv=$('#bkmc');if(b.cover){const im=mk('img');im.alt='';im.width=190;im.height=285;cv.append(im);setImg(im,b.cover)}
 const f=$('#bkf'),upd=()=>{const fm=(f.querySelector('[name=fmt]:checked')||{}).value,isH=fm==='hard',q=Math.min(50,Math.max(1,parseInt($('#bkq').value)||1));$('#bka').hidden=!isH;const hn=$('#bkhint');if(hn)hn.hidden=isH;const pw=$('#bkpw');if(pw)pw.hidden=!isH;shDatalists();const z=isH?shZone({country:$('#bkco').value,state:$('#bks').value,city:$('#bkc').value}):null,dfee=z&&!z.none&&z.fee!=null?z.fee:(+b.deliveryFee||0),sp=$('#bkship');if(sp){sp.hidden=!isH||!z;sp.classList.toggle('no',!!(z&&z.none));if(isH&&z)sp.innerHTML=z.none?'Sorry, we do not deliver to this country yet. Please contact us and we will find a way.':ubIc('truck')+' Delivery to <b>'+bkE(z.name)+'</b>: <b>'+(dfee>0?bkE(bkM(dfee,cur)):'Free')+'</b> &middot; arrives in <b>'+(z.minDays===z.maxDays?z.minDays:z.minDays+'&ndash;'+z.maxDays)+' working days</b> (about '+bkE(dShort(shWork(z.minDays).toISOString()))+(z.maxDays!==z.minDays?' &ndash; '+bkE(dShort(shWork(z.maxDays).toISOString())):'')+' after it is sent)<details><summary>See all delivery fees</summary>'+shTable(cur)+'</details>'}const tot=Math.round((isH?bkUnit(b,false)*q+dfee:bkUnit(b,fm==='audio'?'audio':true))*100)/100;$('#bkt').textContent=tot>0?bkM(tot,cur):'Free';bkReq(b,tot);const cx=tot>0&&bkConv(tot,cur),fx=$('#bkfx');fx.hidden=!cx;if(cx)fx.textContent='About '+bkM2(cx.v,cx.to)+'. You pay '+bkM(tot,cur)+'; your bank converts it at its own rate.';const pre=isH&&bkPre(b,q),st=bkStock(b),pn=$('#bkpre');pn.hidden=!pre;if(pre)pn.innerHTML=b.preorder===true?ubIc('cal')+' This is a <b>pre-order</b>. We send your copy as soon as it is ready'+(b.releaseDate?' (from '+bkE(bkDate(b.releaseDate))+')':'')+'.':st===0?ubIc('cal')+' Out of stock. Your order becomes a <b>pre-order</b> and we send it as soon as new copies arrive.':ubIc('cal')+' Only '+st+' in stock. Your order becomes a <b>pre-order</b> and we send it when enough copies are ready.';const pd=isH&&(f.querySelector('[name=pay]:checked')||{}).value==='delivery';$('#bkgo').textContent=tot===0?'Get it now':pre?(pd?'Place my pre-order':'Pre-order: pay '+bkM(tot,cur)):pd?'Place my order':'Pay '+bkM(tot,cur)};
 f.addEventListener('input',upd);f.addEventListener('change',upd);$('#bkc').addEventListener('change',()=>{if(!$('#bks').value.trim()){const st=shStateOfCity($('#bkco').value||'Nigeria',$('#bkc').value);if(st){$('#bks').value=st;upd()}}});upd();
 f.onsubmit=async e=>{e.preventDefault();const er=$('#bkerr');er.textContent='';const fm=(f.querySelector('[name=fmt]:checked')||{}).value;if(!fm){er.textContent='Please choose a format.';return}

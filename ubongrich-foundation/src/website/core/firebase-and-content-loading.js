@@ -7,7 +7,7 @@ const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
 // Visitors get the site content and uploaded pictures from Cloudflare (cached, no Firebase download). If that fails, the Firebase way below is used.
 const CFAPI=(window.UBONG_API_BASE||'').replace(/\/$/,''),CF_ADM=/[?&]admin(=|&|$)/.test(location.search);let MOK=null;
 async function cfContent(){const pre=!CFAPI&&window.__ubCP;window.__ubCP=null;const r=(pre&&await pre)||await fetch(CFAPI+'/api/content',{headers:{accept:'application/json'}});if(!r.ok||!/json/.test(r.headers.get('content-type')||''))throw 0;const j=await r.json();if(!j||typeof j!=='object'||!j.site||typeof j.site!=='object')throw 0;return j}
-async function cfMedia(id){if(CF_ADM||MOK===false)return null;const u=CFAPI+'/api/media/'+encodeURIComponent(id);try{const r=await fetch(u);const t=r.headers.get('x-media');if(r.ok&&t==='ok'&&/^image\//.test(r.headers.get('content-type')||'')){MOK=true;return u}if(r.status===404&&t==='none'){MOK=true;return ''}}catch(_){}MOK=false;return null}
+async function cfMedia(id){if(CF_ADM||MOK===false)return null;const u=CFAPI+'/api/media/'+encodeURIComponent(id);try{const r=await fetch(u+'?w=160');const t=r.headers.get('x-media');if(r.ok&&t==='ok'&&/^image\//.test(r.headers.get('content-type')||'')){MOK=true;return u}if(r.status===404&&t==='none'){MOK=true;return ''}}catch(_){}MOK=false;return null}
 function refPath(r){try{return decodeURIComponent(new URL(r.toString()).pathname)}catch(_){return(r&&r.path)||''}}
 function wrapFS(f){let t=null;const touch=ps=>{if(!ps.some(p=>PUB_RE.test(p)))return;clearTimeout(t);t=setTimeout(()=>f.set(f.ref(db,'pubver'),Date.now()).catch(()=>{}),300)};
 return{...f,set:(r,v)=>f.set(r,v).then(x=>{touch([refPath(r)]);return x}),remove:r=>f.remove(r).then(x=>{touch([refPath(r)]);return x}),
@@ -25,7 +25,7 @@ async function loadContent(){let P=null,d=null;if(!CF_ADM){try{const j=await cfC
 if(!P){d=await fb();if(!d)return;P=await pubData(d)}await loadSite(d,P.site);
 try{const L=Object.values(P.stories||{}).filter(x=>x&&x.published!==false).sort((a,b)=>+new Date(b.date)-+new Date(a.date));
 const box=$('#story-list');if(L.length){$('#story-empty').hidden=true;L.forEach(x=>{const a=document.createElement('article');
-if(x.imageUrl){const i=document.createElement('img');i.alt=x.imageAlt||'';i.loading='lazy';resolveSrc(x.imageUrl).then(u=>{if(u)i.src=u;else i.remove()});a.append(i)}
+if(x.imageUrl){const i=document.createElement('img');i.alt=x.imageAlt||'';i.loading='lazy';resolveSrc(x.imageUrl).then(u=>{if(u)mSrc(i,u);else i.remove()});a.append(i)}
 const m=document.createElement('small'),dt=new Date(x.date);m.textContent=[x.category,isNaN(dt)?'':dt.toLocaleDateString('en-GB',{dateStyle:'long',timeZone:'UTC'})].filter(Boolean).join(' · ');
 const h=document.createElement('h3');h.textContent=x.title||'';const p=document.createElement('p');p.textContent=x.intro||'';a.append(m,h,p);
 if(/^https:\/\//.test(x.url||'')){const l=document.createElement('a');l.href=x.url;l.textContent='Read more';l.target='_blank';l.rel='noopener';a.append(l)}box.append(a)})}}catch(_){}

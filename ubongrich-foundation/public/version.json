@@ -1,17 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.18.5",
+    "v": "2026.12.18.6",
     "notes": [
-      "Free books are now sent to your email.",
-      "Each email address can get a limited number of free books."
+      "Pictures and book covers now load much faster.",
+      "Phones download smaller pictures, saving your data."
     ]
   },
   "admin": {
-    "v": "2026.12.18.5",
+    "v": "2026.12.18.6",
     "notes": [
-      "Book shop settings: choose how many free books each email can get.",
-      "Each book order now shows whether the email reached the buyer, and why not."
+      "Pictures you upload are now shrunk automatically for faster pages."
     ]
   }
 }

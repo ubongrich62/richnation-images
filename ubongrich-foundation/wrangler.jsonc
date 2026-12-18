@@ -6,6 +6,7 @@
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "ubongrich-media" }],
+  "images": { "binding": "IMAGES" },
   "d1_databases": [{ "binding": "DB", "database_name": "ubongrich-db", "database_id": "3da21028-6c64-4f87-aa41-f29a19ebf306" }],
   "vars": {
     "FIREBASE_PROJECT_ID": "ubongrich-foundation",

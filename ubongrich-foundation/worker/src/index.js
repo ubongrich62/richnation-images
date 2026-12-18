@@ -1845,8 +1845,42 @@ async function publicContent(req, env) {
 function mediaRes(req, env, type, bytes) {
   return new Response(bytes, { headers: headers(req, env, { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'x-media': 'ok' }) });
 }
+// Smaller copies of a picture: /api/media/<id>?w=480 gives a WebP no wider than 480 pixels, made once by Cloudflare Images
+// (binding IMAGES), kept in R2 at v/<id>-<w> and cached for a year. If anything fails, the original picture is sent instead.
+const MEDIA_W = [160, 320, 480, 640, 960, 1280];
 async function mediaGet(req, env, ctx, id) {
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !env.FIREBASE_DATABASE_URL) return new Response('Not found', { status: 404, headers: headers(req, env, { 'x-media': 'none', 'cache-control': 'public, max-age=60' }) });
+  const w = Number(new URL(req.url).searchParams.get('w')) || 0;
+  if (w && MEDIA_W.includes(w) && env.IMAGES) { const v = await mediaSmall(req, env, ctx, id, w); if (v) return v; }
+  return mediaOrig(req, env, ctx, id);
+}
+async function mediaSmall(req, env, ctx, id, w) {
+  const vid = id + '-' + w, cache = typeof caches !== 'undefined' && caches.default ? caches.default : null, key = 'https://media.cache.internal/v/' + vid;
+  const m = MEDIA_MEM.get('v/' + vid);
+  if (m) return mediaRes(req, env, m.type, m.bytes);
+  let type = '', bytes = null;
+  if (cache) { try { const hit = await cache.match(key); if (hit) { type = hit.headers.get('content-type') || ''; bytes = new Uint8Array(await hit.arrayBuffer()); } } catch {} }
+  if (!bytes && env.MEDIA) { try { const o = await env.MEDIA.get('v/' + vid); if (o) { type = (o.httpMetadata && o.httpMetadata.contentType) || 'image/webp'; bytes = new Uint8Array(await o.arrayBuffer()); } } catch (e) { console.error('r2 variant get', e.message); } }
+  if (!bytes) {
+    const orig = await mediaOrig(req, env, ctx, id);
+    if (!orig.ok) return orig;
+    const otype = orig.headers.get('content-type') || '', obytes = new Uint8Array(await orig.arrayBuffer());
+    if (!/^image\/(jpeg|png|webp)$/.test(otype)) return mediaRes(req, env, otype, obytes); // GIFs keep their movement
+    try {
+      const r = await env.IMAGES.input(new Response(obytes.slice()).body).transform({ width: w, fit: 'scale-down' }).output({ format: 'image/webp', quality: 80 });
+      const out = new Uint8Array(await r.response().arrayBuffer());
+      if (out.length && out.length < obytes.length) { type = 'image/webp'; bytes = out; } else { type = otype; bytes = obytes; }
+    } catch (e) { console.error('image resize', e.message); return mediaRes(req, env, otype, obytes); }
+    if (env.MEDIA) ctx.waitUntil(env.MEDIA.put('v/' + vid, bytes.slice(), { httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable' } }).catch((e) => console.error('r2 variant put', e.message)));
+  }
+  if (cache) ctx.waitUntil(cache.put(key, new Response(bytes.slice(), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' } })).catch(() => {}));
+  if (bytes.length < MEDIA_MAX / 8) {
+    MEDIA_MEM.set('v/' + vid, { type, bytes }); MEDIA_BYTES += bytes.length;
+    for (const [k, v] of MEDIA_MEM) { if (MEDIA_BYTES <= MEDIA_MAX) break; MEDIA_MEM.delete(k); MEDIA_BYTES -= v.bytes.length; }
+  }
+  return mediaRes(req, env, type, bytes);
+}
+async function mediaOrig(req, env, ctx, id) {
   const m = MEDIA_MEM.get(id);
   if (m) { MEDIA_MEM.delete(id); MEDIA_MEM.set(id, m); return mediaRes(req, env, m.type, m.bytes); }
   const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null, key = 'https://media.cache.internal/' + id;

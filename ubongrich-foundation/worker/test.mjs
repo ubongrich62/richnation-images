@@ -449,6 +449,18 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('GET', '/api/media/bad'); ok('pictures: anything that is not an image is refused', r.status === 404 && r.headers.get('x-media') === 'none');
   r = await call('GET', '/api/media/none'); ok('pictures: missing picture is a 404', r.status === 404);
   r = await call('GET', '/api/media/' + encodeURIComponent('../admins/x')); ok('pictures: path tricks are refused', r.status === 404 && !PUBDB.reads.some((k) => /admins/.test(k)));
+  {
+    // Smaller copies of pictures (Cloudflare Images binding)
+    const IMG = { calls: [], fail: false };
+    env.IMAGES = { input(st) { return { transform(t) { return { async output(o) { if (IMG.fail) throw new Error('limit'); IMG.calls.push([t.width, o.format]); return { response: () => new Response(new Uint8Array([82, 73, 70, 70, 1, 2, 3, 4, 87, 69])) }; } }; } }; } };
+    r = await call('GET', '/api/media/m1?w=320'); let b2 = new Uint8Array(await r.arrayBuffer());
+    ok('pictures: ?w=320 gives a smaller WebP copy', r.status === 200 && r.headers.get('content-type') === 'image/webp' && b2.length === 10 && IMG.calls.length === 1 && IMG.calls[0][0] === 320 && IMG.calls[0][1] === 'image/webp' && /immutable/.test(r.headers.get('cache-control')));
+    r = await call('GET', '/api/media/m1?w=320'); ok('pictures: the small copy is made only once', r.status === 200 && r.headers.get('content-type') === 'image/webp' && IMG.calls.length === 1);
+    r = await call('GET', '/api/media/m1?w=333'); ok('pictures: unknown sizes get the original picture', r.status === 200 && r.headers.get('content-type') === 'image/png' && IMG.calls.length === 1);
+    IMG.fail = true; r = await call('GET', '/api/media/m1?w=480'); ok('pictures: if shrinking fails, the original picture is sent', r.status === 200 && r.headers.get('content-type') === 'image/png');
+    r = await call('GET', '/api/media/none?w=480'); ok('pictures: missing picture with a size is still a 404', r.status === 404);
+    delete env.IMAGES; r = await call('GET', '/api/media/m1?w=640'); ok('pictures: without the Images binding the original is sent', r.status === 200 && r.headers.get('content-type') === 'image/png');
+  }
   // Analytics batching: many events, one Firestore write
   env.TRACK_FLUSH_MS = '30'; const anDay = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
   const shardDocs = () => [...store.keys()].filter((k) => k === 'analytics/' + anDay || k.startsWith('analytics/' + anDay + '_'));

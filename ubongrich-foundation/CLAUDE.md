@@ -153,3 +153,8 @@ Brand colours: black, white and orange.
 - Both are in Admin > Books and orders > Shop settings.
 - Email problems: `sendEmail` keeps Resend's reason in `lastEmailError`; book orders save `buyerEmail` (sent/failed/not_configured), `buyerEmailError` and `buyerEmailAt`, shown in the admin order window as "Email to buyer". If a free copy's email fails, the link shows on the screen instead.
 - Motion: Style Studio > Motion pack "Off" now stops every animation and transition on the site (they jump to their end; the opening screen is left alone). Phones with data saver or 2 GB memory or less get "Calm" instead of "Lively" automatically.
+
+## Smaller pictures (release 2026.12.18.6)
+- `/api/media/<id>?w=160|320|480|640|960|1280` returns a WebP copy no wider than that, made by the Cloudflare Images binding `IMAGES` (wrangler.jsonc). Each copy is made once, stored in R2 at `v/<id>-<w>` and cached for a year. GIFs, unknown sizes, a missing binding or any error send the original picture.
+- On the site, `mSrc(img, url)` in `src/website/core/content-manager.js` adds `srcset`/`sizes` for /api/media pictures (used by `setImg`, `mImg` and story images). Set `img.dataset.sz` when the shown width is known (book covers: 190px).
+- Cost: the free Images plan covers 5,000 new copies a month; each picture makes at most 6.

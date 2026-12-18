@@ -36,7 +36,9 @@ if(s.heroLine1||s.heroLine2){const h=$('.hero h1');h.innerHTML='';[s.heroLine1,s
 const so=$('#social');so.innerHTML='';[['facebook','Facebook'],['x','X'],['instagram','Instagram'],['youtube','YouTube'],['tiktok','TikTok']].forEach(([k,n])=>{if(/^https:\/\//.test(s[k]||'')){const li=document.createElement('li'),a=document.createElement('a');a.href=s[k];a.textContent=n;a.target='_blank';a.rel='noopener';li.append(a);so.append(li)}});
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
-async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)im.src=u}
+// Pictures from /api/media get a srcset, so phones download a small WebP copy (160-1280 px) instead of the full upload.
+const MW=[160,320,480,640,960,1280];function mSrc(im,u){if(/\/api\/media\/[A-Za-z0-9_-]+$/.test(u)){const z='(max-width:700px) 100vw, 50vw';im.sizes=im.dataset.sz||(im.loading==='lazy'?'auto, '+z:z);im.srcset=MW.map(w=>u+'?w='+w+' '+w+'w').join(', ');im._ms=1}else if(im._ms){im.removeAttribute('srcset');im.removeAttribute('sizes');im._ms=0}im.src=u}
+async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)mSrc(im,u)}
 async function loadSite(d,raw){if(raw===undefined){siteReveal();return}
 const js=JSON.stringify(raw);let same=false;try{same=localStorage.getItem(SITE_CACHE)===js;localStorage.setItem(SITE_CACHE,js)}catch(_){}
 if(same&&S._cached){siteReveal();return}
