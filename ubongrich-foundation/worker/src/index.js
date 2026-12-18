@@ -540,7 +540,7 @@ const longDate = (d) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'num
 const longDateTime = (d) => (d ? longDate(d) + ', ' + new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, ...LAGOS }) + ' (Lagos time)' : '');
 const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || 'friend';
 const siteBase = (env) => (env.SITE_URL || '').replace(/\/$/, '');
-const verifyLink = (env, ref) => (siteBase(env) || 'https://ubongrich-foundation.ubongrichfoundation1.workers.dev') + '/?verify=' + ref;
+const verifyLink = (env, ref) => (siteBase(env) || 'https://richnationfoundation.com') + '/?verify=' + ref;
 const receiptCommon = (env) => ({ contact: env.REPLY_TO || '', site: siteBase(env).replace(/^https?:\/\//, '') });
 const DTYPE = { one_time: 'One-time gift', hope_partner: 'Hope Partner', monthly: 'Monthly giving', project: 'Project gift' };
 const PMETHOD = (m) => (m === 'paystack' ? 'Paid online (Paystack)' : /^manual_/.test(m || '') ? 'Recorded by our team (' + String(m).slice(7).replace(/_/g, ' ') + ')' : m || '');

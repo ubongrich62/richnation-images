@@ -10,7 +10,7 @@
   "vars": {
     "FIREBASE_PROJECT_ID": "ubongrich-foundation",
     "FIREBASE_DATABASE_URL": "https://ubongrich-foundation-default-rtdb.firebaseio.com",
-    "SITE_URL": "https://ubongrich-foundation.ubongrichfoundation1.workers.dev",
+    "SITE_URL": "https://richnationfoundation.com",
     "REPLY_TO": "ubongrichfoundation1@gmail.com",
     "NOTIFY_EMAIL": "ubongrichfoundation1@gmail.com"
   },
