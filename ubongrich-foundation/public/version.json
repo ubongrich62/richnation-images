@@ -1,19 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.17.5",
+    "v": "2026.12.18.1",
     "notes": [
-      "Some free books are now for our app users: install the app and turn on notifications to get them.",
-      "The book page shows the steps you still need to do.",
-      "Our chat assistant can now help with the app, free books and notifications."
+      "Each audiobook now says who reads it: the author, another reader or an AI voice."
     ]
   },
   "admin": {
-    "v": "2026.12.17.5",
+    "v": "2026.12.18.1",
     "notes": [
-      "New App users page: installs, people online now, last visit, place and notification status.",
-      "See how many phones received and opened each notification.",
-      "Books can now require the app and notifications for free copies."
+      "New: make an audiobook chapter from the book text with a computer voice (Books, then Audiobook).",
+      "Choose who reads each audiobook so buyers are told honestly."
     ]
   }
 }

@@ -127,3 +127,8 @@ Brand colours: black, white and orange.
 - Each app notification carries `mid`; `firebase-messaging-sw.js` reports `received` and `opened` to `/api/app/push-event`.
 - Admin > Website > App users (`/api/admin/push/devices`, same access as App notifications).
 - A book with `freeNeedsApp` gives a free copy only to a phone with the app installed and opened, notifications on, seen in the last 15 minutes, one per phone (`freeBookCheck`). The Privacy and Cookie Policies describe this; keep them in step.
+
+## Audiobook from text with a computer voice (Dec 2026, release 2026.12.18.1)
+- Admin > Books and orders > a book's Audiobook button > "Or make audio from the book text": paste a chapter (or open a .txt), pick a voice and speed, "Try the voice" (short sample, not saved), "Make the audio" (saved as a chapter in R2 like an upload). Long text is sent in parts of up to 38,000 characters; the Worker (`adminAudioTts`, `POST /api/admin/books/audio/tts`) reads each part in pieces under 4,500 bytes and joins the MP3s.
+- Voice services (keys are Worker secrets only): Microsoft Azure Speech `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` (Nigerian English voices), or Google Cloud Text-to-Speech `GOOGLE_TTS_KEY`. Voices are listed in `TTS_VOICES`; only services with a key are offered.
+- Honesty rule: each book has "Who reads the audiobook" (`audioNarrator`: author, ai, clone, person + `audioReader`). The Worker refuses to make AI audio unless it is set to `ai`. `narratorLine()` / `bkNarr()` show it on the book page, the listening page (`narr` on the order) and the email. Never label AI narration as read by the author; `clone` (AI copy of the author's voice) only with his written permission.

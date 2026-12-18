@@ -43,7 +43,7 @@ async function render(){if(location.hash!=='#listen'||!$('#lsb'))return;if(D&&A)
 K=L.find(x=>x.ref===want)||L[0]||null;if(!K){noKey();return}$('#lsb').innerHTML='<p class="np-msg">Loading your audiobook...</p>';
 try{const r=await fetch(API+'/api/books/audio/list?ref='+encodeURIComponent(K.ref)+'&t='+encodeURIComponent(K.t)),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not open your audiobook.');D=j}
 catch(e){if(/not valid/.test(e.message)){try{localStorage.setItem(KEYS,JSON.stringify(L.filter(x=>x.ref!==K.ref)))}catch(_){}}noKey(e.message);return}
-putKey({ref:K.ref,t:K.t,title:D.title});$('#lsh').textContent=D.title;$('#lsa').textContent=D.author?'Read by '+D.author:'Audiobook';
+putKey({ref:K.ref,t:K.t,title:D.title});$('#lsh').textContent=D.title;$('#lsa').textContent=D.narr||(D.author?'Read by '+D.author:'Audiobook');
 const it=S.books&&S.books.items&&S.books.items[D.bookId],cv=$('#lsc');cv.innerHTML='';const hc=!!(it&&it.cover);cv.hidden=!hc;cv.parentElement.classList.toggle('nocv',!hc);if(hc)cv.append(mImg(it.cover,''));
 if(!D.chapters.length){$('#lsb').innerHTML='<div class="np-empty"><h3>The chapters are on their way.</h3><p>We are still adding the recordings. Please check back soon; your link will keep working.</p></div>';D=null;return}ui()}
 (window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',render);// the chapter keeps playing while the visitor browses other pages

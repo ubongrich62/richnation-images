@@ -1286,7 +1286,7 @@ async function bookOrder(req, env) {
   // a free copy can require the app (set per book by staff): installed, opened, notifications on
   const needApp = free && book.freeNeedsApp === true, dev = String(b.device || '');
   if (needApp) { const why = await freeBookCheck(env, top.bookId, dev, reference); if (why) throw new HttpError(422, why); }
-  const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), ...(fmt === 'audio' ? { narr: narratorLine(book) } : {}), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
@@ -1321,7 +1321,7 @@ async function bookEmail(env, o) {
   if (o.format === 'audio') {
     const link = siteBase(env) + listenPath(o.orderId, o.dlToken);
     subject = 'Your audiobook: ' + o.title;
-    html = emailShell('Your audiobook is ready', `<p>Dear ${esc(o.fullName)},</p><p>Your ${o.paymentStatus === 'free' ? 'copy' : 'payment for the audiobook'} of <b>${esc(o.title)}</b>${o.author ? ', read by ' + esc(o.author) + ',' : ''} is ${o.paymentStatus === 'free' ? 'ready' : 'confirmed'}.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Start listening</a></p><p>Listen as often as you like, on your phone or computer. Keep this email: the button is your personal key to the audiobook, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+    html = emailShell('Your audiobook is ready', `<p>Dear ${esc(o.fullName)},</p><p>Your ${o.paymentStatus === 'free' ? 'copy' : 'payment for the audiobook'} of <b>${esc(o.title)}</b>${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : o.author ? ', read by ' + esc(o.author) + ',' : ''} is ${o.paymentStatus === 'free' ? 'ready' : 'confirmed'}.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Start listening</a></p><p>Listen as often as you like, on your phone or computer. Keep this email: the button is your personal key to the audiobook, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
   } else if (o.format === 'soft') {
     const link = dlLink(env, o.orderId, o.dlToken);
     subject = 'Your e-book: ' + o.title;
@@ -2067,7 +2067,7 @@ async function audioList(req, env) {
   await rateLimit(env, req, 'audl', 30, 60);
   const u = new URL(req.url), o = await audioOrder(env, u.searchParams.get('ref') || '', u.searchParams.get('t') || '');
   const a = await audioInfo(env, o.bookId);
-  return { title: o.title, author: o.author || '', bookId: o.bookId, name: o.fullName, chapters: a.chapters.map((c) => ({ id: c.id, title: c.title, dur: c.dur || null })) };
+  return { title: o.title, author: o.author || '', narr: o.narr || '', bookId: o.bookId, name: o.fullName, chapters: a.chapters.map((c) => ({ id: c.id, title: c.title, dur: c.dur || null })) };
 }
 async function audioPlay(req, env) {
   await rateLimit(env, req, 'aud', 240, 60);
@@ -2087,7 +2087,7 @@ async function adminAudioList(req, env) {
   await who(req, env, BOOK_STAFF.concat(['viewer']));
   const x = check({ bookId: { req: 1, re: BOOK_ID } }, await readJson(req));
   const a = await audioInfo(env, x.bookId, true);
-  return { chapters: a.chapters, sample: a.sample, ready: !!env.MEDIA };
+  return { chapters: a.chapters, sample: a.sample, ready: !!env.MEDIA, voices: ttsVoices(env) };
 }
 async function adminAudioUpload(req, env) {
   await rateLimit(env, req, 'audup', 30, 600);
@@ -2105,18 +2105,110 @@ async function adminAudioUpload(req, env) {
   const first = await env.MEDIA.get(key, { range: { offset: 0, length: 16 } });
   const bytes = first ? new Uint8Array(await first.arrayBuffer()) : new Uint8Array(0);
   if (bytes.length < 8 || !audioSigOk(bytes)) { await env.MEDIA.delete(key).catch(() => {}); throw new HttpError(415, 'This file does not look like an audio recording. Please export it as MP3 or M4A and try again.'); }
+  return { ok: true, chapter: await audioAddChapter(env, u, bookId, key, { id: cid, title, dur: dur || null, type, size: len }) };
+}
+// adds a saved recording to the book's chapter list (retries if two people add at once; removes the file if it fails)
+async function audioAddChapter(env, u, bookId, key, c) {
   for (let i = 0; i < 4; i++) {
-    const a = await audioInfo(env, bookId, true), ch = { id: cid, title, dur: dur || null, type, size: len, at: new Date().toISOString() };
+    const a = await audioInfo(env, bookId, true), ch = { ...c, at: new Date().toISOString() };
     try {
       if (a.updateTime) await patchDoc(env, 'bookAudio/' + bookId, { chapters: a.chapters.concat([ch]), updatedAt: new Date() }, a.updateTime);
       else await createDoc(env, 'bookAudio', bookId, { chapters: [ch], sample: null, updatedAt: new Date() });
       AUD_MEM.delete(bookId);
-      await audit(env, u, 'audiobook_chapter_added', bookId, title);
-      return { ok: true, chapter: ch };
+      await audit(env, u, c.ai ? 'audiobook_chapter_voiced' : 'audiobook_chapter_added', bookId, c.title);
+      return ch;
     } catch (e) { if (e.code !== 'conflict' && e.code !== 'exists') { await env.MEDIA.delete(key).catch(() => {}); throw e; } }
   }
   await env.MEDIA.delete(key).catch(() => {});
   throw new HttpError(409, 'Please try the upload again.');
+}
+// ---------- Audiobook from text (Dec 2026). A computer voice reads a chapter's text and the MP3 is saved as a chapter.
+// Two services can be used; each needs its own key saved as a Worker secret (never in code):
+//   Microsoft Azure Speech: AZURE_SPEECH_KEY and AZURE_SPEECH_REGION (has Nigerian English voices)
+//   Google Cloud Text-to-Speech: GOOGLE_TTS_KEY (an API key limited to the Text-to-Speech API)
+// The text is read in pieces of under 4,500 bytes (Google's limit is 5,000) and the MP3 pieces are joined.
+const TTS_VOICES = [
+  { id: 'az:en-NG-AbeoNeural', p: 'azure', lang: 'en-NG', label: 'Nigerian English, man (Abeo)' },
+  { id: 'az:en-NG-EzinneNeural', p: 'azure', lang: 'en-NG', label: 'Nigerian English, woman (Ezinne)' },
+  { id: 'az:en-GB-RyanNeural', p: 'azure', lang: 'en-GB', label: 'British English, man (Ryan)' },
+  { id: 'az:en-GB-SoniaNeural', p: 'azure', lang: 'en-GB', label: 'British English, woman (Sonia)' },
+  { id: 'az:en-US-AndrewNeural', p: 'azure', lang: 'en-US', label: 'American English, man (Andrew)' },
+  { id: 'az:en-US-AvaNeural', p: 'azure', lang: 'en-US', label: 'American English, woman (Ava)' },
+  { id: 'gg:en-GB-Neural2-B', p: 'google', lang: 'en-GB', label: 'British English, man (Google)' },
+  { id: 'gg:en-GB-Neural2-C', p: 'google', lang: 'en-GB', label: 'British English, woman (Google)' },
+  { id: 'gg:en-US-Neural2-J', p: 'google', lang: 'en-US', label: 'American English, man (Google)' },
+  { id: 'gg:en-US-Neural2-F', p: 'google', lang: 'en-US', label: 'American English, woman (Google)' },
+];
+const TTS_MAX = 40000, TTS_PIECE = 4500, TTS_PREVIEW = 400;
+const ttsReady = (env) => ({ azure: !!(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION), google: !!env.GOOGLE_TTS_KEY });
+const ttsVoices = (env) => { const r = ttsReady(env); return TTS_VOICES.filter((v) => r[v.p]).map((v) => ({ id: v.id, label: v.label })); };
+const utf8Len = (s) => new TextEncoder().encode(s).length;
+// splits at paragraph, then sentence, then word boundaries so no piece is over the byte limit
+function ttsPieces(text, max = TTS_PIECE) {
+  const out = []; let cur = '';
+  const push = (s) => { if (s.trim()) out.push(s.trim()); };
+  const add = (part, sep) => {
+    if (utf8Len(part) > max) { const sub = sep === '\n\n' ? part.split(/(?<=[.!?…"”'’])\s+/) : part.split(/\s+/); if (sub.length > 1) { sub.forEach((x) => add(x, sep === '\n\n' ? ' ' : ' ')); return; } for (let i = 0; i < part.length; i += Math.floor(max / 4)) add(part.slice(i, i + Math.floor(max / 4)), ''); return; }
+    const next = cur ? cur + sep + part : part;
+    if (utf8Len(next) > max) { push(cur); cur = part; } else cur = next;
+  };
+  text.split(/\n\s*\n/).forEach((p) => add(p.replace(/\s*\n\s*/g, ' ').trim(), '\n\n'));
+  push(cur);
+  return out;
+}
+const xmlEsc = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
+async function ttsOne(env, v, text, rate) {
+  const name = v.id.slice(3), pct = Math.round((rate - 1) * 100);
+  let r;
+  if (v.p === 'azure') {
+    const ssml = `<speak version="1.0" xml:lang="${v.lang}" xmlns="http://www.w3.org/2001/10/synthesis"><voice name="${name}"><prosody rate="${pct >= 0 ? '+' : ''}${pct}%">${xmlEsc(text)}</prosody></voice></speak>`;
+    r = await fetch(`https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`, { method: 'POST', headers: { 'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY, 'content-type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3', 'user-agent': 'ubongrich-foundation' }, body: ssml });
+    if (r.ok) return new Uint8Array(await r.arrayBuffer());
+  } else {
+    r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', { method: 'POST', headers: { 'x-goog-api-key': env.GOOGLE_TTS_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ input: { text }, voice: { languageCode: v.lang, name }, audioConfig: { audioEncoding: 'MP3', speakingRate: rate } }) });
+    if (r.ok) { const j = await r.json(); const bin = atob(j.audioContent || ''); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  }
+  const msg = (await r.text().catch(() => '')).slice(0, 200);
+  console.error('tts', v.p, r.status, msg);
+  throw new HttpError(502, r.status === 401 || r.status === 403 ? 'The voice service did not accept our key. Please check the key saved for ' + (v.p === 'azure' ? 'Microsoft Azure Speech' : 'Google Text-to-Speech') + '.' : r.status === 429 ? 'The voice service is busy or the monthly allowance is used up. Please try again later.' : 'The voice service could not read this text. Please try again in a minute.');
+}
+async function adminAudioTts(req, env) {
+  const u = await who(req, env, BOOK_STAFF);
+  const b = await readJson(req, 200000), preview = b.preview === true;
+  await rateLimit(env, req, preview ? 'ttsprev' : 'tts', preview ? 30 : 20, 600);
+  const bookId = String(b.bookId || ''), v = TTS_VOICES.find((x) => x.id === b.voice), rate = Math.max(0.8, Math.min(1.2, Number(b.rate) || 1));
+  if (!BOOK_ID.test(bookId)) throw new HttpError(400, 'Please choose a book.');
+  if (!v || !ttsReady(env)[v.p]) throw new HttpError(400, 'Please choose a voice. If no voices are listed, the voice service key is not saved yet.');
+  let text = String(b.text || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/[ \t]+/g, ' ').trim();
+  if (text.length < 2) throw new HttpError(400, 'Please paste the chapter text.');
+  if (preview) {
+    text = text.slice(0, TTS_PREVIEW).replace(/\s+\S*$/, '') || text.slice(0, TTS_PREVIEW);
+    const mp3 = await ttsOne(env, v, text, rate);
+    return new Response(mp3, { headers: headers(req, env, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' }) });
+  }
+  if (text.length > TTS_MAX) throw new HttpError(413, 'This chapter is too long for one go. Please split it into parts of up to 40,000 characters.');
+  const title = String(b.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!title) throw new HttpError(400, 'Please give the chapter a title.');
+  if (!env.MEDIA) throw new HttpError(503, 'Cloudflare R2 storage is not connected, so audio cannot be saved yet.');
+  const book = await bookInfo(env, bookId);
+  if (book.audioNarrator !== 'ai') throw new HttpError(422, 'Please first edit this book and set "Who reads the audiobook" to "An AI voice", so buyers are told the truth.');
+  const pieces = ttsPieces(text), parts = new Array(pieces.length);
+  for (let i = 0; i < pieces.length; i += 3) await Promise.all(pieces.slice(i, i + 3).map(async (p, k) => { parts[i + k] = await ttsOne(env, v, p, rate); }));
+  const size = parts.reduce((n, p) => n + p.length, 0), all = new Uint8Array(size); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+  if (!audioSigOk(all.slice(0, 16))) throw new HttpError(502, 'The voice service sent something that is not audio. Please try again.');
+  const dur = Math.round(size * 8 / 48000) || null; // 48 kbit/s (Azure); Google's MP3 is close enough for a guide
+  const cid = rnd(10), key = audioKey(bookId, cid);
+  await env.MEDIA.put(key, all, { httpMetadata: { contentType: 'audio/mpeg' }, customMetadata: { by: u.uid, title, voice: v.id } });
+  const ch = await audioAddChapter(env, u, bookId, key, { id: cid, title, dur, type: 'audio/mpeg', size, voice: v.id, ai: true });
+  return { ok: true, chapter: ch, pieces: pieces.length };
+}
+// who reads it, said the same way on the book page, the listening page and the email
+function narratorLine(book) {
+  const a = String(book.author || '').trim();
+  if (book.audioNarrator === 'ai') return 'Narrated by an AI voice';
+  if (book.audioNarrator === 'clone') return 'AI narration in ' + (a ? a + '’s' : 'the author’s') + ' voice';
+  if (book.audioNarrator === 'person' && String(book.audioReader || '').trim()) return 'Read by ' + String(book.audioReader).trim().slice(0, 80);
+  return a ? 'Read by ' + a : 'Read by the author';
 }
 async function adminAudioSave(req, env) {
   const u = await who(req, env, BOOK_STAFF);
@@ -2204,6 +2296,7 @@ export default {
         case 'POST /api/admin/books/audio/list': return json(req, env, await adminAudioList(req, env));
         case 'POST /api/admin/books/audio/upload': return json(req, env, await adminAudioUpload(req, env));
         case 'POST /api/admin/books/audio/save': return json(req, env, await adminAudioSave(req, env));
+        case 'POST /api/admin/books/audio/tts': { const out = await adminAudioTts(req, env); return out instanceof Response ? out : json(req, env, out); }
         case 'GET /api/books/track': return json(req, env, await bookTrack(req, env), 200, { 'cache-control': 'no-store' });
         case 'POST /api/admin/books/track': return json(req, env, await adminBookTrack(req, env));
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });

@@ -70,7 +70,7 @@ const SECRET = 'sk_test_abc';
 const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: privateKey }), PAYSTACK_SECRET_KEY: SECRET, SITE_URL: 'https://site.test', RESEND_API_KEY: 'r', EMAIL_FROM: 'F <f@x>', REPLY_TO: 'help@x', NOTIFY_EMAIL: 'n@x', TELEGRAM_BOT_TOKEN: 'tgtoken', TELEGRAM_CHAT_IDS: '111, 222', FIREBASE_DATABASE_URL: 'https://rtdb.test', TRACK_FLUSH_MS: '0', GIVING_CACHE_MS: '0' };
 const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
 const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : (typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body)), headers }), env, ctx); await Promise.all(pend.splice(0)); return r; };
-let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
+let fails = 0; const ok = (n, c, d) => { console.log((c ? 'PASS ' : 'FAIL ') + n + (!c && d !== undefined ? ' ' + JSON.stringify(d).slice(0, 300) : '')); if (!c) fails++; };
 const donor = { fullName: 'Ada Obi', email: 'Ada@Example.com', phone: '+234 801 234 5678', country: 'Nigeria' };
 const key = 'k'.repeat(20) + Math.random();
 let r = await call('GET', '/api/donation-settings'); let j = await r.json();
@@ -666,6 +666,34 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/admin/books/audio/save', { bookId: 'b1', chapters: [{ id: cid, title: 'Chapter 1' }], sample: cid }, A('ue')); ok('audiobook: editor renames a chapter and picks the sample', r.status === 200);
   r = await call('GET', '/api/books/audio/sample?book=b1', undefined, BK); ok('audiobook: the free sample plays for anyone', r.status === 200 && (await r.arrayBuffer()).byteLength === mp3.length);
   r = await call('POST', '/api/admin/books/audio/save', { bookId: 'b1', chapters: [], sample: null }, A('ue')); ok('audiobook: removing a chapter deletes the recording', r.status === 200 && !R2.has('audio/b1/' + cid));
+  // Audiobook from text with a computer voice (the voice services are faked here)
+  { const rf = globalThis.fetch, tc = [];
+    globalThis.fetch = async (u, i) => { const s = String(u);
+      if (s.includes('.tts.speech.microsoft.com/')) { tc.push({ p: 'az', body: i.body, key: i.headers['Ocp-Apim-Subscription-Key'] }); if (i.headers['Ocp-Apim-Subscription-Key'] === 'bad') return new Response('no', { status: 401 }); return new Response(Buffer.concat([Buffer.from([0xff, 0xf3, 0x44, 0xc4]), Buffer.alloc(600, 1)])); }
+      if (s.startsWith('https://texttospeech.googleapis.com/')) { tc.push({ p: 'gg', body: i.body }); return new Response(JSON.stringify({ audioContent: Buffer.concat([Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00'), Buffer.alloc(300, 2)]).toString('base64') })); }
+      return rf(u, i); };
+    const T = (b, uid = 'ue') => call('POST', '/api/admin/books/audio/tts', { bookId: 'b1', ...b }, A(uid));
+    r = await call('POST', '/api/admin/books/audio/list', { bookId: 'b1' }, A('ue')); j = await r.json(); ok('voice: with no key saved, no voices are offered', r.status === 200 && Array.isArray(j.voices) && j.voices.length === 0);
+    env.AZURE_SPEECH_KEY = 'k'; env.AZURE_SPEECH_REGION = 'westeurope'; env.GOOGLE_TTS_KEY = 'g';
+    r = await call('POST', '/api/admin/books/audio/list', { bookId: 'b1' }, A('ue')); j = await r.json(); ok('voice: Nigerian English voices are offered once a key is saved', j.voices.some((v) => v.id === 'az:en-NG-EzinneNeural') && j.voices.some((v) => v.id.startsWith('gg:')));
+    const long = Array.from({ length: 30 }, (_, k) => 'Paragraph ' + k + '. ' + 'Hope grows where people care for one another & share. '.repeat(6)).join('\n\n');
+    r = await T({ voice: 'az:en-NG-AbeoNeural', text: long, title: 'Chapter 2' }, 'uf'); ok('voice: an accountant cannot make audio', r.status === 403);
+    r = await T({ voice: 'az:en-NG-AbeoNeural', text: long, title: 'Chapter 2' }); j = await r.json(); ok('voice: refused until the book says an AI voice reads it (honest label)', r.status === 422 && /AI voice/.test(j.error));
+    const r2n = R2.size; r = await T({ voice: 'az:en-NG-AbeoNeural', text: long, preview: true }); const pv = Buffer.from(await r.arrayBuffer());
+    ok('voice: "Try the voice" returns a short MP3 sample and saves nothing', r.status === 200 && r.headers.get('content-type') === 'audio/mpeg' && pv[0] === 0xff && tc.length === 1 && tc[0].body.length < 900 && R2.size === r2n, [r.status, r.headers.get('content-type'), pv[0], tc.length, tc[0] && tc[0].body.length]);
+    BOOKS.b1.audioNarrator = 'ai'; tc.length = 0; const before = new Set(R2.keys());
+    r = await T({ voice: 'az:en-NG-AbeoNeural', text: long, title: 'Chapter 2', rate: 1.1 }); j = await r.json();
+    const nk = [...R2.keys()].find((k) => !before.has(k)), saved = nk && R2.get(nk);
+    ok('voice: long text is read in pieces under the size limit and saved as one MP3 chapter', r.status === 200 && j.pieces > 1 && tc.length === j.pieces && tc.every((x) => Buffer.byteLength(x.body) < 5200) && saved && saved.b.length === 604 * j.pieces && j.chapter.ai === true && nk === 'audio/b1/' + j.chapter.id);
+    ok('voice: special characters are made safe for the voice service', tc.every((x) => !/& share/.test(x.body) && /&amp; share/.test(x.body)) && /rate="\+10%"/.test(tc[0].body) && /en-NG-AbeoNeural/.test(tc[0].body));
+    r = await call('POST', '/api/admin/books/audio/list', { bookId: 'b1' }, A('ue')); j = await r.json(); ok('voice: the new chapter is in the chapter list', j.chapters.some((c) => c.title === 'Chapter 2' && c.ai));
+    r = await T({ voice: 'gg:en-GB-Neural2-B', text: 'A short chapter read by Google.', title: 'Chapter 3' }); j = await r.json(); ok('voice: Google voices work too', r.status === 200 && JSON.parse(tc[tc.length - 1].body).voice.name === 'en-GB-Neural2-B');
+    r = await T({ voice: 'az:en-NG-AbeoNeural', text: 'x'.repeat(40001), title: 'Too long' }); ok('voice: a chapter over 40,000 characters is refused (the admin splits it into parts)', r.status === 413);
+    r = await T({ voice: 'az:nope', text: 'Hello there', title: 'X' }); ok('voice: an unknown voice is refused', r.status === 400);
+    env.AZURE_SPEECH_KEY = 'bad'; r = await T({ voice: 'az:en-NG-AbeoNeural', text: 'Hello there friend', title: 'X' }); j = await r.json(); ok('voice: a wrong key gives a clear message and saves nothing', r.status === 502 && /key/.test(j.error));
+    r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'audio', buyer: ab, idempotencyKey: 'bk-audio-ai-0000001', price: 1 }, { 'cf-connecting-ip': '8.8.9.9' }); j = await r.json();
+    ok('voice: an order of an AI-read audiobook says so', r.status === 200 && store.get('bookOrders/' + j.reference).fields.narr.stringValue === 'Narrated by an AI voice', [r.status, j]);
+    delete env.AZURE_SPEECH_KEY; delete env.AZURE_SPEECH_REGION; delete env.GOOGLE_TTS_KEY; delete BOOKS.b1.audioNarrator; globalThis.fetch = rf; }
   delete env.MEDIA; delete BOOKS.b1.audioOn; delete BOOKS.b1.audioPrice;
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
