@@ -8,6 +8,7 @@ const b64u = (b) => Buffer.from(b).toString('base64url');
 const tokenFor = (uid, over = {}, key = adm.privateKey) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@x.org', exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(key)); };
 const PUBDB = { on: false, reads: [], d: {}, puts: {} }, REVMODE = { v: null }, ETAGS = {}, SHIP = { v: { other: { on: false } } };
 const BOOKS = { d1: { title: 'Sale Book', softPrice: 2000, hardPrice: 5000, discountPct: 25, hardStock: 1, soldCount: 40, payOnDelivery: true, currency: 'NGN' }, x1: { title: 'Old Sale', softPrice: 2000, discountPct: 50, discountEnds: '2000-01-01', currency: 'NGN' }, b1: { title: 'Restoring Hope', author: 'Ubong Rich', softPrice: 2000, hardPrice: 5000, deliveryFee: 1500, currency: 'NGN', payOnDelivery: true }, off: { title: 'Old', active: false, softPrice: 10 } };
+const FREE = { per: null, only: null };
 const store = new Map(); const tg = []; const fcm = []; let clock = 1; const ps = new Map(); let emails = [];
 const fv = (v) => v;
 const IDT = { calls: [], users: {}, n: 0 }, RTA = {}, IID = [];
@@ -24,6 +25,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://fcm.googleapis.com/v1/projects/')) { const b = JSON.parse(init.body); fcm.push(b); return b.message.token === 'dead' ? R({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm1' }); }
   if (url === 'https://rtdb.test/site/books/reviewsMode.json') return R(REVMODE.v);
   if (url === 'https://rtdb.test/site/books/shipping.json') return R(SHIP.v);
+  if (url === 'https://rtdb.test/site/books/freePerEmail.json') return R(FREE.per);
+  if (url === 'https://rtdb.test/site/books/freeEmailOnly.json') return R(FREE.only);
   if (url.startsWith('https://rtdb.test/') && PUBDB.on) { const k = url.slice(18).replace(/\.json$/, ''); PUBDB.reads.push(k); if (m === 'PUT') { PUBDB.puts[k] = JSON.parse(init.body); return R(PUBDB.puts[k]); } if (k in PUBDB.d) return R(PUBDB.d[k]); if (k.startsWith('media/')) return R(null); }
   if (url.startsWith('https://rtdb.test/site/books/items/')) {
     const id = url.split('/').pop().replace('.json', '');
@@ -601,8 +604,21 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await FB(D1, 4); j = await r.json(); ok('free book: given when the app is installed, opened and notifications are on', r.status === 200 && j.reference);
   r = await FB(D1, 4); j = await r.json(); ok('free book: the same order sent twice is not refused by the app rule', !/already/.test(j.error || ''), [r.status, j]);
   r = await FB(D1, 5); j = await r.json(); ok('free book: one free copy per phone', r.status === 422 && /already/.test(j.error));
-  BOOKS.fa.freeNeedsApp = false; r = await FB(undefined, 6); ok('free book: books without the rule stay free for everyone', r.status === 200);
-  BOOKS.fa.softPrice = 3000; r = await FB(undefined, 7); j = await r.json(); ok('free book: the free tick wins over an old price left in the price box', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
+  // one free book per email address (paid copies are never limited)
+  const FE = (book, email, k, fmt = 'soft') => call('POST', '/api/books/order', { bookId: book, format: fmt, buyer: { ...buyer, email }, idempotencyKey: 'bk-free-em-' + k + '-0000000' }, IP());
+  BOOKS.fa.freeNeedsApp = false; r = await FB(undefined, 6); j = await r.json(); ok('free book: the same email cannot get the same free book twice', r.status === 422 && /already received this free book/.test(j.error), [r.status, j]);
+  emails = []; r = await FE('fa', 'new.reader@gmail.com', 1); j = await r.json(); ok('free book: books without the app rule stay free for everyone', r.status === 200 && j.reference);
+  ok('free book: sent by email only, no download link on the screen', !j.downloadUrl && j.emailedTo === 'new.reader@gmail.com' && emails.some((e) => /Your free e-book/.test(e.html)), j);
+  BOOKS.fb = { title: 'Second Gift', softFree: true, currency: 'NGN' }; BOOKS.fc = { title: 'Third Gift', softFree: true, currency: 'NGN' };
+  r = await FE('fb', 'NewReader+2@googlemail.com', 2); j = await r.json(); ok('free book: one free book per email; Gmail dots and +tags count as the same address', r.status === 422 && /one free book/.test(j.error), [r.status, j]);
+  r = await FE('fb', 'other.person@yahoo.com', 3); ok('free book: a different email can get it', r.status === 200);
+  FREE.per = 2; r = await FE('fb', 'newreader@gmail.com', 4); ok('free book: the admin can allow more free books per email', r.status === 200);
+  r = await FE('fc', 'newreader@gmail.com', 5); j = await r.json(); ok('free book: the raised limit still holds', r.status === 422 && /2 free books/.test(j.error), [r.status, j]);
+  r = await FE('fa', 'new.reader@gmail.com', 1); j = await r.json(); ok('free book: the same order sent again is not refused', r.status === 200, [r.status, j]);
+  FREE.per = 1; FREE.only = false; r = await FE('fc', 'third@outlook.com', 6); j = await r.json(); ok('free book: the admin can show the download link on the screen again', r.status === 200 && j.downloadUrl, j);
+  BOOKS.fc.softFree = false; BOOKS.fc.softPrice = 1500; r = await FE('fc', 'newreader@gmail.com', 7); j = await r.json(); ok('free book: paid books are never limited by the free rule', r.status === 200 && j.authorizationUrl, [r.status, j]);
+  FREE.only = null; delete BOOKS.fb; delete BOOKS.fc;
+  BOOKS.fa.softPrice = 3000; r = await FE('fa', 'price.box@example.org', 8); j = await r.json(); ok('free book: the free tick wins over an old price left in the price box', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
   delete BOOKS.fa; delete env.DB;
 }
 {

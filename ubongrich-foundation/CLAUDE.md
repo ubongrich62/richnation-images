@@ -146,3 +146,8 @@ Brand colours: black, white and orange.
 - The main address is now https://ubongrichfoundation.com and the email is info@ubongrichfoundation.com (Cloudflare Email Routing to the Gmail). Firebase email domain, Resend domain, DMARC and the www redirect are set up for it.
 - The old name richnationfoundation.com is kept and redirects to the new one with a Cloudflare Redirect Rule, so old links, flyers and installed apps keep working. Do not delete it.
 - Payment webhooks (POST) must point at the new name or the workers.dev address, never at a redirected address.
+
+## Free books limited per email (Dec 2026, release 2026.12.18.5)
+- A free e-book or audiobook is limited per email address: D1 table `free_email_claims` (normalized email `emailKey()`: lower case, "+tag" removed, Gmail dots removed). The same email never gets the same free book twice, and gets at most `site/books/freePerEmail` free books in all (default 1, 0 = no limit). Paid copies are never limited. Claims are counted from this release on.
+- `site/books/freeEmailOnly` (default on): the free copy's link goes only by email (the screen says "sent to your email"), so a made-up address gets nothing. If the email could not be sent, the link shows on the screen as before.
+- Both are in Admin > Books and orders > Shop settings.

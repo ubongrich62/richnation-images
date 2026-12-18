@@ -242,6 +242,7 @@ async function appSchema(env) {
     env.DB.prepare('CREATE INDEX IF NOT EXISTS app_push_msgs_at ON app_push_msgs (at)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS app_push_events (mid TEXT NOT NULL, dev TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mid, kind, dev))'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS app_free_claims (book TEXT NOT NULL, dev TEXT NOT NULL, ref TEXT, at INTEGER NOT NULL, PRIMARY KEY (book, dev))'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS free_email_claims (ekey TEXT NOT NULL, book TEXT NOT NULL, fmt TEXT NOT NULL, ref TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (ekey, book, fmt))'),
   ]);
   appSchemaOk = true;
 }
@@ -312,6 +313,33 @@ async function freeBookCheck(env, bookId, dev, ref) {
   if (Date.now() - d.last_seen > 15 * 60e3) return 'Please open the app again, then try again.';
   const c = await env.DB.prepare('SELECT ref FROM app_free_claims WHERE book = ?1 AND dev = ?2').bind(bookId, dev).first();
   if (c && c.ref !== ref) return 'This phone has already received this free book. Please check your email for the link.';
+  return '';
+}
+// Free books are limited per email address (paid copies never are). Gmail ignores dots and "+anything",
+// so john.doe+2@gmail.com counts as johndoe@gmail.com; other providers ignore only "+anything".
+function emailKey(e) {
+  let [u, d] = String(e || '').trim().toLowerCase().split('@');
+  if (!u || !d) return '';
+  u = u.split('+')[0];
+  if (d === 'googlemail.com') d = 'gmail.com';
+  if (d === 'gmail.com') u = u.replace(/\./g, '');
+  return u + '@' + d;
+}
+async function freeRules(env) {
+  const base = env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/';
+  const get = async (k) => { try { const r = await fetch(base + k + '.json'); return r.ok ? await r.json() : null; } catch (e) { console.error('free rules', e.message); return null; } };
+  const [n, only] = await Promise.all([get('freePerEmail'), get('freeEmailOnly')]);
+  const per = n === null || n === undefined || n === '' || !Number.isFinite(Number(n)) ? 1 : Math.max(0, Math.floor(Number(n)));
+  return { perEmail: per, emailOnly: only !== false };
+}
+async function freeEmailCheck(env, ekey, bookId, fmt, ref, per) {
+  if (!env.DB || !ekey) return '';
+  await appSchema(env);
+  const same = await env.DB.prepare('SELECT ref FROM free_email_claims WHERE ekey = ?1 AND book = ?2 AND fmt = ?3').bind(ekey, bookId, fmt).first();
+  if (same && same.ref !== ref) return 'This email address has already received this free book. Please check your inbox (and spam folder) for the link we sent.';
+  if (same || !per) return '';
+  const c = await env.DB.prepare('SELECT COUNT(*) AS c FROM free_email_claims WHERE ekey = ?1').bind(ekey).first();
+  if (c && c.c >= per) return per === 1 ? 'This email address has already received a free book. Each email address can get one free book. You can still buy any book.' : 'This email address has already received ' + per + ' free books, the most we can give to one email address. You can still buy any book.';
   return '';
 }
 const APP_PAGES = ['', 'donate', 'books', 'outreach', 'stories', 'impact', 'involved', 'track', 'contact', 'chat'];
@@ -1289,21 +1317,29 @@ async function bookOrder(req, env) {
   // a free copy can require the app (set per book by staff): installed, opened, notifications on
   const needApp = free && book.freeNeedsApp === true, dev = String(b.device || '');
   if (needApp) { const why = await freeBookCheck(env, top.bookId, dev, reference); if (why) throw new HttpError(422, why); }
+  // free copies: limited per email address; paid copies are never limited
+  const rules = free ? await freeRules(env) : null, ekey = free ? emailKey(buyer.email) : '';
+  if (free) { const why = await freeEmailCheck(env, ekey, top.bookId, fmt, reference, rules.perEmail); if (why) throw new HttpError(422, why, { email: why }); }
   const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), ...(fmt === 'audio' ? { narr: narratorLine(book) } : {}), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
     const ex = await getDoc(env, 'bookOrders/' + reference);
     if (ex && ex.data.paymentStatus === 'successful') return { alreadyPaid: true, reference };
+    if (ex && ex.data.paymentStatus === 'free') { const o = { ...publicBook(ex.data), reference, status: ex.data.status, pay: 'online' }; if (rules && rules.emailOnly && ex.data.buyerEmail === 'sent') { o.downloadUrl = null; o.listenUrl = null; o.emailedTo = ex.data.email; } return o; }
     if (ex && ex.data.authorizationUrl) return { authorizationUrl: ex.data.authorizationUrl, reference };
     if (ex && ex.data.pay === 'delivery') return { ...publicBook(ex.data), reference, status: ex.data.status, pay: 'delivery' };
     throw new HttpError(409, 'Please refresh the page and try again.');
   }
   if (pay === 'delivery' || free) {
     if (needApp) await env.DB.prepare('INSERT OR IGNORE INTO app_free_claims (book, dev, ref, at) VALUES (?1, ?2, ?3, ?4)').bind(top.bookId, dev, reference, Date.now()).run();
+    if (free && env.DB && ekey) await env.DB.prepare('INSERT OR IGNORE INTO free_email_claims (ekey, book, fmt, ref, at) VALUES (?1, ?2, ?3, ?4, ?5)').bind(ekey, top.bookId, fmt, reference, Date.now()).run();
     let done = free ? await bookPaid(env, reference, { amount: 0, currency, id: 'free', channel: 'free' }) : doc;
     if (!free) { done = { ...doc, ...(await bookTrackStart(env, doc)) }; await bookNotify(env, done); await bookCount(env, done); await bookEmail(env, done).catch((e) => console.error('book email', e.message)); }
-    return { ...publicBook(done), reference, status: done.status, pay };
+    const out = { ...publicBook(done), reference, status: done.status, pay };
+    // a free copy goes to the email address only (so a made-up address gets nothing), unless the email could not be sent
+    if (free && rules.emailOnly && done.emailSt === 'sent') { out.downloadUrl = null; out.listenUrl = null; out.emailedTo = buyer.email; }
+    return out;
   }
   let init;
   try { init = await psInit(env, { email: buyer.email, amount: amountMinor, currency, reference, callback_url: siteUrl(env, req) + '/?book=return', metadata: { cancel_action: siteUrl(env, req) + '/?book=cancel&reference=' + reference, bookOrder: reference, bookId: top.bookId, format: top.format } }); }
@@ -1328,7 +1364,7 @@ async function bookEmail(env, o) {
   } else if (o.format === 'soft') {
     const link = dlLink(env, o.orderId, o.dlToken);
     subject = 'Your e-book: ' + o.title;
-    html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book <b>${esc(o.title)}</b> is confirmed.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Each purchase includes <b>one download</b>, so please download it on the device where you want to keep the book. If the download fails, reply to this email and we will help you.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+    html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>${o.paymentStatus === 'free' ? 'Your free e-book <b>' + esc(o.title) + '</b> is ready.' : 'Your payment for the e-book <b>' + esc(o.title) + '</b> is confirmed.'}</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Each purchase includes <b>one download</b>, so please download it on the device where you want to keep the book. If the download fails, reply to this email and we will help you.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
   } else {
     subject = 'We received your book order ' + o.orderId;
     html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>${o.preorder ? 'This is a pre-order: we will send it as soon as new copies are ready. ' : ''}We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p>${o.trackingNo ? `<div style="background:#fff3e6;border-radius:14px;padding:14px 16px;margin:14px 0"><p style="margin:0 0 4px">Your tracking number</p><p style="font-size:22px;font-weight:800;letter-spacing:2px;margin:0">${esc(o.trackingNo)}</p><p style="margin:8px 0 0">${esc(trkEtaText(trkEta(o)))}</p></div><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p>` : ''}<p>Order reference: ${esc(o.orderId)}</p>`);
@@ -1358,7 +1394,7 @@ async function bookPaid(env, id, ps) {
       if (o.format === 'hard') done = { ...done, ...(await bookTrackStart(env, done)) };
       // Before this fix, online orders were never counted until paid, so an order without the new flags starts from zero.
       await bookCount(env, { ...done, soldCounted: o.soldCounted == null ? false : o.soldCounted, stockTaken: o.stockTaken == null ? 0 : o.stockTaken });
-      await bookEmail(env, done).catch((e) => console.error('book email', e.message));
+      done.emailSt = await bookEmail(env, done).catch((e) => { console.error('book email', e.message); return 'failed'; });
       await bookNotify(env, done);
       return done;
     } catch (e) { if (e.code !== 'conflict') throw e; }
