@@ -1,16 +1,17 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.18.2",
+    "v": "2026.12.18.3",
     "notes": [
-      "Books marked free now show as free and need no payment.",
-      "Our new email address is info@richnationfoundation.com."
+      "The site loads faster and uses less battery on phones.",
+      "Our logo now shows in browser tabs and search results."
     ]
   },
   "admin": {
-    "v": "2026.12.18.2",
+    "v": "2026.12.18.3",
     "notes": [
-      "Ticking \"Give the e-book away free\" now always makes it free, even if a price is still filled in."
+      "Announcement bar: set exact start and end times, or keep it for a number of seconds, minutes, hours or days.",
+      "New pictures upload smaller (WebP), so pages load faster."
     ]
   }
 }

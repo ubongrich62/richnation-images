@@ -146,3 +146,6 @@ html.fx-tilt3d .hero .mark::before{content:"";position:absolute;inset:0;z-index:
 .hero .tagline.fxtype{overflow:hidden;animation:fxType 2.8s steps(40) .6s both}
 @keyframes fxType{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 .hero>.wrap{position:relative;z-index:1}
+
+/* decorations off screen stop animating (saves phone battery); they carry on when scrolled back into view */
+.ub-offs,.ub-offs *,.ub-offs *::before,.ub-offs *::after{animation-play-state:paused!important}

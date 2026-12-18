@@ -46,3 +46,6 @@ function moShowVisible(){const h=innerHeight;document.querySelectorAll('[data-mo
 function applyMotion(){renderHeroVideo();renderTicker();renderDeco();motionScan();try{applyEffects()}catch(e){console.error(e)}}
 // shapes and movement also start when the website content has not loaded yet
 if(document.readyState==='complete')setTimeout(()=>{try{renderDeco();motionScan();if(!FXS)applyEffects()}catch(_){}},300);else addEventListener('load',()=>setTimeout(()=>{try{if(!document.querySelector('.deco'))renderDeco();motionScan();if(!FXS)applyEffects()}catch(_){}},300));
+// pause CSS animations in parts of the page that are off screen (the photo slider keeps its own timing)
+(function(){if(!window.IntersectionObserver)return;const io=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('ub-offs',!e.isIntersecting)),{rootMargin:'200px 0px'});
+const watch=()=>document.querySelectorAll('main section:not(#hopes),footer').forEach(s=>{if(!s.dataset.ubo){s.dataset.ubo=1;io.observe(s)}});watch();addEventListener('hashchange',()=>setTimeout(watch,400));setTimeout(watch,3000)})();

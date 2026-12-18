@@ -6,7 +6,7 @@ async function fb(){if(!FIREBASE_CONFIG)return null;if(db)return db;try{const B=
 const PUB_KEY='ubong_pub3',PUB_RE=/^\/?(site|stories|impact)(\/|$)/;
 // Visitors get the site content and uploaded pictures from Cloudflare (cached, no Firebase download). If that fails, the Firebase way below is used.
 const CFAPI=(window.UBONG_API_BASE||'').replace(/\/$/,''),CF_ADM=/[?&]admin(=|&|$)/.test(location.search);let MOK=null;
-async function cfContent(){const r=await fetch(CFAPI+'/api/content',{headers:{accept:'application/json'}});if(!r.ok||!/json/.test(r.headers.get('content-type')||''))throw 0;const j=await r.json();if(!j||typeof j!=='object'||!j.site||typeof j.site!=='object')throw 0;return j}
+async function cfContent(){const pre=!CFAPI&&window.__ubCP;window.__ubCP=null;const r=(pre&&await pre)||await fetch(CFAPI+'/api/content',{headers:{accept:'application/json'}});if(!r.ok||!/json/.test(r.headers.get('content-type')||''))throw 0;const j=await r.json();if(!j||typeof j!=='object'||!j.site||typeof j.site!=='object')throw 0;return j}
 async function cfMedia(id){if(CF_ADM||MOK===false)return null;const u=CFAPI+'/api/media/'+encodeURIComponent(id);try{const r=await fetch(u);const t=r.headers.get('x-media');if(r.ok&&t==='ok'&&/^image\//.test(r.headers.get('content-type')||'')){MOK=true;return u}if(r.status===404&&t==='none'){MOK=true;return ''}}catch(_){}MOK=false;return null}
 function refPath(r){try{return decodeURIComponent(new URL(r.toString()).pathname)}catch(_){return(r&&r.path)||''}}
 function wrapFS(f){let t=null;const touch=ps=>{if(!ps.some(p=>PUB_RE.test(p)))return;clearTimeout(t);t=setTimeout(()=>f.set(f.ref(db,'pubver'),Date.now()).catch(()=>{}),300)};
