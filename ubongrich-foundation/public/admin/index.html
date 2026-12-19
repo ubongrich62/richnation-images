@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.19.1"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ub-build" content="2026.12.19.2"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Admin portal | UbongRich Foundation</title>
 <link rel="manifest" href="/admin/manifest.webmanifest"><meta name="theme-color" content="#111111">
@@ -1188,7 +1188,7 @@ const best=hrs.map((n,h)=>[h,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).slice(0,
 const bestDay=dys.map((n,d)=>[d,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1])[0];
 const mx=Math.max(1,...hrs);
 const warn=[];
-if(!j.sending.configured)warn.push('<b>Sending is not set up yet.</b> Add the <code>RESEND_API_KEY</code> and <code>EMAIL_FROM</code> secrets in Cloudflare (Workers > ubongrich-foundation > Settings > Variables and Secrets).');
+if(j.mailErr)warn.push('<b>An email could not be sent</b> ('+esc(nwDate(j.mailErr.at))+'). Resend said: '+esc(j.mailErr.why)+'<br>Most often the sending domain is not verified in Resend, or EMAIL_FROM does not use that domain. When it is fixed, press "Send me a test" under Write an update; a successful test clears this message.');if(!j.sending.configured)warn.push('<b>Sending is not set up yet.</b> Add the <code>RESEND_API_KEY</code> and <code>EMAIL_FROM</code> secrets in Cloudflare (Workers > ubongrich-foundation > Settings > Variables and Secrets).');
 if(!j.sending.webhook)warn.push('<b>Delivery tracking is not switched on yet.</b> Opens, clicks and replies already work. To also see "delivered", bounces and spam reports: in Resend open Webhooks > Add Endpoint, paste <code>https://ubongrichfoundation.com/api/news/resend-webhook</code>, tick email.delivered, email.bounced, email.complained and email.opened, save, copy the Signing Secret, and add it in Cloudflare as the secret <code>RESEND_WEBHOOK_SECRET</code>.');
 box.innerHTML=(warn.length?'<div class="card nw-warn">'+warn.map(w=>'<p>'+w+'</p>').join('')+'</div>':'')
 +'<div class="card"><h3>Your list</h3><div class="au-g">'+tile(t.active,'Subscribed','will get your updates')+tile(t.pending,'Waiting to confirm','asked by email, or paying now')+tile(t.online,'Online now','came from an email, last 5 minutes')+tile(t.hot,'Keen readers','opened or clicked in 30 days')+tile(t.cold,'Gone quiet','no opens in 90 days')+tile(t.new30,'Joined this month','last 30 days')+tile(t.left30,'Left this month','unsubscribed, last 30 days')+tile(t.unsub,'Unsubscribed','in total')+tile(t.blocked,'Blocked','bounced or marked as spam')+'</div>'

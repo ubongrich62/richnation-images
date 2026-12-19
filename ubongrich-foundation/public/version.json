@@ -1,16 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.19.1",
+    "v": "2026.12.19.2",
     "notes": [
-      "Get our news by email: sign up at the bottom of any page.",
-      "Choose your topics or unsubscribe at any time with one tap."
+      "If our sign-up email cannot be sent, the page now tells you."
     ]
   },
   "admin": {
-    "v": "2026.12.19.1",
+    "v": "2026.12.19.2",
     "notes": [
-      "New Email updates page: write and send updates, and see who opened, clicked or replied."
+      "Email updates shows why an email could not be sent, so it can be fixed."
     ]
   }
 }

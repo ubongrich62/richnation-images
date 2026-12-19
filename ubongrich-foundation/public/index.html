@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.19.1">
+<meta name="ub-build" content="2026.12.19.2">
 <script>/* start downloading the site content straight away, while the page is still loading (used once by cfContent) */if(!/[?&](admin|edit)(=|&|$)/.test(location.search)&&!window.UBONG_API_BASE)window.__ubCP=fetch('/api/content',{headers:{accept:'application/json'}}).catch(function(){return null});</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
@@ -3089,7 +3089,7 @@ function footer(){const f=document.getElementById('nlff');if(!f||f._on)return;f.
 f.onsubmit=async e=>{e.preventDefault();const em=f.elements.email.value.trim();m.textContent='';
 if(!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(em)){m.textContent='Please enter a valid email address.';f.elements.email.focus();return}
 const b=f.querySelector('button');b.disabled=true;m.textContent='Signing you up...';
-try{const j=await post('/api/news/subscribe',{email:em,source:'footer',website:f.elements.website.value,lang:lang()});m.textContent=j.status==='active'?'You are already getting our updates. Thank you!':'Almost done! Please check your inbox and press the button in our email to confirm.';f.reset()}
+try{const j=await post('/api/news/subscribe',{email:em,source:'footer',website:f.elements.website.value,lang:lang()});m.textContent=j.status==='active'?'You are already getting our updates. Thank you!':j.status==='email_failed'?'Thank you! We saved your email, but our confirmation email could not be sent just now. Please try again later, or write to info@ubongrichfoundation.com.':'Almost done! Please check your inbox and press the button in our email to confirm.';f.reset()}
 catch(x){m.textContent=x.message}b.disabled=false}}
 // the window
 let W=null;const close=()=>{if(W){W.remove();W=null}const u=new URL(location.href);['news','s','k','c','v'].forEach(x=>u.searchParams.delete(x));history.replaceState(null,'',u.pathname+(u.search||'')+u.hash);document.removeEventListener('keydown',esc)};

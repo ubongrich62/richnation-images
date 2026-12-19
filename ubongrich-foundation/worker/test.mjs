@@ -765,6 +765,9 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/admin/news/sub', { email: 'ben@example.com', name: 'Ben' }, A('uo')); ok('news admin: adding someone needs their agreement ticked', r.status === 422);
   r = await call('POST', '/api/admin/news/sub', { email: 'ben@example.com', name: 'Ben', agreed: true }, A('uo')); ok('news admin: the team can add someone who agreed', r.status === 200 && q1("SELECT status FROM news_subs WHERE email = 'ben@example.com'").status === 'active');
   r = await call('POST', '/api/admin/news/overview', {}, A('uo')); j = await r.json(); ok('news admin: overview counts people by status and topic', r.status === 200 && j.totals.active === 3 && j.topics.books === 3 && j.topics.volunteer === 2);
+  FREE.mailFail = true; r = await call('POST', '/api/news/subscribe', { email: 'mailfail@example.org' }, N); j = await r.json(); FREE.mailFail = false; ok('news: the visitor is told when the confirmation email could not be sent', r.status === 200 && j.status === 'email_failed');
+  r = await call('POST', '/api/admin/news/overview', {}, A('uo')); j = await r.json(); ok('news admin: overview shows why an email could not be sent', j.mailErr && /restricted to another domain/.test(j.mailErr.why));
+  db.prepare("DELETE FROM news_subs WHERE email = 'mailfail@example.org'").run();
   r = await call('POST', '/api/admin/news/overview', {}, A('uf')); ok('news admin: an accountant cannot open email updates', r.status === 403);
   const design = { tpl: 'photo', heading: 'Outreach in Uyo', image: 'media:abc123', body: 'Dear {{name}},\n\nWe reached **120 families**.\n\n- Food\n- Blankets\n\nRead more at https://ubongrichfoundation.com/#stories', btnText: 'Give now', btnUrl: 'https://site.test/#donate', ps: 'Thank you!' };
   r = await call('POST', '/api/admin/news/preview', { design, preheader: 'Good news' }, A('ue')); j = await r.json();

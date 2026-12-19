@@ -62,6 +62,11 @@ export function makeNews(H) {
     let s = {}; try { s = r ? JSON.parse(r.v) : {}; } catch { s = {}; }
     return { ...SET_DEF, ...s };
   }
+  // The last email that could not be sent (shown on the admin Overview so the team knows why).
+  async function noteMailErr(env, st) {
+    const why = st === 'not_configured' ? 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).' : String(H.lastEmailError() || 'Resend did not accept the email.').slice(0, 300);
+    try { await env.DB.prepare("INSERT INTO news_kv (k, v) VALUES ('mailerr', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(JSON.stringify({ at: Date.now(), why })).run(); } catch (e) { console.error('news mailerr', e.message); }
+  }
   function fromAddr(env, name) {
     const m = /<([^>]+)>/.exec(env.EMAIL_FROM || ''), addr = m ? m[1] : String(env.EMAIL_FROM || '').trim();
     const n = String(name || '').replace(/[<>"\r\n]/g, '').trim().slice(0, 60);
@@ -183,6 +188,7 @@ export function makeNews(H) {
     const lk = linkify(html);
     const st = await sendEmail(env, { to: email, subject: 'Please confirm: updates from UbongRich Foundation', html: personalize(env, lk.html, { links: lk.links, sid: id, sk: k, name: nm }), text: `Please confirm your email address: ${link}\n\nIf you did not ask for this, ignore this email.` });
     if (st === 'sent') await env.DB.prepare('UPDATE news_subs SET confirm_sent = ?2 WHERE id = ?1').bind(id, now).run();
+    else await noteMailErr(env, st);
     return { ok: true, status: 'pending', email: st };
   }
   // After a verified payment: anyone who ticked the box with this email and is waiting becomes active.
@@ -208,7 +214,7 @@ export function makeNews(H) {
     if (b.website) throw new HttpError(400, 'Invalid request.');
     if (!env.DB) throw new HttpError(503, 'Sign-up is not available right now. Please try again later.');
     const r = await add(env, req, { email: b.email, name: b.name, source: b.source, topics: b.topics, lang: b.lang, confirm: 'email' });
-    return { ok: true, status: r.status === 'active' ? 'active' : 'check_email' };
+    return { ok: true, status: r.status === 'active' ? 'active' : r.email && r.email !== 'sent' ? 'email_failed' : 'check_email' };
   }
   async function confirm(req, env) {
     await rateLimit(env, req, 'newsconf', 20, 600);
@@ -464,7 +470,9 @@ export function makeNews(H) {
     const days = (await env.DB.prepare("SELECT CAST(strftime('%w', opened_at / 1000, 'unixepoch') AS INTEGER) AS d, COUNT(*) AS n FROM news_sends WHERE opened_at > ?1 GROUP BY d").bind(now - 120 * 864e5).all()).results || [];
     const growth = (await env.DB.prepare("SELECT strftime('%Y-%m-%d', confirmed / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM news_subs WHERE confirmed > ?1 GROUP BY day ORDER BY day").bind(now - 30 * 864e5).all()).results || [];
     const unread = await env.DB.prepare('SELECT COUNT(*) AS n FROM news_replies WHERE seen = 0').first();
-    return { ok: true, now, onlineMs: ONLINE_MS, totals, sources, topics, allTopics: NEWS_TOPICS, hours, days, growth, unreadReplies: (unread && unread.n) || 0, sending: { configured: !!(env.RESEND_API_KEY && env.EMAIL_FROM), webhook: !!env.RESEND_WEBHOOK_SECRET } };
+    const me = await env.DB.prepare("SELECT v FROM news_kv WHERE k = 'mailerr'").first(); let mailErr = null; try { mailErr = me ? JSON.parse(me.v) : null; } catch { mailErr = null; }
+    if (mailErr && mailErr.at < now - 7 * 864e5) mailErr = null;
+    return { ok: true, now, onlineMs: ONLINE_MS, totals, sources, topics, allTopics: NEWS_TOPICS, hours, days, growth, unreadReplies: (unread && unread.n) || 0, mailErr, sending: { configured: !!(env.RESEND_API_KEY && env.EMAIL_FROM), webhook: !!env.RESEND_WEBHOOK_SECRET } };
   }
   // Each group is [SQL, values] with plain ? placeholders, so the number of values always matches.
   const SUB_SEG = {
@@ -603,6 +611,7 @@ export function makeNews(H) {
     const r = linkify(renderEmail(env, d, b.preheader)), set = env.DB ? await (schema(env).then(() => getSet(env))) : SET_DEF;
     const st = await sendEmail(env, { to, subject: '[Test] ' + String(b.subject || 'Email update').replace(/\{\{name\}\}/gi, firstName(u.email && u.email.split('@')[0])).slice(0, 150), html: personalize(env, r.html, { links: r.links, name: 'friend' }), text: plainText(d, { name: 'friend' }, env), from: fromAddr(env, set.fromName) });
     if (st !== 'sent') throw new HttpError(502, st === 'not_configured' ? 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).' : 'The test email could not be sent. ' + (H.lastEmailError() || ''));
+    if (env.DB) await env.DB.prepare("DELETE FROM news_kv WHERE k = 'mailerr'").run().catch(() => {});
     return { ok: true, to };
   }
   async function adminSend(req, env, ctx) {
