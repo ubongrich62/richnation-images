@@ -1,0 +1,17 @@
+/* Email updates: footer sign-up, tick boxes on forms, and the confirm / preferences / unsubscribe window */
+.nlf{border-top:1px solid var(--dg);margin-top:40px;padding-top:32px;display:grid;grid-template-columns:1fr 1.2fr;gap:24px;align-items:center}
+.nlf h3{margin:0 0 6px;color:var(--w);font-size:1.25rem}.nlf h3 b{color:var(--o)}.nlf p{margin:0}
+.nlf form{display:flex;gap:10px;flex-wrap:wrap}.nlf input[type=email]{flex:1 1 220px;min-width:0;padding:13px 16px;border-radius:30px;border:1px solid #444;background:#1b1b1b;color:#fff;font:inherit}
+.nlf input[type=email]:focus{outline:2px solid var(--o);outline-offset:1px}.nlf .btn{flex:0 0 auto}
+.nlf .nlsm{font-size:.8rem;margin-top:8px;flex-basis:100%}.nlf .nlsm a{color:#d9d9d9}.nlf .nlm{flex-basis:100%;min-height:1.2em;font-weight:700;color:var(--o)}
+.nlck{display:flex;gap:10px;align-items:flex-start;margin:12px 0}.nlck input{width:auto!important;margin-top:5px;accent-color:#F58220;flex:none}.nlck label{font-weight:400;margin:0;font-size:.92rem}
+#nlw{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}
+#nlw .nlbox{background:#fff;color:#111;border-radius:20px;max-width:480px;width:100%;max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.4);position:relative}
+#nlw .nlhd{background:#111;color:#fff;padding:18px 22px;border-radius:20px 20px 0 0;font-weight:800;letter-spacing:1px}#nlw .nlhd span{color:#F58220}
+#nlw .nlbd{padding:22px}#nlw h2{margin:0 0 10px;font-size:1.4rem;color:#111}#nlw p{color:#333}
+#nlw .nlx{position:absolute;top:10px;right:12px;background:none;border:0;color:#fff;font-size:28px;line-height:1;cursor:pointer;padding:4px 8px}
+#nlw label.nlt{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid #eee;border-radius:12px;margin:0 0 8px;cursor:pointer;font-weight:600}#nlw label.nlt input{width:auto;accent-color:#F58220}
+#nlw textarea,#nlw input[type=text]{width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:12px;padding:12px;font:inherit;color:#111;background:#fff}
+#nlw .nlrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}#nlw .nlmsg{min-height:1.2em;font-weight:700;margin:10px 0 0}#nlw .nlmsg.err{color:#c00}
+#nlw .lnk{background:none;border:0;color:#E07010;text-decoration:underline;cursor:pointer;font:inherit;padding:0}
+@media(max-width:700px){.nlf{grid-template-columns:1fr}}

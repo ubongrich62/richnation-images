@@ -728,4 +728,107 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
     delete env.AZURE_SPEECH_KEY; delete env.AZURE_SPEECH_REGION; delete env.GOOGLE_TTS_KEY; delete BOOKS.b1.audioNarrator; globalThis.fetch = rf; }
   delete env.MEDIA; delete BOOKS.b1.audioOn; delete BOOKS.b1.audioPrice;
 }
+{
+  // ================= Email updates (newsletter) =================
+  const db = new DatabaseSync(':memory:');
+  const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), run: async () => { const x = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(x.changes) } }; }, first: async () => { const r = db.prepare(sql).get(...args); return r ? { ...r } : null; }, all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }) });
+  const saveDB = env.DB; env.DB = { prepare: (sql) => st(sql), batch: async (L) => { db.exec('BEGIN'); try { const o = []; for (const x of L) o.push(await x.run()); db.exec('COMMIT'); return o; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
+  env.NEWS_GAP_MS = 0;
+  const NB = { batches: [], mode: 'ok' }; const rf = globalThis.fetch;
+  globalThis.fetch = async (u, i) => { if (String(u) === 'https://api.resend.com/emails/batch') { if (NB.mode === '429') return new Response(JSON.stringify({ name: 'rate_limit_exceeded', message: 'Daily limit reached' }), { status: 429 }); const arr = JSON.parse(i.body); NB.batches.push({ arr, idem: i.headers['idempotency-key'] }); return new Response(JSON.stringify({ data: arr.map(() => ({ id: crypto.randomUUID() })) })); } return rf(u, i); };
+  const q1 = (sql, ...a) => { const r = db.prepare(sql).get(...a); return r ? { ...r } : null; };
+  const N = { 'cf-connecting-ip': '7.7.7.1' };
+  emails = [];
+  r = await call('POST', '/api/news/subscribe', { email: 'Grace.Okon@Example.com', name: 'Grace Okon', source: 'footer' }, N); j = await r.json();
+  const ce = emails.find((e) => e.to[0] === 'grace.okon@example.com');
+  ok('news: footer sign-up asks the person to confirm by email', r.status === 200 && j.status === 'check_email' && ce && /Please confirm/.test(ce.subject) && /news=confirm&amp;s=|news=confirm&s=/.test(ce.html) && !/\{\{/.test(ce.html));
+  const g = q1("SELECT * FROM news_subs WHERE email = 'grace.okon@example.com'");
+  ok('news: stored as pending until confirmed', g && g.status === 'pending' && g.source === 'footer' && g.topics === ',stories,books,volunteer,appeals,');
+  emails = []; r = await call('POST', '/api/news/subscribe', { email: 'grace.okon@example.com', source: 'footer' }, N); ok('news: signing up again soon does not send a second email', r.status === 200 && emails.length === 0);
+  r = await call('POST', '/api/news/subscribe', { email: 'x@y.z', website: 'bot' }, N); ok('news: bots filling the hidden field are refused', r.status === 400);
+  r = await call('POST', '/api/news/subscribe', { email: 'not-an-email' }, N); ok('news: a wrong email address is refused', r.status === 422);
+  r = await call('POST', '/api/news/confirm', { s: g.id, k: 'f'.repeat(16) }, N); ok('news: a wrong confirmation key is refused', r.status === 404);
+  emails = []; r = await call('POST', '/api/news/confirm', { s: g.id, k: g.k }, N); j = await r.json();
+  ok('news: confirming makes the person active and sends the welcome email', r.status === 200 && j.status === 'active' && q1('SELECT status FROM news_subs WHERE id = ?', g.id).status === 'active' && emails.some((e) => e.to[0] === 'grace.okon@example.com' && /Welcome/.test(e.subject) && /Grace/.test(e.html)));
+  r = await call('POST', '/api/news/prefs', { s: g.id, k: g.k }, N); j = await r.json(); ok('news: the preferences page shows a hidden email and the topics', r.status === 200 && j.email === 'gr***@example.com' && j.topics.length === 4);
+  r = await call('POST', '/api/news/prefs', { s: g.id, k: g.k, save: true, topics: [] }, N); ok('news: choosing no topic is refused (unsubscribe instead)', r.status === 422);
+  r = await call('POST', '/api/news/prefs', { s: g.id, k: g.k, save: true, topics: ['books', 'stories'] }, N); j = await r.json(); ok('news: topics can be changed', r.status === 200 && j.topics.join() === 'stories,books');
+  // donation with "updates" ticked: no confirmation email; becomes active once the payment is verified
+  emails = []; const k2 = 'n'.repeat(20) + Math.random();
+  r = await call('POST', '/api/payments/initialize', { type: 'one_time', currency: 'NGN', amount: 7000, donor: { ...donor, email: 'giver@example.com', fullName: 'Emeka Giver' }, idempotencyKey: k2, consent: { updates: true } }, { 'cf-connecting-ip': '7.7.7.2' }); j = await r.json(); const r2 = j.reference;
+  const gv = q1("SELECT * FROM news_subs WHERE email = 'giver@example.com'");
+  ok('news: a donor who ticks updates waits for the payment (no confirmation email)', gv && gv.status === 'pending' && gv.wait === 1 && gv.source === 'donation' && !emails.some((e) => /Please confirm/.test(e.subject || '')));
+  ps.set(r2, { ...ps.get(r2), status: 'success', paid_at: new Date().toISOString() });
+  r = await call('GET', '/api/payments/verify?reference=' + r2, undefined, { 'cf-connecting-ip': '7.7.7.2' });
+  ok('news: after the verified payment the donor is subscribed and welcomed', q1("SELECT status FROM news_subs WHERE email = 'giver@example.com'").status === 'active' && emails.some((e) => e.to[0] === 'giver@example.com' && /Welcome/.test(e.subject)));
+  // admin: add people, write, preview, test, send
+  r = await call('POST', '/api/admin/news/sub', { email: 'ben@example.com', name: 'Ben' }, A('uo')); ok('news admin: adding someone needs their agreement ticked', r.status === 422);
+  r = await call('POST', '/api/admin/news/sub', { email: 'ben@example.com', name: 'Ben', agreed: true }, A('uo')); ok('news admin: the team can add someone who agreed', r.status === 200 && q1("SELECT status FROM news_subs WHERE email = 'ben@example.com'").status === 'active');
+  r = await call('POST', '/api/admin/news/overview', {}, A('uo')); j = await r.json(); ok('news admin: overview counts people by status and topic', r.status === 200 && j.totals.active === 3 && j.topics.books === 3 && j.topics.volunteer === 2);
+  r = await call('POST', '/api/admin/news/overview', {}, A('uf')); ok('news admin: an accountant cannot open email updates', r.status === 403);
+  const design = { tpl: 'photo', heading: 'Outreach in Uyo', image: 'media:abc123', body: 'Dear {{name}},\n\nWe reached **120 families**.\n\n- Food\n- Blankets\n\nRead more at https://ubongrichfoundation.com/#stories', btnText: 'Give now', btnUrl: 'https://site.test/#donate', ps: 'Thank you!' };
+  r = await call('POST', '/api/admin/news/preview', { design, preheader: 'Good news' }, A('ue')); j = await r.json();
+  ok('news admin: preview shows the design with the name filled in', r.status === 200 && /Outreach in Uyo/.test(j.html) && /Dear Grace/.test(j.html) && /<b>120 families<\/b>/.test(j.html) && /<li/.test(j.html) && /api\/media\/abc123\?w=1280/.test(j.html) && !/\{\{/.test(j.html));
+  r = await call('POST', '/api/admin/news/save', { subject: 'News for {{name}}', preheader: 'Good news', design, audience: { kind: 'all' } }, A('ue')); j = await r.json(); const cid = j.id;
+  ok('news admin: a draft is saved', r.status === 200 && /^c[0-9A-Z]{10}$/.test(cid));
+  r = await call('POST', '/api/admin/news/count', { audience: { kind: 'topic', topic: 'volunteer' } }, A('ue')); j = await r.json(); ok('news admin: counts who is in a group before sending', j.n === 2);
+  emails = []; r = await call('POST', '/api/admin/news/test', { design, subject: 'News', preheader: 'x' }, A('ue')); ok('news admin: a test goes to the team member only', r.status === 200 && emails.length === 1 && emails[0].to[0] === 'ue@x.org' && /^\[Test\]/.test(emails[0].subject));
+  r = await call('POST', '/api/admin/news/send', { id: cid }, A('uf')); ok('news admin: an accountant cannot send', r.status === 403);
+  NB.batches = []; r = await call('POST', '/api/admin/news/send', { id: cid }, A('ue')); j = await r.json();
+  const b1 = NB.batches[0] && NB.batches[0].arr, gm = b1 && b1.find((e) => e.to[0] === 'grace.okon@example.com');
+  ok('news admin: sending goes out in one batch to every active person', r.status === 200 && j.total === 3 && NB.batches.length === 1 && b1.length === 3 && /^news\/c/.test(NB.batches[0].idem));
+  ok('news: each email is personal, tracked and has one-click unsubscribe', gm && gm.subject === 'News for Grace' && /Dear Grace/.test(gm.html) && /\/api\/news\/o\/c[0-9A-Z]{10}\//.test(gm.html) && /\/api\/news\/c\//.test(gm.html) && /\/api\/news\/r\/.*\?v=love/.test(gm.html) && /news=unsub/.test(gm.html) && !/\{\{/.test(gm.html) && /List-Unsubscribe=One-Click/.test(gm.headers['List-Unsubscribe-Post']) && /\/api\/news\/u\//.test(gm.headers['List-Unsubscribe']) && /Unsubscribe:/.test(gm.text));
+  ok('news: the campaign is marked sent', q1('SELECT status FROM news_camps WHERE id = ?', cid).status === 'sent' && q1("SELECT COUNT(*) AS n FROM news_sends WHERE cid = ? AND status = 'sent'", cid).n === 3);
+  r = await call('POST', '/api/admin/news/save', { id: cid, subject: 'x', design }, A('ue')); ok('news admin: a sent update cannot be changed', r.status === 409);
+  const sg = q1('SELECT * FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id);
+  r = await call('GET', `/api/news/o/${cid}/${g.id}/${sg.k}`); await call('GET', `/api/news/o/${cid}/${g.id}/${sg.k}`);
+  ok('news: opening the email is counted once per person (opens counted)', r.status === 200 && r.headers.get('content-type') === 'image/gif' && q1('SELECT opens, opened_at FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).opens === 2 && q1('SELECT opens FROM news_subs WHERE id = ?', g.id).opens === 1);
+  r = await call('GET', `/api/news/o/${cid}/${g.id}/${'0'.repeat(16)}`); ok('news: a made-up open is ignored', r.status === 200 && q1('SELECT opens FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).opens === 2);
+  const links = JSON.parse(q1('SELECT links FROM news_camps WHERE id = ?', cid).links); const di = links.indexOf('https://site.test/#donate');
+  r = await call('GET', `/api/news/c/${cid}/${g.id}/${sg.k}?i=${di}`);
+  ok('news: a click is counted and opens the real page with the visitor marker', r.status === 302 && /^https:\/\/site\.test\/\?ubn=/.test(r.headers.get('location')) && /#donate$/.test(r.headers.get('location')) && q1('SELECT clicks FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).clicks === 1);
+  r = await call('GET', `/api/news/c/${cid}/${g.id}/${sg.k}?i=999`); ok('news: an unknown link goes to the home page (no open redirect)', r.status === 302 && r.headers.get('location') === 'https://site.test/');
+  r = await call('GET', `/api/news/r/${cid}/${g.id}/${sg.k}?v=love`); ok('news: one-tap reaction is saved', r.status === 302 && /news=thanks&v=love/.test(r.headers.get('location')) && q1('SELECT reaction FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).reaction === 'love');
+  tg.length = 0; r = await call('POST', '/api/news/reply', { c: cid, s: g.id, k: sg.k, text: 'We would love to volunteer in March.' }, N);
+  ok('news: a written reply is saved and the team is alerted', r.status === 200 && q1('SELECT replied FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).replied === 1 && tg.some((t) => /volunteer in March/.test(t.text)));
+  r = await call('POST', '/api/news/seen', { s: g.id, k: g.k }, N);
+  r = await call('POST', '/api/admin/news/camp', { id: cid }, A('ue')); j = await r.json();
+  ok('news admin: the update shows who opened, clicked, reacted and replied', r.status === 200 && j.stats.total === 3 && j.stats.sent === 3 && j.stats.opened === 1 && j.stats.clicked === 1 && j.stats.love === 1 && j.stats.replied === 1 && j.replies.length === 1 && j.links[0].url === 'https://site.test/#donate', [j.stats, j.links]);
+  r = await call('POST', '/api/admin/news/camp', { id: cid, filter: 'notopened' }, A('ue')); j = await r.json(); ok('news admin: lists the people who did not open it', j.people.length === 2 && !j.people.some((p) => p.email === 'grace.okon@example.com'));
+  r = await call('POST', '/api/admin/news/camp', { id: cid, filter: 'online' }, A('ue')); j = await r.json(); ok('news admin: shows who is on the website right now', j.people.length === 1 && j.people[0].online === true);
+  r = await call('POST', '/api/admin/news/count', { audience: { kind: 'nonopeners', of: cid } }, A('ue')); j = await r.json(); ok('news admin: can send again to the people who did not open', j.n === 2);
+  // Resend webhook: delivered, spam report
+  const rid = q1('SELECT rid FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id).rid; const ben = q1("SELECT * FROM news_subs WHERE email = 'ben@example.com'"); const brid = q1('SELECT rid FROM news_sends WHERE cid = ? AND sid = ?', cid, ben.id).rid;
+  const hookBody = (type, id) => JSON.stringify({ type, data: { email_id: id } });
+  r = await call('POST', '/api/news/resend-webhook', hookBody('email.delivered', rid)); ok('news: the delivery webhook needs the secret', r.status === 401);
+  env.RESEND_WEBHOOK_SECRET = 'whsec_' + Buffer.from('s3cret-key-for-tests').toString('base64');
+  const svix = (body) => { const id = 'msg_1', ts = String(Math.floor(Date.now() / 1000)); const sg2 = createHmac('sha256', Buffer.from('s3cret-key-for-tests')).update(id + '.' + ts + '.' + body).digest('base64'); return { 'svix-id': id, 'svix-timestamp': ts, 'svix-signature': 'v1,' + sg2 }; };
+  let hb = hookBody('email.delivered', rid); r = await call('POST', '/api/news/resend-webhook', hb, svix(hb));
+  ok('news: Resend tells us the email was delivered', r.status === 200 && q1('SELECT delivered_at FROM news_sends WHERE rid = ?', rid).delivered_at > 0);
+  hb = hookBody('email.complained', brid); r = await call('POST', '/api/news/resend-webhook', hb, svix(hb));
+  ok('news: a spam report stops all emails to that person', r.status === 200 && q1('SELECT status FROM news_subs WHERE id = ?', ben.id).status === 'complained');
+  r = await call('POST', '/api/news/resend-webhook', hb, { ...svix(hb), 'svix-signature': 'v1,AAAA' }); ok('news: a forged webhook is refused', r.status === 401);
+  // one-click unsubscribe from the mail app
+  r = await call('POST', `/api/news/u/${gv.id}/${gv.k}`, 'List-Unsubscribe=One-Click'); ok('news: one-click unsubscribe works', r.status === 200 && q1('SELECT status FROM news_subs WHERE id = ?', gv.id).status === 'unsub');
+  r = await call('POST', '/api/news/unsubscribe', { s: g.id, k: g.k, why: 'too_many' }, N); ok('news: the unsubscribe page works and keeps the reason', r.status === 200 && q1('SELECT status, unsub_why FROM news_subs WHERE id = ?', g.id).unsub_why === 'too_many');
+  r = await call('POST', '/api/news/subscribe', { email: 'ben@example.com' }, N); ok('news: a person who reported spam is never signed up again by the form', r.status === 200 && q1('SELECT status FROM news_subs WHERE id = ?', ben.id).status === 'complained');
+  // scheduled sending and the daily limit
+  await call('POST', '/api/admin/news/sub', { email: 'joy@example.com', name: 'Joy', agreed: true }, A('uo'));
+  r = await call('POST', '/api/admin/news/save', { subject: 'Later', design, audience: { kind: 'all' } }, A('ue')); const c2 = (await r.json()).id;
+  r = await call('POST', '/api/admin/news/send', { id: c2, at: Date.now() + 10 * 60e3 }, A('ue')); ok('news admin: an update can be scheduled', r.status === 200 && q1('SELECT status FROM news_camps WHERE id = ?', c2).status === 'scheduled');
+  db.prepare('UPDATE news_camps SET sched = ? WHERE id = ?').run(Date.now() - 1000, c2); NB.mode = '429'; NB.batches = [];
+  await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  ok('news: if Resend says the daily limit is reached, the emails wait and the team sees why', q1('SELECT status, err FROM news_camps WHERE id = ?', c2).status === 'sending' && /Daily limit/.test(q1('SELECT err FROM news_camps WHERE id = ?', c2).err) && q1("SELECT COUNT(*) AS n FROM news_sends WHERE cid = ? AND status = 'queued'", c2).n === 1);
+  NB.mode = 'ok'; db.prepare('UPDATE news_camps SET wait_until = NULL WHERE id = ?').run(c2);
+  await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  ok('news: the cron finishes the scheduled update later', q1('SELECT status FROM news_camps WHERE id = ?', c2).status === 'sent' && NB.batches.length === 1 && NB.batches[0].arr[0].to[0] === 'joy@example.com');
+  r = await call('POST', '/api/admin/news/camps', {}, A('ue')); j = await r.json(); ok('news admin: list of updates with their numbers', r.status === 200 && j.camps.length === 2 && j.camps.find((c) => c.id === cid).stats.opened === 1);
+  r = await call('POST', '/api/admin/news/subs', { seg: 'all', q: 'jo' }, A('ue')); j = await r.json(); ok('news admin: search people by name or email', r.status === 200 && j.count === 1 && j.subs[0].email === 'joy@example.com');
+  r = await call('POST', '/api/admin/news/export', {}, A('ue')); ok('news admin: only owner, admin or manager can download the list', r.status === 403);
+  r = await call('POST', '/api/admin/news/export', {}, A('uo')); j = await r.json(); ok('news admin: download the list as a spreadsheet file', r.status === 200 && /^Email,Name/.test(j.csv) && /joy@example.com/.test(j.csv) && !/ben@example.com/.test(j.csv));
+  r = await call('POST', '/api/admin/news/sub', { id: q1("SELECT id FROM news_subs WHERE email = 'joy@example.com'").id, remove: true }, A('uo')); ok('news admin: a person can be removed completely', r.status === 200 && !q1("SELECT id FROM news_subs WHERE email = 'joy@example.com'"));
+  r = await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong <Rich>' }, A('uo')); j = await r.json(); ok('news admin: welcome email and sender name settings', r.status === 200 && j.settings.welcomeOn === false && j.settings.fromName === 'Ubong Rich');
+  r = await call('POST', '/api/admin/news/replies', { seen: true }, A('ue')); j = await r.json(); ok('news admin: replies inbox', r.status === 200 && j.replies.length === 1 && j.replies[0].subject === 'News for {{name}}');
+  globalThis.fetch = rf; env.DB = saveDB; delete env.RESEND_WEBHOOK_SECRET; delete env.NEWS_GAP_MS;
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

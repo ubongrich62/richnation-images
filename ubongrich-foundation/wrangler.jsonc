@@ -15,6 +15,7 @@
     "REPLY_TO": "info@ubongrichfoundation.com",
     "NOTIFY_EMAIL": "ubongrichfoundation1@gmail.com"
   },
+  "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true },
   "keep_vars": true
 }

@@ -3,6 +3,7 @@ import { getDoc, createDoc, patchDoc, commitIncrements, deleteDoc, listDocs, lis
 import * as LIB from './lib.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, sendEmail, emailShell, esc, money } from './lib.js';
 import { receiptPdf, b64 } from './receipt.js';
+import { makeNews } from './news.js';
 
 const DEFAULTS = {
   amounts: { NGN: [5000, 10000, 25000, 50000, 100000] },
@@ -451,6 +452,7 @@ async function initialize(req, env, ctx) {
     throw new HttpError(409, 'Please refresh the page and try again.');
   }
   await upsertSupporter(env, sid, p.donor, p.top.type, p.consent);
+  if (p.consent.foundationUpdates) ctx.waitUntil(NEWS.add(env, req, { email: p.donor.email, name: p.donor.fullName, source: 'donation', confirm: 'wait' }).catch((e) => console.error('news add', e.message)));
   await activity(env, sid, 'donation_started', `${p.top.type}: ${money(p.amountMinor, p.money.currency)}`, reference);
   let init;
   try {
@@ -504,6 +506,7 @@ async function finalize(env, ctx, id, ps) {
       ctx.waitUntil(addTotals(env, { raised: d.amountMinor, cur: d.currency, gifts: 1 }));
       if (d.supporterId) ctx.waitUntil(activity(env, d.supporterId, 'donation_verified', `${money(d.amountMinor, d.currency)} verified. Receipt ${rn}`, id));
       ctx.waitUntil(emailReceipt(env, done).catch((e) => console.error('email', e.message)));
+      ctx.waitUntil(NEWS.activate(env, d.email));
       return done;
     } catch (e) { if (e.code !== 'conflict') throw e; }
   }
@@ -654,6 +657,7 @@ async function pledge(req, env) {
   const doc = { donationId: reference, supporterId: sid, fullName: p.donor.fullName, email: p.donor.email, phone: p.donor.phone || null, country: p.donor.country, ...p.money, donationType: p.top.type, ...p.extra, projectId: null, campaignId: null, paymentMethod: 'manual_pledge', paymentReference: reference, paymentStatus: 'pending', pledge: true, createdAt: now, updatedAt: now };
   try { await createDoc(env, 'donations', reference, doc); } catch (e) { if (e.code !== 'exists') throw e; return { submissionId: reference, duplicate: true }; }
   await upsertSupporter(env, sid, p.donor, p.top.type, p.consent);
+  if (p.consent.foundationUpdates) await NEWS.add(env, req, { email: p.donor.email, name: p.donor.fullName, source: 'pledge', confirm: 'email' }).catch((e) => console.error('news add', e.message));
   await activity(env, sid, 'pledge_recorded', `${p.top.type} pledge: ${money(doc.amountMinor, doc.currency)} (${doc.frequency})`, reference);
   const html = emailShell('Thank you for your pledge', `<p>Dear ${esc(doc.fullName)},</p><p>We have recorded your voluntary pledge of <b>${esc(money(doc.amountMinor, doc.currency))}</b> (${esc(doc.frequency)}). <b>No payment has been taken.</b> This is a voluntary, manual commitment and is not a payment receipt.</p><p>Reference: ${esc(reference)}</p>`);
   await sendEmail(env, { to: doc.email, subject: 'Your UbongRich Foundation pledge', html, text: 'Thank you for your pledge. No payment has been taken. Reference ' + reference });
@@ -674,6 +678,7 @@ async function inKind(req, env) {
   const doc = { submissionId: id, supporterId: sid, itemCategory: it.itemCategory, description: it.description, quantity: it.quantity, condition: it.condition || null, deliveryPreference: it.deliveryPreference, location: { address: donor.address || null, city: donor.city, state: donor.state, country: donor.country }, contactName: donor.fullName, contactEmail: donor.email, contactPhone: donor.phone, status: 'new', createdAt: now };
   try { await createDoc(env, 'inKindDonations', id, doc); } catch (e) { if (e.code !== 'exists') throw e; return { submissionId: id, duplicate: true }; }
   await upsertSupporter(env, sid, donor, 'in_kind', consent);
+  if (consent.foundationUpdates) await NEWS.add(env, req, { email: donor.email, name: donor.fullName, source: 'donation', confirm: 'email' }).catch((e) => console.error('news add', e.message));
   await activity(env, sid, 'item_offer', `${it.itemCategory}: ${it.description}`.slice(0, 200), id);
   await sendEmail(env, { to: donor.email, subject: 'We received your item donation offer', html: emailShell('Thank you', `<p>Dear ${esc(donor.fullName)},</p><p>We have received your offer to donate: ${esc(it.itemCategory)}. Our team will contact you to arrange next steps. This is a submission confirmation, not a financial receipt.</p><p>Reference: ${esc(id)}</p>`), text: 'We received your item donation offer. Reference ' + id });
   await notifyFoundation(env, 'New item donation offer', `<p>${esc(donor.fullName)} (${esc(donor.email)}, ${esc(donor.phone)}) offers ${esc(it.itemCategory)}: ${esc(it.description)}.</p>`);
@@ -690,6 +695,7 @@ async function corporate(req, env) {
   const doc = { enquiryId: id, supporterId: sid, organisationName: c.organisationName, contactPerson: c.contactPerson, email: c.email, phone: c.phone, address: c.address, country: c.country, supportCategory: c.supportCategory, projectId: c.projectId || null, estimatedAmount: c.estimatedAmount ?? null, currency: c.currency || null, message: c.message || null, status: 'new', createdAt: now };
   try { await createDoc(env, 'corporateEnquiries', id, doc); } catch (e) { if (e.code !== 'exists') throw e; return { submissionId: id, duplicate: true }; }
   await upsertSupporter(env, sid, { fullName: c.contactPerson, email: c.email, phone: c.phone, address: c.address, country: c.country }, 'corporate', CONSENT(b.consent));
+  if (CONSENT(b.consent).foundationUpdates) await NEWS.add(env, req, { email: c.email, name: c.contactPerson, source: 'donation', confirm: 'email' }).catch((e) => console.error('news add', e.message));
   await activity(env, sid, 'corporate_enquiry', `${c.organisationName}: ${c.supportCategory}`, id);
   await sendEmail(env, { to: c.email, subject: 'We received your enquiry', html: emailShell('Thank you', `<p>Dear ${esc(c.contactPerson)},</p><p>We have received the enquiry from ${esc(c.organisationName)}. Our team will be in touch. This is an enquiry confirmation, not a donation receipt.</p><p>Reference: ${esc(id)}</p>`), text: 'We received your enquiry. Reference ' + id });
   await notifyFoundation(env, 'New corporate or institutional enquiry', `<p>${esc(c.organisationName)}: ${esc(c.contactPerson)} (${esc(c.email)}, ${esc(c.phone)}). Category: ${esc(c.supportCategory)}.</p>`);
@@ -703,7 +709,7 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'donset', 'alerts', 'security', 'team', 'audit'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'newsletter', 'donset', 'alerts', 'security', 'team', 'audit'];
 const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
@@ -717,6 +723,7 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/push/')) return ['appnotify'];
   if (p.startsWith('/api/admin/volunteers')) return ['volunteers'];
   if (p.startsWith('/api/admin/followup/')) return ['followups'];
+  if (p.startsWith('/api/admin/news/')) return ['newsletter'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
@@ -1332,6 +1339,8 @@ async function bookOrder(req, env) {
     if (ex && ex.data.pay === 'delivery') return { ...publicBook(ex.data), reference, status: ex.data.status, pay: 'delivery' };
     throw new HttpError(409, 'Please refresh the page and try again.');
   }
+  // "Send me updates" ticked on the order form: an online payment confirms the address; otherwise a confirmation email is sent.
+  if (b.updates === true) await NEWS.add(env, req, { email: buyer.email, name: buyer.fullName, source: 'book', confirm: pay === 'online' && !free ? 'wait' : 'email' }).catch((e) => console.error('news add', e.message));
   if (pay === 'delivery' || free) {
     if (needApp) await env.DB.prepare('INSERT OR IGNORE INTO app_free_claims (book, dev, ref, at) VALUES (?1, ?2, ?3, ?4)').bind(top.bookId, dev, reference, Date.now()).run();
     if (free && env.DB && ekey) await env.DB.prepare('INSERT OR IGNORE INTO free_email_claims (ekey, book, fmt, ref, at) VALUES (?1, ?2, ?3, ?4, ?5)').bind(ekey, top.bookId, fmt, reference, Date.now()).run();
@@ -1395,6 +1404,7 @@ async function bookPaid(env, id, ps) {
       if (o.format === 'hard') done = { ...done, ...(await bookTrackStart(env, done)) };
       // Before this fix, online orders were never counted until paid, so an order without the new flags starts from zero.
       await bookCount(env, { ...done, soldCounted: o.soldCounted == null ? false : o.soldCounted, stockTaken: o.stockTaken == null ? 0 : o.stockTaken });
+      if (ps.id !== 'free') await NEWS.activate(env, o.email);
       done.emailSt = await bookEmail(env, done).catch((e) => { console.error('book email', e.message); return 'failed'; });
       await bookNotify(env, done);
       return done;
@@ -2304,13 +2314,22 @@ async function adminAudioSave(req, env) {
   return { ok: true, chapters: keep, sample };
 }
 
+// Email updates (worker/src/news.js): subscribers, sending and tracking.
+const NEWS = makeNews({ who, json: null, headers, siteUrl, EDIT_ROLES, emailKey, place, rnd, notifyFoundation, audit, listWhere, rateLimit, readJson, HttpError, esc, sendEmail, timingEq, lastEmailError: () => LIB.lastEmailError });
+
 export default {
+  // Cron trigger (every minute, wrangler.jsonc): sends waiting and scheduled email updates in batches.
+  async scheduled(event, env, ctx) { ctx.waitUntil(NEWS.pump(env, 5).catch((e) => console.error('news pump', e.message))); },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: headers(req, env) });
     try {
       if (req.method === 'GET' && url.pathname.startsWith('/api/media/')) return await mediaGet(req, env, ctx, decodeURIComponent(url.pathname.slice(11)));
+      if (url.pathname.startsWith('/api/news/') || url.pathname.startsWith('/api/admin/news/')) {
+        const r = await NEWS.route(req, env, ctx, url, (d, extra) => json(req, env, d, 200, extra));
+        if (r) return r;
+      }
       const k = req.method + ' ' + url.pathname;
       switch (k) {
         case 'GET /api/donation-settings': {

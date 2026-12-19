@@ -91,11 +91,11 @@ export async function psVerify(env, reference) {
 // ---- transactional email (Resend). Returns 'sent' | 'failed' | 'not_configured'
 // Why the last email failed (Resend's own words), so the admin can see it next to the order.
 export let lastEmailError = '';
-export async function sendEmail(env, { to, subject, html, text, attachments }) {
+export async function sendEmail(env, { to, subject, html, text, attachments, from, headers }) {
   lastEmailError = '';
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) { lastEmailError = 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).'; return 'not_configured'; }
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, attachments: attachments && attachments.length ? attachments : undefined }) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: from || env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, headers: headers || undefined, attachments: attachments && attachments.length ? attachments : undefined }) });
     if (r.ok) return 'sent';
     let why = '';
     try { const j = await r.json(); why = String(j.message || j.error || j.name || ''); } catch { /* not JSON */ }

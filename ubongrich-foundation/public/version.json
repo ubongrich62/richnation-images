@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.18.6",
+    "v": "2026.12.19.1",
     "notes": [
-      "Pictures and book covers now load much faster.",
-      "Phones download smaller pictures, saving your data."
+      "Get our news by email: sign up at the bottom of any page.",
+      "Choose your topics or unsubscribe at any time with one tap."
     ]
   },
   "admin": {
-    "v": "2026.12.18.6",
+    "v": "2026.12.19.1",
     "notes": [
-      "Pictures you upload are now shrunk automatically for faster pages."
+      "New Email updates page: write and send updates, and see who opened, clicked or replied."
     ]
   }
 }
