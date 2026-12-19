@@ -1,0 +1,35 @@
+/* Greeting card designs. The SAME file is in src/website/features/greetings/greet-kit.css and src/admin/website/greet-kit.css (worker/test.mjs checks they match). */
+.ubgk{--gk:#ff7a00;position:relative;overflow:hidden;isolation:isolate;border-radius:22px;background:#0b0b0b;background:radial-gradient(120% 85% at 50% -12%,color-mix(in srgb,var(--gk) 36%,transparent),transparent 62%),linear-gradient(160deg,#171717,#050505);color:#fff;text-align:center;padding:36px 22px 26px;box-shadow:0 18px 50px rgba(0,0,0,.35);border:1px solid color-mix(in srgb,var(--gk) 45%,#222);font-family:Manrope,system-ui,sans-serif}
+.ubgk::before{content:"";position:absolute;inset:10px;border:1px solid rgba(255,255,255,.13);border-radius:16px;pointer-events:none;z-index:1}
+.ubgk::after{content:"";position:absolute;left:50%;bottom:0;width:58%;height:3px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,var(--gk),transparent);z-index:1}
+.gk-in{position:relative;z-index:2;max-width:620px;margin:0 auto}
+.gk-ic{width:92px;height:92px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;color:var(--gk);background:rgba(255,255,255,.05);border:1.5px solid var(--gk);box-shadow:0 0 0 7px rgba(255,255,255,.03),0 0 34px color-mix(in srgb,var(--gk) 45%,transparent);animation:gkGlow 3.2s ease-in-out infinite}
+.gk-img{display:block;width:100%;max-height:280px;object-fit:cover;border-radius:14px;margin:0 0 16px}
+.gk-occ{margin:0 0 6px;font-size:.76rem;letter-spacing:.24em;text-transform:uppercase;color:var(--gk);font-weight:800}
+.gk-t{margin:0 0 12px;font-size:clamp(1.6rem,4.4vw,2.5rem);line-height:1.12;font-weight:800;color:#fff;letter-spacing:-.01em}
+.gk-m{color:#e8e8e8;font-size:1.02rem;line-height:1.6}.gk-m p{margin:0 0 .7em}.gk-m b{color:#fff;display:inline;font:inherit;font-weight:800;margin:0}
+.gk-s{margin:10px 0 0;font-style:italic;color:#c4c4c4;font-size:.95rem}
+.gk-act{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+.gk-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 22px;border-radius:999px;background:var(--gk);color:#111;font:800 .95rem Manrope,system-ui,sans-serif;text-decoration:none;border:0;cursor:pointer}
+.gk-btn:hover{filter:brightness(1.08)}.gk-ghost{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.55)}.gk-ghost:hover{border-color:var(--gk);color:var(--gk)}
+.gk-soc{list-style:none;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:0;margin:18px 0 0}
+.gk-soc a,.soc.gk-socf a{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);transition:transform .2s,background .2s,color .2s;overflow:hidden}
+.gk-soc a:hover,.soc.gk-socf a:hover{background:#ff7a00;color:#111;transform:translateY(-2px)}
+.gk-soc img,.soc.gk-socf img{border-radius:50%;object-fit:cover;width:100%;height:100%}
+.soc.gk-socf{gap:10px}
+.gk-fx{position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden}
+.gk-fx i{position:absolute;top:-24px;width:var(--s);height:var(--s);background:var(--c);opacity:.85;animation:gkFall linear infinite;will-change:transform}
+.gk-fx-snow i{border-radius:50%;background:#fff;opacity:.75}
+.gk-fx-confetti i,.gk-fx-flag i{height:calc(var(--s)*.45);border-radius:2px;animation-name:gkFallSpin}
+.gk-fx-stars i{top:var(--t);background:var(--c);clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);animation-name:gkTwinkle;animation-timing-function:ease-in-out}
+.gk-fx-hearts i{top:auto;bottom:-24px;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6-8 11-8 11z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6-8 11-8 11z'/%3E%3C/svg%3E") center/contain no-repeat;opacity:.6;animation-name:gkRise}
+.gk-fx-rays i{top:-60%!important;left:-60%!important;width:220%;height:220%;opacity:.55;border-radius:0;background:repeating-conic-gradient(from 0deg at 50% 50%,color-mix(in srgb,var(--gk) 20%,transparent) 0 7deg,transparent 7deg 20deg);animation:gkSpin 80s linear infinite!important}
+@keyframes gkFall{to{transform:translateY(900px)}}
+@keyframes gkFallSpin{to{transform:translateY(900px) rotate(720deg)}}
+@keyframes gkRise{0%{transform:translateY(0) scale(.8);opacity:0}15%{opacity:.6}100%{transform:translateY(-760px) scale(1.1);opacity:0}}
+@keyframes gkTwinkle{0%,100%{opacity:.12;transform:scale(.55)}50%{opacity:1;transform:scale(1)}}
+@keyframes gkSpin{to{transform:rotate(360deg)}}
+@keyframes gkGlow{0%,100%{box-shadow:0 0 0 7px rgba(255,255,255,.03),0 0 22px color-mix(in srgb,var(--gk) 30%,transparent)}50%{box-shadow:0 0 0 7px rgba(255,255,255,.05),0 0 44px color-mix(in srgb,var(--gk) 60%,transparent)}}
+html[data-motion=off] .gk-fx,html[data-motion=calm] .gk-fx-confetti,html[data-motion=calm] .gk-fx-flag{display:none}html[data-motion=off] .gk-ic{animation:none}
+@media (prefers-reduced-motion:reduce){.gk-fx{display:none}.gk-ic{animation:none}}
+@media (max-width:560px){.ubgk{padding:30px 16px 22px;border-radius:18px}.gk-ic{width:76px;height:76px}.gk-ic svg{width:44px;height:44px}}

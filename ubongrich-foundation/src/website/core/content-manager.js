@@ -33,7 +33,7 @@ if(s.email&&s.email!==DEF.email)swapAll(DEF.email,s.email);
 if(s.phone&&s.phone!==DEF.phone){swapAll(DEF.phone,s.phone);const g=s.phone.replace(/\D/g,'');document.querySelectorAll('a[href^="tel:"]').forEach(a=>a.href='tel:+'+g);document.querySelectorAll('a[href^="https://wa.me/"]').forEach(a=>a.href='https://wa.me/'+g)}
 if(s.acctName)$('#acctName').textContent=s.acctName;if(s.bank)$('#bank').textContent=s.bank;if(s.acct)$('#acct').textContent=s.acct;
 if(s.heroLine1||s.heroLine2){const h=$('.hero h1');h.innerHTML='';[s.heroLine1,s.heroLine2].filter(Boolean).forEach(t=>{const a=document.createElement('span'),b=document.createElement('span');a.className='ln';b.textContent=t;a.append(b);h.append(a)})}
-const so=$('#social');so.innerHTML='';[['facebook','Facebook'],['x','X'],['instagram','Instagram'],['youtube','YouTube'],['tiktok','TikTok']].forEach(([k,n])=>{if(/^https:\/\//.test(s[k]||'')){const li=document.createElement('li'),a=document.createElement('a');a.href=s[k];a.textContent=n;a.target='_blank';a.rel='noopener';li.append(a);so.append(li)}});
+renderSocial();
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
 // Pictures from /api/media get a srcset, so phones download a small WebP copy (160-1280 px) instead of the full upload.

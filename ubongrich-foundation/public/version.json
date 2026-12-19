@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.19.2",
+    "v": "2026.12.19.3",
     "notes": [
-      "If our sign-up email cannot be sent, the page now tells you."
+      "Season greetings, free books for special days, and our social media logos."
     ]
   },
   "admin": {
-    "v": "2026.12.19.2",
+    "v": "2026.12.19.3",
     "notes": [
-      "Email updates shows why an email could not be sent, so it can be fixed."
+      "New: Greetings and seasons, Social media logos, and free books with a reason and end time."
     ]
   }
 }

@@ -69,3 +69,21 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
 .nw-funnel{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:8px 0}.nw-st{border:1px solid var(--line);padding:10px;background:var(--panel);display:flex;flex-direction:column}.nw-st b{font-size:1.4rem;color:var(--o)}.nw-st small{opacity:.7}.nw-funnel.sm .nw-st b{font-size:1.05rem;color:inherit}
 .nw-rep{border-top:1px solid var(--line);padding:10px 0}.nw-rep p{margin:.3rem 0 0;white-space:pre-wrap}.nw-rep.new{border-left:4px solid var(--o);padding-left:10px}
 @media(max-width:900px){.nw-w{grid-template-columns:1fr}.nw-pv{position:static}.nw-frame iframe{height:560px}}
+/* Greetings and seasons, Social media */
+.gk-now{margin:12px 0 0;padding:10px 14px;border-left:4px solid var(--o);background:rgba(255,122,0,.08)}
+.gk-presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.gk-pre{display:flex;align-items:center;gap:10px;padding:10px 12px;overflow-wrap:normal;word-break:normal;hyphens:auto;border-radius:12px;border:1px solid rgba(128,128,128,.3);background:transparent;color:inherit;font:700 .9rem Manrope,sans-serif;cursor:pointer;text-align:left}
+.gk-pre span{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#111;color:var(--gk,#ff7a00);border:1px solid var(--gk,#ff7a00)}
+.gk-pre:hover{border-color:var(--o)}
+.gk-list{display:grid;gap:10px}.gk-row{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;padding:12px;border:1px solid rgba(128,128,128,.25);border-radius:12px}.gk-row.on{border-color:var(--o);box-shadow:0 0 0 1px var(--o)}
+.gk-row>.row{grid-column:1/-1;margin:0;flex-wrap:wrap}.gk-row small{display:block;opacity:.75;margin-top:2px}
+.gk-ri{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#111;color:var(--gk);border:1px solid var(--gk)}
+.gk-ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}.gk-pv{position:sticky;top:0}.gk-pv .ubgk{max-height:70vh;overflow:auto}
+.gk-pv #gkpv.phone{max-width:360px;margin:0 auto}.gk-pvt{justify-content:center}
+.gk-note{padding:8px 12px;border-left:4px solid var(--o);background:rgba(255,122,0,.08)}
+@media (max-width:860px){.gk-ed{grid-template-columns:1fr}.gk-pv{position:static}}
+.soc-list{display:grid;gap:10px;margin-bottom:12px}.soc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid rgba(128,128,128,.25);border-radius:12px}
+.soc-row input[data-f=url]{flex:1 1 220px}.soc-row input[data-f=label]{flex:0 1 170px}.soc-row select{flex:0 0 130px}
+.soc-lg{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#111;color:#fff;overflow:hidden}.soc-lg img{width:100%;height:100%;object-fit:cover}
+.soc-pv{background:#111;border-radius:12px;padding:6px 14px 18px}
+.bk-promo-chips{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.bk-promo-chips button{border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;border-radius:999px;padding:5px 12px;font:600 .82rem Manrope,sans-serif;cursor:pointer}.bk-promo-chips button:hover{border-color:var(--o);color:var(--o)}

@@ -709,8 +709,8 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'newsletter', 'donset', 'alerts', 'security', 'team', 'audit'];
-const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'newsletter', 'donset', 'alerts', 'security', 'team', 'audit'];
+const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
 function areaOf(req) {
@@ -1183,12 +1183,19 @@ function bookDisc(b) {
 }
 const bookUnit = (b, fmt) => { const base = minor(fmt === 'audio' ? b.audioPrice : fmt === true || fmt === 'soft' ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
 const bookStock = (b) => (b.hardStock === null || b.hardStock === undefined || b.hardStock === '' || !Number.isFinite(Number(b.hardStock)) ? null : Math.max(0, Math.floor(Number(b.hardStock))));
+const bookPromoLive = (b, now) => b.promoOn === true && !!String(b.promoReason || '').trim() && Number(b.promoUntilMs) > now && !(Number(b.promoFromMs) > now);
 async function bookInfo(env, id) {
   if (!BOOK_ID.test(id || '')) throw new HttpError(422, 'Please check the highlighted fields.', { bookId: 'Please choose a book.' });
   if (!env.FIREBASE_DATABASE_URL) throw new HttpError(503, 'The book shop is not set up yet.');
   let b = null;
   try { const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + id + '.json'); if (r.ok) b = await r.json(); } catch (e) { console.error('book', e.message); }
   if (!b || b.active === false || !b.title) throw new HttpError(404, 'This book is not available right now.');
+  // free for a set time with a reason ("Merry Christmas"), set in Admin > Books; the website shows the same (bkFreeFix)
+  if (bookPromoLive(b, Date.now())) {
+    b.promoNow = true;
+    if (b.promoSoft !== false && (Number(b.softPrice) > 0 || b.softFree)) b.softFree = true;
+    if (b.promoAudio === true && b.audioOn === true) b.audioFree = true;
+  }
   // a ticked "free" box always wins over an old price left in the price box
   if (b.softFree) b.softPrice = 0;
   if (b.audioFree) b.audioPrice = 0;

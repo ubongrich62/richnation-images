@@ -316,6 +316,21 @@ SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', 
   ok('suggested delivery fees are the same on the server, website and admin', u('./src/index.js') === u('../public/index.html') && u('./src/index.js') === u('../public/admin/index.html')); }
 { const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATTHEMES*/')[1];
   ok('chat themes are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html')); }
+{ const fs = await import('node:fs'), r2 = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+  ok('greeting design kit is the same on the website and in the admin', r2('../src/website/features/greetings/greet-kit.js') === r2('../src/admin/website/greet-kit.js') && r2('../src/website/features/greetings/greet-kit.css') === r2('../src/admin/website/greet-kit.css'));
+  const K = new Function(r2('../src/website/features/greetings/greet-kit.js') + ';return{gkRange,gkLive,gkPick,gkEaster,gkCard,gkSocRow}')(), at = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime();
+  ok('greetings: Easter Sunday is worked out right', new Date(K.gkEaster(2027)).getDate() === 28 && new Date(K.gkEaster(2027)).getMonth() === 2 && new Date(K.gkEaster(2026)).getDate() === 5);
+  const xm = { title: 'Merry Christmas', theme: 'christmas', from: '2026-12-20', to: '2026-12-26', repeat: 'yearly' };
+  ok('greetings: a yearly greeting shows on its days every year and not outside them', K.gkLive(xm, at(2026, 12, 24)) && K.gkLive(xm, at(2031, 12, 20)) && !K.gkLive(xm, at(2027, 12, 27)) && !K.gkLive(xm, at(2027, 6, 1)));
+  const ny = { title: 'Happy New Year', theme: 'newyear', from: '2026-12-31', to: '2027-01-03', repeat: 'yearly' };
+  ok('greetings: a greeting across New Year shows on both sides', K.gkLive(ny, at(2028, 12, 31)) && K.gkLive(ny, at(2029, 1, 2)) && !K.gkLive(ny, at(2029, 1, 4)));
+  const ea = { title: 'Happy Easter', theme: 'easter', repeat: 'yearly' };
+  ok('greetings: Easter greetings move with the Easter date', K.gkLive(ea, at(2027, 3, 28)) && K.gkLive(ea, at(2027, 3, 29)) && !K.gkLive(ea, at(2027, 4, 5)) && K.gkLive(ea, at(2028, 4, 16)));
+  const nw = { title: 'Happy new week', theme: 'newweek', from: '2026-12-21', to: '2026-12-21', repeat: 'weekly' }, nm = { title: 'Happy new month', theme: 'newmonth', from: '2027-01-01', to: '2027-01-02', repeat: 'monthly' };
+  ok('greetings: new week shows on Mondays, new month on the first days of each month', K.gkLive(nw, at(2027, 2, 1)) && !K.gkLive(nw, at(2027, 2, 2)) && K.gkLive(nm, at(2027, 5, 2)) && !K.gkLive(nm, at(2027, 5, 3)));
+  ok('greetings: a one-off or yearly greeting wins over the new week greeting, switched-off ones never show', K.gkPick({ a: nw, b: xm }, at(2026, 12, 21)).id === 'b' && !K.gkPick({ a: { ...xm, active: false } }, at(2026, 12, 21)));
+  const card = K.gkCard({ title: '<img src=x onerror=alert(1)>', msg: '**Hi** <b>x</b>', btnText: 'Go', btnUrl: 'javascript:alert(1)', image: 'javascript:x' }, { soc: [{ net: 'facebook', url: 'javascript:alert(1)' }, { net: 'x', url: 'https://x.com/u' }] });
+  ok('greetings: the card escapes text and refuses unsafe links and pictures', !/<img src=x/.test(card) && /<b>Hi<\/b>/.test(card) && /&lt;b&gt;x/.test(card) && !/javascript:/.test(card) && /https:\/\/x\.com\/u/.test(card)); }
 { const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATICONS*/')[1];
   ok('chat question icons are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html'));
   const ctx = {}; new Function('ctx', u('../public/index.html') + ';ctx.L=ucLabel;')(ctx);
@@ -634,6 +649,17 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   const fo = store.get('bookOrders/' + j.reference).fields; ok('free book: if the email fails, the link shows on the screen and the reason is saved for the admin', r.status === 200 && j.downloadUrl && fo.buyerEmail.stringValue === 'failed' && /restricted to another domain/.test(fo.buyerEmailError.stringValue), [j, fo && fo.buyerEmailError]);
   delete BOOKS.fb; delete BOOKS.fc; delete BOOKS.fd;
   BOOKS.fa.softPrice = 3000; r = await FE('fa', 'price.box@example.org', 8); j = await r.json(); ok('free book: the free tick wins over an old price left in the price box', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
+  // free for a limited time with a reason (promo)
+  FREE.per = 0; FREE.only = false; const day = 864e5;
+  BOOKS.pr = { title: 'Promo Book', softPrice: 2000, promoOn: true, promoReason: 'Merry Christmas', promoUntilMs: Date.now() + day, currency: 'NGN' };
+  r = await FE('pr', 'promo.one@example.org', 21); j = await r.json(); ok('free promo: a book with a live free time and a reason is given free', r.status === 200 && j.reference && !j.authorizationUrl, [r.status, j]);
+  BOOKS.pr.promoUntilMs = Date.now() - 1000; r = await FE('pr', 'promo.two@example.org', 22); j = await r.json(); ok('free promo: after the free time ends the normal price comes back', r.status === 200 && j.authorizationUrl, [r.status, j]);
+  BOOKS.pr.promoUntilMs = Date.now() + day; BOOKS.pr.promoFromMs = Date.now() + day / 2; r = await FE('pr', 'promo.three@example.org', 23); j = await r.json(); ok('free promo: before the free time starts the book is paid', r.status === 200 && j.authorizationUrl, [r.status, j]);
+  delete BOOKS.pr.promoFromMs; BOOKS.pr.promoReason = ' '; r = await FE('pr', 'promo.four@example.org', 24); j = await r.json(); ok('free promo: without a reason the book stays paid', r.status === 200 && j.authorizationUrl, [r.status, j]);
+  BOOKS.pr.promoReason = 'Birthday'; BOOKS.pr.promoSoft = false; r = await FE('pr', 'promo.five@example.org', 25); j = await r.json(); ok('free promo: the e-book stays paid when only the audiobook is made free', r.status === 200 && j.authorizationUrl, [r.status, j]);
+  BOOKS.pr = { title: 'Hard Only', hardPrice: 5000, promoOn: true, promoReason: 'Easter', promoUntilMs: Date.now() + day, currency: 'NGN' };
+  r = await FE('pr', 'promo.six@example.org', 26); ok('free promo: a book without an e-book is not turned into a free e-book', r.status === 422, r.status);
+  delete BOOKS.pr; FREE.per = 1; FREE.only = null;
   delete BOOKS.fa; delete env.DB;
 }
 {
