@@ -902,6 +902,45 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('news admin: with it off, the old email comes back (dark banner, reactions, tracking picture)', r.status === 200 && emails.length === 1 && /background:#111111;padding:16px 24px/.test(emails[0].html) && /v=love/.test(emails[0].html) && /width="1" height="1"/.test(emails[0].html));
   await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong', inbox: true }, A('uo'));
   r = await call('POST', '/api/admin/news/replies', { seen: true }, A('ue')); j = await r.json(); ok('news admin: replies inbox', r.status === 200 && j.replies.length === 1 && j.replies[0].subject === 'News for {{name}}');
+  // daily limit for email updates, so book emails always have room
+  await call('POST', '/api/admin/news/sub', { email: 'amy@example.com', name: 'Amy', agreed: true }, A('uo'));
+  r = await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong', inbox: true, dayCap: 1 }, A('uo')); j = await r.json(); ok('news admin: the daily limit for updates can be set', r.status === 200 && j.settings.dayCap === 1);
+  r = await call('POST', '/api/admin/news/save', { subject: 'Capped', design, audience: { kind: 'all' } }, A('ue')); const c3 = (await r.json()).id; NB.batches = [];
+  await call('POST', '/api/admin/news/send', { id: c3 }, A('ue')); await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  ok('news: once today\'s limit is reached, updates wait for tomorrow and say why', NB.batches.length === 0 && /limit of 1 update emails/.test(q1('SELECT err FROM news_camps WHERE id = ?', c3).err) && q1('SELECT wait_until FROM news_camps WHERE id = ?', c3).wait_until > Date.now(), q1('SELECT err, status FROM news_camps WHERE id = ?', c3));
+  await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong', inbox: true }, A('uo')); r = await call('POST', '/api/admin/news/settings', {}, A('uo')); j = await r.json(); ok('news admin: the daily limit is 80 when not set', j.settings.dayCap === 80);
+  db.prepare("UPDATE news_camps SET status = 'sent' WHERE id = ?").run(c3);
+  // book emails that fail are tried again by themselves; buyers can ask for the email again
+  db.exec('CREATE TABLE IF NOT EXISTS free_email_claims (ekey TEXT NOT NULL, book TEXT NOT NULL, fmt TEXT NOT NULL, ref TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (ekey, book, fmt)); CREATE TABLE IF NOT EXISTS mail_retry (ref TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, err TEXT, at INTEGER NOT NULL)');
+  BOOKS.rt = { title: 'Retry Book', softFree: true, currency: 'NGN' }; FREE.per = 0; FREE.only = null; FREE.mailFail = true;
+  r = await call('POST', '/api/books/order', { bookId: 'rt', format: 'soft', buyer: { ...buyer, email: 'retry.me@example.org' }, idempotencyKey: 'bk-retry-mail-000001' }, { 'cf-connecting-ip': '9.9.9.71' }); j = await r.json(); const rref = j.reference;
+  const rrow = q1('SELECT ref, tries, next_at FROM mail_retry WHERE ref = ?', rref);
+  ok('book email: a failed book email goes on the retry list', r.status === 200 && rrow && rrow.tries === 0 && rrow.next_at > Date.now(), [r.status, j, rrow]);
+  await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  ok('book email: it is not tried again before its time', q1('SELECT tries FROM mail_retry WHERE ref = ?', rref).tries === 0);
+  db.prepare('UPDATE mail_retry SET next_at = ? WHERE ref = ?').run(Date.now() - 1, rref); await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  const rrow2 = q1('SELECT tries, next_at FROM mail_retry WHERE ref = ?', rref);
+  ok('book email: still failing, it waits longer each time', rrow2 && rrow2.tries === 1 && rrow2.next_at - Date.now() > 4 * 60e3, rrow2);
+  FREE.mailFail = false; emails = []; db.prepare('UPDATE mail_retry SET next_at = ? WHERE ref = ?').run(Date.now() - 1, rref); await worker.scheduled({}, env, ctx); await Promise.all(pend.splice(0));
+  ok('book email: once sending works, the buyer gets the email and it leaves the list', !q1('SELECT ref FROM mail_retry WHERE ref = ?', rref) && emails.some((e) => e.to[0] === 'retry.me@example.org' && /Your free e-book/.test(e.html)) && store.get('bookOrders/' + rref).fields.buyerEmail.stringValue === 'sent');
+  emails = []; r = await call('POST', '/api/books/resend-email', { reference: rref }, { 'cf-connecting-ip': '9.9.9.72' }); j = await r.json();
+  ok('book email: the buyer can ask for the email again; it goes only to the address on the order', r.status === 200 && j.sentTo === 're***@example.org' && emails.length === 1 && emails[0].to[0] === 'retry.me@example.org', [r.status, j]);
+  r = await call('POST', '/api/books/resend-email', { reference: rref, email: 'someone.else@example.com' }, { 'cf-connecting-ip': '9.9.9.73' }); j = await r.json();
+  ok('book email: asking again straight away is refused (2 minutes apart)', r.status === 429 && /two minutes/.test(j.error) && emails.length === 1, [r.status, j]);
+  r = await call('POST', '/api/books/resend-email', { reference: 'UBK-ABCDEFGHJKMNPQRS' }, { 'cf-connecting-ip': '9.9.9.74' }); ok('book email: an unknown reference finds nothing', r.status === 404);
+  r = await call('POST', '/api/books/resend-email', { reference: 'hello' }, { 'cf-connecting-ip': '9.9.9.75' }); ok('book email: a badly typed reference is refused', r.status === 400);
+  const fo2 = store.get('bookOrders/' + rref).fields; fo2.selfResends = { integerValue: '3' }; delete fo2.selfResendAt;
+  r = await call('POST', '/api/books/resend-email', { reference: rref }, { 'cf-connecting-ip': '9.9.9.76' }); j = await r.json(); ok('book email: at most 3 times per order', r.status === 429 && /3 times/.test(j.error), [r.status, j]);
+  delete BOOKS.rt; FREE.per = null;
   globalThis.fetch = rf; env.DB = saveDB; delete env.RESEND_WEBHOOK_SECRET; delete env.NEWS_GAP_MS;
+}
+{
+  // the email sender tries again after a passing "too many emails" answer, but not when the day's allowance is used up
+  const L = await import('./src/lib.js'), rf2 = globalThis.fetch, E = { RESEND_API_KEY: 'k', EMAIL_FROM: 'UbongRich <info@example.org>' }; let n = 0;
+  globalThis.fetch = async () => { n++; return n === 1 ? new Response(JSON.stringify({ name: 'rate_limit_exceeded', message: 'Too many requests' }), { status: 429 }) : new Response(JSON.stringify({ id: 'x' })); };
+  let st = await L.sendEmail(E, { to: 'x@example.com', subject: 's', html: 'h' }); ok('email: a passing "too many requests" is tried again and goes through', st === 'sent' && n === 2 && L.lastEmailError === '');
+  n = 0; globalThis.fetch = async () => { n++; return new Response(JSON.stringify({ name: 'daily_quota_exceeded', message: 'You have reached your daily email sending quota.' }), { status: 429 }); };
+  st = await L.sendEmail(E, { to: 'x@example.com', subject: 's', html: 'h' }); ok('email: a used-up daily allowance is not hammered (the retry list handles it later)', st === 'failed' && n === 1 && /daily email sending quota/.test(L.lastEmailError));
+  globalThis.fetch = rf2;
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

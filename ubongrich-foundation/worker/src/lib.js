@@ -94,15 +94,24 @@ export let lastEmailError = '';
 export async function sendEmail(env, { to, subject, html, text, attachments, from, headers }) {
   lastEmailError = '';
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) { lastEmailError = 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).'; return 'not_configured'; }
-  try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from: from || env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, headers: headers || undefined, attachments: attachments && attachments.length ? attachments : undefined }) });
-    if (r.ok) return 'sent';
-    let why = '';
-    try { const j = await r.json(); why = String(j.message || j.error || j.name || ''); } catch { /* not JSON */ }
-    lastEmailError = ('Resend said (' + r.status + '): ' + (why || 'no reason given')).slice(0, 300);
-    console.error('email', lastEmailError);
-    return 'failed';
-  } catch (e) { lastEmailError = 'Could not reach Resend: ' + String(e && e.message || e).slice(0, 200); console.error('email', lastEmailError); return 'failed'; }
+  const body = JSON.stringify({ from: from || env.EMAIL_FROM, to: [to], subject, html, text, reply_to: env.REPLY_TO || undefined, headers: headers || undefined, attachments: attachments && attachments.length ? attachments : undefined });
+  // A short wait and up to two more tries for passing problems (too many emails in one second, Resend busy, network).
+  // A used-up daily or monthly allowance is not retried here; book emails are tried again later from the retry list.
+  for (let i = 0; i < 3; i++) {
+    let wait = 0;
+    try {
+      const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body });
+      if (r.ok) { lastEmailError = ''; return 'sent'; }
+      let why = '', name = '';
+      try { const j = await r.json(); name = String(j.name || ''); why = String(j.message || j.error || j.name || ''); } catch { /* not JSON */ }
+      lastEmailError = ('Resend said (' + r.status + '): ' + (why || 'no reason given')).slice(0, 300);
+      if ((r.status === 429 && !/quota/i.test(name + ' ' + why)) || r.status >= 500) wait = Math.min(3000, (Number(r.headers.get('retry-after')) || 1) * 1000 + 200);
+    } catch (e) { lastEmailError = 'Could not reach Resend: ' + String(e && e.message || e).slice(0, 200); wait = 800; }
+    if (!wait || i === 2) break;
+    await new Promise((res) => setTimeout(res, wait));
+  }
+  console.error('email', lastEmailError);
+  return 'failed';
 }
 export const emailShell = (title, bodyHtml) => `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#111"><div style="background:#F58220;padding:18px 22px;font-weight:700;font-size:18px">UBONGRICH FOUNDATION</div><div style="padding:22px;border:1px solid #F2F2F2"><h2 style="margin:0 0 12px">${esc(title)}</h2>${bodyHtml}<p style="color:#808080;font-size:13px;margin-top:24px">Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p></div></div>`;
 

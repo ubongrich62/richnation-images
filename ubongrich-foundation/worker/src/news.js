@@ -47,6 +47,7 @@ export function makeNews(H) {
       env.DB.prepare('CREATE INDEX IF NOT EXISTS news_sends_claim ON news_sends (claim)'),
       env.DB.prepare('CREATE INDEX IF NOT EXISTS news_sends_rid ON news_sends (rid)'),
       env.DB.prepare('CREATE INDEX IF NOT EXISTS news_sends_sid ON news_sends (sid)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS news_sends_sent ON news_sends (sent_at)'),
       env.DB.prepare('CREATE TABLE IF NOT EXISTS news_links (cid TEXT NOT NULL, i INTEGER NOT NULL, clicks INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (cid, i))'),
       env.DB.prepare('CREATE TABLE IF NOT EXISTS news_replies (id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT, sid TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)'),
       env.DB.prepare('CREATE INDEX IF NOT EXISTS news_replies_at ON news_replies (at)'),
@@ -57,7 +58,7 @@ export function makeNews(H) {
   const need = async (env) => { if (!env.DB) throw new HttpError(503, 'Email updates need the Cloudflare D1 database, which is not connected.'); await schema(env); };
 
   // ---------- settings (welcome email, sender name)
-  const SET_DEF = { welcomeOn: true, welcomeSubject: 'Welcome to the UbongRich Foundation family', welcomeBody: 'Dear {{name}},\n\nThank you for joining us. You will now hear first about our outreach, the people your support reaches, new books and ways to help.\n\nWe send a few emails a month at most, and you can change what you get or stop at any time with the links at the bottom of every email.', fromName: 'UbongRich Foundation', inbox: true };
+  const SET_DEF = { welcomeOn: true, welcomeSubject: 'Welcome to the UbongRich Foundation family', welcomeBody: 'Dear {{name}},\n\nThank you for joining us. You will now hear first about our outreach, the people your support reaches, new books and ways to help.\n\nWe send a few emails a month at most, and you can change what you get or stop at any time with the links at the bottom of every email.', fromName: 'UbongRich Foundation', inbox: true, dayCap: 80 };
   async function getSet(env) {
     const r = await env.DB.prepare("SELECT v FROM news_kv WHERE k = 'settings'").first();
     let s = {}; try { s = r ? JSON.parse(r.v) : {}; } catch { s = {}; }
@@ -424,8 +425,21 @@ export function makeNews(H) {
         const c = await env.DB.prepare("SELECT id, subject, html, links, design FROM news_camps WHERE status = 'sending' AND (wait_until IS NULL OR wait_until < ?1) ORDER BY started LIMIT 1").bind(Date.now()).first();
         if (!c) return;
         if (!env.RESEND_API_KEY || !env.EMAIL_FROM) { await env.DB.prepare('UPDATE news_camps SET err = ?2, wait_until = ?3 WHERE id = ?1').bind(c.id, 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).', Date.now() + 15 * 60e3).run(); return; }
+        // Daily limit for updates: the email plan allows only so many emails a day (Resend free plan: 100), and book
+        // and donation emails must always have room, so updates stop at dayCap a day and carry on the next day.
+        let room = BATCH;
+        const cap = Math.max(0, Math.floor(Number(set.dayCap) || 0));
+        if (cap > 0) {
+          const day0 = new Date(); day0.setUTCHours(0, 0, 0, 0);
+          const today = await env.DB.prepare('SELECT COUNT(*) AS n FROM news_sends WHERE sent_at >= ?1').bind(day0.getTime()).first();
+          room = Math.min(BATCH, cap - ((today && today.n) || 0));
+          if (room <= 0) {
+            await env.DB.prepare('UPDATE news_camps SET err = ?2, wait_until = ?3 WHERE id = ?1').bind(c.id, 'Today\'s limit of ' + cap + ' update emails is reached, so book and donation emails still have room. Sending carries on by itself tomorrow.', day0.getTime() + 864e5 + 2 * 60e3).run();
+            return;
+          }
+        }
         const tok = rnd(10);
-        await env.DB.prepare("UPDATE news_sends SET status = 'claim', claim = ?1, claim_at = ?2 WHERE rowid IN (SELECT rowid FROM news_sends WHERE cid = ?3 AND status = 'queued' LIMIT ?4)").bind(tok, Date.now(), c.id, BATCH).run();
+        await env.DB.prepare("UPDATE news_sends SET status = 'claim', claim = ?1, claim_at = ?2 WHERE rowid IN (SELECT rowid FROM news_sends WHERE cid = ?3 AND status = 'queued' LIMIT ?4)").bind(tok, Date.now(), c.id, room).run();
         const rows = (await env.DB.prepare('SELECT n.sid, n.k, s.email, s.name, s.k AS sk, s.status AS st FROM news_sends n JOIN news_subs s ON s.id = n.sid WHERE n.cid = ?1 AND n.claim = ?2').bind(c.id, tok).all()).results || [];
         if (!rows.length) {
           const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM news_sends WHERE cid = ?1 AND status IN ('queued', 'claim')").bind(c.id).first();
@@ -684,7 +698,7 @@ export function makeNews(H) {
     const b = await readJson(req, 10000);
     const u = await who(req, env, b.save ? ['owner', 'admin', 'manager'] : VIEW_ROLES); await need(env);
     if (b.save) {
-      const s = { welcomeOn: b.welcomeOn !== false, welcomeSubject: String(b.welcomeSubject || SET_DEF.welcomeSubject).replace(/[\r\n]/g, ' ').slice(0, 150), welcomeBody: String(b.welcomeBody || SET_DEF.welcomeBody).slice(0, 5000), fromName: String(b.fromName || SET_DEF.fromName).replace(/[<>"\r\n]/g, '').slice(0, 60), inbox: b.inbox !== false };
+      const s = { welcomeOn: b.welcomeOn !== false, welcomeSubject: String(b.welcomeSubject || SET_DEF.welcomeSubject).replace(/[\r\n]/g, ' ').slice(0, 150), welcomeBody: String(b.welcomeBody || SET_DEF.welcomeBody).slice(0, 5000), fromName: String(b.fromName || SET_DEF.fromName).replace(/[<>"\r\n]/g, '').slice(0, 60), inbox: b.inbox !== false, dayCap: b.dayCap == null ? SET_DEF.dayCap : Math.max(0, Math.min(100000, Math.floor(Number(b.dayCap) || 0))) };
       await env.DB.prepare("INSERT INTO news_kv (k, v) VALUES ('settings', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(JSON.stringify(s)).run();
       await audit(env, u, 'news_settings', 'settings', '');
     }

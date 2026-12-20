@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.6",
+    "v": "2026.12.20.7",
     "notes": [
-      "The home page opens faster, and books now show in fresh scenes."
+      "Book emails are now tried again by themselves, and you can ask for your e-book or audiobook link to be sent again."
     ]
   },
   "admin": {
-    "v": "2026.12.20.6",
+    "v": "2026.12.20.7",
     "notes": [
-      "Audiobook price now switches on Sell the audiobook for you, with a warning if no chapters are uploaded yet."
+      "Email updates now leave room each day for book and receipt emails. Failed book emails are retried by themselves."
     ]
   }
 }

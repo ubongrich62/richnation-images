@@ -245,6 +245,8 @@ async function appSchema(env) {
     env.DB.prepare('CREATE TABLE IF NOT EXISTS app_push_events (mid TEXT NOT NULL, dev TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mid, kind, dev))'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS app_free_claims (book TEXT NOT NULL, dev TEXT NOT NULL, ref TEXT, at INTEGER NOT NULL, PRIMARY KEY (book, dev))'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS free_email_claims (ekey TEXT NOT NULL, book TEXT NOT NULL, fmt TEXT NOT NULL, ref TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (ekey, book, fmt))'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS mail_retry (ref TEXT PRIMARY KEY, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, err TEXT, at INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS mail_retry_next ON mail_retry (next_at)'),
   ]);
   appSchemaOk = true;
 }
@@ -979,7 +981,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { console.error('health', e.message); firestore = 'failed'; } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'security1', time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), storage: !!env.MEDIA, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'security1', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -1394,14 +1396,16 @@ async function bookGiftEmail(env, o) {
   const g = o.gift, from = String(o.fullName || '').trim(), first = from.split(/\s+/)[0] || 'A friend', what = BOOK_FMT[o.format] || 'e-book';
   const msg = g.msg ? `<blockquote style="border-left:4px solid #F58220;margin:14px 0;padding:8px 14px;background:#FFF6EE;border-radius:6px;font-style:italic">${esc(g.msg).replace(/\n/g, '<br>')}</blockquote><p style="margin-top:-6px">&ndash; ${esc(from)}</p>` : '';
   const html1 = emailShell('A book for you', `<p>Dear ${esc(g.name)},</p><p><b>${esc(from)}</b> has sent you a gift: the ${esc(what)} of <b>${esc(o.title)}</b>${o.author ? ' by ' + esc(o.author) : ''}, from the UbongRich Foundation.</p>${msg}${bookLinksHtml(env, o)}<p>If the button does not work, reply to this email and we will help you.</p><p>Gift reference: ${esc(o.orderId)}</p>`);
-  const st = await sendEmail(env, { to: g.email, subject: `A gift for you from ${first}: ${o.title}`, html: html1, text: `${from} has sent you the ${what} of "${o.title}". Gift reference ${o.orderId}.` });
+  const st = o.giftEmail === 'sent' ? 'sent' : await sendEmail(env, { to: g.email, subject: `A gift for you from ${first}: ${o.title}`, html: html1, text: `${from} has sent you the ${what} of "${o.title}". Gift reference ${o.orderId}.` });
   const why1 = st === 'sent' ? null : LIB.lastEmailError || null;
   let html2 = emailShell('Your gift is on its way', `<p>Dear ${esc(first)},</p><p>Thank you. ${st === 'sent' ? 'We have sent' : 'We are sending'} the ${esc(what)} of <b>${esc(o.title)}</b> to <b>${esc(g.name)}</b> (${esc(g.email)})${g.msg ? ', with your message' : ''}.</p>${st === 'sent' ? '<p>Ask them to look in their inbox, and in Promotions or Spam if they cannot see it.</p>' : '<p>The email to your friend could not be sent just now. Our team has been told and will make sure it arrives.</p>'}<p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
   const attachments = await bookReceiptAttach(env, o);
   if (attachments) html2 = withReceiptNote(html2);
-  const st2 = await sendEmail(env, { to: o.email, subject: 'Your gift to ' + g.name + ' is on its way', html: html2, text: 'Your gift of ' + o.title + ' to ' + g.name + '. Reference ' + o.orderId, attachments });
-  await patchDoc(env, 'bookOrders/' + o.orderId, { giftEmail: st, giftEmailError: why1, buyerEmail: st2, buyerEmailError: st2 === 'sent' ? null : LIB.lastEmailError || null, buyerEmailAt: new Date() }).catch(() => {});
-  if (st !== 'sent') await notifyFoundation(env, 'Gift email not delivered ' + o.orderId, `<p>The gift email for order ${esc(o.orderId)} to ${esc(g.email)} could not be sent: ${esc(why1 || 'unknown reason')}. Open Books and orders and press "Email the buyer again" when it is fixed.</p>`).catch(() => {});
+  const st2 = o.buyerEmail === 'sent' && o.gift && o.giftEmail !== 'sent' ? 'sent' : await sendEmail(env, { to: o.email, subject: 'Your gift to ' + g.name + ' is on its way', html: html2, text: 'Your gift of ' + o.title + ' to ' + g.name + '. Reference ' + o.orderId, attachments });
+  const why2 = st2 === 'sent' ? null : LIB.lastEmailError || null;
+  await patchDoc(env, 'bookOrders/' + o.orderId, { giftEmail: st, giftEmailError: why1, buyerEmail: st2, buyerEmailError: why2, buyerEmailAt: new Date() }).catch(() => {});
+  await mailRetryNote(env, o.orderId, st === 'sent' && st2 === 'sent', why1 || why2);
+  if (st !== 'sent' && !o.mailRetry) await notifyFoundation(env, 'Gift email not delivered ' + o.orderId, `<p>The gift email for order ${esc(o.orderId)} to ${esc(g.email)} could not be sent: ${esc(why1 || 'unknown reason')}. Open Books and orders and press "Email the buyer again" when it is fixed.</p>`).catch(() => {});
   return st;
 }
 async function bookEmail(env, o) {
@@ -1425,8 +1429,61 @@ async function bookEmail(env, o) {
   const attachments = await bookReceiptAttach(env, o);
   if (attachments) html = withReceiptNote(html);
   const st = await sendEmail(env, { to: o.email, subject, html, text: subject + '. Reference ' + o.orderId, attachments });
-  await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st, buyerEmailError: st === 'sent' ? null : LIB.lastEmailError || null, buyerEmailAt: new Date() }).catch(() => {});
+  const why = st === 'sent' ? null : LIB.lastEmailError || null;
+  await patchDoc(env, 'bookOrders/' + o.orderId, { buyerEmail: st, buyerEmailError: why, buyerEmailAt: new Date() }).catch(() => {});
+  await mailRetryNote(env, o.orderId, st === 'sent', why);
   return st;
+}
+// ---- "Send the email again" for buyers (book shop thank-you screen and the listening page). Goes only to the email
+// address saved on the order, at most 3 times per order and 2 minutes apart, so it cannot be used to send mail elsewhere.
+async function bookResendSelf(req, env) {
+  await rateLimit(env, req, 'bkre', 6, 600);
+  const b = await readJson(req, 500), ref = String(b.reference || '').trim().toUpperCase();
+  if (!BOOK_RE.test(ref)) throw new HttpError(400, 'Please check the order reference. It starts with UBK-.', { reference: 'Please check the order reference.' });
+  const cur = await getDoc(env, 'bookOrders/' + ref), o = cur && cur.data;
+  if (!o || o.format === 'hard' || !bookIsPaid(o) || !o.dlToken || ['cancelled', 'refunded'].includes(o.status)) throw new HttpError(404, 'We could not find a paid e-book or audiobook order with this reference.');
+  const n = Number(o.selfResends) || 0, last = o.selfResendAt ? new Date(o.selfResendAt).getTime() || 0 : 0;
+  if (n >= 3) throw new HttpError(429, 'This email has already been sent again 3 times. Please contact us with your reference ' + ref + ' and we will help you.');
+  if (Date.now() - last < 120e3) throw new HttpError(429, 'The email was just sent. Please wait two minutes, and check your spam and promotions folders.');
+  try { await patchDoc(env, 'bookOrders/' + ref, { selfResends: n + 1, selfResendAt: new Date() }, cur.updateTime); }
+  catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'Please try again in a moment.'); throw e; }
+  // a gift goes to the friend again; otherwise to the buyer
+  const st = await bookEmail(env, o.gift && o.gift.email ? { ...o, giftEmail: null, buyerEmail: 'sent' } : { ...o, buyerEmail: null });
+  if (st !== 'sent') throw new HttpError(502, 'The email could not be sent just now. We will keep trying by ourselves, and our team has been told. Reference ' + ref + '.');
+  return { ok: true, sentTo: maskEmail(o.gift && o.gift.email ? o.gift.email : o.email) };
+}
+// ---- Book emails that could not be sent are tried again by themselves (D1 table mail_retry, checked by the
+// every-minute cron). Common reason: the email plan's daily allowance was used up. Waits grow from 2 minutes to
+// 12 hours; after 9 tries (about a day and a half) the team is told. One Firestore read per retry, none otherwise.
+const MAIL_WAIT_MIN = [2, 5, 15, 30, 60, 120, 240, 480, 720];
+async function mailRetryNote(env, ref, ok, why) {
+  if (!env.DB) return;
+  try {
+    await appSchema(env);
+    if (ok) { await env.DB.prepare('DELETE FROM mail_retry WHERE ref = ?1').bind(ref).run(); return; }
+    const row = await env.DB.prepare('SELECT tries FROM mail_retry WHERE ref = ?1').bind(ref).first(), tries = row ? row.tries + 1 : 0;
+    if (tries >= MAIL_WAIT_MIN.length) {
+      await env.DB.prepare('DELETE FROM mail_retry WHERE ref = ?1').bind(ref).run();
+      await notifyFoundation(env, 'Book email still not delivered ' + ref, `<p>The email for book order ${esc(ref)} could not be sent after several tries over about a day and a half: ${esc(why || 'unknown reason')}.</p><p>Open Books and orders, check the buyer's email address and press "Email the buyer again".</p>`).catch(() => {});
+      return;
+    }
+    const now = Date.now(), next = now + MAIL_WAIT_MIN[tries] * 60e3, err = String(why || '').slice(0, 300);
+    await env.DB.prepare('INSERT INTO mail_retry (ref, tries, next_at, err, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(ref) DO UPDATE SET tries = ?2, next_at = ?3, err = ?4').bind(ref, tries, next, err, now).run();
+  } catch (e) { console.error('mail retry note', e.message); }
+}
+async function mailRetryRun(env) {
+  if (!env.DB || !env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+  await appSchema(env);
+  const due = (await env.DB.prepare('SELECT ref FROM mail_retry WHERE next_at <= ?1 ORDER BY next_at LIMIT 3').bind(Date.now()).all()).results || [];
+  for (const r of due) {
+    try {
+      const cur = BOOK_RE.test(r.ref) ? await getDoc(env, 'bookOrders/' + r.ref) : null, o = cur && cur.data;
+      const done = o && o.buyerEmail === 'sent' && (!o.gift || o.format === 'hard' || o.giftEmail === 'sent');
+      const live = o && o.email && !['cancelled', 'refunded'].includes(o.status) && (bookIsPaid(o) || o.pay === 'delivery');
+      if (!o || done || !live) { await env.DB.prepare('DELETE FROM mail_retry WHERE ref = ?1').bind(r.ref).run(); continue; }
+      await bookEmail(env, { ...o, mailRetry: true });
+    } catch (e) { console.error('mail retry', r.ref, e.message); }
+  }
 }
 // Marks a book order paid once Paystack confirms the amount. Safe to call more than once.
 async function bookPaid(env, id, ps) {
@@ -2175,7 +2232,9 @@ async function audioStream(req, env, key, cache) {
   }
   const o = await env.MEDIA.get(key, part ? { range: { offset: start, length: end - start + 1 } } : {});
   if (!o) throw new HttpError(404, 'This chapter is not available.');
-  const hd = { 'content-type': (head.httpMetadata && head.httpMetadata.contentType) || 'audio/mpeg', 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': cache, 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' };
+  // some phones (iPhone Safari) will not play the older 'audio/x-m4a' name, so M4A is always sent as audio/mp4
+  const ct = String((head.httpMetadata && head.httpMetadata.contentType) || 'audio/mpeg').replace(/^audio\/x-m4a$/, 'audio/mp4');
+  const hd = { 'content-type': ct, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': cache, 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' };
   if (part) hd['content-range'] = `bytes ${start}-${end}/${size}`;
   return new Response(o.body, { status: part ? 206 : 200, headers: hd });
 }
@@ -2362,7 +2421,10 @@ const NEWS = makeNews({ who, json: null, headers, siteUrl, EDIT_ROLES, emailKey,
 
 export default {
   // Cron trigger (every minute, wrangler.jsonc): sends waiting and scheduled email updates in batches.
-  async scheduled(event, env, ctx) { ctx.waitUntil(NEWS.pump(env, 5).catch((e) => console.error('news pump', e.message))); },
+  async scheduled(event, env, ctx) {
+    // book emails that could not be sent go first, so they are not crowded out by email updates
+    ctx.waitUntil(mailRetryRun(env).catch((e) => console.error('mail retry run', e.message)).then(() => NEWS.pump(env, 5)).catch((e) => console.error('news pump', e.message)));
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('Not found', { status: 404 });
@@ -2437,6 +2499,7 @@ export default {
         case 'POST /api/admin/books/track': return json(req, env, await adminBookTrack(req, env));
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });
         case 'POST /api/books/review': return json(req, env, await bookReview(req, env));
+        case 'POST /api/books/resend-email': return json(req, env, await bookResendSelf(req, env));
         case 'POST /api/admin/books/review': return json(req, env, await adminBookReview(req, env));
         case 'GET /api/admin/analytics': return json(req, env, await adminAnalytics(req, env), 200, { 'cache-control': 'no-store' });
         case 'POST /api/admin/media': return json(req, env, await adminMediaUpload(req, env));

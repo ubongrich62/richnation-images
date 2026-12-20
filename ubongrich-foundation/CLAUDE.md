@@ -196,3 +196,11 @@ Brand colours: black, white and orange.
 ## Audiobook on sale checks (release 2026.12.20.6, admin only)
 - The site and Worker sell an audiobook only when `audioOn` is true AND it has `audioPrice` > 0 or `audioFree`. In the book form, typing an audiobook price or ticking "free" now ticks "Sell the audiobook" itself; a note shows while a price/free is set but it is unticked; the books list says "audiobook not on sale" for such books; and turning it on with no chapters uploaded (`/api/admin/books/audio/list`) asks for confirmation first.
 - Speed (same release): the hero photo is preloaded with `fetchpriority="high"` (head + `hero.html`; keep the srcset in both in step if the photo changes); `/api/donation-settings` is fetched once through `ubDS()` (content-manager.js) for the book shop and the donate form; the report-only CSP no longer lists `upgrade-insecure-requests` (it is ignored there and logged a console error; HSTS already forces https).
+
+## Book emails that always arrive (release 2026.12.20.7)
+- Likely cause of missing book emails: the Resend free plan allows about 100 emails a day, and an email update to many subscribers used it up as soon as it reset, so book emails were refused (and never retried).
+- Email updates now stop at `dayCap` emails a day (Email updates > Settings, default 80, 0 = no limit; counted from `news_sends.sent_at`, UTC day) and carry on the next day.
+- `sendEmail` (lib.js) tries up to 3 times on passing problems (429 rate limit, 5xx, network), never on a used-up daily/monthly quota.
+- Book emails that fail go into D1 `mail_retry` (created in `appSchema`); the every-minute cron runs `mailRetryRun` before the news pump: 3 due orders per minute, waits 2 min to 12 h, after 9 tries the team gets an alert. Gift retries skip the part already delivered (`giftEmail`/`buyerEmail` = sent).
+- Buyers can ask for the email again: `POST /api/books/resend-email {reference}` (thank-you screen button `bkReHTML`, and the "Lost your listening link?" form on `#listen`). It goes only to the address saved on the order, at most 3 times per order, 2 minutes apart (`selfResends`, `selfResendAt` on the order).
+- Audio: M4A is streamed as `audio/mp4` (iPhone Safari refuses `audio/x-m4a`). `/api/health` now shows `storage` (R2 `MEDIA` connected). The player itself was tested with a real MP3 and range requests.

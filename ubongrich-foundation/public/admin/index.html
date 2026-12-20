@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.20.6"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ub-build" content="2026.12.20.7"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Admin portal | UbongRich Foundation</title>
 <link rel="manifest" href="/admin/manifest.webmanifest"><meta name="theme-color" content="#111111">
@@ -1548,12 +1548,14 @@ box.innerHTML='<div class="card"><h3 style="margin-top:0">Settings</h3><form id=
 +'<label>Sender name (shown in the inbox)<input name="fromName" maxlength="60" value="'+esc(s.fromName)+'"></label>'
 +'<label class="nw-ck"><input type="checkbox" name="inbox"'+(s.inbox!==false?' checked':'')+'> Inbox-friendly emails (recommended)</label>'
 +'<p class="mute nw-hint">Updates keep our logo, colours and the design you choose, but leave out the hidden open-tracking picture and the row of reaction buttons, and invite people to reply. This gives the best chance of reaching the main inbox instead of Promotions. Opens are not counted in this mode; clicks still are. For the best chance, use one picture and one button, and few links.</p>'
++'<label>Most update emails a day (0 = no limit)<input name="dayCap" type="number" min="0" max="100000" step="1" value="'+esc(s.dayCap==null?80:s.dayCap)+'"></label>'
++'<p class="mute nw-hint">The free Resend plan sends about 100 emails a day in total. Updates stop at this number each day and carry on by themselves the next day, so book, receipt and donation emails always have room. Raise it only on a paid email plan.</p>'
 +'<label class="nw-ck"><input type="checkbox" name="welcomeOn"'+(s.welcomeOn?' checked':'')+'> Send a welcome email when someone joins</label>'
 +'<label>Welcome email subject<input name="welcomeSubject" maxlength="150" value="'+esc(s.welcomeSubject)+'"></label>'
 +'<label>Welcome email message<textarea name="welcomeBody" rows="8" maxlength="5000">'+esc(s.welcomeBody)+'</textarea></label>'
 +'<p class="mute nw-hint">{{name}} becomes the person\'s first name. The same formatting tips as "Write an update" work here.</p>'
 +(mg?'<button class="btn">Save settings</button>':'<p class="mute">Only the owner, admins and managers can change these settings.</p>')+'</form></div>';
-const f=$('#nwset');f.onsubmit=async e=>{e.preventDefault();if(!mg)return;try{await api('/news/settings',{save:true,fromName:f.fromName.value,inbox:f.inbox.checked,welcomeOn:f.welcomeOn.checked,welcomeSubject:f.welcomeSubject.value,welcomeBody:f.welcomeBody.value});toast('Settings saved.')}catch(err){toast(err.message)}};}
+const f=$('#nwset');f.onsubmit=async e=>{e.preventDefault();if(!mg)return;try{await api('/news/settings',{save:true,fromName:f.fromName.value,inbox:f.inbox.checked,dayCap:+f.dayCap.value||0,welcomeOn:f.welcomeOn.checked,welcomeSubject:f.welcomeSubject.value,welcomeBody:f.welcomeBody.value});toast('Settings saved.')}catch(err){toast(err.message)}};}
 
 // ---- Free-book offer email (Books > "Email this free offer", or the picker at the top of "Write an update").
 // Fills in the book's cover, the reason it is free and the exact end time (Nigeria time); the button opens that book.

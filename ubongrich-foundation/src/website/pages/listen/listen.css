@@ -25,3 +25,7 @@
 html[data-theme=dark] .ls-ch li button{background:#1a1a1a;color:#fff;border-color:#2a2a2a}html[data-theme=dark] .ls-ch li button[aria-current=true]{background:#2a1a0c}
 @media(max-width:560px){.ls-top{grid-template-columns:96px 1fr;gap:16px}.ls-cover{width:96px}.ls-ctl{gap:8px}.ls-ctl button{width:46px;height:46px}.ls-ctl .ls-pp{width:66px;height:66px}}
 .ls-top.nocv{grid-template-columns:1fr}
+.ls-lost{max-width:460px;margin:22px auto 0;text-align:left;border-top:1px solid rgba(128,128,128,.25);padding-top:18px}
+.ls-lost h4{margin:0 0 6px}.ls-lost p{margin:0 0 10px;font-size:.92rem}
+.ls-lost form{display:flex;gap:8px;flex-wrap:wrap}.ls-lost input{flex:1 1 200px;min-width:0;padding:11px 14px;border-radius:12px;border:1px solid rgba(128,128,128,.45);font:inherit;text-transform:uppercase;background:transparent;color:inherit}
+.ls-lost .btn{flex:0 0 auto}.ls-lost small{display:block;margin-top:8px;font-size:.88rem;line-height:1.45}
