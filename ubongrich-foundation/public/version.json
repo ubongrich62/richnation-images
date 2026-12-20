@@ -1,9 +1,9 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.7",
+    "v": "2026.12.20.8",
     "notes": [
-      "Book emails are now tried again by themselves, and you can ask for your e-book or audiobook link to be sent again."
+      "New My books page: sign in with your email to play your audiobook and download your e-book and audio chapters."
     ]
   },
   "admin": {

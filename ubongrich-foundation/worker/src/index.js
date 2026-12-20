@@ -1386,11 +1386,14 @@ async function bookNotify(env, o) {
 const BTN_CSS = 'display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700;margin:0 8px 8px 0';
 // The e-book download and/or listening buttons for an order (soft, audio or bundle).
 function bookLinksHtml(env, o) {
-  const dl = o.format === 'soft' || o.format === 'bundle', ls = o.format === 'audio' || o.format === 'bundle';
-  return `<p>${dl ? `<a href="${esc(dlLink(env, o.orderId, o.dlToken))}" style="${BTN_CSS}">Download the e-book</a>` : ''}${ls ? `<a href="${esc(siteBase(env) + listenPath(o.orderId, o.dlToken))}" style="${BTN_CSS}">Start listening</a>` : ''}</p>`
-    + (dl ? '<p>The e-book can be downloaded <b>once</b>, so please download it on the device where you want to keep it.</p>' : '')
-    + (ls ? `<p>The audiobook${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : ''} can be played as often as you like. The button is a personal key, so please do not share it.</p>` : '');
+  const dl = o.format === 'soft' || o.format === 'bundle', ls = o.format === 'audio' || o.format === 'bundle', who = o.gift && o.gift.email ? o.gift.email : o.email;
+  const what = dl && ls ? 'download the e-book and listen to the audiobook' : dl ? 'download the e-book' : 'listen to the audiobook';
+  return `<p><a href="${esc(libUrl(env))}" style="${BTN_CSS}">Open My books</a></p>`
+    + `<p>To ${what}, open <b>My books</b> on our website and sign in with <b>${esc(who)}</b>, using Google or a sign-in link we send to this address. No password is needed, and only this email address can open your books.</p>`
+    + (ls ? `<p>The audiobook${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : ''} plays right on the website as often as you like, and you can save each chapter to your phone as an audio file.</p>` : '')
+    + (dl ? '<p>You can download the e-book from My books up to 10 times.</p>' : '');
 }
+const libUrl = (env) => siteBase(env) + '/?mybooks=1';
 // Gift: the friend gets the book and the message; the buyer gets a confirmation and the receipt.
 async function bookGiftEmail(env, o) {
   const g = o.gift, from = String(o.fullName || '').trim(), first = from.split(/\s+/)[0] || 'A friend', what = BOOK_FMT[o.format] || 'e-book';
@@ -1414,14 +1417,10 @@ async function bookEmail(env, o) {
   if (o.format === 'bundle') {
     subject = 'Your e-book and audiobook: ' + o.title;
     html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book and audiobook of <b>${esc(o.title)}</b> is confirmed.</p>${bookLinksHtml(env, o)}<p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
-  } else if (o.format === 'audio') {
-    const link = siteBase(env) + listenPath(o.orderId, o.dlToken);
-    subject = 'Your audiobook: ' + o.title;
-    html = emailShell('Your audiobook is ready', `<p>Dear ${esc(o.fullName)},</p><p>Your ${o.paymentStatus === 'free' ? 'copy' : 'payment for the audiobook'} of <b>${esc(o.title)}</b>${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : o.author ? ', read by ' + esc(o.author) + ',' : ''} is ${o.paymentStatus === 'free' ? 'ready' : 'confirmed'}.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Start listening</a></p><p>Listen as often as you like, on your phone or computer. Keep this email: the button is your personal key to the audiobook, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
-  } else if (o.format === 'soft') {
-    const link = dlLink(env, o.orderId, o.dlToken);
-    subject = 'Your e-book: ' + o.title;
-    html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>${o.paymentStatus === 'free' ? 'Your free e-book <b>' + esc(o.title) + '</b> is ready.' : 'Your payment for the e-book <b>' + esc(o.title) + '</b> is confirmed.'}</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Download your e-book</a></p><p>Each purchase includes <b>one download</b>, so please download it on the device where you want to keep the book. If the download fails, reply to this email and we will help you.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+  } else if (o.format === 'audio' || o.format === 'soft') {
+    const free = o.paymentStatus === 'free', kind = o.format === 'audio' ? 'audiobook' : 'e-book';
+    subject = 'Your ' + kind + ': ' + o.title;
+    html = emailShell('Your ' + kind + ' is ready', `<p>Dear ${esc(o.fullName)},</p><p>${free ? 'Your free ' + kind + ' <b>' + esc(o.title) + '</b> is ready.' : 'Your payment for the ' + kind + ' <b>' + esc(o.title) + '</b> is confirmed.'}</p>${bookLinksHtml(env, o)}<p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
   } else {
     subject = 'We received your book order ' + o.orderId;
     html = emailShell('Your book is on its way soon', `<p>Dear ${esc(o.fullName)},</p><p>We have received your order for <b>${o.quantity} x ${esc(o.title)}</b> (hard copy). ${o.pay === 'delivery' ? 'You will pay ' + esc(money(o.amountMinor, o.currency)) + ' when it is delivered.' : 'Your payment of ' + esc(money(o.amountMinor, o.currency)) + ' is confirmed.'}</p><p>${o.preorder ? 'This is a pre-order: we will send it as soon as new copies are ready. ' : ''}We will prepare it and deliver it to:<br>${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}</p><p>We will contact you on ${esc(o.phone || 'your phone')} about the delivery.</p>${o.trackingNo ? `<div style="background:#fff3e6;border-radius:14px;padding:14px 16px;margin:14px 0"><p style="margin:0 0 4px">Your tracking number</p><p style="font-size:22px;font-weight:800;letter-spacing:2px;margin:0">${esc(o.trackingNo)}</p><p style="margin:8px 0 0">${esc(trkEtaText(trkEta(o)))}</p></div><p><a href="${esc(trkLink(env, o.trackingNo))}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Track your book</a></p>` : ''}<p>Order reference: ${esc(o.orderId)}</p>`);
@@ -1811,9 +1810,12 @@ async function bookDownload(req, env) {
   const first = o.firstDlAt ? new Date(o.firstDlAt).getTime() : 0, since = Date.now() - first, resume = /^bytes=\d+-/.test(req.headers.get('range') || '');
   if (first && !((resume && since < 30 * 60e3) || since < 2 * 60e3) || (o.downloads || 0) >= 6) return page('This e-book has already been downloaded. Each purchase includes one download. If your download did not finish, please contact us with your reference ' + ref + ' and we will help you.');
   const f = await getDoc(env, 'bookFiles/' + o.bookId);
-  const url = f && f.data.url, up = f && f.data.uploadId;
-  if (!url && !up) return page('The e-book file is being prepared. We have been told and will email it to you soon.');
+  if (!f || (!f.data.url && !f.data.uploadId)) return page('The e-book file is being prepared. We have been told and will email it to you soon.');
   await patchDoc(env, 'bookOrders/' + ref, { downloads: (o.downloads || 0) + 1, lastDownloadAt: new Date(), ...(first ? {} : { firstDlAt: new Date() }) }).catch(() => {});
+  return ebookFileResponse(env, o, f);
+}
+function ebookFileResponse(env, o, f) {
+  const url = f.data.url, up = f.data.uploadId;
   if (up) {
     const fname = (String(o.title || 'e-book').replace(/[^\w ()-]/g, '').trim().slice(0, 80) || 'e-book') + '.' + (FILE_TYPES[f.data.type] || 'pdf');
     return new Response(streamChunks(env, { ...f.data, bookId: o.bookId }), { status: 200, headers: { 'content-type': f.data.type || 'application/pdf', 'content-length': String(f.data.size), 'content-disposition': `attachment; filename="${fname}"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
@@ -2098,7 +2100,7 @@ async function adminVolunteers(req, env) {
   await who(req, env, EDIT_ROLES.concat(['viewer']));
   const sid = new URL(req.url).searchParams.get('shift') || '';
   if (sid && !SHIFT_ID.test(sid)) throw new HttpError(400, 'Invalid request.');
-  const list = sid ? await listWhere(env, 'volunteers', 'shiftId', sid, 300) : (await listDocs(env, 'volunteers')).docs.map((d) => d.data);
+  const list = sid ? (await listWhere(env, 'volunteers', 'shiftId', sid, 300)).map((d) => d.data) : (await listDocs(env, 'volunteers')).docs.map((d) => d.data);
   return { counts: await volCounts(env, true), bookings: list.map((d) => ({ ...d, createdAt: iso(d.createdAt) })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))) };
 }
 async function adminVolunteerStatus(req, env) {
@@ -2114,6 +2116,51 @@ async function adminVolunteerStatus(req, env) {
   return { ok: true };
 }
 
+// ================= My books (the #listen page) =================
+// A buyer signs in (Google or an email sign-in link from Firebase) with the email they paid with. The Worker checks the
+// sign-in token and lists only that verified email's e-books and audiobooks (gifts: the friend's email). Audiobooks play
+// on the site and chapters can be saved as files; e-books download through a 10-minute link, at most 10 times per order.
+const LIB_STATUS = ['successful', 'free'];
+const libOwns = (o, email) => (o.gift && o.gift.email ? o.gift.email === email : o.email === email);
+const libOk = (o) => o && o.format !== 'hard' && LIB_STATUS.includes(o.paymentStatus) && o.dlToken && !['cancelled', 'refunded'].includes(o.status);
+async function libraryMe(req, env) {
+  await rateLimit(env, req, 'lib', 20, 60);
+  const u = await donorFromToken(req, env);
+  const [mine, gifts] = await Promise.all([listWhere(env, 'bookOrders', 'email', u.email, 100), listWhere(env, 'bookOrders', 'gift.email', u.email, 50)]);
+  const seen = new Set(), items = [];
+  for (const o of mine.concat(gifts).map((d) => d.data)) {
+    if (!libOk(o) || !libOwns(o, u.email) || seen.has(o.orderId)) continue;
+    seen.add(o.orderId);
+    items.push({ ref: o.orderId, t: o.dlToken, bookId: o.bookId, title: o.title, author: o.author || '', narr: o.narr || '', format: o.format, ebook: o.format === 'soft' || o.format === 'bundle', audio: o.format === 'audio' || o.format === 'bundle', gift: !!(o.gift && o.gift.email), from: o.gift && o.gift.email ? String(o.fullName || '').split(/\s+/)[0] : '', date: iso(o.paidAt || o.createdAt) });
+  }
+  items.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  return { email: u.email, items };
+}
+async function libraryEbookLink(req, env) {
+  await rateLimit(env, req, 'libdl', 10, 600);
+  const u = await donorFromToken(req, env), b = await readJson(req, 300), ref = String(b.ref || '');
+  if (!BOOK_RE.test(ref)) throw new HttpError(400, 'Invalid request.');
+  const cur = await getDoc(env, 'bookOrders/' + ref), o = cur && cur.data;
+  if (!libOk(o) || !libOwns(o, u.email) || (o.format !== 'soft' && o.format !== 'bundle')) throw new HttpError(404, 'This e-book is not in your books.');
+  const n = Number(o.libDownloads) || 0;
+  if (n >= 10) throw new HttpError(429, 'This e-book has been downloaded 10 times. Please contact us with your reference ' + ref + ' if you need it again.');
+  const k = rnd(20);
+  try { await patchDoc(env, 'bookOrders/' + ref, { libDlKey: k, libDlExp: Date.now() + 10 * 60e3, libDownloads: n + 1, lastDownloadAt: new Date() }, cur.updateTime); }
+  catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'Please try again.'); throw e; }
+  return { url: '/api/library/ebook?ref=' + ref + '&k=' + k, left: 9 - n };
+}
+async function libraryEbook(req, env) {
+  await rateLimit(env, req, 'dl', 20, 60);
+  const q = new URL(req.url).searchParams, ref = q.get('ref') || '', k = q.get('k') || '';
+  const page = (msg) => new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download</title><div style="font-family:Arial,sans-serif;max-width:520px;margin:15vh auto;padding:24px;border-radius:20px;background:#fff7ef;text-align:center"><h2>UbongRich Foundation</h2><p>${esc(msg)}</p><p><a href="/#listen">Back to My books</a></p></div>`, { status: 403, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  if (!BOOK_RE.test(ref) || !/^[0-9A-Z]{32}$/.test(k)) return page('This download link is not valid.');
+  const cur = await getDoc(env, 'bookOrders/' + ref), o = cur && cur.data;
+  if (!libOk(o) || !o.libDlKey || !timingEq(o.libDlKey, k) || !(Number(o.libDlExp) > Date.now())) return page('This download link has expired. Please open My books and press Download again.');
+  const f = await getDoc(env, 'bookFiles/' + o.bookId);
+  if (!f || (!f.data.url && !f.data.uploadId)) return page('The e-book file is being prepared. Please try again later.');
+  return ebookFileResponse(env, o, f);
+}
+
 // ================= My giving (Hope Partner page) =================
 // A donor signs in with Google or an email link (Firebase Authentication). The Worker checks the sign-in token and
 // shows only the gifts and book orders made with that verified email address.
@@ -2127,7 +2174,8 @@ async function donorFromToken(req, env) {
 async function partnerMe(req, env) {
   await rateLimit(env, req, 'partner', 20, 60);
   const u = await donorFromToken(req, env), sid = await supporterId(u.email);
-  const [gifts, books, sup] = await Promise.all([listWhere(env, 'donations', 'supporterId', sid, 200), listWhere(env, 'bookOrders', 'email', u.email, 100), getDoc(env, 'supporters/' + sid)]);
+  // listWhere gives { id, data, updateTime } for each document; the lists below need the data itself
+  const [gifts, books, sup] = await Promise.all([listWhere(env, 'donations', 'supporterId', sid, 200).then((L) => L.map((d) => d.data)), listWhere(env, 'bookOrders', 'email', u.email, 100).then((L) => L.map((d) => d.data)), getDoc(env, 'supporters/' + sid)]);
   const paid = gifts.filter((d) => d.paymentStatus === 'successful').sort((a, b) => String(iso(b.verifiedAt || b.createdAt)).localeCompare(String(iso(a.verifiedAt || a.createdAt))));
   const totals = {}; paid.forEach((d) => { totals[d.currency] = (totals[d.currency] || 0) + (d.amountMinor || 0); });
   const first = paid.length ? iso(paid[paid.length - 1].verifiedAt || paid[paid.length - 1].createdAt) : null;
@@ -2182,7 +2230,7 @@ async function adminFollowSend(req, env) {
   if (!r.ok) console.error('followup push', r.status);
   let emailed = 0;
   if (b.email === true && env.RESEND_API_KEY && env.EMAIL_FROM) {
-    const list = (await listWhere(env, 'supporters', 'updatesEmail', true, 100)).filter((s) => s.email);
+    const list = (await listWhere(env, 'supporters', 'updatesEmail', true, 100)).map((d) => d.data).filter((s) => s.email);
     const html = emailShell(title, `<p>${esc(text).replace(/\n/g, '<br>')}</p>${p ? '<p style="color:#808080">You are receiving this because you supported ' + esc(p.name) + '.</p>' : ''}<p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">See the update</a></p><p style="font-size:12px;color:#808080">To stop these emails, open your giving page on our website and switch off "Email me updates".</p>`);
     for (const s of list) { if ((await sendEmail(env, { to: s.email, subject: title, html, text: title + '. ' + text + ' ' + link })) === 'sent') emailed++; }
   }
@@ -2219,7 +2267,7 @@ function audioSigOk(b) {
   if (s(0, 4) === 'OggS') return true;
   return h(0) === 0x1a && h(1) === 0x45 && h(2) === 0xdf && h(3) === 0xa3; // WebM
 }
-async function audioStream(req, env, key, cache) {
+async function audioStream(req, env, key, cache, saveAs) {
   if (!env.MEDIA) throw new HttpError(503, 'Audio is not set up yet.');
   const head = await env.MEDIA.head(key);
   if (!head) throw new HttpError(404, 'This chapter is not available.');
@@ -2234,7 +2282,7 @@ async function audioStream(req, env, key, cache) {
   if (!o) throw new HttpError(404, 'This chapter is not available.');
   // some phones (iPhone Safari) will not play the older 'audio/x-m4a' name, so M4A is always sent as audio/mp4
   const ct = String((head.httpMetadata && head.httpMetadata.contentType) || 'audio/mpeg').replace(/^audio\/x-m4a$/, 'audio/mp4');
-  const hd = { 'content-type': ct, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': cache, 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' };
+  const hd = { 'content-type': ct, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': cache, 'x-content-type-options': 'nosniff', 'content-disposition': saveAs ? `attachment; filename="${saveAs}"` : 'inline' };
   if (part) hd['content-range'] = `bytes ${start}-${end}/${size}`;
   return new Response(o.body, { status: part ? 206 : 200, headers: hd });
 }
@@ -2259,7 +2307,11 @@ async function audioPlay(req, env) {
   await rateLimit(env, req, 'aud', 240, 60);
   const u = new URL(req.url), o = await audioOrder(env, u.searchParams.get('ref') || '', u.searchParams.get('t') || ''), c = u.searchParams.get('c') || '';
   if (!CHAP_ID.test(c) || !(await audioInfo(env, o.bookId)).chapters.some((x) => x.id === c)) throw new HttpError(404, 'This chapter is not available.');
-  return audioStream(req, env, audioKey(o.bookId, c), 'private, max-age=3600');
+  // &dl=1: save the chapter as an MP3 (or M4A) file on the phone or computer, from the "My books" page
+  const dl = u.searchParams.get('dl') === '1';
+  let name = '';
+  if (dl) { const ch = (await audioInfo(env, o.bookId)).chapters.find((x) => x.id === c) || {}; name = [o.title, ch.title].filter(Boolean).join(' - ').replace(/[^\w ()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) + '.' + (AUDIO_TYPES[ch.type] || 'mp3'); }
+  return audioStream(req, env, audioKey(o.bookId, c), 'private, max-age=3600', name);
 }
 async function audioSample(req, env) {
   await rateLimit(env, req, 'auds', 240, 60);
@@ -2499,6 +2551,9 @@ export default {
         case 'POST /api/admin/books/track': return json(req, env, await adminBookTrack(req, env));
         case 'GET /api/books/reviews': return json(req, env, await bookReviews(env), 200, { 'cache-control': 'public, max-age=20' });
         case 'POST /api/books/review': return json(req, env, await bookReview(req, env));
+        case 'GET /api/library/me': return json(req, env, await libraryMe(req, env), 200, { 'cache-control': 'no-store' });
+        case 'POST /api/library/ebook-link': return json(req, env, await libraryEbookLink(req, env));
+        case 'GET /api/library/ebook': return await libraryEbook(req, env);
         case 'POST /api/books/resend-email': return json(req, env, await bookResendSelf(req, env));
         case 'POST /api/admin/books/review': return json(req, env, await adminBookReview(req, env));
         case 'GET /api/admin/analytics': return json(req, env, await adminAnalytics(req, env), 200, { 'cache-control': 'no-store' });

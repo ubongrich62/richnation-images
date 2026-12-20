@@ -43,7 +43,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://rtdb.test/pushTokens.json')) return R({ uidA: { h1: { token: 'rt-token' } } });
   if (m === 'POST' && url.endsWith('/documents:runQuery')) {
     const sq = JSON.parse(init.body).structuredQuery, col = sq.from[0].collectionId, ff = sq.where.fieldFilter, want = Object.values(ff.value)[0];
-    const docs = [...store.entries()].filter(([k, d]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/') && d.fields[ff.field.fieldPath] && Object.values(d.fields[ff.field.fieldPath])[0] === want).slice(0, sq.limit || 1000);
+    const docs = [...store.entries()].filter(([k, d]) => k.startsWith(col + '/') && !k.slice(col.length + 1).includes('/') && (() => { const v = ff.field.fieldPath.split('.').reduce((f, k, i, arr) => (f && f[k] ? (i < arr.length - 1 ? f[k].mapValue && f[k].mapValue.fields : f[k]) : null), d.fields); return v && Object.values(v)[0] === want; })()).slice(0, sq.limit || 1000);
     return R(docs.map(([k, d]) => ({ document: { ...d, name: 'projects/p/databases/(default)/documents/' + k } })));
   }
   if (m === 'POST' && url.endsWith('/documents:runAggregationQuery')) {
@@ -247,7 +247,7 @@ r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer
 r = await call('GET', '/api/books/verify?reference=' + bref, undefined, BK); j = await r.json(); ok('unpaid order is awaiting payment', j.status === 'awaiting_payment' && !j.downloadUrl);
 ps.set(bref, { ...ps.get(bref), status: 'success', paid_at: new Date().toISOString() }); emails = []; tg.length = 0;
 r = await call('GET', '/api/books/verify?reference=' + bref, undefined, BK); j = await r.json();
-ok('paid e-book gives a download link and emails the buyer', j.paymentStatus === 'successful' && /^\/api\/books\/download\?ref=UBK-/.test(j.downloadUrl) && emails.some((e) => e.to[0] === 'tola@example.com' && /Download your e-book/.test(e.html)) && emails.some((e) => e.to[0] === 'n@x' && /e-book sale/.test(e.subject)));
+ok('paid e-book gives a download link and emails the buyer the way to My books', j.paymentStatus === 'successful' && /^\/api\/books\/download\?ref=UBK-/.test(j.downloadUrl) && emails.some((e) => e.to[0] === 'tola@example.com' && /Open My books/.test(e.html) && /\?mybooks=1/.test(e.html) && /sign in with <b>tola@example.com<\/b>/.test(e.html) && !/api\/books\/download/.test(e.html)) && emails.some((e) => e.to[0] === 'n@x' && /e-book sale/.test(e.subject)));
 r = await call('GET', j.downloadUrl, undefined, BK); ok('download waits for the file link', r.status === 404 && /being prepared/.test(await r.text()));
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('uf')); ok('finance cannot set book files', r.status === 403);
 r = await call('POST', '/api/admin/books/file', { bookId: 'b1', url: 'https://drive.example/book.pdf' }, A('ue')); ok('editor sets the e-book link', r.status === 200);
@@ -719,7 +719,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ps.set(aref, { ...ps.get(aref), status: 'success', paid_at: new Date().toISOString() }); emails = [];
   r = await call('GET', '/api/books/verify?reference=' + aref, undefined, BK); j = await r.json();
   const lu = j.listenUrl || ''; const lt = (/[?&]t=([0-9A-Z]{32})/.exec(lu) || [])[1];
-  ok('audiobook: paid order gives a listening link and emails it', /^\/\?listen=UBK-/.test(lu) && lt && emails.some((e) => e.to[0] === 'ada@example.com' && /Start listening/.test(e.html)));
+  ok('audiobook: paid order gives a listening link on screen; the email points to My books (no private link in it)', /^\/\?listen=UBK-/.test(lu) && lt && emails.some((e) => e.to[0] === 'ada@example.com' && /Open My books/.test(e.html) && /save each chapter/.test(e.html) && !/listen=UBK-/.test(e.html)));
   r = await call('GET', '/api/books/audio/list?ref=' + aref + '&t=' + lt, undefined, BK); j = await r.json();
   ok('audiobook: the listening key lists the chapters', r.status === 200 && JSON.stringify(j).includes(cid));
   // bundle: e-book + audiobook for less, one payment, both links
@@ -733,7 +733,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
     ok('bundle: one payment at the bundle price', r.status === 200 && ps.get(bref2) && ps.get(bref2).amount === 300000, [r.status, j]);
     ps.set(bref2, { ...ps.get(bref2), status: 'success', paid_at: new Date().toISOString() }); emails = [];
     r = await call('GET', '/api/books/verify?reference=' + bref2, undefined, BK); j = await r.json();
-    ok('bundle: paid order gives both the download and the listening link, and one email with both', j.downloadUrl && /^\/\?listen=UBK-/.test(j.listenUrl || '') && emails.some((e) => e.to[0] === 'ada@example.com' && /Download the e-book/.test(e.html) && /Start listening/.test(e.html)), [j, emails.map((e) => e.subject)]);
+    ok('bundle: paid order gives both the download and the listening link, and one email with both', j.downloadUrl && /^\/\?listen=UBK-/.test(j.listenUrl || '') && emails.some((e) => e.to[0] === 'ada@example.com' && /download the e-book and listen to the audiobook/.test(e.html) && /Open My books/.test(e.html)), [j, emails.map((e) => e.subject)]);
     const bt = (/[?&]t=([0-9A-Z]{32})/.exec(j.listenUrl) || [])[1];
     r = await call('GET', '/api/books/audio/list?ref=' + bref2 + '&t=' + bt, undefined, BK); ok('bundle: the listening key works', r.status === 200);
     r = await call('GET', j.downloadUrl, undefined, BK); ok('bundle: the e-book downloads', r.status === 200);
@@ -747,7 +747,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
     ps.set(gref, { ...ps.get(gref), status: 'success', paid_at: new Date().toISOString() }); emails = [];
     r = await call('GET', '/api/books/verify?reference=' + gref, undefined, BK); j = await r.json();
     const ge = emails.find((e) => e.to[0] === 'tunde@example.com'), be = emails.find((e) => e.to[0] === 'ada@example.com');
-    ok('gift: the friend gets the audiobook link and the message (made safe)', ge && /A gift for you from Ada/.test(ge.subject) && /Start listening/.test(ge.html) && /Happy birthday &lt;b&gt;bro&lt;\/b&gt;!/.test(ge.html), ge && ge.subject);
+    ok('gift: the friend gets the audiobook link and the message (made safe)', ge && /A gift for you from Ada/.test(ge.subject) && /Open My books/.test(ge.html) && /sign in with <b>[^<]+<\/b>/.test(ge.html) && !/sign in with <b>ada@example.com/.test(ge.html) && /Happy birthday &lt;b&gt;bro&lt;\/b&gt;!/.test(ge.html), ge && ge.subject);
     ok('gift: the buyer gets a confirmation without the link', be && /Your gift to Tunde Friend/.test(be.subject) && !/listen=UBK-/.test(be.html), be && be.subject);
     ok('gift: the thank-you screen names the friend and shows no link', !j.listenUrl && !j.downloadUrl && j.giftTo && j.giftTo.email === 'tunde@example.com', j);
     const gfo = store.get('bookOrders/' + gref).fields; ok('gift: saved on the order for the team', gfo.gift && gfo.giftEmail.stringValue === 'sent');
@@ -931,6 +931,33 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/books/resend-email', { reference: 'hello' }, { 'cf-connecting-ip': '9.9.9.75' }); ok('book email: a badly typed reference is refused', r.status === 400);
   const fo2 = store.get('bookOrders/' + rref).fields; fo2.selfResends = { integerValue: '3' }; delete fo2.selfResendAt;
   r = await call('POST', '/api/books/resend-email', { reference: rref }, { 'cf-connecting-ip': '9.9.9.76' }); j = await r.json(); ok('book email: at most 3 times per order', r.status === 429 && /3 times/.test(j.error), [r.status, j]);
+  // My books: sign in with the email the book was bought with
+  delete fo2.selfResends;
+  const LT = (email, over = {}) => ({ 'cf-connecting-ip': '9.9.8.' + (++ipl), authorization: 'Bearer ' + tokenFor('lib' + email.length, { email, email_verified: true, ...over }) }); let ipl = 0;
+  r = await call('GET', '/api/library/me', undefined, LT('retry.me@example.org')); j = await r.json();
+  const li = j.items && j.items.find((x) => x.ref === rref);
+  ok('my books: the buyer sees their e-book after signing in with the same email', r.status === 200 && li && li.ebook === true && li.audio === false && /^[0-9A-Z]{32}$/.test(li.t), [r.status, j]);
+  r = await call('GET', '/api/library/me', undefined, LT('someone.else@example.org')); j = await r.json(); ok('my books: another email sees none of it', r.status === 200 && !j.items.some((x) => x.ref === rref));
+  r = await call('GET', '/api/library/me', undefined, LT('retry.me@example.org', { email_verified: false })); ok('my books: an email that is not verified is refused', r.status === 403);
+  r = await call('GET', '/api/library/me', undefined, { 'cf-connecting-ip': '9.9.8.200' }); ok('my books: not signed in is refused', r.status === 401);
+  r = await call('POST', '/api/library/ebook-link', { ref: rref }, LT('someone.else@example.org')); ok('my books: someone else cannot download the e-book', r.status === 404);
+  store.set('bookFiles/rt', { name: 'projects/p/databases/(default)/documents/bookFiles/rt', fields: { url: { stringValue: 'https://files.example.org/retry.pdf' } }, updateTime: 't' });
+  r = await call('POST', '/api/library/ebook-link', { ref: rref }, LT('retry.me@example.org')); j = await r.json();
+  ok('my books: the owner gets a download link', r.status === 200 && /^\/api\/library\/ebook\?ref=UBK-[0-9A-Z]{16}&k=[0-9A-Z]{32}$/.test(j.url) && j.left === 9, [r.status, j]);
+  r = await call('GET', j.url, undefined, { 'cf-connecting-ip': '9.9.8.201' }); ok('my books: the link downloads the e-book', r.status === 302 && r.headers.get('location') === 'https://files.example.org/retry.pdf', r.status);
+  r = await call('GET', j.url.replace(/k=./, 'k=Z'), undefined, { 'cf-connecting-ip': '9.9.8.202' }); ok('my books: a wrong download key is refused', r.status === 403);
+  store.get('bookOrders/' + rref).fields.libDlExp = { integerValue: String(Date.now() - 1000) };
+  r = await call('GET', j.url, undefined, { 'cf-connecting-ip': '9.9.8.203' }); ok('my books: an old download link stops working after 10 minutes', r.status === 403);
+  store.get('bookOrders/' + rref).fields.libDownloads = { integerValue: '10' };
+  r = await call('POST', '/api/library/ebook-link', { ref: rref }, LT('retry.me@example.org')); j = await r.json(); ok('my books: at most 10 downloads per order', r.status === 429 && /10 times/.test(j.error), [r.status, j]);
+  // a gift shows in the friend's books, not the buyer's
+  const gfo = JSON.parse(JSON.stringify(store.get('bookOrders/' + rref))); gfo.fields.orderId = { stringValue: 'UBK-GGGGGGGGGGGGGGGG' }; gfo.fields.gift = { mapValue: { fields: { email: { stringValue: 'friend@example.org' }, name: { stringValue: 'Friend' } } } };
+  store.set('bookOrders/UBK-GGGGGGGGGGGGGGGG', gfo);
+  r = await call('GET', '/api/library/me', undefined, LT('friend@example.org')); j = await r.json(); ok('my books: a gift shows in the friend\'s books', j.items.some((x) => x.ref === 'UBK-GGGGGGGGGGGGGGGG' && x.gift));
+  r = await call('GET', '/api/library/me', undefined, LT('retry.me@example.org')); j = await r.json(); ok('my books: the gift does not show in the buyer\'s books', !j.items.some((x) => x.ref === 'UBK-GGGGGGGGGGGGGGGG'));
+  store.delete('bookOrders/UBK-GGGGGGGGGGGGGGGG'); store.delete('bookFiles/rt');
+  r = await call('GET', '/api/partner/me', undefined, LT('retry.me@example.org')); j = await r.json(); ok('my giving: the page now really lists the person\'s own book orders (it used to show none)', r.status === 200 && j.books.some((b) => b.ref === rref), [r.status, j.books]);
+  emails = []; await call('POST', '/api/admin/books/resend', { id: rref }, A('uo'));
   delete BOOKS.rt; FREE.per = null;
   globalThis.fetch = rf; env.DB = saveDB; delete env.RESEND_WEBHOOK_SECRET; delete env.NEWS_GAP_MS;
 }
