@@ -90,26 +90,3 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
 
 .bk-bad{outline:3px solid #e0261b!important;outline-offset:2px;border-radius:10px}
 .nw-fb{margin:0 0 14px;padding:12px 14px;border:1px solid var(--o,#F58220);border-radius:12px;background:rgba(245,130,32,.08);line-height:1.9}.nw-fb select{width:auto;max-width:100%;display:inline-block;margin:0 6px}
-/* Book cover studio */
-.mdl .cvs-dlg{max-width:1100px;width:min(1100px,96vw)}
-.cvs{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:22px;align-items:start}
-.cvs h3{margin:0 0 10px}
-.cvs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;max-height:70vh;overflow:auto;padding:2px}
-.cvs-st{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 6px;border:2px solid var(--line);border-radius:12px;background:transparent;color:inherit;cursor:pointer;text-align:center;min-height:44px}
-.cvs-st canvas{width:90px;height:135px;border-radius:3px;box-shadow:0 4px 10px rgba(0,0,0,.25)}
-.cvs-st b{font-size:.8rem}.cvs-st small{font-size:.7rem;opacity:.75}
-.cvs-st[aria-pressed=true]{border-color:#F58220;box-shadow:0 0 0 3px rgba(245,130,32,.25)}
-.cvs-r{display:flex;flex-direction:column;gap:10px}
-.cvs-big{width:min(260px,100%);height:auto;aspect-ratio:2/3;align-self:center;border-radius:4px;box-shadow:0 14px 30px rgba(0,0,0,.35)}
-.cvs-cols{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
-.cvs-cols button{width:36px;height:36px;border-radius:50%;border:2px solid var(--line);cursor:pointer}
-.cvs-cols button[aria-pressed=true]{outline:3px solid #F58220;outline-offset:2px}
-.cvs-own{display:flex;align-items:center;gap:6px;font-size:.85rem}.cvs-own input{width:44px;height:36px;padding:0;border:0;background:none}
-.cvs-state{margin-top:16px}
-.cvs-row{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
-.cvs-th{margin:0;display:flex;flex-direction:column;gap:6px;width:150px}
-.cvs-th img{width:150px;aspect-ratio:2/3;object-fit:cover;border-radius:4px;box-shadow:0 6px 14px rgba(0,0,0,.25);background:#222}
-.cvs-th figcaption{font-size:.8rem;font-weight:700}
-.cvs-act{display:flex;flex-direction:column;gap:6px}.cvs-when{font-size:.8rem;display:flex;flex-direction:column;gap:4px}
-.bk-cvbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 6px}
-@media(max-width:760px){.cvs{grid-template-columns:1fr}.cvs-grid{max-height:none}.cvs-r{order:-1}}
