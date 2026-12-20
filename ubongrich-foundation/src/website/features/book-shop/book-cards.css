@@ -33,3 +33,9 @@
 .bk .bkbun{grid-column:1/-1}.bk .bkbun small{display:block;font-weight:800;color:var(--o);font-size:.78rem;margin-top:2px}
 .fmt .fmtbun{border-color:var(--o)}.bkst.bun{background:var(--o);color:#111}
 .bkgift{margin:12px 0 0;padding:10px 12px;border:1px dashed var(--o);border-radius:14px}.bkgift .nlck{margin:0}.bkgift .ubic{color:var(--o);vertical-align:-3px}
+
+/* Book mockups chosen in the admin */
+.bkc .bkmkc{display:block;height:100%;aspect-ratio:4/3;max-width:100%;margin:0 auto;transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.bkc .bkmkc .ubmk{height:100%;border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,.18)}
+.bk:hover .bkmkc,.bkc:focus-visible .bkmkc{transform:translateY(-4px) scale(1.03)}
+.bkmkw{margin:0 0 14px}.bkmkw .ubmk{border-radius:16px}
