@@ -6,7 +6,7 @@ const GK_SP=[{k:'title',l:'Big heading',w:1},{k:'eyebrow',l:'Small line above th
 {k:'msg',l:'Message',t:'textarea',rows:6,w:1,h:'Leave an empty line between paragraphs. Put **two stars** around words to make them bold.'},
 {k:'accent',l:'Colour',t:'select',o:GK_ACC},{k:'image',l:'Picture instead of the drawn icon (optional)',t:'media'},
 {t:'title',l:'When it shows'},{k:'repeat',l:'Repeat',t:'select',def:'yearly',o:GK_REP},{k:'from',l:'First day',t:'date'},{k:'to',l:'Last day',t:'date',h:'For Easter and Good Friday set to "Every year", the dates move with Easter by themselves.'},
-{k:'banner',l:'Show as a banner on the home page',t:'check',def:true},{k:'popup',l:'Show as a pop-up (once per visitor for each occasion)',t:'check',def:true},
+{k:'banner',l:'Show as a banner on the home page',t:'check',def:true},{k:'books',l:'Also show the banner at the top of the Books page',t:'check',def:true},{k:'popup',l:'Show as a pop-up (once per visitor for each occasion)',t:'check',def:true},
 {t:'title',l:'Button and signature'},{k:'btnText',l:'Button wording (optional)'},{k:'btnUrl',l:'Button link (page like #donate, or an https link)'},{k:'sign',l:'Show the signature line',t:'check',def:true},{k:'signName',l:'Signature',def:'With love, UbongRich Foundation'},
 {k:'active',l:'Switched on',t:'check',def:true,w:1}];
 // Ready-made occasions with suggested words. [key, design, heading, message, first day MM-DD, last day MM-DD, repeat, button, link, note]

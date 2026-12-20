@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.2",
+    "v": "2026.12.20.3",
     "notes": [
-      "Our emails keep their look but are more likely to reach your main inbox."
+      "Buy an e-book and audiobook together for less, send a book as a gift, and see reader reviews on each book."
     ]
   },
   "admin": {
-    "v": "2026.12.20.2",
+    "v": "2026.12.20.3",
     "notes": [
-      "Book form: free books keep their price, and save problems now show clearly. Inbox-friendly branded emails."
+      "New: bundle price, gift orders, quick end times for free offers, and Email this free offer."
     ]
   }
 }

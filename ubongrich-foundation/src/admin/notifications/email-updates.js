@@ -56,7 +56,7 @@ const opt=(v,l)=>'<option value="'+esc(v)+'"'+(v===audv?' selected':'')+'>'+esc(
 const quick=[['Give now','/#donate'],['Our books','/#books'],['Volunteer','/#volunteer'],['Read our stories','/#stories'],['Contact us','/#contact']];
 box.innerHTML='<div class="nw-w"><div class="card nw-form">'
 +(d.id?'<p class="mute" style="margin-top:0">Editing a saved draft. <button class="btn ghost" id="nwnew" type="button">Start a new one</button></p>':'')
-+'<h3 style="margin-top:0">1. Choose a design</h3><div class="nw-des">'+NW_DES.map(x=>'<label class="nw-dc'+(g.tpl===x[0]?' on':'')+'"><input type="radio" name="nwtpl" value="'+x[0]+'"'+(g.tpl===x[0]?' checked':'')+'><b>'+x[1]+'</b><small>'+x[2]+'</small></label>').join('')+'</div>'+'<p class="mute nw-hint">When "Inbox-friendly emails" is on (Settings), updates keep this design and our logo but leave out the open-tracking picture and reaction buttons, to help them reach the main inbox, not Promotions. The preview shows exactly what people get.</p>'
++'<div id="nwfb" hidden></div>'+'<h3 style="margin-top:0">1. Choose a design</h3><div class="nw-des">'+NW_DES.map(x=>'<label class="nw-dc'+(g.tpl===x[0]?' on':'')+'"><input type="radio" name="nwtpl" value="'+x[0]+'"'+(g.tpl===x[0]?' checked':'')+'><b>'+x[1]+'</b><small>'+x[2]+'</small></label>').join('')+'</div>'+'<p class="mute nw-hint">When "Inbox-friendly emails" is on (Settings), updates keep this design and our logo but leave out the open-tracking picture and reaction buttons, to help them reach the main inbox, not Promotions. The preview shows exactly what people get.</p>'
 +'<h3>2. Write it</h3>'
 +'<label>Subject line (what people see in their inbox)<input id="nws" maxlength="150" value="'+esc(d.subject)+'" placeholder="e.g. {{name}}, see what your gift did in Akwa Ibom"></label>'
 +'<label>Preview text (the short grey line after the subject, optional)<input id="nwpre" maxlength="200" value="'+esc(d.preheader)+'" placeholder="e.g. 120 children got school bags this month"></label>'
@@ -77,7 +77,7 @@ const pv=async()=>{nwRead();try{const r=await api('/news/preview',{design:d.desi
 const cnt=async()=>{nwRead();const c=$('#nwcnt');try{const r=await api('/news/count',{audience:d.audience});if(c)c.innerHTML='<b>'+nwN(r.n)+'</b> '+(r.n===1?'person':'people')+' will get this update.'}catch(e){if(c)c.textContent=e.message}};
 const later=()=>{clearTimeout(NWTM);NWTM=setTimeout(pv,900)};
 box.querySelectorAll('input,textarea').forEach(e=>{if(e.type!=='file'&&e.id!=='nwto'&&e.id!=='nwat')e.addEventListener('input',later)});
-box.querySelectorAll('[name=nwtpl]').forEach(r=>r.onchange=()=>{nwRead();g.tpl=r.value;box.querySelectorAll('.nw-dc').forEach(l=>l.classList.toggle('on',l.contains(r)));pv()});
+nwFreeBooksPick();box.querySelectorAll('[name=nwtpl]').forEach(r=>r.onchange=()=>{nwRead();g.tpl=r.value;box.querySelectorAll('.nw-dc').forEach(l=>l.classList.toggle('on',l.contains(r)));pv()});
 box.querySelectorAll('[data-nwq]').forEach(b=>b.onclick=()=>{$('#nwbu').value=location.origin.replace(/\/admin.*$/,'')+b.dataset.nwq;if(!$('#nwbt').value)$('#nwbt').value=b.dataset.nwqt;pv()});
 box.querySelectorAll('[data-nwpv]').forEach(b=>b.onclick=()=>{NWPV=b.dataset.nwpv;const fr=box.querySelector('.nw-frame');fr.className='nw-frame '+NWPV;box.querySelectorAll('[data-nwpv]').forEach(x=>x.classList.toggle('on',x===b))});
 $('#nwaud').onchange=cnt;
@@ -182,3 +182,19 @@ box.innerHTML='<div class="card"><h3 style="margin-top:0">Settings</h3><form id=
 +'<p class="mute nw-hint">{{name}} becomes the person\'s first name. The same formatting tips as "Write an update" work here.</p>'
 +(mg?'<button class="btn">Save settings</button>':'<p class="mute">Only the owner, admins and managers can change these settings.</p>')+'</form></div>';
 const f=$('#nwset');f.onsubmit=async e=>{e.preventDefault();if(!mg)return;try{await api('/news/settings',{save:true,fromName:f.fromName.value,inbox:f.inbox.checked,welcomeOn:f.welcomeOn.checked,welcomeSubject:f.welcomeSubject.value,welcomeBody:f.welcomeBody.value});toast('Settings saved.')}catch(err){toast(err.message)}};}
+
+// ---- Free-book offer email (Books > "Email this free offer", or the picker at the top of "Write an update").
+// Fills in the book's cover, the reason it is free and the exact end time (Nigeria time); the button opens that book.
+function nwFromBook(b){if(!b)return;const d=nwBlank(),end=new Date(+b.promoUntilMs),r=String(b.promoReason||'a special day').trim();
+let ends='';try{ends=end.toLocaleString('en-GB',{timeZone:'Africa/Lagos',weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit',hour12:true}).replace(' at ',', ')+' (Nigeria time)'}catch(_){ends=end.toLocaleString()}
+const fm=[b.promoSoft!==false&&(+b.softPrice>0||b.softFree)?'e-book':'',b.promoAudio&&b.audioOn?'audiobook':''].filter(Boolean).join(' and ')||'e-book';
+d.subject=r+': "'+b.title+'" is free until '+end.toLocaleDateString('en-GB',{timeZone:'Africa/Lagos',day:'numeric',month:'long'});
+d.preheader='A gift from us to you. Get your free copy before '+ends+'.';
+d.design.tpl='book';d.design.heading='"'+b.title+'" is free for '+r;if(/^(media:|https:)/.test(b.cover||''))d.design.image=b.cover;
+d.design.body='Dear {{name}},\n\nTo mark **'+r+'**, we are giving away the '+fm+' of **'+b.title+'**'+(b.author?' by '+b.author:'')+', free of charge.'+(b.promoNote?'\n\n'+String(b.promoNote).trim():'')+'\n\n**This offer ends on '+ends+'.** After that, the normal price comes back.\n\nTap the button below, leave your name and email, and your copy is on its way. Please share this with someone who would love it.';
+d.design.btnText='Get your free copy';d.design.btnUrl=location.origin+'/?bk='+encodeURIComponent(b.id)+'#books';d.design.ps='Know someone who needs hope today? Forward this email to them.';
+d.audience={kind:'topic',topic:'books',source:'',of:''};
+NWD=d;NWT='write';NWC='';if(location.hash==='#newsletter')vNews(true);else location.hash='#newsletter';toast('The free-book email is ready. Check it, then send or schedule it.')}
+async function nwFreeBooksPick(){const box=document.getElementById('nwfb');if(!box)return;try{const v=(await get(ref(rt,'site/books/items'))).val()||{},now=Date.now(),L=Object.entries(v).map(([id,b])=>({id,...b})).filter(b=>b.promoOn&&b.title&&+b.promoUntilMs>now&&b.active!==false);if(!L.length)return;
+box.className='nw-fb';box.innerHTML='<b>A book is free right now.</b> Fill in this update with its cover, reason and end time: <select id="nwfbs">'+L.map(b=>'<option value="'+esc(b.id)+'">'+esc(b.title)+' ('+esc(b.promoReason||'')+')</option>').join('')+'</select> <button type="button" class="btn sm" id="nwfbb">Fill in</button>';box.hidden=false;
+document.getElementById('nwfbb').onclick=()=>{if(confirm('Replace what is written now with the free-book email?'))nwFromBook(L.find(b=>b.id===document.getElementById('nwfbs').value))}}catch(e){console.error(e)}}

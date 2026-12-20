@@ -89,3 +89,4 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
 .bk-promo-chips{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1}.bk-promo-chips button{border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;border-radius:999px;padding:5px 12px;font:600 .82rem Manrope,sans-serif;cursor:pointer}.bk-promo-chips button:hover{border-color:var(--o);color:var(--o)}
 
 .bk-bad{outline:3px solid #e0261b!important;outline-offset:2px;border-radius:10px}
+.nw-fb{margin:0 0 14px;padding:12px 14px;border:1px solid var(--o,#F58220);border-radius:12px;background:rgba(245,130,32,.08);line-height:1.9}.nw-fb select{width:auto;max-width:100%;display:inline-block;margin:0 6px}

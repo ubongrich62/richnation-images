@@ -588,7 +588,7 @@ function donationReceiptPdf(env, d) {
     verifyUrl: verifyLink(env, d.paymentReference),
   });
 }
-const BOOK_FMT = { soft: 'e-book', hard: 'hard copy', audio: 'audiobook' };
+const BOOK_FMT = { soft: 'e-book', hard: 'hard copy', audio: 'audiobook', bundle: 'e-book and audiobook' };
 function bookReceiptPdf(env, o) {
   const pod = o.paymentStatus === 'paid_on_delivery', free = o.paymentStatus === 'free';
   const goods = (o.unitMinor || 0) * (o.quantity || 1), cur = o.currency, items = [{ name: `${o.title} (${BOOK_FMT[o.format] || o.format})`, qty: o.quantity || 1, unit: money(o.unitMinor || 0, cur), amount: money(goods, cur) }];
@@ -1171,6 +1171,10 @@ async function track(req, env, ctx) {
 const BOOK_RE = /^UBK-[0-9A-Z]{16}$/, BOOK_ID = /^[A-Za-z0-9_-]{1,40}$/, BOOK_STAFF = ['owner', 'admin', 'manager', 'editor'];
 const BOOK_STATUS = ['awaiting_payment', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded'];
 const BUYER = { fullName: DONOR.fullName, email: DONOR.email, phone: { req: 1, max: 24, re: DONOR.phone.re } };
+// Gift a book (e-book, audiobook or both): the buyer pays and gets the receipt; the friend gets the link and the message.
+const GIFT = { name: { req: 1, min: 2, max: 80 }, email: DONOR.email, msg: { max: 500 } };
+// Bundle: e-book and audiobook together for less. Only offered while both are on sale for money and the bundle price is lower.
+const bookBundleOk = (b) => b.bundleOn === true && b.audioOn === true && !b.softFree && !b.audioFree && Number(b.softPrice) > 0 && Number(b.audioPrice) > 0 && Number(b.bundlePrice) > 0 && Number(b.bundlePrice) < Number(b.softPrice) + Number(b.audioPrice);
 const ADDR = { line: { req: 1, min: 3, max: 250 }, city: { req: 1, max: 80 }, state: { req: 1, max: 80 }, country: { req: 1, max: 80 }, notes: { max: 300 } };
 const minor = (v) => Math.round(Number(v || 0) * 100);
 const lagosDay = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
@@ -1181,7 +1185,7 @@ function bookDisc(b) {
   if (b.discountEnds && /^\d{4}-\d{2}-\d{2}$/.test(b.discountEnds) && b.discountEnds < lagosDay()) return 0;
   return p;
 }
-const bookUnit = (b, fmt) => { const base = minor(fmt === 'audio' ? b.audioPrice : fmt === true || fmt === 'soft' ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
+const bookUnit = (b, fmt) => { const base = minor(fmt === 'bundle' ? b.bundlePrice : fmt === 'audio' ? b.audioPrice : fmt === true || fmt === 'soft' ? b.softPrice : b.hardPrice), p = bookDisc(b); return p ? Math.round(base * (100 - p) / 100) : base; };
 const bookStock = (b) => (b.hardStock === null || b.hardStock === undefined || b.hardStock === '' || !Number.isFinite(Number(b.hardStock)) ? null : Math.max(0, Math.floor(Number(b.hardStock))));
 const bookPromoLive = (b, now) => b.promoOn === true && !!String(b.promoReason || '').trim() && Number(b.promoUntilMs) > now && !(Number(b.promoFromMs) > now);
 async function bookInfo(env, id) {
@@ -1308,15 +1312,15 @@ async function bookOrder(req, env) {
   await rateLimit(env, req, 'book', 10, 60);
   const b = await readJson(req);
   if (b.website) throw new HttpError(400, 'Invalid request.');
-  const top = check({ bookId: { req: 1, max: 40 }, format: { req: 1, in: ['soft', 'hard', 'audio'] }, pay: { in: ['online', 'delivery'] }, quantity: { type: 'number', min: 1, max: 50 }, idempotencyKey: { req: 1, min: 16, max: 100 } }, b);
+  const top = check({ bookId: { req: 1, max: 40 }, format: { req: 1, in: ['soft', 'hard', 'audio', 'bundle'] }, pay: { in: ['online', 'delivery'] }, quantity: { type: 'number', min: 1, max: 50 }, idempotencyKey: { req: 1, min: 16, max: 100 } }, b);
   const buyer = check(BUYER, b.buyer || {}); buyer.email = buyer.email.toLowerCase();
   const book = await bookInfo(env, top.bookId);
   // "soft" here means any copy that is not posted: the e-book or the audiobook
   const fmt = top.format, soft = fmt !== 'hard';
   const unit = bookUnit(book, fmt);
-  const forSale = fmt === 'audio' ? book.audioOn === true && (book.audioPrice > 0 || book.audioFree === true) : fmt === 'soft' ? book.softPrice > 0 || book.softFree : book.hardPrice > 0;
-  if (forSale && fmt === 'audio' && !(await audioInfo(env, top.bookId)).chapters.length) throw new HttpError(422, 'Please check the highlighted fields.', { format: 'The audiobook is not ready yet. Please choose another format.' });
-  if (!forSale) throw new HttpError(422, 'Please check the highlighted fields.', { format: fmt === 'audio' ? 'This book has no audiobook for sale.' : soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
+  const forSale = fmt === 'bundle' ? bookBundleOk(book) : fmt === 'audio' ? book.audioOn === true && (book.audioPrice > 0 || book.audioFree === true) : fmt === 'soft' ? book.softPrice > 0 || book.softFree : book.hardPrice > 0;
+  if (forSale && (fmt === 'audio' || fmt === 'bundle') && !(await audioInfo(env, top.bookId)).chapters.length) throw new HttpError(422, 'Please check the highlighted fields.', { format: 'The audiobook is not ready yet. Please choose another format.' });
+  if (!forSale) throw new HttpError(422, 'Please check the highlighted fields.', { format: fmt === 'bundle' ? 'The e-book and audiobook bundle is not available for this book right now.' : fmt === 'audio' ? 'This book has no audiobook for sale.' : soft ? 'This book has no soft copy for sale.' : 'This book has no hard copy for sale.' });
   const qty = soft ? 1 : Math.floor(top.quantity || 1);
   const address = soft ? null : check(ADDR, b.address || {});
   const zone = soft ? null : shipZone(await shipSettings(env), address);
@@ -1329,13 +1333,18 @@ async function bookOrder(req, env) {
   if (pay === 'online' && amountMinor > 0 && !(await settings(env)).chargeCurrencies.includes(currency)) throw new HttpError(503, 'This book cannot be paid for online yet. Please contact us to order.');
   const reference = 'UBK-' + (await refFromKey('book:' + top.idempotencyKey)).slice(4), now = new Date();
   const free = amountMinor === 0;
+  // a gift goes to a friend's email; only for copies that are not posted, and not for free copies (free limits are per email)
+  const gift = b.gift && b.gift.on === true ? check(GIFT, b.gift) : null;
+  if (gift && !soft) throw new HttpError(422, 'A hard copy can be sent to a friend by typing their address. Gifts by email are for the e-book or audiobook.');
+  if (gift && free) throw new HttpError(422, 'Free copies cannot be sent as gifts. Your friend can get their own free copy on our website.');
+  if (gift) gift.email = gift.email.toLowerCase();
   // a free copy can require the app (set per book by staff): installed, opened, notifications on
   const needApp = free && book.freeNeedsApp === true, dev = String(b.device || '');
   if (needApp) { const why = await freeBookCheck(env, top.bookId, dev, reference); if (why) throw new HttpError(422, why); }
   // free copies: limited per email address; paid copies are never limited
   const rules = free ? await freeRules(env) : null, ekey = free ? emailKey(buyer.email) : '';
   if (free) { const why = await freeEmailCheck(env, ekey, top.bookId, fmt, reference, rules.perEmail); if (why) throw new HttpError(422, why, { email: why }); }
-  const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), ...(fmt === 'audio' ? { narr: narratorLine(book) } : {}), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
+  const doc = { soldCounted: false, stockTaken: 0, orderId: reference, bookId: top.bookId, title: String(book.title).slice(0, 200), author: String(book.author || '').slice(0, 120), ...(fmt === 'audio' || fmt === 'bundle' ? { narr: narratorLine(book) } : {}), ...(gift ? { gift: { name: gift.name, email: gift.email, msg: gift.msg || '' } } : {}), format: top.format, quantity: qty, unitMinor: unit, discountPct: bookDisc(book) || null, preorder, releaseDate: preorder && book.releaseDate ? String(book.releaseDate).slice(0, 10) : null, deliveryMinor: delivery, shipZone: zone ? zone.name : null, etaDays: zone ? [zone.minDays, zone.maxDays] : null, amountMinor, currency, ...buyer, phone: buyer.phone || null, address, pay, status: pay === 'delivery' ? 'processing' : free ? 'paid' : 'awaiting_payment', paymentStatus: pay === 'delivery' ? 'pay_on_delivery' : free ? 'free' : 'pending', createdAt: now, updatedAt: now };
   try { await createDoc(env, 'bookOrders', reference, doc); }
   catch (e) {
     if (e.code !== 'exists') throw e;
@@ -1366,15 +1375,42 @@ async function bookOrder(req, env) {
 }
 const listenPath = (ref, tok) => '/?listen=' + ref + '&t=' + tok;
 const dlLink = (env, ref, tok) => (env.SITE_URL || '').replace(/\/$/, '') + '/api/books/download?ref=' + ref + '&t=' + tok;
-const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, bookId: o.bookId, pay: o.pay, downloadUrl: o.format === 'soft' && o.dlToken && !o.firstDlAt ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null, listenUrl: o.format === 'audio' && o.dlToken ? listenPath(o.orderId, o.dlToken) : null, downloaded: o.format === 'soft' && !!o.firstDlAt, trackingNo: o.format === 'hard' ? o.trackingNo || null : null, eta: o.format === 'hard' ? trkEta(o) : null, preorder: !!o.preorder });
+const publicBook = (o) => ({ status: o.status, paymentStatus: o.paymentStatus, reference: o.orderId, title: o.title, format: o.format, quantity: o.quantity, amount: o.amountMinor / 100, currency: o.currency, name: o.fullName, bookId: o.bookId, pay: o.pay, downloadUrl: !o.gift && (o.format === 'soft' || o.format === 'bundle') && o.dlToken && !o.firstDlAt ? '/api/books/download?ref=' + o.orderId + '&t=' + o.dlToken : null, listenUrl: !o.gift && (o.format === 'audio' || o.format === 'bundle') && o.dlToken ? listenPath(o.orderId, o.dlToken) : null, downloaded: !o.gift && (o.format === 'soft' || o.format === 'bundle') && !!o.firstDlAt, giftTo: o.gift ? { name: o.gift.name, email: o.gift.email } : null, trackingNo: o.format === 'hard' ? o.trackingNo || null : null, eta: o.format === 'hard' ? trkEta(o) : null, preorder: !!o.preorder });
 async function bookNotify(env, o) {
-  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : o.format === 'audio' ? 'audiobook' : 'hard copy'} of "${o.title}"${o.preorder ? ' (PRE-ORDER: not enough copies in stock)' : ''}`;
+  const what = `${o.quantity} x ${o.format === 'soft' ? 'soft copy (e-book)' : o.format === 'audio' ? 'audiobook' : o.format === 'bundle' ? 'e-book and audiobook bundle' : 'hard copy'} of "${o.title}"${o.gift ? ' as a gift for ' + o.gift.name + ' (' + o.gift.email + ')' : ''}${o.preorder ? ' (PRE-ORDER: not enough copies in stock)' : ''}`;
   const addr = o.address ? `<p><b>Deliver to:</b> ${esc(o.fullName)}, ${esc(o.address.line)}, ${esc(o.address.city)}, ${esc(o.address.state)}, ${esc(o.address.country)}. Phone ${esc(o.phone || '')}${o.address.notes ? '<br>Note: ' + esc(o.address.notes) : ''}</p>` : '';
-  await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : o.format === 'audio' ? 'New audiobook sale ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
+  await notifyFoundation(env, (o.format === 'hard' ? 'New hard copy book order ' : o.format === 'audio' ? 'New audiobook sale ' : o.format === 'bundle' ? 'New e-book and audiobook bundle sale ' : 'New e-book sale ') + o.orderId, `<p>${esc(o.fullName)} (${esc(o.email)}) ordered ${esc(what)}. ${o.pay === 'delivery' ? 'Pay on delivery: ' : 'Paid: '}${esc(money(o.amountMinor, o.currency))}.</p>${addr}<p>Open the admin portal, Books and orders.</p>`);
+}
+const BTN_CSS = 'display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700;margin:0 8px 8px 0';
+// The e-book download and/or listening buttons for an order (soft, audio or bundle).
+function bookLinksHtml(env, o) {
+  const dl = o.format === 'soft' || o.format === 'bundle', ls = o.format === 'audio' || o.format === 'bundle';
+  return `<p>${dl ? `<a href="${esc(dlLink(env, o.orderId, o.dlToken))}" style="${BTN_CSS}">Download the e-book</a>` : ''}${ls ? `<a href="${esc(siteBase(env) + listenPath(o.orderId, o.dlToken))}" style="${BTN_CSS}">Start listening</a>` : ''}</p>`
+    + (dl ? '<p>The e-book can be downloaded <b>once</b>, so please download it on the device where you want to keep it.</p>' : '')
+    + (ls ? `<p>The audiobook${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : ''} can be played as often as you like. The button is a personal key, so please do not share it.</p>` : '');
+}
+// Gift: the friend gets the book and the message; the buyer gets a confirmation and the receipt.
+async function bookGiftEmail(env, o) {
+  const g = o.gift, from = String(o.fullName || '').trim(), first = from.split(/\s+/)[0] || 'A friend', what = BOOK_FMT[o.format] || 'e-book';
+  const msg = g.msg ? `<blockquote style="border-left:4px solid #F58220;margin:14px 0;padding:8px 14px;background:#FFF6EE;border-radius:6px;font-style:italic">${esc(g.msg).replace(/\n/g, '<br>')}</blockquote><p style="margin-top:-6px">&ndash; ${esc(from)}</p>` : '';
+  const html1 = emailShell('A book for you', `<p>Dear ${esc(g.name)},</p><p><b>${esc(from)}</b> has sent you a gift: the ${esc(what)} of <b>${esc(o.title)}</b>${o.author ? ' by ' + esc(o.author) : ''}, from the UbongRich Foundation.</p>${msg}${bookLinksHtml(env, o)}<p>If the button does not work, reply to this email and we will help you.</p><p>Gift reference: ${esc(o.orderId)}</p>`);
+  const st = await sendEmail(env, { to: g.email, subject: `A gift for you from ${first}: ${o.title}`, html: html1, text: `${from} has sent you the ${what} of "${o.title}". Gift reference ${o.orderId}.` });
+  const why1 = st === 'sent' ? null : LIB.lastEmailError || null;
+  let html2 = emailShell('Your gift is on its way', `<p>Dear ${esc(first)},</p><p>Thank you. ${st === 'sent' ? 'We have sent' : 'We are sending'} the ${esc(what)} of <b>${esc(o.title)}</b> to <b>${esc(g.name)}</b> (${esc(g.email)})${g.msg ? ', with your message' : ''}.</p>${st === 'sent' ? '<p>Ask them to look in their inbox, and in Promotions or Spam if they cannot see it.</p>' : '<p>The email to your friend could not be sent just now. Our team has been told and will make sure it arrives.</p>'}<p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+  const attachments = await bookReceiptAttach(env, o);
+  if (attachments) html2 = withReceiptNote(html2);
+  const st2 = await sendEmail(env, { to: o.email, subject: 'Your gift to ' + g.name + ' is on its way', html: html2, text: 'Your gift of ' + o.title + ' to ' + g.name + '. Reference ' + o.orderId, attachments });
+  await patchDoc(env, 'bookOrders/' + o.orderId, { giftEmail: st, giftEmailError: why1, buyerEmail: st2, buyerEmailError: st2 === 'sent' ? null : LIB.lastEmailError || null, buyerEmailAt: new Date() }).catch(() => {});
+  if (st !== 'sent') await notifyFoundation(env, 'Gift email not delivered ' + o.orderId, `<p>The gift email for order ${esc(o.orderId)} to ${esc(g.email)} could not be sent: ${esc(why1 || 'unknown reason')}. Open Books and orders and press "Email the buyer again" when it is fixed.</p>`).catch(() => {});
+  return st;
 }
 async function bookEmail(env, o) {
+  if (o.gift && o.gift.email && o.format !== 'hard') return bookGiftEmail(env, o);
   let html, subject;
-  if (o.format === 'audio') {
+  if (o.format === 'bundle') {
+    subject = 'Your e-book and audiobook: ' + o.title;
+    html = emailShell('Thank you for your order', `<p>Dear ${esc(o.fullName)},</p><p>Your payment for the e-book and audiobook of <b>${esc(o.title)}</b> is confirmed.</p>${bookLinksHtml(env, o)}<p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
+  } else if (o.format === 'audio') {
     const link = siteBase(env) + listenPath(o.orderId, o.dlToken);
     subject = 'Your audiobook: ' + o.title;
     html = emailShell('Your audiobook is ready', `<p>Dear ${esc(o.fullName)},</p><p>Your ${o.paymentStatus === 'free' ? 'copy' : 'payment for the audiobook'} of <b>${esc(o.title)}</b>${o.narr ? ' (' + esc(o.narr.charAt(0).toLowerCase() + o.narr.slice(1)) + ')' : o.author ? ', read by ' + esc(o.author) + ',' : ''} is ${o.paymentStatus === 'free' ? 'ready' : 'confirmed'}.</p><p><a href="${esc(link)}" style="display:inline-block;background:#F58220;color:#111;padding:12px 20px;border-radius:30px;text-decoration:none;font-weight:700">Start listening</a></p><p>Listen as often as you like, on your phone or computer. Keep this email: the button is your personal key to the audiobook, so please do not share it.</p><p>Order reference: ${esc(o.orderId)}<br>Amount: ${esc(money(o.amountMinor, o.currency))}</p>`);
@@ -1712,7 +1748,7 @@ async function bookDownload(req, env) {
   if (!BOOK_RE.test(ref) || !/^[0-9A-Z]{32}$/.test(t)) return page('This download link is not valid.');
   const cur = await getDoc(env, 'bookOrders/' + ref);
   const o = cur && cur.data;
-  if (!o || o.format !== 'soft' || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) return page('This download link is not valid, or the order is not paid yet.');
+  if (!o || (o.format !== 'soft' && o.format !== 'bundle') || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) return page('This download link is not valid, or the order is not paid yet.');
   // One download per purchase. A browser resuming a broken download (Range request) may continue for 30 minutes,
   // and a phone's download manager may ask again within 2 minutes; anything after that is refused.
   const first = o.firstDlAt ? new Date(o.firstDlAt).getTime() : 0, since = Date.now() - first, resume = /^bytes=\d+-/.test(req.headers.get('range') || '');
@@ -1823,7 +1859,7 @@ async function adminBookResend(req, env) {
   const o = cur.data;
   if (!['successful', 'free'].includes(o.paymentStatus) && o.pay !== 'delivery') throw new HttpError(409, 'This order is not paid yet.');
   let up = {};
-  if (o.format === 'soft') up = { dlToken: rnd(20), downloads: 0, firstDlAt: null, updatedAt: new Date() };
+  if (o.format === 'soft' || o.format === 'bundle') up = { dlToken: rnd(20), downloads: 0, firstDlAt: null, updatedAt: new Date() };
   if (o.format === 'audio') up = { dlToken: rnd(20), updatedAt: new Date() }; // a fresh key: the old listening link stops working
   if (Object.keys(up).length) await patchDoc(env, 'bookOrders/' + x.id, up);
   const st = await bookEmail(env, { ...o, ...up });
@@ -2149,7 +2185,7 @@ async function audioOrder(env, ref, t) {
   const k = ref + ':' + t, m = AUD_OK.get(k);
   if (m && Date.now() - m.at < 600e3) return m.o;
   const cur = await getDoc(env, 'bookOrders/' + ref), o = cur && cur.data;
-  if (!o || o.format !== 'audio' || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) throw new HttpError(403, 'This listening link is not valid, or the order is not paid yet.');
+  if (!o || (o.format !== 'audio' && o.format !== 'bundle') || !o.dlToken || !timingEq(o.dlToken, t) || !['successful', 'free'].includes(o.paymentStatus)) throw new HttpError(403, 'This listening link is not valid, or the order is not paid yet.');
   if (AUD_OK.size > 2000) AUD_OK.clear();
   AUD_OK.set(k, { at: Date.now(), o });
   return o;

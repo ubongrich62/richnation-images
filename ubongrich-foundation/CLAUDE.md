@@ -180,3 +180,10 @@ Brand colours: black, white and orange.
 - Setting `inbox` in Email updates > Settings (default on). Off = the old dark-banner layout with the open pixel and reactions. The confirmation and welcome emails always use the inbox-friendly layout and end with a P.S. asking people to move us to the main inbox (`INBOX_TIP`).
 - Resend's own open/click tracking (domain settings in the Resend dashboard) should stay off: it adds a tracking picture and rewrites links to another domain.
 - Book form: ticking "Give the e-book/audiobook away free" no longer wipes the price; the site (`bkFreeFix`) and Worker (`bookInfo`) already treat a free box as price 0, so unticking brings the old price back. Form problems now show as a toast and scroll to the field with a red outline (`say()` in `bookEdit`), because the message under the long form was off screen.
+
+## Sales features: bundle, gifts, reviews, free-offer tools (release 2026.12.20.3)
+- Bundle: book fields `bundleOn` + `bundlePrice` (must be lower than e-book + audiobook). Format `bundle` gives both the download and listening links. Rule lives twice: `bkBundle` (site) and `bookBundleOk` (Worker); keep them the same.
+- Gift: order body `gift={on,name,email,msg}`, only for paid e-book, audiobook or bundle (Worker refuses hard copies and free copies). The friend gets the links and message; the buyer gets the receipt. Gift emails are never added to email updates. Status in `giftEmail` / `giftEmailError`.
+- Book cards show a best review quote (4+ stars, verified buyers first, first name only) and a trust line (average stars, copies sold).
+- Free offers: quick end-time buttons in the book form; "Email this free offer" (books list and Email updates) fills the email with the reason and end time in Nigeria time; greetings can show on the Books page (`books` setting) and the pop-up gets a "Get your free book" button; `/?bk=<id>` opens a book.
+- The chatbot list `QA` must stay one array: a test now fails if an answer is placed after the closing `]]` (this broke the chat questions in 2026.12.20.1–.2).

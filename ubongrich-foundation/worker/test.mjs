@@ -334,6 +334,10 @@ SHIP.v.other.on = false; shq = await shipAt('e', { city: 'Lima', state: 'Lima', 
 { const fs = await import('node:fs'), u = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8').split('/*CHATICONS*/')[1];
   ok('chat question icons are the same on the website and in the admin preview', u('../public/index.html') && u('../public/index.html') === u('../public/admin/index.html'));
   const ctx = {}; new Function('ctx', u('../public/index.html') + ';ctx.L=ucLabel;')(ctx);
+  const lc = fs.readFileSync(new URL('../src/website/features/live-chat/live-chat.js', import.meta.url), 'utf8'), qsrc = lc.slice(lc.indexOf('const QA=') + 9, lc.indexOf('\nconst QSTOP'));
+  let QA = null; try { QA = new Function('return ' + qsrc.trim().replace(/;$/, ''))(); } catch (e) { QA = e.message; }
+  ok('chatbot: every question is inside the list and has a title, an answer and search words', Array.isArray(QA) && QA.length > 30 && QA.every((q) => Array.isArray(q) && typeof q[0] === 'string' && typeof q[1] === 'function'));
+  ok('chatbot: the gift and bundle answers are in the list', Array.isArray(QA) && QA.some((q) => /Gift a book/.test(q[0])) && QA.some((q) => /audiobook together/.test(q[0])) && QA.some((q) => /Promotions or Spam/.test(q[0])));
   ok('chat icons: emoji kept, brand swaps in a line icon, none shows text only, plain text untouched', ctx.L('🚚 Track my book', 'emoji').text === '🚚 Track my book' && /<svg class="ucic"/.test(ctx.L('🚚 Track my book', 'brand').html) && ctx.L('🚚 Track my book', 'brand').text === 'Track my book' && ctx.L('🚚 Track my book', 'none').html === 'Track my book' && ctx.L('Hello there', 'none').text === 'Hello there' && ctx.L('<b> x', 'none').html.includes('&lt;') === false); }
 SHIP.v = null; shq = await shipAt('g', { city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }); ok('suggested fees apply when none are saved: Uyo', shq.o && shq.o.fields.deliveryMinor.integerValue == 200000);
 shq = await shipAt('h', { city: 'Kano', state: 'Kano State', country: 'Nigeria' }); ok('suggested fees: Kano', shq.o && shq.o.fields.deliveryMinor.integerValue == 600000);
@@ -716,6 +720,38 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   ok('audiobook: paid order gives a listening link and emails it', /^\/\?listen=UBK-/.test(lu) && lt && emails.some((e) => e.to[0] === 'ada@example.com' && /Start listening/.test(e.html)));
   r = await call('GET', '/api/books/audio/list?ref=' + aref + '&t=' + lt, undefined, BK); j = await r.json();
   ok('audiobook: the listening key lists the chapters', r.status === 200 && JSON.stringify(j).includes(cid));
+  // bundle: e-book + audiobook for less, one payment, both links
+  { let ipb = 0; const IPB = () => ({ ...BK, 'cf-connecting-ip': '9.9.7.' + (++ipb) }); const PB = (k, extra = {}) => call('POST', '/api/books/order', { bookId: 'b1', format: 'bundle', buyer: ab, idempotencyKey: 'bk-bundle-00000000' + k, ...extra }, IPB());
+    r = await PB(1); ok('bundle: refused while the book has no bundle', r.status === 422);
+    BOOKS.b1.bundleOn = true; BOOKS.b1.bundlePrice = 3600; BOOKS.b1.audioFree = true;
+    r = await PB(2); ok('bundle: hidden while the audiobook is free', r.status === 422);
+    delete BOOKS.b1.audioFree; BOOKS.b1.bundlePrice = 3500;
+    r = await PB(3); ok('bundle: refused when the bundle price is not lower than both together', r.status === 422);
+    BOOKS.b1.bundlePrice = 3000; r = await PB(4); j = await r.json(); const bref2 = j.reference;
+    ok('bundle: one payment at the bundle price', r.status === 200 && ps.get(bref2) && ps.get(bref2).amount === 300000, [r.status, j]);
+    ps.set(bref2, { ...ps.get(bref2), status: 'success', paid_at: new Date().toISOString() }); emails = [];
+    r = await call('GET', '/api/books/verify?reference=' + bref2, undefined, BK); j = await r.json();
+    ok('bundle: paid order gives both the download and the listening link, and one email with both', j.downloadUrl && /^\/\?listen=UBK-/.test(j.listenUrl || '') && emails.some((e) => e.to[0] === 'ada@example.com' && /Download the e-book/.test(e.html) && /Start listening/.test(e.html)), [j, emails.map((e) => e.subject)]);
+    const bt = (/[?&]t=([0-9A-Z]{32})/.exec(j.listenUrl) || [])[1];
+    r = await call('GET', '/api/books/audio/list?ref=' + bref2 + '&t=' + bt, undefined, BK); ok('bundle: the listening key works', r.status === 200);
+    r = await call('GET', j.downloadUrl, undefined, BK); ok('bundle: the e-book downloads', r.status === 200);
+    // gift: the friend gets the book and the message, the buyer gets the receipt; the links are not shown to the buyer
+    const G = { on: true, name: 'Tunde Friend', email: 'Tunde@Example.com', msg: 'Happy birthday <b>bro</b>!' };
+    r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'hard', buyer: ab, gift: G, address: { line: '1 Road', city: 'Uyo', state: 'Akwa Ibom', country: 'Nigeria' }, idempotencyKey: 'bk-gift-000000001' }, IPB());
+    ok('gift: a hard copy cannot be gifted by email', r.status === 422);
+    r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'audio', buyer: ab, gift: { on: true, name: 'T', email: 'bad' }, idempotencyKey: 'bk-gift-000000002' }, IPB());
+    ok('gift: the friend\'s name and email are checked', r.status === 422);
+    r = await call('POST', '/api/books/order', { bookId: 'b1', format: 'audio', buyer: ab, gift: G, idempotencyKey: 'bk-gift-000000003' }, IPB()); j = await r.json(); const gref = j.reference;
+    ps.set(gref, { ...ps.get(gref), status: 'success', paid_at: new Date().toISOString() }); emails = [];
+    r = await call('GET', '/api/books/verify?reference=' + gref, undefined, BK); j = await r.json();
+    const ge = emails.find((e) => e.to[0] === 'tunde@example.com'), be = emails.find((e) => e.to[0] === 'ada@example.com');
+    ok('gift: the friend gets the audiobook link and the message (made safe)', ge && /A gift for you from Ada/.test(ge.subject) && /Start listening/.test(ge.html) && /Happy birthday &lt;b&gt;bro&lt;\/b&gt;!/.test(ge.html), ge && ge.subject);
+    ok('gift: the buyer gets a confirmation without the link', be && /Your gift to Tunde Friend/.test(be.subject) && !/listen=UBK-/.test(be.html), be && be.subject);
+    ok('gift: the thank-you screen names the friend and shows no link', !j.listenUrl && !j.downloadUrl && j.giftTo && j.giftTo.email === 'tunde@example.com', j);
+    const gfo = store.get('bookOrders/' + gref).fields; ok('gift: saved on the order for the team', gfo.gift && gfo.giftEmail.stringValue === 'sent');
+    BOOKS.fg = { title: 'Free Gift', softFree: true, currency: 'NGN' };
+    r = await call('POST', '/api/books/order', { bookId: 'fg', format: 'soft', buyer: ab, gift: G, idempotencyKey: 'bk-gift-000000004' }, IPB()); ok('gift: free copies cannot be gifted', r.status === 422);
+    delete BOOKS.fg; BOOKS.b1.bundleOn = false; }
   r = await call('GET', '/api/books/audio/list?ref=' + aref + '&t=' + 'A'.repeat(32), undefined, BK); ok('audiobook: a wrong key is refused', r.status === 403);
   r = await call('GET', '/api/books/audio?ref=' + aref + '&t=' + lt + '&c=' + cid, undefined, { ...BK, range: 'bytes=0-99' });
   ok('audiobook: the player can seek (range request)', r.status === 206 && r.headers.get('content-range') === 'bytes 0-99/' + mp3.length && (await r.arrayBuffer()).byteLength === 100);

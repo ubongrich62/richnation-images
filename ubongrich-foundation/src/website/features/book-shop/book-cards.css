@@ -24,3 +24,12 @@
 .bkoff{top:8px;left:8px;font-size:.72rem;padding:3px 8px}
 .bkbadge{top:8px;right:8px;font-size:.6rem;padding:3px 8px}
 @media(max-width:520px){.bkgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bk{padding:8px 9px 10px}.bkc{height:128px}.bk .b3d{height:116px}.bkstk{top:108px;left:8px}.bk h3{font-size:.86rem}.bkp{gap:4px}.bkp>span{padding:4px 6px}.bkp .pv b{font-size:.78rem}.bkp em{font-size:.56rem;letter-spacing:0;white-space:nowrap}.bk .btn{font-size:.72rem;padding:8px 6px}}
+/* Best review quote on a book card, and the trust line at the top of the Books page */
+.bk .bkq{margin:2px 0 10px;font-size:.86rem;line-height:1.45;font-style:italic;opacity:.92;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.bk .bkq span{font-style:normal;opacity:.75;font-size:.8rem}
+.bktrust{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin:6px 0 4px;font-size:.95rem}
+.bktrust>span{display:inline-flex;align-items:center;gap:6px}.bktrust b{color:var(--o)}
+/* Bundle price and gift box */
+.bk .bkbun{grid-column:1/-1}.bk .bkbun small{display:block;font-weight:800;color:var(--o);font-size:.78rem;margin-top:2px}
+.fmt .fmtbun{border-color:var(--o)}.bkst.bun{background:var(--o);color:#111}
+.bkgift{margin:12px 0 0;padding:10px 12px;border:1px dashed var(--o);border-radius:14px}.bkgift .nlck{margin:0}.bkgift .ubic{color:var(--o);vertical-align:-3px}

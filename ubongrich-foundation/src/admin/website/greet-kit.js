@@ -65,5 +65,5 @@ return'<div class="ubgk gk-t-'+gkEsc(g.theme||'season')+(img?' gk-hasimg':'')+(o
 +'<div class="gk-in">'+(img?'<img class="gk-img" src="'+gkEsc(img)+'" alt="">':'<div class="gk-ic">'+gkIcon(th[1],56)+'</div>')
 +'<p class="gk-occ">'+gkEsc(g.eyebrow||th[0])+'</p><h3 class="gk-t">'+gkEsc(g.title)+'</h3><div class="gk-m">'+gkParas(g.msg)+'</div>'
 +(g.sign!==false?'<p class="gk-s">'+gkEsc(g.signName||'With love, UbongRich Foundation')+'</p>':'')
-+((bt&&bh)||o.share?'<div class="gk-act">'+(bt&&bh?'<a class="gk-btn" href="'+gkEsc(bh)+'"'+(/^https:/.test(bh)?' target="_blank" rel="noopener"':'')+'>'+bt+'</a>':'')+(o.share?'<button type="button" class="gk-btn gk-ghost" data-gkshare>Share this greeting</button>':'')+'</div>':'')
++((bt&&bh)||o.share||o.extra?'<div class="gk-act">'+(o.extra||'')+(bt&&bh?'<a class="gk-btn" href="'+gkEsc(bh)+'"'+(/^https:/.test(bh)?' target="_blank" rel="noopener"':'')+'>'+bt+'</a>':'')+(o.share?'<button type="button" class="gk-btn gk-ghost" data-gkshare>Share this greeting</button>':'')+'</div>':'')
 +(o.soc?gkSocRow(o.soc):'')+'</div></div>'}
