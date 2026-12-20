@@ -11,7 +11,7 @@ function footer(){const f=document.getElementById('nlff');if(!f||f._on)return;f.
 f.onsubmit=async e=>{e.preventDefault();const em=f.elements.email.value.trim();m.textContent='';
 if(!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(em)){m.textContent='Please enter a valid email address.';f.elements.email.focus();return}
 const b=f.querySelector('button');b.disabled=true;m.textContent='Signing you up...';
-try{const j=await post('/api/news/subscribe',{email:em,source:'footer',website:f.elements.website.value,lang:lang()});m.textContent=j.status==='active'?'You are already getting our updates. Thank you!':j.status==='email_failed'?'Thank you! We saved your email, but our confirmation email could not be sent just now. Please try again later, or write to info@ubongrichfoundation.com.':'Almost done! Please check your inbox and press the button in our email to confirm.';f.reset()}
+try{const j=await post('/api/news/subscribe',{email:em,source:'footer',website:f.elements.website.value,lang:lang()});m.textContent=j.status==='active'?'You are already getting our updates. Thank you!':j.status==='email_failed'?'Thank you! We saved your email, but our confirmation email could not be sent just now. Please try again later, or write to info@ubongrichfoundation.com.':'Almost done! Please check your inbox and press the button in our email to confirm. If you do not see it, look in Promotions or Spam and move it to your main inbox.';f.reset()}
 catch(x){m.textContent=x.message}b.disabled=false}}
 // the window
 let W=null;const close=()=>{if(W){W.remove();W=null}const u=new URL(location.href);['news','s','k','c','v'].forEach(x=>u.searchParams.delete(x));history.replaceState(null,'',u.pathname+(u.search||'')+u.hash);document.removeEventListener('keydown',esc)};

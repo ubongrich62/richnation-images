@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.19.3",
+    "v": "2026.12.20.1",
     "notes": [
-      "Season greetings, free books for special days, and our social media logos."
+      "Our emails now arrive as simple letters, so they are more likely to reach your main inbox."
     ]
   },
   "admin": {
-    "v": "2026.12.19.3",
+    "v": "2026.12.20.1",
     "notes": [
-      "New: Greetings and seasons, Social media logos, and free books with a reason and end time."
+      "Email updates: new inbox-friendly letter style (Settings), so fewer emails land in Promotions."
     ]
   }
 }

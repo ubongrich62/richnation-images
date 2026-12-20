@@ -20,6 +20,7 @@ const ID = /^[0-9A-Z]{12}$/, KEY = /^[0-9a-f]{16}$/, CID = /^c[0-9A-Z]{10}$/;
 const EMAIL = /^[^@\s<>"',;()]+@[^@\s<>"',;()]+\.[A-Za-z]{2,}$/;
 const ONLINE_MS = 5 * 60e3, BATCH = 100;
 const DESIGNS = ['letter', 'photo', 'appeal', 'book'];
+const INBOX_TIP = 'If this email went to your Promotions or Spam folder, please move it to your main inbox and add info@ubongrichfoundation.com to your contacts, so you never miss our updates.';
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hexKey = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -56,7 +57,7 @@ export function makeNews(H) {
   const need = async (env) => { if (!env.DB) throw new HttpError(503, 'Email updates need the Cloudflare D1 database, which is not connected.'); await schema(env); };
 
   // ---------- settings (welcome email, sender name)
-  const SET_DEF = { welcomeOn: true, welcomeSubject: 'Welcome to the UbongRich Foundation family', welcomeBody: 'Dear {{name}},\n\nThank you for joining us. You will now hear first about our outreach, the people your support reaches, new books and ways to help.\n\nWe send a few emails a month at most, and you can change what you get or stop at any time with the links at the bottom of every email.', fromName: 'UbongRich Foundation' };
+  const SET_DEF = { welcomeOn: true, welcomeSubject: 'Welcome to the UbongRich Foundation family', welcomeBody: 'Dear {{name}},\n\nThank you for joining us. You will now hear first about our outreach, the people your support reaches, new books and ways to help.\n\nWe send a few emails a month at most, and you can change what you get or stop at any time with the links at the bottom of every email.', fromName: 'UbongRich Foundation', inbox: true };
   async function getSet(env) {
     const r = await env.DB.prepare("SELECT v FROM news_kv WHERE k = 'settings'").first();
     let s = {}; try { s = r ? JSON.parse(r.v) : {}; } catch { s = {}; }
@@ -106,7 +107,26 @@ export function makeNews(H) {
     if (tpl === 'book') return `<div style="padding:30px 30px 6px;text-align:center;background:#FFF6EE">${img ? `<img src="${esc(img)}" alt="" width="190" style="display:inline-block;width:190px;max-width:60%;height:auto;border:0;border-radius:4px 10px 10px 4px;box-shadow:0 10px 24px rgba(0,0,0,.25)">` : ''}${head ? `<h1 style="margin:20px 0 6px;font-size:26px;line-height:1.25;color:#111">${head}</h1>` : ''}</div><div style="padding:22px 30px">${body}<div style="text-align:center">${button}</div>${sign}${ps}</div>`;
     return `<div style="padding:30px">${head ? `<h1 style="margin:0 0 16px;font-size:26px;line-height:1.25;color:#111">${head}</h1>` : ''}${img ? `<img src="${esc(img)}" alt="" width="540" style="display:block;width:100%;max-width:540px;height:auto;border:0;border-radius:12px;margin:0 0 18px">` : ''}${body}${button}${sign}${ps}</div>`;
   }
+  // Inbox-friendly letter (Dec 2026): Gmail sorts heavy designed emails (banner, big pictures, coloured buttons, tracking
+  // picture) into Promotions. This looks like a personal letter: plain white, plain links, no open-tracking picture.
+  function renderPlain(env, d, preheader, opts = {}) {
+    const S = site(env), img = imgUrl(env, d.image), head = esc(String(d.heading || '').slice(0, 160)), body = textHtml(String(d.body || '').slice(0, 20000));
+    const bUrl = URL_OK(String(d.btnUrl || '')) ? esc(d.btnUrl) : '', bTxt = String(d.btnText || '').slice(0, 60);
+    const link = bTxt && bUrl ? `<p style="margin:0 0 16px"><a href="${bUrl}" style="color:#E07010;font-weight:700">${esc(bTxt)}</a></p>` : '';
+    const sign = d.sign === false ? '' : `<p style="margin:10px 0 0">With love and gratitude,<br>${esc(String(d.signName || 'The UbongRich Foundation team').slice(0, 80))}</p>`;
+    const ps = d.ps ? `<p style="margin:18px 0 0">P.S. ${esc(String(d.ps).slice(0, 600))}</p>` : '';
+    const reply = opts.reactions !== false ? `<p style="margin:18px 0 0">Just reply to this email if you have a question or a word for us. We read every message.</p>` : '';
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UbongRich Foundation</title></head>`
+      + `<body style="margin:0;padding:0;background:#ffffff"><span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;mso-hide:all">${esc(String(preheader || '').slice(0, 200))}</span>`
+      + `<div style="max-width:600px;margin:0 auto;padding:20px 18px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#222222">`
+      + (head ? `<p style="margin:0 0 16px;font-size:18px;font-weight:700;color:#111111">${head}</p>` : '')
+      + (img ? `<img src="${esc(img)}" alt="" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:8px;margin:0 0 16px">` : '')
+      + body + link + sign + ps + reply
+      + `<p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eeeeee;font-size:12px;line-height:1.6;color:#777777">UbongRich Foundation &middot; <a href="${S}" style="color:#777777">${S.replace(/^https:\/\//, '')}</a><br>You get this email because you asked for updates from UbongRich Foundation. <a href="{{PREFS}}" style="color:#777777">Choose what you get</a> or <a href="{{UNSUB}}" style="color:#777777">unsubscribe</a>.</p>`
+      + `</div></body></html>`;
+  }
   function renderEmail(env, d, preheader, opts = {}) {
+    if (opts.plain) return renderPlain(env, d, preheader, opts);
     const S = site(env), react = opts.reactions !== false;
     const r = (v, t) => `<a href="{{R:${v}}}" style="display:inline-block;margin:4px;padding:9px 16px;border:2px solid #F58220;border-radius:30px;color:#111111;text-decoration:none;font-weight:700;font-size:14px">${t}</a>`;
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>UbongRich Foundation</title></head>`
@@ -142,7 +162,7 @@ export function makeNews(H) {
       .replace(/\{\{UNSUB\}\}/g, p.sk ? `${S}/?news=unsub&s=${p.sid}&k=${p.sk}` : `${S}/?news=unsub`)
       .replace(/\{\{OPEN\}\}/g, p.cid ? `${base}/o/${p.cid}/${p.sid}/${p.k}` : `${S}/img/app-icon-192-df8ede50.png`);
   }
-  const plainText = (d, p, env) => [String(d.heading || ''), String(d.body || '').replace(/\*\*/g, '').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replace(/\{\{name\}\}/gi, firstName(p.name)), d.btnText && d.btnUrl ? d.btnText + ': ' + d.btnUrl : '', '', 'Unsubscribe: ' + (p.sk ? `${site(env)}/?news=unsub&s=${p.sid}&k=${p.sk}` : site(env))].filter((x) => x !== undefined).join('\n\n');
+  const plainText = (d, p, env) => [String(d.heading || ''), String(d.body || '').replace(/\*\*/g, '').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replace(/\{\{name\}\}/gi, firstName(p.name)), d.btnText && d.btnUrl ? d.btnText + ': ' + d.btnUrl : '', d.ps ? 'P.S. ' + d.ps : '', 'Unsubscribe: ' + (p.sk ? `${site(env)}/?news=unsub&s=${p.sid}&k=${p.sk}` : site(env))].filter((x) => x !== undefined).join('\n\n');
   function cleanDesign(d) {
     d = d && typeof d === 'object' ? d : {};
     return { tpl: DESIGNS.includes(d.tpl) ? d.tpl : 'letter', heading: String(d.heading || '').slice(0, 160), image: IMG_OK.test(String(d.image || '')) ? String(d.image) : '', body: String(d.body || '').slice(0, 20000), btnText: String(d.btnText || '').slice(0, 60), btnUrl: URL_OK(String(d.btnUrl || '')) ? String(d.btnUrl) : '', ps: String(d.ps || '').slice(0, 600), signName: String(d.signName || '').slice(0, 80), sign: d.sign !== false };
@@ -184,9 +204,9 @@ export function makeNews(H) {
     if (confirm === 'wait') return { ok: true, status: 'pending' };
     if (cur && cur.confirm_sent && now - cur.confirm_sent < 10 * 60e3) return { ok: true, status: 'pending' };
     const link = `${site(env)}/?news=confirm&s=${id}&k=${k}`;
-    const html = renderEmail(env, { tpl: 'letter', heading: 'Please confirm your email', body: `Dear ${nm ? firstName(nm) : 'friend'},\n\nThank you for asking to hear from UbongRich Foundation. Please press the button below to confirm that this is your email address. If you did not ask for this, you can ignore this email and you will not hear from us again.`, btnText: 'Yes, send me updates', btnUrl: link, sign: true }, 'One tap to confirm your updates from UbongRich Foundation.', { reactions: false });
+    const html = renderEmail(env, { tpl: 'letter', heading: 'Please confirm your email', body: `Dear ${nm ? firstName(nm) : 'friend'},\n\nThank you for asking to hear from UbongRich Foundation. Please press the button below to confirm that this is your email address. If you did not ask for this, you can ignore this email and you will not hear from us again.`, btnText: 'Yes, send me updates', btnUrl: link, sign: true, ps: INBOX_TIP }, 'One tap to confirm your updates from UbongRich Foundation.', { reactions: false, plain: true });
     const lk = linkify(html);
-    const st = await sendEmail(env, { to: email, subject: 'Please confirm: updates from UbongRich Foundation', html: personalize(env, lk.html, { links: lk.links, sid: id, sk: k, name: nm }), text: `Please confirm your email address: ${link}\n\nIf you did not ask for this, ignore this email.` });
+    const st = await sendEmail(env, { to: email, subject: 'Please confirm: updates from UbongRich Foundation', html: personalize(env, lk.html, { links: lk.links, sid: id, sk: k, name: nm }), text: `Please confirm your email address: ${link}\n\nIf you did not ask for this, ignore this email.\n\nP.S. ${INBOX_TIP}` });
     if (st === 'sent') await env.DB.prepare('UPDATE news_subs SET confirm_sent = ?2 WHERE id = ?1').bind(id, now).run();
     else await noteMailErr(env, st);
     return { ok: true, status: 'pending', email: st };
@@ -200,8 +220,8 @@ export function makeNews(H) {
   async function welcome(env, ekey) {
     const s = await getSet(env); if (!s.welcomeOn) return;
     const p = await env.DB.prepare("SELECT id, email, name, k FROM news_subs WHERE ekey = ?1 AND status = 'active'").bind(ekey).first(); if (!p) return;
-    const d = { tpl: 'letter', heading: 'Welcome to the family', body: s.welcomeBody, btnText: 'See our latest stories', btnUrl: site(env) + '/#stories', sign: true };
-    const raw = linkify(renderEmail(env, d, 'Thank you for joining UbongRich Foundation.', { reactions: false }));
+    const d = { tpl: 'letter', heading: 'Welcome to the family', body: s.welcomeBody, btnText: 'See our latest stories', btnUrl: site(env) + '/#stories', sign: true, ps: INBOX_TIP };
+    const raw = linkify(renderEmail(env, d, 'Thank you for joining UbongRich Foundation.', { reactions: false, plain: true }));
     await sendEmail(env, { to: p.email, subject: String(s.welcomeSubject || SET_DEF.welcomeSubject).slice(0, 150), html: personalize(env, raw.html, { links: raw.links, sid: p.id, sk: p.k, name: p.name }), text: plainText(d, { name: p.name, sid: p.id, sk: p.k }, env) });
   }
 
@@ -376,7 +396,8 @@ export function makeNews(H) {
     const c = await env.DB.prepare('SELECT * FROM news_camps WHERE id = ?1').bind(cid).first();
     if (!c || !['draft', 'scheduled'].includes(c.status)) return 0;
     let d = {}, a = {}; try { d = JSON.parse(c.design || '{}'); a = JSON.parse(c.audience || '{}'); } catch { /* bad JSON: defaults */ }
-    const r = linkify(renderEmail(env, cleanDesign(d), c.preheader));
+    const set = await getSet(env);
+    const r = linkify(renderEmail(env, cleanDesign(d), c.preheader, { plain: set.inbox !== false }));
     const q = audienceSql(cleanAudience(a)), now = Date.now();
     await env.DB.prepare("UPDATE news_camps SET status = 'sending', html = ?2, links = ?3, started = ?4, err = NULL, wait_until = NULL WHERE id = ?1").bind(cid, r.html, JSON.stringify(r.links), now).run();
     CAMP_LINKS.delete(cid);
@@ -599,7 +620,8 @@ export function makeNews(H) {
   async function adminPreview(req, env) {
     await who(req, env, VIEW_ROLES);
     const b = await readJson(req, 60000), d = cleanDesign(b.design);
-    const r = linkify(renderEmail(env, d, b.preheader));
+    const set = env.DB ? await (schema(env).then(() => getSet(env))) : SET_DEF;
+    const r = linkify(renderEmail(env, d, b.preheader, { plain: set.inbox !== false }));
     return { ok: true, html: personalize(env, r.html, { links: r.links, name: 'Grace Okon' }) };
   }
   async function adminTest(req, env) {
@@ -608,7 +630,8 @@ export function makeNews(H) {
     const b = await readJson(req, 60000), d = cleanDesign(b.design);
     const to = String(b.to || u.email || '').trim().toLowerCase();
     if (!EMAIL.test(to)) throw new HttpError(422, 'Please enter a valid email address for the test.', { to: 'Please enter a valid email address.' });
-    const r = linkify(renderEmail(env, d, b.preheader)), set = env.DB ? await (schema(env).then(() => getSet(env))) : SET_DEF;
+    const set = env.DB ? await (schema(env).then(() => getSet(env))) : SET_DEF;
+    const r = linkify(renderEmail(env, d, b.preheader, { plain: set.inbox !== false }));
     const st = await sendEmail(env, { to, subject: '[Test] ' + String(b.subject || 'Email update').replace(/\{\{name\}\}/gi, firstName(u.email && u.email.split('@')[0])).slice(0, 150), html: personalize(env, r.html, { links: r.links, name: 'friend' }), text: plainText(d, { name: 'friend' }, env), from: fromAddr(env, set.fromName) });
     if (st !== 'sent') throw new HttpError(502, st === 'not_configured' ? 'Email sending is not set up (RESEND_API_KEY and EMAIL_FROM).' : 'The test email could not be sent. ' + (H.lastEmailError() || ''));
     if (env.DB) await env.DB.prepare("DELETE FROM news_kv WHERE k = 'mailerr'").run().catch(() => {});
@@ -663,7 +686,7 @@ export function makeNews(H) {
     const b = await readJson(req, 10000);
     const u = await who(req, env, b.save ? ['owner', 'admin', 'manager'] : VIEW_ROLES); await need(env);
     if (b.save) {
-      const s = { welcomeOn: b.welcomeOn !== false, welcomeSubject: String(b.welcomeSubject || SET_DEF.welcomeSubject).replace(/[\r\n]/g, ' ').slice(0, 150), welcomeBody: String(b.welcomeBody || SET_DEF.welcomeBody).slice(0, 5000), fromName: String(b.fromName || SET_DEF.fromName).replace(/[<>"\r\n]/g, '').slice(0, 60) };
+      const s = { welcomeOn: b.welcomeOn !== false, welcomeSubject: String(b.welcomeSubject || SET_DEF.welcomeSubject).replace(/[\r\n]/g, ' ').slice(0, 150), welcomeBody: String(b.welcomeBody || SET_DEF.welcomeBody).slice(0, 5000), fromName: String(b.fromName || SET_DEF.fromName).replace(/[<>"\r\n]/g, '').slice(0, 60), inbox: b.inbox !== false };
       await env.DB.prepare("INSERT INTO news_kv (k, v) VALUES ('settings', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1").bind(JSON.stringify(s)).run();
       await audit(env, u, 'news_settings', 'settings', '');
     }

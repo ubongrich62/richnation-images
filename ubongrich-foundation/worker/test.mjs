@@ -769,6 +769,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   const ce = emails.find((e) => e.to[0] === 'grace.okon@example.com');
   ok('news: footer sign-up asks the person to confirm by email', r.status === 200 && j.status === 'check_email' && ce && /Please confirm/.test(ce.subject) && /news=confirm&amp;s=|news=confirm&s=/.test(ce.html) && !/\{\{/.test(ce.html));
   const g = q1("SELECT * FROM news_subs WHERE email = 'grace.okon@example.com'");
+  ok('news: the confirmation email is a plain letter that asks to move us out of Promotions', ce && /Promotions/.test(ce.html) && /Promotions/.test(ce.text) && !/app-icon-192/.test(ce.html) && !/\/api\/news\/o\//.test(ce.html));
   ok('news: stored as pending until confirmed', g && g.status === 'pending' && g.source === 'footer' && g.topics === ',stories,books,volunteer,appeals,');
   emails = []; r = await call('POST', '/api/news/subscribe', { email: 'grace.okon@example.com', source: 'footer' }, N); ok('news: signing up again soon does not send a second email', r.status === 200 && emails.length === 0);
   r = await call('POST', '/api/news/subscribe', { email: 'x@y.z', website: 'bot' }, N); ok('news: bots filling the hidden field are refused', r.status === 400);
@@ -806,7 +807,7 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   NB.batches = []; r = await call('POST', '/api/admin/news/send', { id: cid }, A('ue')); j = await r.json();
   const b1 = NB.batches[0] && NB.batches[0].arr, gm = b1 && b1.find((e) => e.to[0] === 'grace.okon@example.com');
   ok('news admin: sending goes out in one batch to every active person', r.status === 200 && j.total === 3 && NB.batches.length === 1 && b1.length === 3 && /^news\/c/.test(NB.batches[0].idem));
-  ok('news: each email is personal, tracked and has one-click unsubscribe', gm && gm.subject === 'News for Grace' && /Dear Grace/.test(gm.html) && /\/api\/news\/o\/c[0-9A-Z]{10}\//.test(gm.html) && /\/api\/news\/c\//.test(gm.html) && /\/api\/news\/r\/.*\?v=love/.test(gm.html) && /news=unsub/.test(gm.html) && !/\{\{/.test(gm.html) && /List-Unsubscribe=One-Click/.test(gm.headers['List-Unsubscribe-Post']) && /\/api\/news\/u\//.test(gm.headers['List-Unsubscribe']) && /Unsubscribe:/.test(gm.text));
+  ok('news: each email is an inbox-friendly letter: personal, clicks counted, no tracking picture, no banner, one-click unsubscribe', gm && gm.subject === 'News for Grace' && /Dear Grace/.test(gm.html) && !/\/api\/news\/o\//.test(gm.html) && !/app-icon-192/.test(gm.html) && !/border-radius:30px/.test(gm.html) && /Just reply to this email/.test(gm.html) && /\/api\/news\/c\//.test(gm.html) && /news=unsub/.test(gm.html) && !/\{\{/.test(gm.html) && /List-Unsubscribe=One-Click/.test(gm.headers['List-Unsubscribe-Post']) && /\/api\/news\/u\//.test(gm.headers['List-Unsubscribe']) && /Unsubscribe:/.test(gm.text));
   ok('news: the campaign is marked sent', q1('SELECT status FROM news_camps WHERE id = ?', cid).status === 'sent' && q1("SELECT COUNT(*) AS n FROM news_sends WHERE cid = ? AND status = 'sent'", cid).n === 3);
   r = await call('POST', '/api/admin/news/save', { id: cid, subject: 'x', design }, A('ue')); ok('news admin: a sent update cannot be changed', r.status === 409);
   const sg = q1('SELECT * FROM news_sends WHERE cid = ? AND sid = ?', cid, g.id);
@@ -857,6 +858,11 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   r = await call('POST', '/api/admin/news/export', {}, A('uo')); j = await r.json(); ok('news admin: download the list as a spreadsheet file', r.status === 200 && /^Email,Name/.test(j.csv) && /joy@example.com/.test(j.csv) && !/ben@example.com/.test(j.csv));
   r = await call('POST', '/api/admin/news/sub', { id: q1("SELECT id FROM news_subs WHERE email = 'joy@example.com'").id, remove: true }, A('uo')); ok('news admin: a person can be removed completely', r.status === 200 && !q1("SELECT id FROM news_subs WHERE email = 'joy@example.com'"));
   r = await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong <Rich>' }, A('uo')); j = await r.json(); ok('news admin: welcome email and sender name settings', r.status === 200 && j.settings.welcomeOn === false && j.settings.fromName === 'Ubong Rich');
+  ok('news admin: inbox-friendly letters are on by default', j.settings.inbox === true);
+  r = await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong', inbox: false }, A('uo')); j = await r.json(); ok('news admin: inbox-friendly letters can be turned off', r.status === 200 && j.settings.inbox === false);
+  emails = []; r = await call('POST', '/api/admin/news/test', { design, subject: 'News', preheader: 'x' }, A('ue'));
+  ok('news admin: with it off, the designed email comes back (banner, button, reactions, tracking picture)', r.status === 200 && emails.length === 1 && /app-icon-192/.test(emails[0].html) && /border-radius:30px/.test(emails[0].html) && /v=love/.test(emails[0].html) && /width="1" height="1"/.test(emails[0].html));
+  await call('POST', '/api/admin/news/settings', { save: true, welcomeOn: false, fromName: 'Ubong', inbox: true }, A('uo'));
   r = await call('POST', '/api/admin/news/replies', { seen: true }, A('ue')); j = await r.json(); ok('news admin: replies inbox', r.status === 200 && j.replies.length === 1 && j.replies[0].subject === 'News for {{name}}');
   globalThis.fetch = rf; env.DB = saveDB; delete env.RESEND_WEBHOOK_SECRET; delete env.NEWS_GAP_MS;
 }
