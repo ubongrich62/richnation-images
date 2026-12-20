@@ -187,3 +187,8 @@ Brand colours: black, white and orange.
 - Book cards show a best review quote (4+ stars, verified buyers first, first name only) and a trust line (average stars, copies sold).
 - Free offers: quick end-time buttons in the book form; "Email this free offer" (books list and Email updates) fills the email with the reason and end time in Nigeria time; greetings can show on the Books page (`books` setting) and the pop-up gets a "Get your free book" button; `/?bk=<id>` opens a book.
 - The chatbot list `QA` must stay one array: a test now fails if an answer is placed after the closing `]]` (this broke the chat questions in 2026.12.20.1–.2).
+
+## Book cover studio (release 2026.12.20.4)
+- Admin > Books and orders: "Cover" on each book, or "Design a cover" in the book form, opens `coverStudio` (`src/admin/book-shop/cover-studio.js`). 16 drawn styles (`COVER_STYLES`, Canvas 2D at 600×900, fonts Anton and Playfair Display), title/subtitle/author, brand colours or own colour, optional photo. The picture is uploaded like any admin upload (`media:<id>`).
+- A new cover is a draft first: book fields `coverNext`, `coverNextAt` (ms, or empty = not scheduled), `coverNextDesign`. "Make it live now" or a set time; `coverDue()` moves it to `cover`/`coverDesign` and keeps the old cover in `coverHistory` (last 8, "Use this again"). The site (`bkCoverNow` in `book-shop.js`) shows the draft once its time has passed, and the admin saves it the next time the books list opens. `bookEdit`'s `read()` must keep copying these fields from the book.
+- `coverLook` (tilt default / straight / flat) sets how the cover sits on the website's book cards (`.b3d.lk-*` in `book-cards.css`).

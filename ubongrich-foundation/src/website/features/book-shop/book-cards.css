@@ -33,3 +33,10 @@
 .bk .bkbun{grid-column:1/-1}.bk .bkbun small{display:block;font-weight:800;color:var(--o);font-size:.78rem;margin-top:2px}
 .fmt .fmtbun{border-color:var(--o)}.bkst.bun{background:var(--o);color:#111}
 .bkgift{margin:12px 0 0;padding:10px 12px;border:1px dashed var(--o);border-radius:14px}.bkgift .nlck{margin:0}.bkgift .ubic{color:var(--o);vertical-align:-3px}
+
+/* Cover look chosen by the admin: 3D tilted (default), 3D straight, or flat */
+.b3d.lk-straight,.bk .b3d.lk-straight{transform:perspective(900px) rotateY(0) rotateX(0)}
+.bk:hover .b3d.lk-straight,.bkc:focus-visible .b3d.lk-straight{transform:perspective(900px) rotateY(-10deg) translateY(-8px) scale(1.04)}
+.b3d.lk-flat,.bk .b3d.lk-flat{transform:none;border-radius:4px;box-shadow:0 12px 26px rgba(0,0,0,.35)}
+.b3d.lk-flat::before{display:none}
+.bk:hover .b3d.lk-flat,.bkc:focus-visible .b3d.lk-flat{transform:translateY(-6px) scale(1.03)}
