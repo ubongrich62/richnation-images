@@ -37,6 +37,8 @@ renderSocial();
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
 // Pictures from /api/media get a srcset, so phones download a small WebP copy (160-1280 px) instead of the full upload.
+// One shared download of /api/donation-settings for the book shop and the donate form (was fetched twice).
+function ubDS(){return window.__ubDSp||(window.__ubDSp=fetch(API+'/api/donation-settings').then(r=>{if(!r.ok)throw new Error('settings '+r.status);return r.json()}).catch(e=>{window.__ubDSp=null;throw e}))}
 const MW=[160,320,480,640,960,1280];function mSrc(im,u){if(/\/api\/media\/[A-Za-z0-9_-]+$/.test(u)){const z='(max-width:700px) 100vw, 50vw';im.sizes=im.dataset.sz||(im.loading==='lazy'?'auto, '+z:z);im.srcset=MW.map(w=>u+'?w='+w+' '+w+'w').join(', ');im._ms=1}else if(im._ms){im.removeAttribute('srcset');im.removeAttribute('sizes');im._ms=0}im.src=u}
 async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)mSrc(im,u)}
 async function loadSite(d,raw){if(raw===undefined){siteReveal();return}

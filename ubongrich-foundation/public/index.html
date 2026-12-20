@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.20.5">
+<meta name="ub-build" content="2026.12.20.6">
 <script>/* start downloading the site content straight away, while the page is still loading (used once by cfContent) */if(!/[?&](admin|edit)(=|&|$)/.test(location.search)&&!window.UBONG_API_BASE)window.__ubCP=fetch('/api/content',{headers:{accept:'application/json'}}).catch(function(){return null});</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
@@ -25,7 +25,7 @@
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="UbongRich"><meta name="apple-mobile-web-app-status-bar-style" content="black">
 
-<link rel="preload" as="image" href="/img/logo-256-5334f3e3.webp"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="image" href="/img/mark-9dde92b4.webp" imagesrcset="/img/mark-520-44bafe45.webp 520w, /img/mark-760-ba6515b6.webp 760w, /img/mark-9dde92b4.webp 1000w" imagesizes="(max-width: 900px) 92vw, 520px" fetchpriority="high"><link rel="preload" as="image" href="/img/logo-256-5334f3e3.webp"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=DM+Serif+Display&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=DM+Serif+Display&display=swap" rel="stylesheet"></noscript>
 <script>try{var t=localStorage.getItem("ubong_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark")}catch(e){document.documentElement.setAttribute("data-theme","dark")}</script>
 <script>(function(){var h=document.documentElement;h.classList.add('ld');window.__rv=function(){if(!h.classList.contains('ld'))return;h.classList.remove('ld');h.classList.add('ldone');setTimeout(function(){var e=document.getElementById('pload');if(e)e.remove()},700)};setTimeout(window.__rv,4000)})()</script>
@@ -1430,7 +1430,7 @@ window.__aspHide=hide;setTimeout(hide,8000);var iv=setInterval(function(){if(!d.
 <div class="cta fade b"><a class="btn" href="#mission">Discover our mission</a><a class="btn ghost" href="#involved">Get involved</a></div>
 <p class="tag fade b">Compassion in action. Hope in every heart.</p>
 </div>
-<figure class="mark" style="margin:0"><img src="/img/mark-9dde92b4.webp" srcset="/img/mark-520-44bafe45.webp 520w, /img/mark-760-ba6515b6.webp 760w, /img/mark-9dde92b4.webp 1000w" sizes="(max-width: 900px) 92vw, 520px" alt="Three smiling volunteers in white UbongRich Foundation hoodies and blue gloves giving a thumbs up in a park" width="1000" height="946"></figure>
+<figure class="mark" style="margin:0"><img fetchpriority="high" src="/img/mark-9dde92b4.webp" srcset="/img/mark-520-44bafe45.webp 520w, /img/mark-760-ba6515b6.webp 760w, /img/mark-9dde92b4.webp 1000w" sizes="(max-width: 900px) 92vw, 520px" alt="Three smiling volunteers in white UbongRich Foundation hoodies and blue gloves giving a thumbs up in a park" width="1000" height="946"></figure>
 </div></section>
 
 <section id="gkhome" class="gk-home" hidden data-noedit aria-label="Greeting from UbongRich Foundation"></section>
@@ -1848,6 +1848,8 @@ renderSocial();
 if((s.defaultTheme==='light'||s.defaultTheme==='dark')&&!SAVED){THEME=s.defaultTheme;applyTheme()}
 updateCd()}
 // Pictures from /api/media get a srcset, so phones download a small WebP copy (160-1280 px) instead of the full upload.
+// One shared download of /api/donation-settings for the book shop and the donate form (was fetched twice).
+function ubDS(){return window.__ubDSp||(window.__ubDSp=fetch(API+'/api/donation-settings').then(r=>{if(!r.ok)throw new Error('settings '+r.status);return r.json()}).catch(e=>{window.__ubDSp=null;throw e}))}
 const MW=[160,320,480,640,960,1280];function mSrc(im,u){if(/\/api\/media\/[A-Za-z0-9_-]+$/.test(u)){const z='(max-width:700px) 100vw, 50vw';im.sizes=im.dataset.sz||(im.loading==='lazy'?'auto, '+z:z);im.srcset=MW.map(w=>u+'?w='+w+' '+w+'w').join(', ');im._ms=1}else if(im._ms){im.removeAttribute('srcset');im.removeAttribute('sizes');im._ms=0}im.src=u}
 async function setImg(im,v){im._ap=1;const u=await resolveSrc(v);if(u)mSrc(im,u)}
 async function loadSite(d,raw){if(raw===undefined){siteReveal();return}
@@ -2126,7 +2128,7 @@ else{box.innerHTML='<h1 class="t">We have not received confirmation yet.</h1><p>
 catch(e){box.innerHTML='<h1 class="t">We could not confirm your payment right now.</h1><p>Please try again in a moment. If you were charged, keep your reference <b>'+dE(ref)+'</b> and write to us at '+'info@ubongrichfoundation.com'+'.</p><div class="cta"><button type="button" class="btn" id="thr">Try again</button></div>';$('#thr').onclick=()=>verifyReturn(ref)}}
 (function(){const q=new URLSearchParams(location.search),ref=q.get('reference')||q.get('trxref');if(ref&&/^URF-[0-9A-Z]{16}$/.test(ref)){const c=q.get('donation')==='cancel';history.replaceState(null,'',location.pathname+'#thanks');setTimeout(()=>c?fetch(API+'/api/payments/cancel',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:ref})}).catch(()=>{}).then(()=>verifyReturn(ref)):verifyReturn(ref),0)}})();
 (async()=>{try{const h=$('#v-home .mark img');if(h&&$('#dhimg'))$('#dhimg').src=h.src}catch(_){}
-try{const r=await fetch(API+'/api/donation-settings');if(r.ok){const j=await r.json();DS={...DD,...j};['itemCategories','corporateCategories','currencies'].forEach(k=>{if(!Array.isArray(DS[k])||!DS[k].length)DS[k]=DD[k]});if(D.type&&!D.busy){capture();render()}}}catch(_){}})();
+try{const j=await ubDS().catch(()=>null);if(j){DS={...DD,...j};['itemCategories','corporateCategories','currencies'].forEach(k=>{if(!Array.isArray(DS[k])||!DS[k].length)DS[k]=DD[k]});if(D.type&&!D.busy){capture();render()}}}catch(_){}})();
 
 // ================= SITE ENGINE: everything the admin can switch on or change =================
 const PAGE_IDS=['home','about','mission','focus','initiatives','founder','outreach','impact','stories','involved','donate','faq','transparency','safeguarding','contact','privacy','terms','cookies','thanks','books','map','proof','volunteer','partner','verify','listen'];
@@ -2267,7 +2269,7 @@ function bkStockTxt(b){if(!(b.hardPrice>0))return'';const st=bkStock(b);if(b.pre
 function bkDate(d){try{return new Date(d+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}catch(_){return d}}
 function bkCurBar(){const w=mk('div','bkcur');w.setAttribute('role','group');w.setAttribute('aria-label','Show prices in');const l=mk('span','bkcurl');l.textContent='Show prices in:';w.append(l);const base=(bookList()[0]||{}).currency||'NGN';BKCURS.forEach(([c,sym,name])=>{const bt=mk('button');bt.type='button';bt.dataset.cur=c;bt.title=name;bt.setAttribute('aria-pressed',String((BKFX.cur||base)===c));bt.innerHTML='<i aria-hidden="true">'+bkE(sym)+'</i>'+c;w.append(bt)});return w}
 document.addEventListener('click',e=>{const t=e.target.closest('.bkcur [data-cur]');if(!t)return;BKFX.cur=t.dataset.cur;try{localStorage.setItem('ubong_bkcur',BKFX.cur)}catch(_){}bkLoadFx();bkRepaint();if(BKCUR&&!bkm.hidden&&$('#bkf'))$('#bkf').dispatchEvent(new Event('input'));document.querySelectorAll('.bkcur [data-cur]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.cur===BKFX.cur)))});
-function bkLoadFx(){if(BKFX.rates||BKFX.ld)return;BKFX.ld=1;fetch(API+'/api/donation-settings').then(r=>r.json()).then(j=>{if(j&&j.rates){BKFX.rates=j.rates;bkRepaint();if(BKCUR&&!bkm.hidden&&$('#bkf'))$('#bkf').dispatchEvent(new Event('input'))}}).catch(()=>{}).finally(()=>{if(!BKFX.rates)BKFX.ld=0})}
+function bkLoadFx(){if(BKFX.rates||BKFX.ld)return;BKFX.ld=1;ubDS().then(j=>{if(j&&j.rates){BKFX.rates=j.rates;bkRepaint();if(BKCUR&&!bkm.hidden&&$('#bkf'))$('#bkf').dispatchEvent(new Event('input'))}}).catch(()=>{}).finally(()=>{if(!BKFX.rates)BKFX.ld=0})}
 function bkLoadRev(force){if((BKREV&&!force)||BKREVld)return Promise.resolve(BKREV);BKREVld=1;return fetch(API+'/api/books/reviews').then(r=>r.ok?r.json():null).then(j=>{if(j&&j.stats){BKREV=j;renderBooks()}return BKREV}).catch(()=>BKREV).finally(()=>{BKREVld=0})}
 function bkPriceHTML(b){const dp=bkDisc(b),cur=b.currency||'NGN';let h='';if(b.softPrice>0||b.softFree)h+='<span><em>E-book</em><i class="pv">'+(b.softPrice>0?bkPrice(bkUnit(b,true),cur,dp?+b.softPrice:0):(b.promoWasSoft?'<s>'+bkE(bkM(b.promoWasSoft,cur))+'</s> ':'')+'<b>Free</b>')+'</i></span>';if(b.hardPrice>0)h+='<span><em>Hard copy</em><i class="pv">'+bkPrice(bkUnit(b,false),cur,dp?+b.hardPrice:0)+'</i></span>';if(bkAud(b))h+='<span><em>Audiobook</em><i class="pv">'+(b.audioPrice>0?bkPrice(bkUnit(b,'audio'),cur,dp?+b.audioPrice:0):(b.promoWasAudio?'<s>'+bkE(bkM(b.promoWasAudio,cur))+'</s> ':'')+'<b>Free</b>')+'</i></span>';if(bkBundle(b))h+='<span class="bkbun"><em>E-book + audiobook</em><i class="pv">'+bkPrice(bkUnit(b,'bundle'),cur,0)+'</i><small>Save '+bkE(bkM(Math.round((bkUnit(b,true)+bkUnit(b,'audio')-bkUnit(b,'bundle'))*100)/100,cur))+'</small></span>';return h}
 // currency change: only the prices are rewritten, so the cards do not disappear and animate in again

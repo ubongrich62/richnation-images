@@ -1,9 +1,9 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.5",
+    "v": "2026.12.20.6",
     "notes": [
-      "Books now show in fresh scenes: on a phone, a shelf, a desk, as a gift and more."
+      "The home page opens faster, and books now show in fresh scenes."
     ]
   },
   "admin": {

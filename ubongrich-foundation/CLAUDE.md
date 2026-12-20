@@ -195,3 +195,4 @@ Brand colours: black, white and orange.
 
 ## Audiobook on sale checks (release 2026.12.20.6, admin only)
 - The site and Worker sell an audiobook only when `audioOn` is true AND it has `audioPrice` > 0 or `audioFree`. In the book form, typing an audiobook price or ticking "free" now ticks "Sell the audiobook" itself; a note shows while a price/free is set but it is unticked; the books list says "audiobook not on sale" for such books; and turning it on with no chapters uploaded (`/api/admin/books/audio/list`) asks for confirmation first.
+- Speed (same release): the hero photo is preloaded with `fetchpriority="high"` (head + `hero.html`; keep the srcset in both in step if the photo changes); `/api/donation-settings` is fetched once through `ubDS()` (content-manager.js) for the book shop and the donate form; the report-only CSP no longer lists `upgrade-insecure-requests` (it is ignored there and logged a console error; HSTS already forces https).
