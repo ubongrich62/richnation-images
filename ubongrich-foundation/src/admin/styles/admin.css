@@ -115,3 +115,5 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
 .mks-act{display:flex;flex-direction:column;gap:6px}.mks-when{font-size:.8rem;display:flex;flex-direction:column;gap:4px}
 .bk-mkbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 6px}
 @media(max-width:760px){.mks{grid-template-columns:1fr}.mks-grid{max-height:none;grid-template-columns:repeat(2,minmax(0,1fr))}.mks-r{order:-1;position:static}.mks-th{width:100%}}
+
+.bk-audnote{margin:-2px 0 8px;padding:8px 12px;border-left:4px solid #F58220;background:rgba(245,130,32,.12);border-radius:6px;font-size:.88rem;font-weight:600}

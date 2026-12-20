@@ -7,9 +7,9 @@
     ]
   },
   "admin": {
-    "v": "2026.12.20.5",
+    "v": "2026.12.20.6",
     "notes": [
-      "New: Book mockups. Pick one of 20 scenes for each book, preview it, then make it live now or at a set time."
+      "Audiobook price now switches on Sell the audiobook for you, with a warning if no chapters are uploaded yet."
     ]
   }
 }
