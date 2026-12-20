@@ -56,7 +56,7 @@ const opt=(v,l)=>'<option value="'+esc(v)+'"'+(v===audv?' selected':'')+'>'+esc(
 const quick=[['Give now','/#donate'],['Our books','/#books'],['Volunteer','/#volunteer'],['Read our stories','/#stories'],['Contact us','/#contact']];
 box.innerHTML='<div class="nw-w"><div class="card nw-form">'
 +(d.id?'<p class="mute" style="margin-top:0">Editing a saved draft. <button class="btn ghost" id="nwnew" type="button">Start a new one</button></p>':'')
-+'<h3 style="margin-top:0">1. Choose a design</h3><div class="nw-des">'+NW_DES.map(x=>'<label class="nw-dc'+(g.tpl===x[0]?' on':'')+'"><input type="radio" name="nwtpl" value="'+x[0]+'"'+(g.tpl===x[0]?' checked':'')+'><b>'+x[1]+'</b><small>'+x[2]+'</small></label>').join('')+'</div>'+'<p class="mute nw-hint">When "Inbox-friendly emails" is on (Settings), every update goes out as a simple letter so it reaches the main inbox, not Promotions. The design then only decides where your picture goes; the preview shows exactly what people get.</p>'
++'<h3 style="margin-top:0">1. Choose a design</h3><div class="nw-des">'+NW_DES.map(x=>'<label class="nw-dc'+(g.tpl===x[0]?' on':'')+'"><input type="radio" name="nwtpl" value="'+x[0]+'"'+(g.tpl===x[0]?' checked':'')+'><b>'+x[1]+'</b><small>'+x[2]+'</small></label>').join('')+'</div>'+'<p class="mute nw-hint">When "Inbox-friendly emails" is on (Settings), updates keep this design and our logo but leave out the open-tracking picture and reaction buttons, to help them reach the main inbox, not Promotions. The preview shows exactly what people get.</p>'
 +'<h3>2. Write it</h3>'
 +'<label>Subject line (what people see in their inbox)<input id="nws" maxlength="150" value="'+esc(d.subject)+'" placeholder="e.g. {{name}}, see what your gift did in Akwa Ibom"></label>'
 +'<label>Preview text (the short grey line after the subject, optional)<input id="nwpre" maxlength="200" value="'+esc(d.preheader)+'" placeholder="e.g. 120 children got school bags this month"></label>'
@@ -175,7 +175,7 @@ const j=await api('/news/settings',{}),s=j.settings||{},mg=nwMg();
 box.innerHTML='<div class="card"><h3 style="margin-top:0">Settings</h3><form id="nwset">'
 +'<label>Sender name (shown in the inbox)<input name="fromName" maxlength="60" value="'+esc(s.fromName)+'"></label>'
 +'<label class="nw-ck"><input type="checkbox" name="inbox"'+(s.inbox!==false?' checked':'')+'> Inbox-friendly emails (recommended)</label>'
-+'<p class="mute nw-hint">Updates are sent as a simple personal letter: plain white, no banner, plain links and no hidden open-tracking picture. Gmail is then much more likely to put them in the main inbox instead of Promotions. Opens are not counted in this mode; clicks still are. For the best chance, use one picture at most and few links.</p>'
++'<p class="mute nw-hint">Updates keep our logo, colours and the design you choose, but leave out the hidden open-tracking picture and the row of reaction buttons, and invite people to reply. This gives the best chance of reaching the main inbox instead of Promotions. Opens are not counted in this mode; clicks still are. For the best chance, use one picture and one button, and few links.</p>'
 +'<label class="nw-ck"><input type="checkbox" name="welcomeOn"'+(s.welcomeOn?' checked':'')+'> Send a welcome email when someone joins</label>'
 +'<label>Welcome email subject<input name="welcomeSubject" maxlength="150" value="'+esc(s.welcomeSubject)+'"></label>'
 +'<label>Welcome email message<textarea name="welcomeBody" rows="8" maxlength="5000">'+esc(s.welcomeBody)+'</textarea></label>'

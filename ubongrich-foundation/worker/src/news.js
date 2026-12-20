@@ -107,23 +107,21 @@ export function makeNews(H) {
     if (tpl === 'book') return `<div style="padding:30px 30px 6px;text-align:center;background:#FFF6EE">${img ? `<img src="${esc(img)}" alt="" width="190" style="display:inline-block;width:190px;max-width:60%;height:auto;border:0;border-radius:4px 10px 10px 4px;box-shadow:0 10px 24px rgba(0,0,0,.25)">` : ''}${head ? `<h1 style="margin:20px 0 6px;font-size:26px;line-height:1.25;color:#111">${head}</h1>` : ''}</div><div style="padding:22px 30px">${body}<div style="text-align:center">${button}</div>${sign}${ps}</div>`;
     return `<div style="padding:30px">${head ? `<h1 style="margin:0 0 16px;font-size:26px;line-height:1.25;color:#111">${head}</h1>` : ''}${img ? `<img src="${esc(img)}" alt="" width="540" style="display:block;width:100%;max-width:540px;height:auto;border:0;border-radius:12px;margin:0 0 18px">` : ''}${body}${button}${sign}${ps}</div>`;
   }
-  // Inbox-friendly letter (Dec 2026): Gmail sorts heavy designed emails (banner, big pictures, coloured buttons, tracking
-  // picture) into Promotions. This looks like a personal letter: plain white, plain links, no open-tracking picture.
+  // Inbox-friendly branded email (Dec 2026): keeps the logo, brand colours and the chosen design, but leaves out what
+  // pushes Gmail towards Promotions most: the hidden open-tracking picture, the row of reaction buttons and heavy dark
+  // banners. A "just reply" line invites replies, which teach Gmail that people want these emails.
   function renderPlain(env, d, preheader, opts = {}) {
-    const S = site(env), img = imgUrl(env, d.image), head = esc(String(d.heading || '').slice(0, 160)), body = textHtml(String(d.body || '').slice(0, 20000));
-    const bUrl = URL_OK(String(d.btnUrl || '')) ? esc(d.btnUrl) : '', bTxt = String(d.btnText || '').slice(0, 60);
-    const link = bTxt && bUrl ? `<p style="margin:0 0 16px"><a href="${bUrl}" style="color:#E07010;font-weight:700">${esc(bTxt)}</a></p>` : '';
-    const sign = d.sign === false ? '' : `<p style="margin:10px 0 0">With love and gratitude,<br>${esc(String(d.signName || 'The UbongRich Foundation team').slice(0, 80))}</p>`;
-    const ps = d.ps ? `<p style="margin:18px 0 0">P.S. ${esc(String(d.ps).slice(0, 600))}</p>` : '';
-    const reply = opts.reactions !== false ? `<p style="margin:18px 0 0">Just reply to this email if you have a question or a word for us. We read every message.</p>` : '';
-    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UbongRich Foundation</title></head>`
-      + `<body style="margin:0;padding:0;background:#ffffff"><span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;mso-hide:all">${esc(String(preheader || '').slice(0, 200))}</span>`
-      + `<div style="max-width:600px;margin:0 auto;padding:20px 18px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#222222">`
-      + (head ? `<p style="margin:0 0 16px;font-size:18px;font-weight:700;color:#111111">${head}</p>` : '')
-      + (img ? `<img src="${esc(img)}" alt="" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:8px;margin:0 0 16px">` : '')
-      + body + link + sign + ps + reply
-      + `<p style="margin:28px 0 0;padding-top:12px;border-top:1px solid #eeeeee;font-size:12px;line-height:1.6;color:#777777">UbongRich Foundation &middot; <a href="${S}" style="color:#777777">${S.replace(/^https:\/\//, '')}</a><br>You get this email because you asked for updates from UbongRich Foundation. <a href="{{PREFS}}" style="color:#777777">Choose what you get</a> or <a href="{{UNSUB}}" style="color:#777777">unsubscribe</a>.</p>`
-      + `</div></body></html>`;
+    const S = site(env), host = S.replace(/^https:\/\//, '');
+    const reply = opts.reactions !== false ? `<tr><td style="padding:0 30px 26px"><p style="margin:0;padding:14px 16px;background:#FFF6EE;border-left:4px solid #F58220;border-radius:8px;font-size:15px;color:#333333">Just reply to this email if you have a question or a word for us. We read every message.</p></td></tr>` : '';
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><title>UbongRich Foundation</title></head>`
+      + `<body style="margin:0;padding:0;background:#F4F4F4"><span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;mso-hide:all">${esc(String(preheader || '').slice(0, 200))}</span>`
+      + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F4F4"><tr><td align="center" style="padding:22px 10px">`
+      + `<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#222222">`
+      + `<tr><td style="height:5px;background:#F58220;font-size:0;line-height:0">&nbsp;</td></tr>`
+      + `<tr><td style="padding:20px 30px 16px;border-bottom:1px solid #F0F0F0"><img src="${S}/img/app-icon-192-df8ede50.png" alt="" width="40" height="40" style="vertical-align:middle;border:0;border-radius:10px"> <span style="vertical-align:middle;font-weight:700;font-size:17px;letter-spacing:1px;color:#111111">UBONGRICH <span style="color:#F58220">FOUNDATION</span></span></td></tr>`
+      + `<tr><td>${renderBody(env, d)}</td></tr>` + reply
+      + `<tr><td style="background:#FAFAFA;border-top:1px solid #F0F0F0;padding:20px 30px;color:#777777;font-size:12px;line-height:1.6;text-align:center"><p style="margin:0 0 6px;color:#111111;font-weight:700;font-size:13px">Seeing the Invisible. Hearing the Unheard. Restoring Hope.</p><p style="margin:0 0 6px">UbongRich Foundation &middot; <a href="${S}" style="color:#E07010">${host}</a> &middot; <a href="mailto:info@ubongrichfoundation.com" style="color:#E07010">info@ubongrichfoundation.com</a></p><p style="margin:0">You get this email because you asked for updates from UbongRich Foundation.<br><a href="{{PREFS}}" style="color:#777777">Choose what you get</a> &middot; <a href="{{UNSUB}}" style="color:#777777">Unsubscribe</a></p></td></tr>`
+      + `</table></td></tr></table></body></html>`;
   }
   function renderEmail(env, d, preheader, opts = {}) {
     if (opts.plain) return renderPlain(env, d, preheader, opts);

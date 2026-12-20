@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.1",
+    "v": "2026.12.20.2",
     "notes": [
-      "Our emails now arrive as simple letters, so they are more likely to reach your main inbox."
+      "Our emails keep their look but are more likely to reach your main inbox."
     ]
   },
   "admin": {
-    "v": "2026.12.20.1",
+    "v": "2026.12.20.2",
     "notes": [
-      "Email updates: new inbox-friendly letter style (Settings), so fewer emails land in Promotions."
+      "Book form: free books keep their price, and save problems now show clearly. Inbox-friendly branded emails."
     ]
   }
 }
