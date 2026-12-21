@@ -193,6 +193,14 @@ export function starInput(initial = 0) {
 
 export const spinner = () => h('div', { class: 'spinner' });
 
+// The full RichNation logo on a see-through background.
+// on: 'dark' (white letters, for dark places), 'light' (black letters, for light places) or 'auto' (follows dark / light mode).
+export function brandLogo({ on = 'auto', cls = '', alt = 'RichNation Global Ltd', width = 180 } = {}) {
+  const img = (v, extra = '') => h('img', { src: `/img/logo-full-${v}.webp`, alt, width, height: Math.round(width * 296 / 536), class: ('brand-img ' + extra).trim(), decoding: 'async' });
+  if (on !== 'auto') return h('span', { class: 'brand-logo-wrap ' + cls }, img(on));
+  return h('span', { class: 'brand-logo-wrap ' + cls }, img('light', 'for-light'), img('dark', 'for-dark'));
+}
+
 export function pageHead(title, ...actions) {
   return h('div', { class: 'page-head' }, h('h1', null, title), actions.length ? h('div', { class: 'actions' }, actions) : null);
 }

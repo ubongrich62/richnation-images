@@ -1,6 +1,6 @@
 // App shell: login flow, layout, menu, router, notifications, idle logout, assistant.
 import { CONFIG } from './config.js';
-import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo } from './ui.js';
+import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo, brandLogo } from './ui.js';
 import { icon } from './icons.js';
 import qrcode from './vendor/qrcode.js';
 import {
@@ -25,7 +25,7 @@ const getView = () => (isMgmt() && localStorage.getItem('rng-view') !== 'staff' 
 function authShell(title, ...content) {
   return h('div', { class: 'auth-wrap' }, crystals(),
     h('div', { class: 'auth-card glass' },
-      h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, getPortal() === 'admin' ? 'Management Portal' : 'Staff Portal')),
+      h('div', { class: 'auth-logo' }, brandLogo({ width: 280 }), h('div', null, getPortal() === 'admin' ? 'Management Portal' : 'Staff Portal')),
       h('h1', null, title),
       content,
       DEV_MODE ? h('div', { class: 'alert warn small', style: { marginTop: '14px' } }, 'Local test mode: Firebase is not connected. Any email logs in; the server decides who is staff.') : null));
@@ -334,7 +334,7 @@ function layout() {
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); setMenu(!sidebar.classList.contains('open')); } }, icon('menu')),
     h('a', { href: view === 'admin' ? '#/admin' : '#/', class: 'brand' },
-      h('img', { src: '/img/logo-full-dark.webp', alt: 'RichNation Global Ltd', width: 90, height: 50, class: 'brand-logo' }),
+      brandLogo({ on: 'dark', cls: 'brand-logo', width: 90 }),
       h('span', { class: 'brand-label' + (view === 'admin' ? ' mgmt' : '') }, view === 'admin' ? 'Management' : 'Staff Portal')),
     h('div', { class: 'spacer' }),
     h('span', { class: 'small role-label' }, ROLE_LABEL[u.role]),
@@ -453,7 +453,7 @@ function idleWatch() {
 }
 
 // ---------------- assistant widget ----------------
-const logoMark = (cls = '') => h('img', { src: '/img/icon-192.png', alt: '', class: 'logo-mark ' + cls, width: 32, height: 32 });
+const logoMark = (cls = '', on = 'auto') => brandLogo({ on, cls: 'logo-mark ' + cls, alt: '', width: 64 });
 
 function assistantWidget() {
   const history = [];
@@ -480,7 +480,7 @@ function assistantWidget() {
   const close = () => { box.classList.remove('open'); fab.classList.remove('active'); };
   const box = h('div', { class: 'assistant', role: 'dialog', 'aria-label': 'RichNation assistant' },
     h('header', null,
-      h('div', { class: 'who' }, h('span', { class: 'avatar-ring' }, logoMark()),
+      h('div', { class: 'who' }, h('span', { class: 'assistant-logo' }, logoMark('head', 'dark')),
         h('div', null, h('strong', null, 'RichNation Assistant'), h('div', { class: 'online' }, h('i'), 'Online · work & business help'))),
       h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('x'))),
     body,
@@ -492,7 +492,7 @@ function assistantWidget() {
     const open = !box.classList.contains('open');
     box.classList.toggle('open', open); fab.classList.toggle('active', open);
     if (open) setTimeout(() => input.focus(), 150);
-  } }, h('span', { class: 'pulse' }), logoMark('fab-logo'));
+  } }, h('span', { class: 'pulse' }), logoMark('fab-logo', 'dark'), h('span', { class: 'fab-label' }, 'Ask'));
   return [box, fab];
 }
 
@@ -502,7 +502,7 @@ function welcomeBurst(name) {
   const el = h('div', { class: 'welcome-burst', 'aria-hidden': 'true' },
     h('div', { class: 'ring r1' }), h('div', { class: 'ring r2' }),
     Array.from({ length: 14 }, (_, i) => h('i', { class: 'spark', style: { '--a': `${(360 / 14) * i}deg`, '--d': `${120 + (i % 3) * 50}px` } })),
-    h('div', { class: 'welcome-core' }, h('img', { src: '/img/logo-full.webp', alt: '', width: 240, height: 133 }), h('div', { class: 'welcome-text' }, `Welcome, ${name}`)));
+    h('div', { class: 'welcome-core' }, brandLogo({ on: 'dark', alt: '', width: 240 }), h('div', { class: 'welcome-text' }, `Welcome, ${name}`)));
   document.body.append(el);
   setTimeout(() => el.classList.add('out'), 1500);
   setTimeout(() => el.remove(), 2200);
@@ -526,8 +526,25 @@ let started = false;
 let currentUser = null;
 const restart = () => start(currentUser);
 
+// ---------------- opening animation ----------------
+const SPLASH_MIN_MS = 5200;
+let splashGone = false;
+function hideSplash() {
+  if (splashGone) return;
+  splashGone = true;
+  const el = document.getElementById('splash');
+  if (!el) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = document.documentElement.classList.contains('splash-seen') || reduce ? 0 : Math.max(0, SPLASH_MIN_MS - performance.now());
+  try { sessionStorage.setItem('rng-splash', '1'); } catch {}
+  const go = () => { el.classList.add('out'); setTimeout(() => el.remove(), 700); };
+  el.addEventListener('click', go, { once: true });
+  setTimeout(go, wait);
+}
+
 async function start(user) {
   currentUser = user;
+  if (!user || state.me) hideSplash();
   if (!user) { state.me = null; mainEl = null; mount(app, loginPage()); return; }
   mount(app, h('div', { class: 'auth-wrap' }, spinner()));
   try {
@@ -536,10 +553,12 @@ async function start(user) {
     state.me = null; mainEl = null;
     if (e.code === 'wrong_portal') { await logout(false); mount(app, loginPage('login', e.message)); return; }
     if (e.code === 'email_unverified') { mount(app, verifyPage(user.email)); return; }
+    hideSplash();
     if (await showGate(e.code)) return;
     mount(app, blockedPage(e.message));
     return;
   }
+  hideSplash();
   // Required: the installed app with notifications switched on.
   await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });
   syncPassword();
@@ -600,4 +619,4 @@ async function showGate(code) {
 setGateHandler((code) => showGate(code));
 setBeforeLogout(unsubscribePush);
 registerServiceWorker();
-initAuth((user) => start(user)).catch((e) => mount(app, blockedPage('Could not start the login service: ' + e.message)));
+initAuth((user) => start(user)).catch((e) => { hideSplash(); mount(app, blockedPage('Could not start the login service: ' + e.message)); });

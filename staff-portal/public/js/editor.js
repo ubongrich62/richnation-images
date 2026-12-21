@@ -87,7 +87,7 @@ export function docView(report, company = 'RichNation Global Limited') {
   return h('div', { class: 'doc-view', id: 'doc-view' },
     h('div', { class: 'doc-letterhead' },
       h('div', null, h('div', { class: 'co' }, 'Rich', h('b', null, 'Nation'), ' Global Limited'), h('div', { style: { fontSize: '9.5pt', color: '#555' } }, 'Staff Report')),
-      h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', style: { height: '64px', width: 'auto', borderRadius: '6px' } })),
+      h('img', { src: '/img/logo-full-light.webp', alt: 'RichNation Global Ltd', style: { height: '64px', width: 'auto' } })),
     h('h2', { style: { borderBottom: 0, fontSize: '16pt', margin: '0 0 10px' } }, report.title || `${cap(report.type)} report — ${report.period}`),
     h('div', { class: 'doc-meta' },
       h('div', null, 'Staff name'), h('div', null, report.full_name || ''),

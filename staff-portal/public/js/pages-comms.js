@@ -1,6 +1,6 @@
 // Messages and instructions from management (Inbox), the Send message pages,
 // and the writing suggestions that are always available to management.
-import { h, fmtDate, timeAgo, pill, modal, table, tabs, pageHead, toast, confirmBox } from './ui.js';
+import { h, fmtDate, timeAgo, pill, modal, table, tabs, pageHead, toast, confirmBox, brandLogo } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, act } from './api.js';
 import { state, rerender } from './app.js';
@@ -44,7 +44,7 @@ async function inboxItem(id) {
     pageHead(m.title, h('a', { class: 'btn ghost', href: '#/inbox' }, icon('back'), 'Inbox')),
     h('div', { class: 'card letter' },
       h('div', { class: 'letter-head' },
-        h('img', { src: '/img/icon-192.png', alt: '', width: 44, height: 44 }),
+        brandLogo({ alt: '', width: 92, cls: 'letter-logo' }),
         h('div', null,
           h('div', { class: 'kicker' }, m.kind === 'instruction' ? 'Instruction from management' : 'Message from management'),
           h('div', { class: 'small muted' }, `${m.author}${m.author_title ? ', ' + m.author_title : ''} · ${fmtDate(m.created_at, true)}`)),

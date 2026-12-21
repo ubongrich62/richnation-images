@@ -1,6 +1,6 @@
 // Installable app + phone notifications (Web Push).
 // Staff must install the app and allow notifications (Management can switch this rule off in System settings).
-import { h, toast } from './ui.js';
+import { h, toast, brandLogo } from './ui.js';
 import { icon } from './icons.js';
 import { api, post, DEV_MODE } from './api.js';
 
@@ -84,7 +84,7 @@ export async function notificationStatus(publicKey) {
 function gateShell(step, title, body, onLogout) {
   return h('div', { class: 'auth-wrap' }, crystals(),
     h('div', { class: 'auth-card glass gate-card' },
-      h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, 'Staff app')),
+      h('div', { class: 'auth-logo' }, brandLogo({ width: 280 }), h('div', null, 'Staff app')),
       h('div', { class: 'gate-steps' },
         h('span', { class: step === 1 ? 'on' : 'done' }, step > 1 ? icon('check') : '1', ' Install the app'),
         h('span', { class: step === 2 ? 'on' : '' }, '2 Turn on notifications')),
