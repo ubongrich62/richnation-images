@@ -1,0 +1,601 @@
+// Management (admin) pages. The server checks every permission again; hiding buttons here is only for convenience.
+import {
+  h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner,
+} from './ui.js';
+import { get, post, put, act, uploadFile, pickFile, openFile } from './api.js';
+import { createEditor, docView, downloadWord } from './editor.js';
+import { state, rerender, hasRole } from './app.js';
+import { ticketPage } from './pages-staff.js';
+
+const go = (hash) => (location.hash = hash);
+const me = () => state.me.user;
+const ROLES = [['staff', 'Staff'], ['supervisor', 'Supervisor / Team lead'], ['hr', 'HR'], ['finance', 'Finance'], ['admin', 'Management'], ['super_admin', 'Super Admin']];
+
+let cache = { depts: null, staff: null };
+async function depts() { return (cache.depts ||= await get('/api/departments')); }
+async function directory() { return (cache.staff ||= (await get('/api/directory')).items); }
+const staffOptions = (list, blank = '— Choose staff —') => [['', blank], ...list.map((s) => [s.id, `${s.full_name}${s.department_name ? ' · ' + s.department_name : ''}`])];
+
+// ---------------- overview ----------------
+async function overview() {
+  const o = await get('/api/admin/overview');
+  const card = (label, value, sub, href, accent) => h('a', { href, class: 'stat' + (accent ? ' accent' : ''), style: { color: 'inherit', textDecoration: 'none' } },
+    h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'sub' }, sub));
+  return h('div', null, pageHead('Management overview', h('span', { class: 'muted' }, fmtDate(o.today))),
+    h('div', { class: 'grid grid-4' },
+      card('Active staff', o.staff, `${o.clocked_in_today} clocked in · ${o.on_leave_today} on leave`, '#/admin/staff', true),
+      card('Reports to review', o.pending_reports, 'Waiting for your decision', '#/admin/reports'),
+      card('Daily reports today', `${o.submitted_today} / ${o.staff}`, h('span', null, 'See who is missing →'), '#/admin/reports?tab=missing'),
+      card('Leave requests', o.open_leave, 'Waiting for a decision', '#/admin/leave'),
+      o.withdrawals ? card('Withdrawals open', o.withdrawals.n, naira(o.withdrawals.s), '#/admin/withdrawals') : null,
+      o.payments ? card('Payments to approve', o.payments.n, naira(o.payments.s), '#/admin/payments') : null,
+      o.liability_kobo !== null ? card('Total in staff wallets', naira(o.liability_kobo), 'Money owed to staff', '#/admin/payments?tab=balances') : null,
+      o.open_cases !== null ? card('3-strike cases', o.open_cases, `${o.open_appeals} appeal(s) waiting`, '#/admin/discipline?tab=cases') : null,
+      o.open_tickets !== null ? card('Support tickets', o.open_tickets, 'Not yet resolved', '#/admin/tickets') : null));
+}
+
+// ---------------- staff ----------------
+async function staffList({ query }) {
+  const q = query.get('q') || '';
+  const status = query.get('status') || '';
+  const [r, d] = await Promise.all([get(`/api/admin/staff?q=${encodeURIComponent(q)}&status=${status}`), depts()]);
+  const search = h('input', { placeholder: 'Search name, email or staff ID…', value: q, style: { maxWidth: '320px' }, onkeydown: (e) => e.key === 'Enter' && go(`#/admin/staff?q=${encodeURIComponent(e.target.value)}&status=${status}`) });
+  const add = () => {
+    const posSel = { name: 'position_id', label: 'Position (fills the job description)', type: 'select', options: [['', '— Choose —'], ...d.positions.map((p) => [p.id, `${p.title} (${d.departments.find((x) => x.id === p.department_id)?.name || ''})`])] };
+    const m = modal('Invite new staff', form([
+      { type: 'row', fields: [{ name: 'full_name', label: 'Full name', required: true }, { name: 'email', label: 'Work email', type: 'email', required: true }] },
+      { type: 'row', fields: [{ name: 'department_id', label: 'Department', type: 'select', options: [['', '— Choose —'], ...d.departments.map((x) => [x.id, x.name])] }, posSel] },
+      { type: 'row', fields: [{ name: 'role', label: 'Portal role', type: 'select', options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin')), value: 'staff' }, { name: 'phone', label: 'Phone' }] },
+      { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
+    ], { submitText: 'Create staff account', onSubmit: async (v) => {
+      const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: v.position_id || null }));
+      if (r2) {
+        m.close(); cache.staff = null;
+        modal('Staff account created', h('div', null,
+          h('p', null, `${v.full_name} is registered as ${r2.staff_no}.`),
+          h('div', { class: 'alert info' }, 'Send them this message:'),
+          h('textarea', { rows: 6, readonly: true }, `Hello ${v.full_name},\n\nYou have been registered on the RichNation Global Staff Portal (Staff ID ${r2.staff_no}).\n\n1. Open ${location.origin}\n2. Click "First time? Activate account"\n3. Use this email: ${v.email}\n4. Create a strong password and verify your email.\n\nWelcome to the team!`)));
+        rerender();
+      }
+    } }), { wide: true });
+  };
+  return h('div', null,
+    pageHead('Staff', hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn', onclick: add }, '+ Invite staff') : null),
+    h('div', { class: 'actions', style: { marginBottom: '12px' } }, search,
+      h('select', { style: { width: 'auto' }, onchange: (e) => go(`#/admin/staff?q=${encodeURIComponent(q)}&status=${e.target.value}`) },
+        [['', 'All statuses'], ['active', 'Active'], ['invited', 'Invited (not activated)'], ['restricted', 'Restricted'], ['suspended', 'Suspended'], ['exited', 'Exited']].map(([v, l]) => h('option', { value: v, selected: v === status }, l)))),
+    table([
+      { label: 'Staff ID', key: 'staff_no', nowrap: true },
+      { label: 'Name', render: (s) => h('div', null, h('strong', null, s.full_name), h('div', { class: 'small muted' }, s.email)) },
+      { label: 'Department', render: (s) => s.department_name || '—' },
+      { label: 'Position', render: (s) => s.position_title || '—' },
+      { label: 'Role', render: (s) => ROLE_LABEL[s.role] },
+      { label: 'Status', render: (s) => h('div', { class: 'actions' }, pill(s.status), s.bank_change_pending ? pill('pending', 'Bank change') : null) },
+      { label: 'Strikes', render: (s) => (s.strikes ? h('strong', { style: { color: 'var(--red)' } }, s.strikes) : '0') },
+      { label: 'Last login', render: (s) => (s.last_login_at ? timeAgo(s.last_login_at) : 'Never') },
+    ], r.items, { onRow: (s) => go('#/admin/staff/' + s.id), empty: 'No staff found.' }));
+}
+
+async function staffDetail({ params }) {
+  const [r, d, dir] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory()]);
+  const s = r.staff;
+  const canEdit = hasRole('super_admin', 'admin', 'hr');
+  const bankReq = r.staff.bank_change_request;
+  const edit = canEdit ? form([
+    { type: 'row', fields: [{ name: 'full_name', label: 'Full name', value: s.full_name, required: true }, { name: 'phone', label: 'Phone', value: s.phone }] },
+    { type: 'row', fields: [
+      { name: 'department_id', label: 'Department', type: 'select', value: s.department_id, options: [['', '— None —'], ...d.departments.map((x) => [x.id, x.name])] },
+      { name: 'line_manager_id', label: 'Line manager', type: 'select', value: s.line_manager_id, options: staffOptions(dir.filter((x) => x.id !== s.id), '— None —') }] },
+    { type: 'row', fields: [
+      { name: 'role', label: 'Portal role', type: 'select', value: s.role, options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin') || s.role === 'super_admin') },
+      { name: 'status', label: 'Account status', type: 'select', value: s.status, options: [['invited', 'Invited'], ['active', 'Active'], ['restricted', 'Restricted (3 strikes)'], ['suspended', 'Suspended (no access)'], ['exited', 'Exited (left company)']] }] },
+    { type: 'row', fields: [{ name: 'position_title', label: 'Position title', value: s.position_title }, { name: 'date_joined', label: 'Date joined', type: 'date', value: s.date_joined || '' }] },
+    { name: 'job_description', label: 'Job description', type: 'textarea', rows: 6, value: s.job_description },
+  ], { submitText: 'Save changes', onSubmit: async (v) => { if (await act(() => put('/api/admin/staff/' + s.id, { ...v, department_id: v.department_id || null, line_manager_id: v.line_manager_id || null, date_joined: v.date_joined || null }), 'Staff updated.')) { cache.staff = null; rerender(); } } }) : null;
+
+  const docs = h('div', null,
+    r.documents.length ? h('ul', { class: 'list' }, r.documents.map((f) => h('li', null, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, '📄 ' + f.filename), h('span', { class: 'small muted' }, fmtDate(f.created_at))))) : h('p', { class: 'muted' }, 'No documents uploaded.'),
+    canEdit ? h('button', { class: 'btn sm secondary', onclick: async () => { const f = await pickFile('.pdf,.doc,.docx,image/*'); if (!f) return; if (await act(() => uploadFile(f, 'document', { staff_id: s.id }), 'Document saved.')) rerender(); } }, '⬆ Upload ID / contract / certificate') : null);
+
+  return h('div', null,
+    pageHead(`${s.full_name} · ${s.staff_no}`, h('a', { class: 'btn ghost', href: '#/admin/staff' }, '← All staff'),
+      h('a', { class: 'btn secondary', href: `#/admin/reports?tab=approved&staff_id=${s.id}` }, 'Reports'),
+      hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn secondary', onclick: () => ledgerModal(s) }, 'Wallet ledger') : null,
+      hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null),
+    bankReq && canEdit ? h('div', { class: 'alert warn' },
+      h('strong', null, 'Bank details change request: '), `${bankReq.bank_name} · ${bankReq.bank_account_no} · ${bankReq.bank_account_name}. Check it with the staff member before approving.`,
+      h('div', { class: 'actions', style: { marginTop: '8px' } },
+        h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/admin/staff/${s.id}/bank`, { approve: true }), 'Bank details approved.')) rerender(); } }, 'Approve'),
+        h('button', { class: 'btn sm secondary', onclick: async () => { if (await act(() => post(`/api/admin/staff/${s.id}/bank`, { approve: false }), 'Request rejected.')) rerender(); } }, 'Reject'))) : null,
+    h('div', { class: 'grid grid-2' },
+      h('div', null,
+        h('div', { class: 'card' }, h('h3', null, 'Details'),
+          h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } },
+            h('div', null, 'Email'), h('div', null, s.email), h('div', null, 'Status'), h('div', null, pill(s.status)),
+            h('div', null, 'Role'), h('div', null, ROLE_LABEL[s.role]), h('div', null, 'Bank'), h('div', null, s.bank_name ? `${s.bank_name} · ${s.bank_account_no} · ${s.bank_account_name}` : '—'),
+            r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, naira(r.balance_kobo))] : null,
+            h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
+            h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
+        h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
+        h('div', { class: 'card' }, h('h3', null, 'Strike history'),
+          r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
+      canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null));
+}
+
+async function ledgerModal(s) {
+  const r = await act(() => get(`/api/admin/staff/${s.id}/ledger`));
+  if (!r) return;
+  modal(`Wallet ledger — ${s.full_name} (${naira(r.balance_kobo)})`, table([
+    { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
+    { label: 'Description', key: 'description' },
+    { label: 'Amount', right: true, render: (x) => h('span', { style: { color: x.amount_kobo < 0 ? 'var(--red)' : 'var(--green)' } }, naira(x.amount_kobo)) },
+    { label: 'By', render: (x) => x.created_by_name || '—' },
+  ], r.items, { empty: 'No movements.' }), { wide: true });
+}
+
+async function strikeModal(s) {
+  const rules = (await get('/api/rules')).items.filter((x) => x.active);
+  let evidence = null;
+  const evBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'evidence'), 'Evidence attached.'); if (up) { evidence = up.id; evBtn.textContent = '📎 ' + up.filename; } } }, '📎 Attach evidence (optional)');
+  const m = modal(`Issue strike to ${s.full_name}`, form([
+    { name: 'rule_id', label: 'Rule broken', type: 'select', required: true, options: [['', '— Choose rule —'], ...rules.map((x) => [x.id, `${x.code} — ${x.title}`])] },
+    { name: 'details', label: 'What happened (date, facts)', type: 'textarea', rows: 5, required: true },
+  ], { submitText: 'Issue strike', extra: h('div', null, evBtn, h('div', { class: 'alert warn small', style: { marginTop: '10px' } }, 'The staff member is notified and can appeal within 72 hours. At 3 active strikes their account is restricted and a management case opens automatically.')),
+    onSubmit: async (v) => { const r = await act(() => post('/api/admin/strikes', { staff_id: s.id, rule_id: v.rule_id, details: v.details, evidence_file_id: evidence })); if (r) { toast(r.restricted ? `Strike issued. ${s.full_name} reached ${r.active_strikes} strikes: account restricted and case opened.` : `Strike issued (${r.active_strikes} active).`, 'success', 7000); m.close(); rerender(); } } }));
+}
+
+// ---------------- reports ----------------
+async function reportsQueue({ query }) {
+  const tab = query.get('tab') || 'pending';
+  if (tab === 'missing') {
+    const date = query.get('date') || todayLagos();
+    const r = await get('/api/admin/reports/missing?date=' + date);
+    return h('div', null, pageHead('Review reports'), reportTabs(tab),
+      h('div', { class: 'actions', style: { marginBottom: '12px' } }, h('span', null, 'Daily reports missing on'), h('input', { type: 'date', value: date, style: { width: 'auto' }, onchange: (e) => go('#/admin/reports?tab=missing&date=' + e.target.value) })),
+      table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Department', render: (s) => s.department_name || '—' },
+        { label: '', render: (s) => h('a', { class: 'btn sm secondary', href: '#/admin/staff/' + s.id }, 'Open') }], r.items, { empty: '🎉 Everyone has submitted their daily report (or is on leave).' }));
+  }
+  const staffId = query.get('staff_id');
+  const r = await get(`/api/admin/reports?status=${tab}${staffId ? '&staff_id=' + staffId : ''}`);
+  return h('div', null, pageHead('Review reports'), reportTabs(tab),
+    table([
+      { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, `${x.staff_no} · ${x.department_name || ''}`)) },
+      { label: 'Type', render: (x) => cap(x.type) },
+      { label: 'Period', key: 'period', nowrap: true },
+      { label: 'On time', render: (x) => (x.on_time ? '✔' : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
+      { label: 'Submitted', render: (x) => fmtDate(x.submitted_at, true), nowrap: true },
+      { label: 'Status', render: (x) => h('div', { class: 'actions' }, pill(x.status), x.rating ? stars(x.rating) : null) },
+    ], r.items, { onRow: (x) => go('#/admin/reports/' + x.id), empty: tab === 'pending' ? 'No reports waiting for review. 👍' : 'Nothing here.' }));
+}
+const reportTabs = (t) => tabs([['#/admin/reports', 'Pending'], ['#/admin/reports?tab=missing', 'Missing today'], ['#/admin/reports?tab=approved', 'Approved'], ['#/admin/reports?tab=returned', 'Returned'], ['#/admin/reports?tab=rejected', 'Rejected']], t === 'pending' ? '#/admin/reports' : '#/admin/reports?tab=' + t);
+
+async function reviewPage({ params }) {
+  const { report } = await get('/api/reports/' + params.id);
+  const rating = starInput(0);
+  const note = h('textarea', { rows: 3, placeholder: 'Comment for the staff member (required when returning or rejecting)' });
+  const decide = async (decision) => {
+    if (decision === 'approve' && !rating.getValue()) return toast('Please give a 1–5 star rating.', 'error');
+    if (await act(() => post(`/api/admin/reports/${report.id}/review`, { decision, rating: rating.getValue(), note: note.value }), 'Decision saved.')) go('#/admin/reports');
+  };
+  const own = report.staff_id === me().id;
+  return h('div', null,
+    pageHead(`${report.full_name} — ${cap(report.type)} report ${report.period}`, h('a', { class: 'btn ghost', href: '#/admin/reports' }, '← Queue'),
+      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, '⬇ Word'), h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print')),
+    report.status === 'pending' && !own ? h('div', { class: 'card no-print' },
+      h('div', { class: 'grid grid-2' },
+        h('div', null, h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'Quality rating'), rating, h('div', { class: 'small muted' }, report.on_time ? '✔ Submitted on time' : '⚠ Submitted after the deadline')),
+        note),
+      h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '12px' } },
+        h('button', { class: 'btn secondary', onclick: () => decide('return') }, '↩ Return for correction'),
+        h('button', { class: 'btn danger', onclick: () => decide('reject') }, '✕ Reject'),
+        h('button', { class: 'btn success', onclick: () => decide('approve') }, '✔ Approve'))) :
+      h('div', { class: 'card no-print' }, h('div', { class: 'actions' }, pill(report.status), report.rating ? stars(report.rating) : null, report.review_note ? h('span', null, '— ' + report.review_note) : null, report.reviewer_name ? h('span', { class: 'small muted' }, `by ${report.reviewer_name}`) : null)),
+    report.files?.length ? h('div', { class: 'actions no-print', style: { marginBottom: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, '📎 ' + f.filename))) : null,
+    docView(report));
+}
+
+// ---------------- payments & wallets ----------------
+async function paymentsPage({ query }) {
+  const tab = query.get('tab') || 'pending';
+  const head = pageHead('Payments to staff wallets', hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn', onclick: () => newPayment() }, '+ New payment') : null);
+  const t = tabs([['#/admin/payments', 'Waiting for approval'], ['#/admin/payments?tab=approved', 'Approved'], ['#/admin/payments?tab=rejected', 'Rejected'], ['#/admin/payments?tab=balances', 'Wallet balances']], tab === 'pending' ? '#/admin/payments' : '#/admin/payments?tab=' + tab);
+  if (tab === 'balances') {
+    const r = await get('/api/admin/wallets');
+    return h('div', null, head, t, h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Total money in staff wallets'), h('div', { class: 'value' }, naira(r.total_liability_kobo))),
+      table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Balance', right: true, render: (x) => naira(x.balance_kobo) }], r.items, { onRow: (x) => ledgerModal(x) }));
+  }
+  const r = await get('/api/admin/payments?status=' + tab);
+  const canApprove = hasRole('super_admin', 'finance');
+  return h('div', null, head, t,
+    tab === 'pending' ? h('div', { class: 'alert info' }, 'Two-person rule: the person who enters a payment cannot approve it. Approving asks for your password again.') : null,
+    table([
+      { label: 'Staff', render: (p) => h('div', null, h('strong', null, p.full_name), h('div', { class: 'small muted' }, p.staff_no)) },
+      { label: 'Type', render: (p) => cap(p.category) },
+      { label: 'Period', key: 'period' },
+      { label: 'Amount', right: true, render: (p) => h('strong', null, naira(p.amount_kobo)) },
+      { label: 'Note', render: (p) => p.note || '—' },
+      { label: 'Entered by', render: (p) => h('div', null, p.created_by_name, h('div', { class: 'small muted' }, fmtDate(p.created_at, true))) },
+      tab === 'pending' ? { label: '', render: (p) => canApprove && p.staff_id !== me().id && (p.created_by !== me().id || hasRole('super_admin')) ? h('div', { class: 'actions' },
+        h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/admin/payments/${p.id}/decide`, { approve: true }), 'Approved — money added to wallet.')) rerender(); } }, 'Approve'),
+        h('button', { class: 'btn sm secondary', onclick: async () => { const n = prompt('Reason for rejecting (optional):') ?? null; if (n === null) return; if (await act(() => post(`/api/admin/payments/${p.id}/decide`, { approve: false, note: n }), 'Payment rejected.')) rerender(); } }, 'Reject'))
+        : h('span', { class: 'small muted' }, p.created_by === me().id ? 'Needs another approver' : '') } : { label: 'Decided by', render: (p) => `${p.approved_by_name || '—'} · ${fmtDate(p.decided_at)}` },
+    ], r.items, { empty: tab === 'pending' ? 'No payments waiting.' : 'Nothing here.' }));
+}
+
+async function newPayment() {
+  const [dir, d] = await Promise.all([directory(), depts()]);
+  const cat = h('select', null, [['salary', 'Salary'], ['bonus', 'Bonus'], ['commission', 'Commission'], ['allowance', 'Allowance'], ['refund', 'Refund / reimbursement'], ['other', 'Other']].map(([v, l]) => h('option', { value: v }, l)));
+  const period = h('input', { placeholder: 'e.g. December 2026', value: new Date().toLocaleString('en-GB', { month: 'long', year: 'numeric' }) });
+  const note = h('input', { placeholder: 'Optional note shown to staff' });
+  const rows = h('tbody');
+  const addRow = (staffId = '', amount = '') => {
+    const sel = h('select', null, staffOptions(dir).map(([v, l]) => h('option', { value: v, selected: String(v) === String(staffId) }, l)));
+    const amt = h('input', { type: 'number', min: '1', step: '0.01', placeholder: '₦ amount', value: amount });
+    const tr = h('tr', null, h('td', null, sel), h('td', { style: { width: '170px' } }, amt), h('td', { style: { width: '40px' } }, h('button', { class: 'btn sm ghost', type: 'button', onclick: () => tr.remove() }, '✕')));
+    rows.append(tr);
+  };
+  addRow();
+  const deptSel = h('select', { style: { width: 'auto' } }, h('option', { value: '' }, 'Add a whole department…'), d.departments.map((x) => h('option', { value: x.name }, x.name)));
+  deptSel.addEventListener('change', () => { dir.filter((s) => s.department_name === deptSel.value).forEach((s) => addRow(s.id)); deptSel.value = ''; });
+  const m = modal('New payment', h('div', null,
+    h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Type'), cat), h('label', { class: 'field' }, h('span', null, 'Period'), period)),
+    h('label', { class: 'field' }, h('span', null, 'Note'), note),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', null, 'Staff'), h('th', null, 'Amount (₦)'), h('th', null, ''))), rows)),
+    h('div', { class: 'actions', style: { margin: '10px 0' } }, h('button', { class: 'btn sm secondary', type: 'button', onclick: () => addRow() }, '+ Add staff'), deptSel),
+    h('div', { class: 'alert info small' }, 'Payments go to "waiting for approval". A different authorised person (Finance or Super Admin) must approve before the money appears in the wallet.'),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async (e) => {
+      const items = [...rows.children].map((tr) => ({ staff_id: tr.querySelector('select').value, amount: tr.querySelector('input').value })).filter((i) => i.staff_id && i.amount);
+      if (!items.length) return toast('Add at least one staff member and amount.', 'error');
+      const total = items.reduce((a, i) => a + Number(i.amount), 0);
+      if (!(await confirmBox('Confirm payments', `Enter ${items.length} ${cat.value} payment(s), total ₦${total.toLocaleString('en-NG')}, for approval?`))) return;
+      e.target.disabled = true;
+      if (await act(() => post('/api/admin/payments', { category: cat.value, period: period.value, note: note.value, items }), 'Payments entered and sent for approval.')) { m.close(); go('#/admin/payments'); rerender(); }
+      e.target.disabled = false;
+    } }, 'Send for approval'))), { wide: true });
+}
+
+// ---------------- withdrawals ----------------
+async function withdrawalsPage({ query }) {
+  const tab = query.get('tab') || 'open';
+  const r = await get('/api/admin/withdrawals?status=' + tab);
+  const paystack = state.me.paystack_enabled;
+  const actions = (w) => {
+    if (w.staff_id === me().id) return h('span', { class: 'small muted' }, 'Your own request');
+    const list = [];
+    if (w.status === 'pending') {
+      const mine = w.approvals.includes(me().id);
+      list.push(h('button', { class: 'btn sm success', disabled: mine, onclick: async () => { const x = await act(() => post(`/api/admin/withdrawals/${w.id}/approve`)); if (x) { toast(x.status === 'approved' ? 'Withdrawal approved.' : `Approval ${x.approvals} of ${x.needed} recorded. A second approver is needed.`, 'success'); rerender(); } } }, mine ? 'Approved by you' : 'Approve'));
+    }
+    if (w.status === 'approved') {
+      if (paystack) list.push(h('button', { class: 'btn sm', onclick: async () => { if (!(await confirmBox('Pay with Paystack', `Send ${naira(w.amount_kobo)} to ${w.bank.account_name} (${w.bank.bank_name} ${w.bank.account_no}) from your Paystack balance?`, { okText: 'Send money' }))) return; const x = await act(() => post(`/api/admin/withdrawals/${w.id}/paystack`)); if (x) { toast(`Paystack transfer ${x.paystack_status}. Ref ${x.reference}`, 'success', 7000); rerender(); } } }, 'Pay with Paystack'));
+      list.push(h('button', { class: 'btn sm secondary', onclick: () => { const m = modal('Mark as paid (manual bank transfer)', form([{ name: 'reference', label: 'Bank transfer reference / session ID', required: true }], { submitText: 'Mark as paid', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/paid`, v), 'Marked as paid.')) { m.close(); rerender(); } } })); } }, 'Mark paid (manual)'));
+    }
+    if (['pending', 'approved'].includes(w.status)) list.push(h('button', { class: 'btn sm ghost', onclick: () => { const m = modal('Reject withdrawal', form([{ name: 'note', label: 'Reason (shown to staff)', type: 'textarea', required: true }], { submitText: 'Reject and return money', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/reject`, v), 'Rejected. Money returned to wallet.')) { m.close(); rerender(); } } })); } }, 'Reject'));
+    return h('div', { class: 'actions' }, list);
+  };
+  return h('div', null, pageHead('Withdrawals'),
+    tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab),
+    tab === 'open' ? h('div', { class: 'alert info' }, `Withdrawals of ${naira(r.dual_approval_kobo)} or more need two different approvers. ${paystack ? 'Paystack is connected.' : 'Paystack is not connected — pay by bank transfer and mark as paid.'}`) : null,
+    table([
+      { label: 'Staff', render: (w) => h('div', null, h('strong', null, w.full_name), h('div', { class: 'small muted' }, w.staff_no)) },
+      { label: 'Amount', right: true, render: (w) => h('strong', null, naira(w.amount_kobo)) },
+      { label: 'Bank', render: (w) => h('div', { class: 'small' }, w.bank.bank_name, h('br'), `${w.bank.account_no} · ${w.bank.account_name}`) },
+      { label: 'Requested', render: (w) => fmtDate(w.created_at, true), nowrap: true },
+      { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.note ? h('div', { class: 'small muted' }, w.note) : null) },
+      tab === 'open' ? { label: '', render: actions } : { label: 'By', render: (w) => w.decided_by_name || '—' },
+    ], r.items, { empty: 'Nothing here.' }));
+}
+
+// ---------------- discipline ----------------
+async function disciplinePage({ query }) {
+  const tab = query.get('tab') || 'strikes';
+  const t = tabs([['#/admin/discipline', 'Strikes'], ['#/admin/discipline?tab=appeals', 'Appeals'], ['#/admin/discipline?tab=cases', '3-strike cases'], ['#/admin/discipline?tab=letters', 'Letters'], ['#/admin/discipline?tab=rules', 'Rulebook']], tab === 'strikes' ? '#/admin/discipline' : '#/admin/discipline?tab=' + tab);
+  const dir = await directory();
+  const head = pageHead('Discipline',
+    h('button', { class: 'btn danger', onclick: () => pickStaff('Issue strike to…', strikeModal, dir) }, 'Issue strike'),
+    h('button', { class: 'btn secondary', onclick: () => letterModal(dir) }, 'Write letter'));
+  const decideCase = hasRole('super_admin', 'admin');
+  if (tab === 'strikes' || tab === 'appeals') {
+    const r = await get('/api/admin/strikes' + (tab === 'appeals' ? '?status=appealed' : ''));
+    return h('div', null, head, t, table([
+      { label: 'Staff', render: (k) => h('div', null, h('strong', null, k.full_name), h('div', { class: 'small muted' }, k.staff_no)) },
+      { label: 'Rule', key: 'rule_text' },
+      { label: 'Details', render: (k) => h('div', null, k.details, k.appeal_text ? h('div', { class: 'alert info small', style: { margin: '6px 0 0' } }, h('strong', null, 'Appeal: '), k.appeal_text) : null, k.evidence_file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(k.evidence_file_id); } }, '📎 Evidence') : null) },
+      { label: 'Issued', render: (k) => h('div', { class: 'small' }, fmtDate(k.created_at), h('br'), k.issued_by_name) },
+      { label: 'Status', render: (k) => pill(k.status) },
+      { label: '', render: (k) => decideCase ? h('div', { class: 'actions' },
+        k.status === 'appealed' ? [
+          h('button', { class: 'btn sm success', onclick: () => appealDecision(k, false) }, 'Accept appeal'),
+          h('button', { class: 'btn sm secondary', onclick: () => appealDecision(k, true) }, 'Keep strike')] : null,
+        ['active'].includes(k.status) ? h('button', { class: 'btn sm ghost', onclick: () => { const m = modal('Cancel strike', form([{ name: 'note', label: 'Reason', type: 'textarea', required: true }], { submitText: 'Cancel strike', onSubmit: async (v) => { if (await act(() => post(`/api/admin/strikes/${k.id}/cancel`, v), 'Strike cancelled.')) { m.close(); rerender(); } } })); } }, 'Cancel') : null) : null },
+    ], r.items, { empty: tab === 'appeals' ? 'No appeals waiting.' : 'No strikes issued yet.' }));
+  }
+  if (tab === 'cases') {
+    const r = await get('/api/admin/cases');
+    return h('div', null, head, t,
+      h('div', { class: 'alert warn' }, 'When staff reach 3 active strikes, their account is restricted and a case opens here. Management decides the outcome.'),
+      table([
+        { label: 'Staff', render: (c) => h('div', null, h('strong', null, c.full_name), h('div', { class: 'small muted' }, c.staff_no)) },
+        { label: 'Opened', render: (c) => fmtDate(c.created_at) },
+        { label: 'Strikes', key: 'active_strikes' },
+        { label: 'Notes', render: (c) => h('div', { style: { whiteSpace: 'pre-wrap' }, class: 'small' }, c.notes) },
+        { label: 'Status', render: (c) => h('div', null, pill(c.status), c.outcome ? h('div', { class: 'small muted' }, cap(c.outcome)) : null) },
+        { label: '', render: (c) => c.status === 'open' && decideCase ? h('button', { class: 'btn sm', onclick: () => {
+          const m = modal(`Decide case — ${c.full_name}`, form([
+            { name: 'outcome', label: 'Decision', type: 'select', options: [['reinstated', 'Reinstate (account active, strikes cleared)'], ['deduction', 'Deduction / penalty, then reinstate'], ['suspended', 'Suspend (no portal access)'], ['terminated', 'Terminate employment (exit)'], ['other', 'Other (reinstate with note)']] },
+            { name: 'notes', label: 'Decision notes (kept on record)', type: 'textarea', rows: 5, required: true },
+          ], { submitText: 'Save decision', onSubmit: async (v) => { if (await act(() => post(`/api/admin/cases/${c.id}/close`, v), 'Case closed.')) { m.close(); rerender(); } } }));
+        } }, 'Decide') : null },
+      ], r.items, { empty: 'No cases.' }));
+  }
+  if (tab === 'letters') {
+    const r = await get('/api/admin/letters');
+    return h('div', null, head, t, table([
+      { label: 'Staff', key: 'full_name' }, { label: 'Type', render: (l) => cap(l.kind) }, { label: 'Subject', key: 'subject' },
+      { label: 'Issued', render: (l) => `${fmtDate(l.created_at)} · ${l.issued_by_name}` },
+      { label: 'Response', render: (l) => (l.acknowledged_at ? h('div', { class: 'small' }, l.response || 'Acknowledged') : pill('pending', 'Waiting')) },
+    ], r.items, { empty: 'No letters yet.' }));
+  }
+  const r = await get('/api/rules');
+  const editRule = (x = {}) => { const m = modal(x.id ? 'Edit rule' : 'New rule', form([
+    { type: 'row', fields: [{ name: 'code', label: 'Code', value: x.code || 'R' + String(r.items.length + 1).padStart(2, '0'), required: true }, { name: 'category', label: 'Category', value: x.category || 'Conduct' }] },
+    { name: 'title', label: 'Title', value: x.title, required: true },
+    { name: 'description', label: 'Rule (clear and specific)', type: 'textarea', rows: 4, value: x.description, required: true },
+    { name: 'active', label: 'Active', type: 'checkbox', value: x.active !== 0 },
+  ], { onSubmit: async (v) => { if (await act(() => post('/api/admin/rules', { ...v, id: x.id }), 'Rule saved.')) { m.close(); rerender(); } } })); };
+  return h('div', null, head, t, h('div', { class: 'actions', style: { marginBottom: '12px' } }, h('button', { class: 'btn', onclick: () => editRule() }, '+ Add rule')),
+    table([{ label: 'Code', key: 'code' }, { label: 'Category', key: 'category' }, { label: 'Rule', render: (x) => h('div', null, h('strong', null, x.title), h('div', { class: 'small muted' }, x.description)) }, { label: '', render: (x) => (x.active ? pill('active') : pill('cancelled', 'Inactive')) }], r.items, { onRow: editRule }));
+}
+
+function pickStaff(title, fn, dir) {
+  const sel = h('select', null, staffOptions(dir).map(([v, l]) => h('option', { value: v }, l)));
+  const m = modal(title, h('div', null, sel, h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '12px' } }, h('button', { class: 'btn', onclick: () => { const s = dir.find((x) => String(x.id) === sel.value); if (s) { m.close(); fn(s); } } }, 'Continue'))));
+}
+
+function appealDecision(k, uphold) {
+  const m = modal(uphold ? 'Keep strike (reject appeal)' : 'Accept appeal (remove strike)', form([{ name: 'note', label: 'Decision note for the staff member', type: 'textarea', required: true }],
+    { submitText: 'Save decision', onSubmit: async (v) => { if (await act(() => post(`/api/admin/strikes/${k.id}/appeal`, { uphold, note: v.note }), 'Decision saved.')) { m.close(); rerender(); } } }));
+}
+
+function letterModal(dir) {
+  const TPL = {
+    query: 'You are hereby requested to explain in writing, within 48 hours, why disciplinary action should not be taken against you for the following:\n\n[describe the issue]\n\nYour reply should be submitted through the Staff Portal.',
+    warning: 'This letter serves as a formal warning regarding:\n\n[describe the issue]\n\nYou are expected to improve immediately. Further breaches may lead to more serious disciplinary action.',
+    final_warning: 'This is a FINAL WARNING regarding:\n\n[describe the issue]\n\nAny further breach of company rules may lead to suspension or termination of your employment.',
+    suspension: 'Following [describe the issue], you are suspended from duty from [start date] to [end date]. During this period you must not carry out company duties.',
+    commendation: 'Management wishes to commend you for [describe the achievement]. Thank you for your excellent work and commitment to RichNation Global Limited.',
+    other: '',
+  };
+  let f;
+  const m = modal('Write official letter', f = form([
+    { name: 'staff_id', label: 'To', type: 'select', required: true, options: staffOptions(dir) },
+    { name: 'kind', label: 'Letter type', type: 'select', options: [['query', 'Query'], ['warning', 'Warning'], ['final_warning', 'Final warning'], ['suspension', 'Suspension'], ['commendation', 'Commendation'], ['other', 'Other']] },
+    { name: 'subject', label: 'Subject', required: true },
+    { name: 'body', label: 'Letter', type: 'textarea', rows: 10, required: true, value: TPL.query },
+  ], { submitText: 'Send letter', onSubmit: async (v) => { if (await act(() => post('/api/admin/letters', v), 'Letter sent.')) { m.close(); rerender(); } } }), { wide: true });
+  f.querySelector('[name=kind]').addEventListener('change', (e) => { f.querySelector('[name=body]').value = TPL[e.target.value]; });
+}
+
+// ---------------- leave ----------------
+async function leaveAdmin({ query }) {
+  const tab = query.get('tab') || 'open';
+  if (tab === 'calendar') {
+    const month = query.get('month') || todayLagos().slice(0, 7);
+    const r = await get('/api/admin/leave/calendar?month=' + month);
+    return h('div', null, pageHead('Leave requests'), leaveTabs(tab),
+      h('input', { type: 'month', value: month, style: { width: 'auto', marginBottom: '12px' }, onchange: (e) => go('#/admin/leave?tab=calendar&month=' + e.target.value) }),
+      table([{ label: 'Staff', key: 'full_name' }, { label: 'Type', render: (l) => cap(l.type) }, { label: 'From', render: (l) => fmtDate(l.start_date) }, { label: 'To', render: (l) => fmtDate(l.end_date) }], r.items, { empty: 'Nobody is on approved leave this month.' }));
+  }
+  const r = await get('/api/admin/leave?status=' + tab);
+  const sup = me().role === 'supervisor';
+  return h('div', null, pageHead('Leave requests'), leaveTabs(tab),
+    table([
+      { label: 'Staff', render: (l) => h('div', null, h('strong', null, l.full_name), h('div', { class: 'small muted' }, l.department_name || '')) },
+      { label: 'Type', render: (l) => cap(l.type) },
+      { label: 'Dates', render: (l) => h('div', { class: 'nowrap' }, `${fmtDate(l.start_date)} – ${fmtDate(l.end_date)}`, h('div', { class: 'small muted' }, `${l.days} working day(s)`)) },
+      { label: 'Reason', render: (l) => h('div', null, l.reason, l.cover_name ? h('div', { class: 'small muted' }, 'Cover: ' + l.cover_name) : null, l.file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(l.file_id); } }, '📎 Attachment') : null, l.supervisor_note ? h('div', { class: 'small muted' }, 'Supervisor: ' + l.supervisor_note) : null) },
+      { label: 'Status', render: (l) => pill(l.status) },
+      tab === 'open' ? { label: '', render: (l) => l.staff_id === me().id ? null : h('div', { class: 'actions' },
+        sup ? (l.status === 'pending' ? h('button', { class: 'btn sm', onclick: () => leaveDecision(l, 'recommend') }, 'Recommend') : null)
+          : [h('button', { class: 'btn sm success', onclick: () => leaveDecision(l, 'approve') }, 'Approve'), h('button', { class: 'btn sm secondary', onclick: () => leaveDecision(l, 'reject') }, 'Reject')]) } : { label: 'Note', key: 'decision_note' },
+    ], r.items, { empty: 'Nothing here.' }));
+}
+const leaveTabs = (t) => tabs([['#/admin/leave', 'Waiting'], ['#/admin/leave?tab=approved', 'Approved'], ['#/admin/leave?tab=rejected', 'Rejected'], ['#/admin/leave?tab=calendar', 'Calendar']], t === 'open' ? '#/admin/leave' : '#/admin/leave?tab=' + t);
+function leaveDecision(l, decision) {
+  const m = modal(`${cap(decision)} leave — ${l.full_name}`, form([{ name: 'note', label: decision === 'reject' ? 'Reason (required)' : 'Note (optional)', type: 'textarea', required: decision === 'reject' }],
+    { submitText: cap(decision), onSubmit: async (v) => { if (await act(() => post(`/api/admin/leave/${l.id}/decide`, { decision, note: v.note }), 'Saved.')) { m.close(); rerender(); } } }));
+}
+
+// ---------------- attendance, tasks, performance, appraisals ----------------
+async function attendanceAdmin({ query }) {
+  const date = query.get('date') || todayLagos();
+  const r = await get('/api/admin/attendance?date=' + date);
+  return h('div', null, pageHead('Attendance', h('input', { type: 'date', value: date, style: { width: 'auto' }, onchange: (e) => go('#/admin/attendance?date=' + e.target.value) })),
+    h('p', { class: 'muted' }, `${r.items.filter((x) => x.clock_in).length} of ${r.items.length} staff clocked in.`),
+    table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'In', render: (a) => a.clock_in || '—' }, { label: 'Out', render: (a) => a.clock_out || '—' },
+      { label: '', render: (a) => (!a.clock_in ? pill('draft', 'Not in') : a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items));
+}
+
+async function tasksAdmin() {
+  const [r, dir] = await Promise.all([get('/api/admin/tasks'), directory()]);
+  const add = () => { const m = modal('Assign task', form([
+    { name: 'assigned_to', label: 'Assign to', type: 'select', required: true, options: staffOptions(dir.filter((s) => s.id !== me().id)) },
+    { name: 'title', label: 'Task', required: true },
+    { name: 'description', label: 'Details', type: 'textarea', rows: 3 },
+    { type: 'row', fields: [{ name: 'due_date', label: 'Due date', type: 'date' }, { name: 'priority', label: 'Priority', type: 'select', options: [['normal', 'Normal'], ['low', 'Low'], ['high', 'High'], ['urgent', 'Urgent']] }] },
+  ], { submitText: 'Assign', onSubmit: async (v) => { if (await act(() => post('/api/admin/tasks', { ...v, due_date: v.due_date || null }), 'Task assigned.')) { m.close(); rerender(); } } })); };
+  return h('div', null, pageHead('Team tasks', h('button', { class: 'btn', onclick: add }, '+ Assign task')),
+    table([{ label: 'Task', key: 'title' }, { label: 'Assigned to', key: 'assignee_name' }, { label: 'Due', render: (t) => fmtDate(t.due_date) }, { label: 'Priority', render: (t) => cap(t.priority) }, { label: 'Status', render: (t) => pill(t.status) },
+      { label: '', render: (t) => t.status === 'done' && t.assigned_to !== me().id ? h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/tasks/${t.id}/status`, { status: 'approved' }), 'Task approved.')) rerender(); } }, 'Approve') : null }], r.items, { empty: 'No tasks yet.' }));
+}
+
+async function performanceAdmin({ query }) {
+  const month = query.get('month') || todayLagos().slice(0, 7);
+  const r = await get('/api/admin/performance?month=' + month);
+  return h('div', null, pageHead('Team performance', h('input', { type: 'month', value: month, style: { width: 'auto' }, onchange: (e) => go('#/admin/performance?month=' + e.target.value) })),
+    r.items[0] ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, '🏆 Top performer (Staff of the Month candidate)'), h('div', { class: 'value' }, r.items[0].full_name), h('div', { class: 'sub' }, `${r.items[0].score}/100 · ${r.items[0].grade}`)) : null,
+    table([{ label: '#', render: (x) => r.items.indexOf(x) + 1 }, { label: 'Staff', render: (x) => `${x.full_name} (${x.staff_no})` }, { label: 'Score', render: (x) => h('strong', null, x.score) },
+      { label: 'Grade', render: (x) => pill(x.score >= 75 ? 'approved' : x.score >= 60 ? 'in_progress' : x.score >= 40 ? 'pending' : 'rejected', x.grade) }, { label: 'Bonus level', render: (x) => (x.bonus_multiplier ? x.bonus_multiplier + '×' : '—') }], r.items),
+    h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Use the bonus level as a guide when entering bonus payments (Payments → New payment → Bonus).'));
+}
+
+async function appraisalsAdmin() {
+  const r = await get('/api/admin/appraisals');
+  return h('div', null, pageHead('Appraisals'),
+    table([{ label: 'Staff', key: 'full_name' }, { label: 'Period', key: 'period' }, { label: 'Self rating', render: (a) => (a.self_rating ? stars(a.self_rating) : '—') }, { label: 'Status', render: (a) => pill(a.status) },
+      { label: '', render: (a) => a.status === 'submitted' && a.staff_id !== me().id ? h('button', { class: 'btn sm', onclick: () => {
+        const rating = starInput(0);
+        const m = modal(`Appraisal — ${a.full_name} (${a.period})`, h('div', null,
+          h('h3', null, 'Self review'), h('p', { style: { whiteSpace: 'pre-wrap' } }, a.self_review),
+          form([{ name: 'manager_review', label: 'Your review (strengths, areas to improve, goals)', type: 'textarea', rows: 6, required: true }],
+            { submitText: 'Complete appraisal', extra: h('label', { class: 'field' }, h('span', null, 'Overall rating'), rating),
+              onSubmit: async (v) => { if (!rating.getValue()) return toast('Choose a rating.', 'error'); if (await act(() => post('/api/admin/appraisals/' + a.id, { ...v, manager_rating: rating.getValue() }), 'Appraisal completed.')) { m.close(); rerender(); } } })), { wide: true });
+      } }, 'Review') : null }], r.items, { empty: 'No appraisals submitted yet.' }));
+}
+
+// ---------------- announcements, policy, departments ----------------
+async function announceAdmin() {
+  const [r, d] = await Promise.all([get('/api/announcements'), depts()]);
+  return h('div', null, pageHead('Announcements'),
+    h('div', { class: 'card' }, h('h3', null, 'New announcement'),
+      form([
+        { name: 'title', label: 'Title', required: true },
+        { name: 'department_id', label: 'Send to', type: 'select', options: [['', 'Everyone'], ...d.departments.map((x) => [x.id, x.name + ' only'])] },
+        { name: 'body', label: 'Message', type: 'textarea', rows: 6, required: true },
+      ], { submitText: 'Publish announcement', onSubmit: async (v, f) => { if (await act(() => post('/api/admin/announcements', { ...v, department_id: v.department_id || null }), 'Announcement published.')) { f.reset(); rerender(); } } })),
+    table([{ label: 'Title', key: 'title' }, { label: 'To', render: (a) => a.department_name || 'Everyone' }, { label: 'Posted', render: (a) => fmtDate(a.created_at, true) }, { label: 'Read by', render: (a) => `${a.read_count ?? 0} staff` }], r.items));
+}
+
+async function policyAdmin({ query }) {
+  const tab = query.get('tab') || 'edit';
+  const t = tabs([['#/admin/policy', 'Edit & publish'], ['#/admin/policy?tab=acceptance', 'Who has accepted']], tab === 'edit' ? '#/admin/policy' : '#/admin/policy?tab=acceptance');
+  if (tab === 'acceptance') {
+    const r = await get('/api/admin/policy/acceptance');
+    const done = r.items.filter((x) => x.accepted_at).length;
+    return h('div', null, pageHead('Company policy'), t, h('p', null, `Version ${r.version}: ${done} of ${r.items.length} staff have accepted.`),
+      table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Accepted', render: (x) => (x.accepted_at ? pill('approved', fmtDate(x.accepted_at, true)) : pill('pending', 'Not yet')) }], r.items));
+  }
+  const { policy } = await get('/api/policy');
+  const title = h('input', { value: policy.title });
+  const note = h('input', { placeholder: 'What changed? (shown to staff)' });
+  const editor = createEditor(policy.content_html);
+  return h('div', null, pageHead('Company policy', h('button', { class: 'btn', onclick: async () => {
+    if (!(await confirmBox('Publish new version?', `This becomes version ${policy.version + 1}. Every staff member must read and accept it before continuing to use the portal.`, { okText: 'Publish' }))) return;
+    if (await act(() => post('/api/admin/policy', { title: title.value, content_html: editor.getHtml(), change_note: note.value }), 'New policy version published.')) rerender();
+  } }, 'Publish new version')), t,
+    h('div', { class: 'card' }, h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Title'), title), h('label', { class: 'field' }, h('span', null, 'Change note'), note)),
+      h('p', { class: 'small muted', style: { margin: 0 } }, `Current version ${policy.version}, published ${fmtDate(policy.published_at)}.`)),
+    editor.el);
+}
+
+async function departmentsAdmin() {
+  cache.depts = null;
+  const d = await depts();
+  const editDept = (x = {}) => { const m = modal(x.id ? 'Rename department' : 'New department', form([{ name: 'name', label: 'Department name', value: x.name, required: true }], { onSubmit: async (v) => { if (await act(() => post('/api/admin/departments', { ...v, id: x.id }), 'Saved.')) { m.close(); rerender(); } } })); };
+  const editPos = (x = {}) => { const m = modal(x.id ? 'Edit position' : 'New position', form([
+    { name: 'title', label: 'Position title', value: x.title, required: true },
+    { name: 'department_id', label: 'Department', type: 'select', value: x.department_id, options: d.departments.map((y) => [y.id, y.name]) },
+    { name: 'job_description', label: 'Job description (duties, targets, reporting line)', type: 'textarea', rows: 8, value: x.job_description },
+  ], { onSubmit: async (v) => { if (await act(() => post('/api/admin/positions', { ...v, id: x.id }), 'Saved.')) { m.close(); rerender(); } } }), { wide: true }); };
+  return h('div', null, pageHead('Departments & job descriptions', h('button', { class: 'btn secondary', onclick: () => editDept() }, '+ Department'), h('button', { class: 'btn', onclick: () => editPos() }, '+ Position')),
+    d.departments.map((dep) => h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h3', null, `${dep.name} `, h('span', { class: 'muted small' }, `(${dep.staff_count} staff)`)), h('button', { class: 'btn sm ghost', onclick: () => editDept(dep) }, 'Rename')),
+      h('ul', { class: 'list' }, d.positions.filter((p) => p.department_id === dep.id).map((p) => h('li', { style: { cursor: 'pointer' }, onclick: () => editPos(p) },
+        h('span', null, h('strong', null, p.title), h('div', { class: 'small muted' }, (p.job_description || '').slice(0, 140))), '✎')))
+    )));
+}
+
+// ---------------- tickets, suggestions, feedback, audit, settings ----------------
+async function ticketsAdmin({ params }) {
+  if (params.id) return ticketPage(params.id, '#/admin/tickets');
+  const r = await get('/api/tickets?all=1');
+  return h('div', null, pageHead('Support tickets'),
+    table([{ label: '#', key: 'id' }, { label: 'From', key: 'full_name' }, { label: 'Category', key: 'category' }, { label: 'Subject', key: 'subject' }, { label: 'Replies', key: 'replies' }, { label: 'Status', render: (t) => pill(t.status) }, { label: 'Updated', render: (t) => timeAgo(t.updated_at) }],
+      r.items, { onRow: (t) => go('#/admin/tickets/' + t.id), empty: 'No tickets.' }));
+}
+
+async function suggestionsAdmin() {
+  const r = await get('/api/admin/suggestions');
+  return h('div', null, pageHead('Anonymous suggestions'), h('div', { class: 'alert info' }, 'These messages are anonymous by design — the portal does not store who sent them.'),
+    r.items.length ? r.items.map((s) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('strong', null, `${s.category} · ${fmtDate(s.created_at)}`),
+      h('select', { style: { width: 'auto' }, onchange: (e) => act(() => post('/api/admin/suggestions/' + s.id, { status: e.target.value }), 'Updated.') }, ['new', 'reviewed', 'actioned'].map((x) => h('option', { value: x, selected: x === s.status }, cap(x))))),
+      h('p', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, s.body))) : h('div', { class: 'card empty' }, 'No suggestions yet.'));
+}
+
+async function feedbackAdmin() {
+  const r = await get('/api/admin/feedback');
+  const avg = r.items.length ? (r.items.reduce((a, f) => a + f.rating, 0) / r.items.length).toFixed(1) : '—';
+  return h('div', null, pageHead('Staff reviews'), h('p', null, `Average rating: ${avg} ★ from ${r.items.length} review(s).`),
+    table([{ label: 'Date', render: (f) => fmtDate(f.created_at) }, { label: 'Staff', key: 'full_name' }, { label: 'About', render: (f) => cap(f.topic) }, { label: 'Rating', render: (f) => stars(f.rating) }, { label: 'Review', key: 'body' }], r.items));
+}
+
+async function auditAdmin({ query }) {
+  const action = query.get('action') || '';
+  const r = await get('/api/admin/audit' + (action ? '?action=' + encodeURIComponent(action) : ''));
+  return h('div', null, pageHead('Audit log',
+    h('select', { style: { width: 'auto' }, onchange: (e) => go('#/admin/audit' + (e.target.value ? '?action=' + e.target.value : '')) },
+      [['', 'All actions'], ['auth', 'Logins'], ['payment', 'Payments'], ['withdrawal', 'Withdrawals'], ['strike', 'Strikes'], ['staff', 'Staff changes'], ['report', 'Reports'], ['settings', 'Settings'], ['policy', 'Policy'], ['bank', 'Bank changes']].map(([v, l]) => h('option', { value: v, selected: v === action }, l)))),
+    h('div', { class: 'alert info' }, '🔒 This record cannot be edited or deleted by anyone, including the Super Admin.'),
+    table([{ label: 'When', render: (a) => fmtDate(a.created_at, true), nowrap: true }, { label: 'Who', render: (a) => a.actor_name || 'System' }, { label: 'Action', key: 'action' }, { label: 'Item', render: (a) => (a.entity ? `${a.entity} #${a.entity_id ?? ''}` : '') }, { label: 'Details', render: (a) => h('span', { class: 'small' }, (a.details || '').slice(0, 160)) }, { label: 'IP', key: 'ip' }], r.items));
+}
+
+async function settingsAdmin() {
+  const { settings: s } = await get('/api/admin/settings');
+  const k = (key) => Number(s[key]) / 100;
+  return h('div', null, pageHead('System settings'),
+    h('div', { class: 'card' }, form([
+      { name: 'company_name', label: 'Company name', value: s.company_name },
+      { type: 'row', fields: [
+        { name: 'min_withdrawal', label: 'Minimum withdrawal (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Staff can withdraw once their balance reaches this.' },
+        { name: 'dual_approval', label: 'Two approvals needed from (₦)', type: 'number', value: k('dual_approval_kobo'), help: 'Withdrawals this big need two different approvers.' }] },
+      { type: 'row', fields: [
+        { name: 'strike_limit', label: 'Strikes before management takeover', type: 'number', value: s.strike_limit },
+        { name: 'strike_expiry_days', label: 'Strike expires after (days)', type: 'number', value: s.strike_expiry_days }] },
+      { type: 'row', fields: [
+        { name: 'work_start_time', label: 'Work starts at (HH:MM)', value: s.work_start_time },
+        { name: 'late_after_minutes', label: 'Late after (minutes)', type: 'number', value: s.late_after_minutes }] },
+      { type: 'row', fields: [
+        { name: 'monthly_report_due_day', label: 'Monthly report due (day of next month)', type: 'number', value: s.monthly_report_due_day },
+        { name: 'ai_daily_limit', label: 'Assistant questions per staff per day', type: 'number', value: s.ai_daily_limit }] },
+      { type: 'row', fields: [
+        { name: 'leave_annual_days', label: 'Annual leave days', type: 'number', value: s.leave_annual_days },
+        { name: 'leave_sick_days', label: 'Sick leave days', type: 'number', value: s.leave_sick_days }] },
+      { type: 'row', fields: [
+        { name: 'leave_casual_days', label: 'Casual leave days', type: 'number', value: s.leave_casual_days },
+        { name: 'leave_compassionate_days', label: 'Compassionate leave days', type: 'number', value: s.leave_compassionate_days }] },
+      { type: 'row', fields: [
+        { name: 'leave_maternity_days', label: 'Maternity leave days', type: 'number', value: s.leave_maternity_days },
+        { name: 'leave_paternity_days', label: 'Paternity leave days', type: 'number', value: s.leave_paternity_days }] },
+      { name: 'leave_study_days', label: 'Study leave days', type: 'number', value: s.leave_study_days },
+      { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
+    ], { submitText: 'Save settings', onSubmit: async (v) => {
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0' };
+      delete body.min_withdrawal; delete body.dual_approval;
+      if (await act(() => put('/api/admin/settings', body), 'Settings saved.')) rerender();
+    } })));
+}
+
+export const adminRoutes = [
+  ['/admin', overview],
+  ['/admin/staff', staffList],
+  ['/admin/staff/:id', staffDetail],
+  ['/admin/reports', reportsQueue],
+  ['/admin/reports/:id', reviewPage],
+  ['/admin/payments', paymentsPage],
+  ['/admin/withdrawals', withdrawalsPage],
+  ['/admin/discipline', disciplinePage],
+  ['/admin/leave', leaveAdmin],
+  ['/admin/attendance', attendanceAdmin],
+  ['/admin/tasks', tasksAdmin],
+  ['/admin/performance', performanceAdmin],
+  ['/admin/appraisals', appraisalsAdmin],
+  ['/admin/announce', announceAdmin],
+  ['/admin/policy', policyAdmin],
+  ['/admin/departments', departmentsAdmin],
+  ['/admin/tickets', ticketsAdmin],
+  ['/admin/tickets/:id', ticketsAdmin],
+  ['/admin/suggestions', suggestionsAdmin],
+  ['/admin/feedback', feedbackAdmin],
+  ['/admin/audit', auditAdmin],
+  ['/admin/settings', settingsAdmin],
+];

@@ -1,0 +1,635 @@
+// Staff pages.
+import {
+  h, mount, naira, fmtDate, timeAgo, todayLagos, isoWeek, cap, pill, stars, initials, ROLE_LABEL,
+  toast, modal, confirmBox, form, table, tabs, starInput, spinner, pageHead,
+} from './ui.js';
+import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout } from './api.js';
+import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
+import { state, setCounts, rerender } from './app.js';
+
+const go = (hash) => (location.hash = hash);
+const user = () => state.me.user;
+
+// ---------------- policy gate (must accept before using the portal) ----------------
+export async function policyGate(onAccepted) {
+  const { policy } = await get('/api/policy');
+  const agree = h('input', { type: 'checkbox' });
+  const btn = h('button', { class: 'btn', disabled: true }, 'I have read and I accept');
+  const content = h('div', { class: 'doc-view policy-content', html: policy.content_html });
+  let scrolled = false;
+  const check = () => (btn.disabled = !(agree.checked && scrolled));
+  content.addEventListener('scroll', () => { if (content.scrollTop + content.clientHeight >= content.scrollHeight - 40) { scrolled = true; check(); } });
+  agree.addEventListener('change', check);
+  setTimeout(() => { if (content.scrollHeight <= content.clientHeight + 40) { scrolled = true; check(); } }, 300);
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    if (await act(() => post('/api/policy/accept', { version: policy.version, agree: true }), 'Thank you. Welcome to the portal.')) onAccepted();
+    else btn.disabled = false;
+  });
+  return h('div', { style: { maxWidth: '900px', margin: '30px auto', padding: '0 16px' } },
+    h('div', { class: 'card' },
+      h('h1', null, policy.title),
+      h('p', { class: 'muted' }, `Version ${policy.version} · ${fmtDate(policy.published_at)}. Please read to the end, then accept to continue.`),
+      content,
+      h('label', { class: 'check', style: { margin: '16px 0' } }, agree, h('span', null, 'I have read, understood and agree to follow the company policy and rules.')),
+      h('div', { class: 'actions' }, btn, h('button', { class: 'btn secondary', onclick: logout }, 'Log out'))));
+}
+
+// ---------------- dashboard ----------------
+async function dashboard() {
+  const d = await get('/api/dashboard');
+  const u = user();
+  const pct = Math.min(100, Math.round((d.balance_kobo / d.min_withdrawal_kobo) * 100));
+  const reportBox = {
+    missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
+    draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
+    returned: ['warn', 'Your daily report was returned for correction.', 'Fix it now', '#/reports'],
+    pending: ['info', 'Today’s daily report is submitted and waiting for review.', null],
+    approved: ['success', 'Today’s daily report has been approved. Well done!', null],
+  }[d.daily_report_status] || ['info', '', null];
+
+  const clockWrap = h('div');
+  const drawClock = (att) => mount(clockWrap,
+    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); drawClock({ clock_in: r.time }); } } }, '⏰ Clock in')
+      : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'out' })); if (r) drawClock({ ...att, clock_out: r.time }); } }, 'Clock out'))
+        : h('span', { class: 'muted' }, `Today: ${att.clock_in} – ${att.clock_out}`));
+  drawClock(d.attendance);
+
+  return h('div', null,
+    h('div', { class: 'page-head' },
+      h('div', null, h('h1', null, `Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, ${u.full_name.split(' ')[0]}`),
+        h('div', { class: 'muted' }, `${fmtDate(d.today)} · ${u.position_title || ROLE_LABEL[u.role]}${u.department_name ? ' · ' + u.department_name : ''}`)),
+      clockWrap),
+    d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
+    reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
+    h('div', { class: 'grid grid-4' },
+      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Wallet balance'), h('div', { class: 'value' }, naira(d.balance_kobo)),
+        h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: pct + '%' } })),
+        h('div', { class: 'sub' }, d.balance_kobo >= d.min_withdrawal_kobo ? 'You can withdraw now' : `${pct}% of ${naira(d.min_withdrawal_kobo)} minimum`)),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, naira(d.pending_payments_kobo)), h('div', { class: 'sub' }, `${d.pending_payments_count} payment(s) from management`)),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, naira(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet →'))),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strikes'), h('div', { class: 'strikes-meter', style: { marginTop: '8px' } },
+        Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))), h('div', { class: 'sub' }, d.strikes ? h('a', { href: '#/strikes' }, 'View details →') : 'Clean record — keep it up!'))),
+    h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'My tasks'), h('a', { href: '#/tasks' }, 'All tasks')),
+        d.tasks.length ? h('ul', { class: 'list' }, d.tasks.map((t) => h('li', null, h('span', null, t.title), h('span', { class: 'actions' }, t.due_date ? h('span', { class: 'small muted' }, 'Due ' + fmtDate(t.due_date)) : null, pill(t.status))))) : h('p', { class: 'muted' }, 'No open tasks.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Announcements'), h('a', { href: '#/announcements' }, 'All')),
+        d.announcements.length ? h('ul', { class: 'list' }, d.announcements.map((a) => h('li', null, h('a', { href: '#/announcements' }, a.title), a.is_read ? h('span', { class: 'small muted' }, timeAgo(a.created_at)) : pill('open', 'New')))) : h('p', { class: 'muted' }, 'No announcements.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Leave'), h('a', { href: '#/leave' }, 'Request leave')),
+        d.leave.length ? h('ul', { class: 'list' }, d.leave.map((l) => h('li', null, h('span', null, `${cap(l.type)}: ${fmtDate(l.start_date)} – ${fmtDate(l.end_date)}`), pill(l.status)))) : h('p', { class: 'muted' }, 'No upcoming leave.')),
+      h('div', { class: 'card' }, h('h3', null, 'Quick actions'),
+        h('div', { class: 'actions' },
+          h('a', { class: 'btn', href: '#/reports/new?type=daily' }, '📝 Daily report'),
+          h('a', { class: 'btn secondary', href: '#/reports/new?type=weekly' }, 'Weekly report'),
+          h('a', { class: 'btn secondary', href: '#/reports/new?type=monthly' }, 'Monthly report'),
+          h('a', { class: 'btn secondary', href: '#/messages' }, '💬 Messages'),
+          h('a', { class: 'btn secondary', href: '#/support' }, '🛟 Get help')))));
+}
+
+// ---------------- reports ----------------
+function periodFor(type, date = todayLagos()) {
+  return { daily: date, weekly: isoWeek(date), monthly: date.slice(0, 7), yearly: date.slice(0, 4) }[type];
+}
+
+async function reportsList({ query }) {
+  const type = query.get('type') || '';
+  const r = await get('/api/reports' + (type ? '?type=' + type : ''));
+  return h('div', null,
+    pageHead('My reports',
+      h('a', { class: 'btn', href: '#/reports/new?type=daily' }, '+ Daily'),
+      h('a', { class: 'btn secondary', href: '#/reports/new?type=weekly' }, '+ Weekly'),
+      h('a', { class: 'btn secondary', href: '#/reports/new?type=monthly' }, '+ Monthly'),
+      h('a', { class: 'btn secondary', href: '#/reports/new?type=yearly' }, '+ Yearly')),
+    tabs([['#/reports', 'All'], ['#/reports?type=daily', 'Daily'], ['#/reports?type=weekly', 'Weekly'], ['#/reports?type=monthly', 'Monthly'], ['#/reports?type=yearly', 'Yearly']], '#/reports' + (type ? '?type=' + type : '')),
+    table([
+      { label: 'Type', render: (x) => cap(x.type) },
+      { label: 'Period', key: 'period', nowrap: true },
+      { label: 'Title', render: (x) => x.title || '—' },
+      { label: 'Status', render: (x) => pill(x.status) },
+      { label: 'On time', render: (x) => (x.on_time === null ? '—' : x.on_time ? '✔' : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
+      { label: 'Rating', render: (x) => (x.rating ? stars(x.rating) : '—') },
+      { label: 'Submitted', render: (x) => fmtDate(x.submitted_at, true), nowrap: true },
+    ], r.items, { onRow: (x) => go('#/reports/' + x.id), empty: 'No reports yet. Start with today’s daily report.' }));
+}
+
+async function reportEditor({ params, query }) {
+  let report;
+  if (params.id) {
+    report = (await get('/api/reports/' + params.id)).report;
+    if (!['draft', 'returned'].includes(report.status) || report.staff_id !== user().id) return reportView(report);
+  } else {
+    const type = ['daily', 'weekly', 'monthly', 'yearly'].includes(query.get('type')) ? query.get('type') : 'daily';
+    report = { type, period: periodFor(type), title: '', content_html: TEMPLATES[type], attachments: [], files: [], status: 'new' };
+  }
+  let id = report.id || null;
+  let dirty = false;
+  const status = h('span', { class: 'small muted' }, id ? 'Saved' : 'Not saved yet');
+  const title = h('input', { value: report.title, placeholder: `${cap(report.type)} report title (optional)`, maxlength: 200 });
+  const periodInput = report.status === 'new'
+    ? h('input', { type: report.type === 'daily' ? 'date' : report.type === 'monthly' ? 'month' : report.type === 'weekly' ? 'week' : 'number', value: report.period, max: report.type === 'yearly' ? report.period : periodFor(report.type), onchange: () => { dirty = true; } })
+    : h('input', { value: report.period, disabled: true });
+  let files = [...(report.files || [])];
+  const filesBox = h('div', { class: 'actions' });
+  const drawFiles = () => mount(filesBox, files.map((f) => h('span', { class: 'pill' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, '📎 ' + f.filename), ' ',
+    h('a', { href: '#', 'aria-label': 'Remove', onclick: (e) => { e.preventDefault(); files = files.filter((x) => x.id !== f.id); dirty = true; drawFiles(); } }, '✕'))),
+    h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => {
+      if (files.length >= 10) return toast('Maximum 10 attachments.', 'error');
+      const file = await pickFile(); if (!file) return;
+      const up = await act(() => uploadFile(file, 'report'), 'File attached.'); if (up) { files.push(up); dirty = true; drawFiles(); }
+    } }, '📎 Attach file'));
+  drawFiles();
+  const editor = createEditor(report.content_html, { onChange: () => { dirty = true; status.textContent = 'Unsaved changes'; } });
+
+  async function save(quiet = false) {
+    const body = { type: report.type, period: periodInput.value, title: title.value, content_html: editor.getHtml(), attachments: files.map((f) => f.id) };
+    const r = await act(() => (id ? put('/api/reports/' + id, body) : post('/api/reports', body)), quiet ? null : 'Draft saved.');
+    if (r) { id = r.id; dirty = false; status.textContent = 'Saved ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); periodInput.disabled = true; }
+    return r;
+  }
+  const timer = setInterval(() => { if (!document.body.contains(editor.paper)) return clearInterval(timer); if (dirty && id) save(true); }, 30000);
+
+  const aiBtn = state.me.ai_enabled ? h('button', { class: 'btn secondary', type: 'button', onclick: () => aiDraft(report.type, editor) }, '🤖 Help me write') : null;
+
+  return h('div', null,
+    pageHead(`${cap(report.type)} report`, status, aiBtn,
+      h('button', { class: 'btn secondary', onclick: () => save() }, 'Save draft'),
+      h('button', { class: 'btn', onclick: async () => {
+        if (!(await confirmBox('Submit report?', 'After you submit, the report is locked and sent to management for review.', { okText: 'Submit' }))) return;
+        const s = await save(true); if (!s) return;
+        const r = await act(() => post(`/api/reports/${id}/submit`));
+        if (r) { toast(r.on_time ? 'Report submitted on time. Thank you!' : 'Report submitted (after the deadline).', r.on_time ? 'success' : 'info'); go('#/reports/' + id); }
+      } }, 'Submit report')),
+    report.status === 'returned' ? h('div', { class: 'alert warn' }, h('strong', null, 'Returned for correction: '), report.review_note) : null,
+    h('div', { class: 'card' },
+      h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Period'), periodInput), h('label', { class: 'field' }, h('span', null, 'Title'), title)),
+      h('div', { class: 'field' }, h('span', { style: { fontWeight: 600, fontSize: '0.88rem' } }, 'Attachments'), filesBox)),
+    editor.el,
+    id && report.status === 'draft' ? h('div', { style: { marginTop: '12px' } }, h('button', { class: 'btn ghost', onclick: async () => { if (await confirmBox('Delete draft?', 'This draft will be deleted.', { danger: true, okText: 'Delete' }) && (await act(() => del('/api/reports/' + id), 'Draft deleted.'))) go('#/reports'); } }, 'Delete draft')) : null);
+}
+
+function aiDraft(type, editor) {
+  const notes = h('textarea', { rows: 8, placeholder: 'Write your rough notes here, e.g.\n- called 25 customers, 6 placed orders\n- delivery van broke down at noon\n- tomorrow: follow up 10 leads' });
+  const out = h('div');
+  const m = modal('🤖 Help me write my report', h('div', null,
+    h('p', { class: 'muted' }, 'Write quick notes. The assistant arranges them into a clear report. Always check it before submitting — you are responsible for what you submit.'),
+    notes, out,
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '10px' } },
+      h('button', { class: 'btn', onclick: async (e) => {
+        e.target.disabled = true; mount(out, spinner());
+        const r = await act(() => api('POST', '/api/assistant', { mode: 'draft', message: notes.value, report_type: type }));
+        e.target.disabled = false;
+        if (!r) return mount(out);
+        const html = r.reply.split('\n').map((line) => {
+          const t = line.trim(); if (!t) return '';
+          const esc = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\*\*/g, '');
+          if (/^#+\s|^[A-Z][A-Za-z /]+:$/.test(t)) return `<h2>${esc.replace(/^#+\s*/, '').replace(/:$/, '')}</h2>`;
+          if (/^[-*•]\s/.test(t)) return `<ul><li>${esc.replace(/^[-*•]\s*/, '')}</li></ul>`;
+          return `<p>${esc}</p>`;
+        }).join('').replace(/<\/ul><ul>/g, '');
+        mount(out, h('div', { class: 'doc-view', style: { minHeight: 'auto', padding: '20px', margin: '12px 0' }, html }),
+          h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: () => { editor.setHtml(html); m.close(); toast('Draft inserted. Please check it carefully.', 'success'); } }, 'Use this text')));
+      } }, 'Arrange my notes'))), { wide: true });
+}
+
+function reportView(report) {
+  const isOwner = report.staff_id === user().id;
+  return h('div', null,
+    pageHead(`${cap(report.type)} report · ${report.period}`,
+      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, '⬇ Download Word'),
+      h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print / PDF'),
+      isOwner ? h('a', { class: 'btn ghost', href: '#/reports' }, '← My reports') : null),
+    h('div', { class: 'card no-print' },
+      h('div', { class: 'actions', style: { justifyContent: 'space-between' } },
+        h('div', { class: 'actions' }, pill(report.status), report.on_time === 0 ? pill('rejected', 'Submitted late') : report.on_time === 1 ? pill('approved', 'On time') : null, report.rating ? stars(report.rating) : null),
+        report.reviewer_name ? h('span', { class: 'small muted' }, `Reviewed by ${report.reviewer_name} · ${fmtDate(report.reviewed_at, true)}`) : null),
+      report.review_note ? h('div', { class: 'alert ' + (report.status === 'approved' ? 'success' : 'warn'), style: { marginTop: '12px', marginBottom: 0 } }, h('strong', null, 'Management note: '), report.review_note) : null,
+      report.files?.length ? h('div', { class: 'actions', style: { marginTop: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, '📎 ' + f.filename))) : null),
+    docView(report));
+}
+
+// ---------------- tasks ----------------
+async function tasksPage() {
+  const r = await get('/api/tasks');
+  const next = { todo: 'in_progress', in_progress: 'done' };
+  return h('div', null, pageHead('My tasks'),
+    table([
+      { label: 'Task', render: (t) => h('div', null, h('strong', null, t.title), t.description ? h('div', { class: 'small muted' }, t.description) : null) },
+      { label: 'Priority', render: (t) => pill(t.priority === 'urgent' || t.priority === 'high' ? 'rejected' : 'draft', cap(t.priority)) },
+      { label: 'Due', render: (t) => fmtDate(t.due_date), nowrap: true },
+      { label: 'From', key: 'assigned_by_name' },
+      { label: 'Status', render: (t) => pill(t.status) },
+      { label: '', render: (t) => next[t.status] ? h('button', { class: 'btn sm', onclick: async (e) => { e.stopPropagation(); if (await act(() => post(`/api/tasks/${t.id}/status`, { status: next[t.status] }), 'Task updated.')) rerender(); } }, t.status === 'todo' ? 'Start' : 'Mark done') : null },
+    ], r.items, { empty: 'No tasks assigned to you.' }));
+}
+
+// ---------------- wallet ----------------
+async function walletPage() {
+  const w = await get('/api/wallet');
+  const can = !w.frozen && w.has_bank && w.balance_kobo >= w.min_withdrawal_kobo;
+  const openWd = w.withdrawals.some((x) => ['pending', 'approved', 'processing'].includes(x.status));
+  const withdraw = () => {
+    const m = modal('Withdraw money', form([
+      { name: 'amount', label: 'Amount (₦)', type: 'number', required: true, min: w.min_withdrawal_kobo / 100, maxv: w.balance_kobo / 100, step: '0.01', value: Math.floor(w.balance_kobo / 100), help: `Available: ${naira(w.balance_kobo)}. Minimum: ${naira(w.min_withdrawal_kobo)}. Paid to the bank account on your profile after Finance approves.` },
+    ], { submitText: 'Request withdrawal', onSubmit: async (v) => { if (await act(() => post('/api/wallet/withdraw', { amount: v.amount }), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); } } }));
+  };
+  return h('div', null,
+    pageHead('My wallet', h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, '🏦 Withdraw')),
+    w.frozen ? h('div', { class: 'alert danger' }, 'Your wallet is frozen while management reviews your 3-strike case.') : null,
+    !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can withdraw (HR must approve them).') : null,
+    openWd ? h('div', { class: 'alert info' }, 'You have a withdrawal in progress. You can request another once it is finished.') : null,
+    h('div', { class: 'grid grid-3' },
+      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, naira(w.balance_kobo)),
+        h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: Math.min(100, (w.balance_kobo / w.min_withdrawal_kobo) * 100) + '%' } })),
+        h('div', { class: 'sub' }, `Minimum withdrawal ${naira(w.min_withdrawal_kobo)}`)),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, naira(w.pending_payments.reduce((a, p) => a + p.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, naira(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
+    w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),
+      table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => naira(p.amount_kobo) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
+    h('h3', { style: { marginTop: '20px' } }, 'Withdrawals'),
+    table([
+      { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
+      { label: 'Amount', right: true, render: (x) => naira(x.amount_kobo) },
+      { label: 'Status', render: (x) => pill(x.status) },
+      { label: 'Reference / note', render: (x) => x.paid_ref || x.note || '—' },
+    ], w.withdrawals, { empty: 'No withdrawals yet.' }),
+    h('div', { class: 'card-head', style: { marginTop: '20px' } }, h('h3', null, 'Statement'), h('button', { class: 'btn sm secondary', onclick: () => print() }, '🖨 Print statement')),
+    table([
+      { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
+      { label: 'Description', key: 'description' },
+      { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, naira(x.amount_kobo)) : '') },
+      { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, naira(-x.amount_kobo)) : '') },
+    ], w.ledger, { empty: 'No money movements yet.' }));
+}
+
+// ---------------- performance ----------------
+async function performancePage({ query }) {
+  const month = query.get('month') || todayLagos().slice(0, 7);
+  const { performance: p } = await get('/api/performance?month=' + month);
+  const monthInput = h('input', { type: 'month', value: month, max: todayLagos().slice(0, 7), style: { width: 'auto' }, onchange: (e) => go('#/performance?month=' + e.target.value) });
+  if (!p) return h('div', null, pageHead('My performance', monthInput), h('div', { class: 'card empty' }, 'No data for this month.'));
+  const bar = (label, part) => h('div', { style: { marginBottom: '14px' } },
+    h('div', { class: 'actions', style: { justifyContent: 'space-between' } }, h('strong', null, label), h('span', { class: 'mono' }, `${part.score} / ${part.max}`)),
+    h('div', { class: 'progress' }, h('div', { style: { width: (part.score / part.max) * 100 + '%' } })),
+    h('div', { class: 'small muted' }, part.detail));
+  return h('div', null, pageHead('My performance', monthInput),
+    h('div', { class: 'grid grid-3' },
+      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Score'), h('div', { class: 'value' }, p.score + ' / 100'), h('div', { class: 'sub' }, p.grade)),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Bonus level'), h('div', { class: 'value' }, p.bonus_multiplier ? p.bonus_multiplier + '×' : 'None'), h('div', { class: 'sub' }, 'Used by management to decide bonuses')),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strike deduction'), h('div', { class: 'value' }, '−' + p.parts.strikes.penalty), h('div', { class: 'sub' }, p.parts.strikes.detail))),
+    h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'How your score is made'),
+      bar('Reports on time', p.parts.submission), bar('Report quality', p.parts.quality), bar('Tasks done on time', p.parts.tasks), bar('Attendance', p.parts.attendance),
+      h('p', { class: 'small muted' }, 'Grades: 90+ Excellent (1.5×) · 75+ Very good (1.2×) · 60+ Good (1.0×) · 40+ Needs improvement (0.5×) · below 40 Poor.')));
+}
+
+// ---------------- leave ----------------
+async function leavePage() {
+  const [r, dir] = await Promise.all([get('/api/leave'), get('/api/directory')]);
+  const types = state.me.leave_types;
+  const newReq = () => {
+    let fileId = null;
+    const fileBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile('.pdf,image/*'); if (!f) return; const up = await act(() => uploadFile(f, 'leave'), 'Attached.'); if (up) { fileId = up.id; fileBtn.textContent = '📎 ' + up.filename; } } }, '📎 Attach doctor’s note / proof');
+    const m = modal('Request leave or permission', form([
+      { name: 'type', label: 'Type', type: 'select', options: types.map((t) => [t.key, t.label]), required: true },
+      { type: 'row', fields: [{ name: 'start_date', label: 'From', type: 'date', required: true, value: todayLagos() }, { name: 'end_date', label: 'To (last day of leave)', type: 'date', required: true, value: todayLagos() }] },
+      { name: 'reason', label: 'Reason', type: 'textarea', required: true, rows: 3 },
+      { name: 'cover_staff_id', label: 'Colleague who will cover your work', type: 'select', options: [['', '— Choose —'], ...dir.items.filter((s) => s.id !== user().id).map((s) => [s.id, `${s.full_name} (${s.department_name || '—'})`])] },
+    ], { submitText: 'Send request', extra: h('div', { style: { marginBottom: '10px' } }, fileBtn),
+      onSubmit: async (v) => { if (await act(() => post('/api/leave', { ...v, cover_staff_id: v.cover_staff_id || null, file_id: fileId }), 'Leave request sent.')) { m.close(); rerender(); } } }));
+  };
+  return h('div', null,
+    pageHead('Leave & permission', h('button', { class: 'btn', onclick: newReq, disabled: user().status === 'restricted' }, '+ New request')),
+    h('div', { class: 'grid grid-4' }, r.balances.filter((b) => ['annual', 'sick', 'casual'].includes(b.key) || b.used).map((b) =>
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, b.label), h('div', { class: 'value' }, `${b.left}`), h('div', { class: 'sub' }, `of ${b.allowed} days left this year`)))),
+    h('h3', { style: { marginTop: '20px' } }, 'My requests'),
+    table([
+      { label: 'Type', render: (l) => cap(l.type) },
+      { label: 'Dates', render: (l) => `${fmtDate(l.start_date)} – ${fmtDate(l.end_date)}`, nowrap: true },
+      { label: 'Days', key: 'days' },
+      { label: 'Cover', render: (l) => l.cover_name || '—' },
+      { label: 'Status', render: (l) => pill(l.status) },
+      { label: 'Note', render: (l) => l.decision_note || l.supervisor_note || '—' },
+      { label: '', render: (l) => ['pending', 'recommended'].includes(l.status) ? h('button', { class: 'btn sm secondary', onclick: async () => { if (await act(() => post(`/api/leave/${l.id}/cancel`), 'Request cancelled.')) rerender(); } }, 'Cancel') : null },
+    ], r.items, { empty: 'No leave requests yet.' }));
+}
+
+// ---------------- attendance ----------------
+async function attendancePage({ query }) {
+  const month = query.get('month') || todayLagos().slice(0, 7);
+  const r = await get('/api/attendance?month=' + month);
+  return h('div', null, pageHead('My attendance', h('input', { type: 'month', value: month, style: { width: 'auto' }, onchange: (e) => go('#/attendance?month=' + e.target.value) })),
+    table([{ label: 'Day', render: (a) => fmtDate(a.day) }, { label: 'Clock in', key: 'clock_in' }, { label: 'Clock out', render: (a) => a.clock_out || '—' }, { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month. Clock in from your dashboard.' }));
+}
+
+// ---------------- messages ----------------
+let liveOff = null;
+async function messagesPage({ params }) {
+  const [convs, dir] = await Promise.all([get('/api/chat'), get('/api/directory')]);
+  const activeId = params.id ? Number(params.id) : null;
+  const listEl = h('div', { class: 'chat-list' });
+  const mainEl = h('div', { class: 'chat-main' });
+  const wrap = h('div', { class: 'chat' + (activeId ? ' has-active' : '') }, listEl, mainEl);
+  const drawList = (items) => mount(listEl,
+    h('div', { style: { padding: '10px' } }, h('button', { class: 'btn block', onclick: newChat }, '+ New chat')),
+    items.map((c) => h('div', { class: 'item' + (c.id === activeId ? ' active' : ''), onclick: () => go('#/messages/' + c.id) },
+      h('span', { class: 'avatar' }, c.kind === 'direct' ? initials(c.title) : c.kind === 'company' ? '📣' : '👥'),
+      h('div', { class: 'meta' }, h('div', { style: { fontWeight: 600 } }, c.title), h('div', { class: 'small muted' }, c.last_body || 'No messages yet')),
+      c.unread ? h('span', { class: 'pill orange' }, c.unread) : null)));
+  drawList(convs.items);
+
+  function newChat() {
+    const search = h('input', { placeholder: 'Search staff by name…' });
+    const results = h('ul', { class: 'list' });
+    const draw = () => mount(results, dir.items.filter((s) => s.id !== user().id && s.full_name.toLowerCase().includes(search.value.toLowerCase())).slice(0, 30).map((s) =>
+      h('li', { style: { cursor: 'pointer' }, onclick: async () => { const r = await act(() => post('/api/chat/direct', { staff_id: s.id })); if (r) { m.close(); go('#/messages/' + r.id); } } },
+        h('span', null, h('strong', null, s.full_name), h('div', { class: 'small muted' }, `${s.position_title || ROLE_LABEL[s.role]} · ${s.department_name || ''}`)), '›')));
+    search.addEventListener('input', draw);
+    draw();
+    const m = modal('Start a chat', h('div', null, search, results));
+  }
+
+  if (!activeId) {
+    mount(mainEl, h('div', { class: 'empty', style: { margin: 'auto' } }, 'Choose a conversation or start a new chat.'));
+    return h('div', null, pageHead('Messages'), wrap);
+  }
+
+  const data = await get(`/api/chat/${activeId}/messages`);
+  const conv = convs.items.find((c) => c.id === activeId) || { title: data.conversation.name };
+  const msgsEl = h('div', { class: 'chat-msgs' });
+  let lastId = 0;
+  const addMsg = (m) => {
+    if (m.id <= lastId) return;
+    lastId = m.id;
+    const me = m.sender_id === user().id;
+    msgsEl.append(h('div', { class: 'msg' + (me ? ' me' : '') },
+      data.conversation.kind !== 'direct' ? h('div', { class: 'who' }, m.sender_name) : null,
+      m.body,
+      m.file_id ? h('div', null, h('a', { href: '#', style: { color: 'inherit', textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); openFile(m.file_id); } }, '📎 ' + (m.filename || 'Attachment'))) : null,
+      h('div', { class: 'time' }, timeAgo(m.created_at))));
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+  };
+  data.items.forEach(addMsg);
+  setCounts({ messages: Math.max(0, state.unread.messages - (conv.unread || 0)) });
+
+  const canPost = !data.conversation.admin_only_post || ['super_admin', 'admin', 'hr'].includes(user().role);
+  const input = h('textarea', { placeholder: canPost ? 'Type a message…' : 'Only management can post here.', disabled: !canPost, maxlength: 4000 });
+  const send = async (fileId = null) => {
+    const body = input.value.trim();
+    if (!body && !fileId) return;
+    input.value = '';
+    const r = await act(() => post(`/api/chat/${activeId}/messages`, { body, file_id: fileId }));
+    if (r) addMsg({ ...r.message, filename: r.message.file_id ? 'Attachment' : null });
+    else input.value = body;
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+  liveOff?.();
+  liveOff = onLive((d) => {
+    if (d.type !== 'message') return;
+    if (!document.body.contains(msgsEl)) { liveOff?.(); return; }
+    if (d.message.conversation_id === activeId) { addMsg(d.message); get(`/api/chat/${activeId}/messages?after=${lastId - 1}`).catch(() => {}); }
+  });
+
+  mount(mainEl,
+    h('div', { class: 'chat-head' }, h('a', { href: '#/messages', class: 'btn sm ghost', 'aria-label': 'Back' }, '←'), conv.title,
+      h('span', { class: 'small muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `${data.members.length} member(s)`)),
+    msgsEl,
+    canPost ? h('div', { class: 'chat-input' },
+      h('button', { class: 'btn secondary', title: 'Attach file', 'aria-label': 'Attach file', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'chat')); if (up) { input.value = input.value || up.filename; send(up.id); } } }, '📎'),
+      input, h('button', { class: 'btn', onclick: () => send() }, 'Send')) : h('div', { class: 'chat-input muted small' }, 'Company channel: announcements from management only.'));
+  setTimeout(() => (msgsEl.scrollTop = msgsEl.scrollHeight), 0);
+  return h('div', null, pageHead('Messages'), wrap);
+}
+
+// ---------------- announcements ----------------
+async function announcementsPage() {
+  const r = await get('/api/announcements');
+  return h('div', null, pageHead('Announcements'),
+    r.items.length ? r.items.map((a) => h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h3', null, a.title), a.is_read ? pill('approved', 'Read') : null),
+      h('p', { class: 'small muted' }, `${a.author} · ${fmtDate(a.created_at, true)}${a.department_name ? ' · ' + a.department_name : ' · Everyone'}`),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, a.body),
+      !a.is_read ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => post(`/api/announcements/${a.id}/read`), 'Thank you.')) rerender(); } }, '✔ I have read this') : null))
+      : h('div', { class: 'card empty' }, 'No announcements yet.'));
+}
+
+// ---------------- support tickets ----------------
+async function supportPage({ params }) {
+  if (params.id) return ticketPage(params.id);
+  const r = await get('/api/tickets');
+  const newT = () => { const m = modal('New support ticket', form([
+    { name: 'category', label: 'Category', type: 'select', options: r.categories, required: true },
+    { name: 'subject', label: 'Subject', required: true, max: 200 },
+    { name: 'body', label: 'Explain the problem or request', type: 'textarea', required: true, rows: 6 },
+  ], { submitText: 'Send', onSubmit: async (v) => { const x = await act(() => post('/api/tickets', v), 'Ticket sent. You will be notified of replies.'); if (x) { m.close(); go('#/support/' + x.id); } } })); };
+  return h('div', null, pageHead('Support', h('button', { class: 'btn', onclick: newT }, '+ New ticket')),
+    h('p', { class: 'muted' }, 'Ask HR, Finance or management for help. For anonymous reports use the ', h('a', { href: '#/suggestion' }, 'Suggestion box'), '.'),
+    table([{ label: '#', key: 'id' }, { label: 'Subject', key: 'subject' }, { label: 'Category', key: 'category' }, { label: 'Status', render: (t) => pill(t.status) }, { label: 'Updated', render: (t) => timeAgo(t.updated_at) }], r.items, { onRow: (t) => go('#/support/' + t.id), empty: 'No tickets yet.' }));
+}
+
+export async function ticketPage(id, back = '#/support') {
+  const r = await get('/api/tickets/' + id);
+  const t = r.ticket;
+  const mgmt = ['super_admin', 'admin', 'hr', 'finance'].includes(user().role) && t.staff_id !== user().id;
+  const reply = h('textarea', { rows: 3, placeholder: 'Write a reply…' });
+  const statusSel = mgmt ? h('select', { style: { width: 'auto' } }, ['open', 'in_progress', 'resolved'].map((s) => h('option', { value: s, selected: s === t.status }, cap(s)))) : null;
+  return h('div', null, pageHead(`Ticket #${t.id}: ${t.subject}`, h('a', { class: 'btn ghost', href: back }, '← Back')),
+    h('div', { class: 'actions', style: { marginBottom: '12px' } }, pill(t.status), h('span', { class: 'muted small' }, `${t.category} · opened by ${t.full_name} · ${fmtDate(t.created_at, true)}`)),
+    r.replies.map((x) => h('div', { class: 'card' }, h('div', { class: 'small muted' }, `${x.full_name}${x.staff_id !== t.staff_id ? ' (' + (ROLE_LABEL[x.role] || '') + ')' : ''} · ${fmtDate(x.created_at, true)}`), h('p', { style: { whiteSpace: 'pre-wrap', margin: '6px 0 0' } }, x.body))),
+    h('div', { class: 'card' }, reply, h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '10px' } },
+      statusSel,
+      !mgmt && t.status !== 'resolved' ? h('button', { class: 'btn secondary', onclick: async () => { if (await act(() => post(`/api/tickets/${t.id}/reply`, { body: reply.value, status: 'resolved' }), 'Ticket closed.')) rerender(); } }, 'Mark as solved') : null,
+      h('button', { class: 'btn', onclick: async () => { if (await act(() => post(`/api/tickets/${t.id}/reply`, { body: reply.value, status: statusSel?.value }), 'Sent.')) rerender(); } }, 'Send reply'))));
+}
+
+// ---------------- suggestion box & feedback ----------------
+function suggestionPage() {
+  return h('div', null, pageHead('Anonymous suggestion box'),
+    h('div', { class: 'card' },
+      h('div', { class: 'alert info' }, '🔒 Your name is NOT saved with this message. Use it for ideas, complaints or to report wrongdoing safely.'),
+      form([
+        { name: 'category', label: 'Type', type: 'select', options: ['Suggestion', 'Complaint', 'Report wrongdoing', 'Other'] },
+        { name: 'body', label: 'Your message', type: 'textarea', required: true, rows: 7, placeholder: 'Write clearly what happened or what you suggest. Do not include your name if you want to stay anonymous.' },
+      ], { submitText: 'Send anonymously', onSubmit: async (v, f) => { if (await act(() => post('/api/suggestions', v), 'Sent anonymously. Thank you for speaking up.')) f.reset(); } })));
+}
+
+function feedbackPage() {
+  const rating = starInput(0);
+  return h('div', null, pageHead('Leave a review'),
+    h('div', { class: 'card' },
+      h('p', { class: 'muted' }, 'Tell management what is working and what should improve. Reviews are signed with your name. For anonymous messages use the Suggestion box.'),
+      form([
+        { name: 'topic', label: 'About', type: 'select', options: [['company', 'The company'], ['management', 'Management'], ['process', 'A work process'], ['portal', 'This staff portal']] },
+        { name: 'body', label: 'Your review', type: 'textarea', required: true, rows: 6 },
+      ], { submitText: 'Submit review', extra: h('label', { class: 'field' }, h('span', null, 'Rating'), rating),
+        onSubmit: async (v, f) => { if (!rating.getValue()) return toast('Please choose a star rating.', 'error'); if (await act(() => post('/api/feedback', { ...v, rating: rating.getValue() }), 'Thank you for your review.')) f.reset(); } })));
+}
+
+// ---------------- profile ----------------
+async function profilePage() {
+  const me = (await get('/api/me')).user;
+  const banks = state.me.paystack_enabled ? (await get('/api/banks')).items : [];
+  const avatar = h('div', { class: 'avatar lg' }, initials(me.full_name));
+  if (me.photo_file_id) fileUrl(me.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
+  const changePhoto = async () => {
+    const f = await pickFile('image/*'); if (!f) return;
+    const up = await act(() => uploadFile(f, 'profile')); if (!up) return;
+    if (await act(() => put('/api/me', { phone: me.phone, address: me.address, next_of_kin: me.next_of_kin, photo_file_id: up.id }), 'Photo updated.')) rerender();
+  };
+  const bankForm = () => {
+    const m = modal('Request bank details change', form([
+      banks.length ? { name: 'bank_code', label: 'Bank', type: 'select', options: [['', '— Choose bank —'], ...banks.map((b) => [b.code, b.name])], required: true } : { name: 'bank_name', label: 'Bank name', required: true },
+      { name: 'bank_account_no', label: 'Account number (10 digits)', required: true, max: 10 },
+      { name: 'bank_account_name', label: 'Account name', required: true, help: 'Must match your name on the bank account.' },
+    ], { submitText: 'Send to HR for approval', onSubmit: async (v) => {
+      const body = { ...v };
+      if (banks.length) body.bank_name = banks.find((b) => b.code === v.bank_code)?.name || '';
+      if (await act(() => post('/api/me/bank', body), 'Request sent. HR will approve it.')) { m.close(); rerender(); }
+    } }));
+  };
+  const row = (k, v) => [h('div', { class: 'muted small' }, k), h('div', null, v || '—')];
+  return h('div', null, pageHead('My profile'),
+    h('div', { class: 'grid grid-2' },
+      h('div', { class: 'card' },
+        h('div', { class: 'actions', style: { marginBottom: '14px' } }, avatar, h('div', null, h('h2', { style: { margin: 0 } }, me.full_name), h('div', { class: 'muted' }, `${me.staff_no} · ${ROLE_LABEL[me.role]}`), h('button', { class: 'btn sm ghost', onclick: changePhoto }, 'Change photo'))),
+        h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } },
+          row('Email', me.email), row('Position', me.position_title), row('Department', me.department_name), row('Line manager', me.line_manager_name), row('Date joined', fmtDate(me.date_joined)), row('Status', pill(me.status)))),
+      h('div', { class: 'card' }, h('h3', null, 'Contact details'),
+        form([
+          { name: 'phone', label: 'Phone number', value: me.phone, max: 30 },
+          { name: 'address', label: 'Home address', type: 'textarea', rows: 2, value: me.address },
+          { name: 'next_of_kin', label: 'Next of kin (name, relationship, phone)', type: 'textarea', rows: 2, value: me.next_of_kin },
+        ], { onSubmit: async (v) => { if (await act(() => put('/api/me', v), 'Profile saved.')) rerender(); } })),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Bank details (for withdrawals)'), h('button', { class: 'btn sm secondary', onclick: bankForm, disabled: me.bank_change_pending }, me.bank_account_no ? 'Request change' : 'Add bank details')),
+        me.bank_change_pending ? h('div', { class: 'alert info' }, 'Your bank change request is waiting for HR approval.') : null,
+        h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } }, row('Bank', me.bank_name), row('Account number', me.bank_account_no), row('Account name', me.bank_account_name)),
+        h('p', { class: 'small muted' }, 'For your safety, bank changes must be approved by HR, and withdrawals only go to this account.'))));
+}
+
+async function jobPage() {
+  const me = (await get('/api/me')).user;
+  return h('div', null, pageHead('My job description'),
+    h('div', { class: 'card' },
+      h('h2', null, me.position_title || 'Position not set'),
+      h('p', { class: 'muted' }, `${me.department_name || 'Department not set'} · Reports to ${me.line_manager_name || 'management'}`),
+      h('h3', null, 'Duties and responsibilities'),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, me.job_description || 'HR has not added your job description yet. Please contact HR.'),
+      h('h3', null, 'Reporting'),
+      h('ul', null, h('li', null, 'Daily report by 11:59 pm every working day.'), h('li', null, 'Weekly report by Sunday 11:59 pm.'), h('li', null, 'Monthly report by the 3rd of the next month.'))));
+}
+
+async function policyPage() {
+  const { policy, accepted_version } = await get('/api/policy');
+  return h('div', null, pageHead('Company policy', h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print / PDF')),
+    h('p', { class: 'muted no-print' }, `Version ${policy.version} · published ${fmtDate(policy.published_at)} · you accepted version ${accepted_version}`),
+    h('div', { class: 'doc-view', html: `<h1 style="font-size:16pt">${policy.title.replace(/</g, '&lt;')}</h1>` + policy.content_html }));
+}
+
+async function rulesPage() {
+  const r = await get('/api/rules');
+  const groups = {};
+  r.items.filter((x) => x.active).forEach((x) => (groups[x.category] ||= []).push(x));
+  return h('div', null, pageHead('Company rules'),
+    h('div', { class: 'alert warn' }, 'Breaking any rule can lead to a strike. Strike 1 = written warning · Strike 2 = final warning · Strike 3 = management takeover (account restricted, wallet frozen).'),
+    Object.entries(groups).map(([cat, rules]) => h('div', { class: 'card' }, h('h3', null, cat),
+      h('ul', { class: 'list' }, rules.map((x) => h('li', { style: { display: 'block' } }, h('strong', null, `${x.code} · ${x.title}`), h('div', { class: 'muted' }, x.description)))))));
+}
+
+async function strikesPage() {
+  const r = await get('/api/strikes');
+  const appeal = (k) => { const m = modal('Appeal strike', form([{ name: 'text', label: 'Explain what happened and why this strike should be removed', type: 'textarea', rows: 6, required: true }],
+    { submitText: 'Send appeal', onSubmit: async (v) => { if (await act(() => post(`/api/strikes/${k.id}/appeal`, v), 'Appeal sent to management.')) { m.close(); rerender(); } } })); };
+  return h('div', null, pageHead('My strikes'),
+    h('div', { class: 'card' }, h('div', { class: 'actions', style: { justifyContent: 'space-between' } },
+      h('div', { class: 'strikes-meter' }, Array.from({ length: r.limit }, (_, i) => h('span', { class: i < r.active ? 'on' : '' }, i + 1))),
+      h('div', { class: 'muted' }, `${r.active} active strike(s) of ${r.limit}. Strikes expire after 90 days. You can appeal once within 72 hours.`))),
+    r.items.length ? r.items.map((k) => {
+      const hoursLeft = 72 - (Date.now() - new Date(k.created_at.replace(' ', 'T') + 'Z')) / 3600e3;
+      return h('div', { class: 'card' },
+        h('div', { class: 'card-head' }, h('h3', null, k.rule_text), pill(k.status)),
+        h('p', null, k.details),
+        h('p', { class: 'small muted' }, `Issued by ${k.issued_by_name} · ${fmtDate(k.created_at, true)} · expires ${fmtDate(k.expires_at)}`),
+        k.appeal_text ? h('div', { class: 'alert info' }, h('strong', null, 'Your appeal: '), k.appeal_text) : null,
+        k.appeal_decision ? h('div', { class: 'alert ' + (k.status === 'cancelled' ? 'success' : 'warn') }, h('strong', null, 'Decision: '), k.appeal_decision) : null,
+        k.status === 'active' && !k.appeal_text && hoursLeft > 0 ? h('button', { class: 'btn sm secondary', onclick: () => appeal(k) }, `Appeal (${Math.floor(hoursLeft)} h left)`) : null);
+    }) : h('div', { class: 'card empty' }, '🎉 You have no strikes. Keep following the rules!'));
+}
+
+async function lettersPage() {
+  const r = await get('/api/letters');
+  const respond = (l) => { const m = modal(l.kind === 'query' ? 'Reply to query' : 'Acknowledge letter', form([{ name: 'response', label: l.kind === 'query' ? 'Your written reply' : 'Comment (optional)', type: 'textarea', rows: 6, required: l.kind === 'query' }],
+    { submitText: l.kind === 'query' ? 'Send reply' : 'I acknowledge', onSubmit: async (v) => { if (await act(() => post(`/api/letters/${l.id}/respond`, v), 'Sent.')) { m.close(); rerender(); } } })); };
+  return h('div', null, pageHead('Official letters'),
+    r.items.length ? r.items.map((l) => h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h3', null, l.subject), pill(l.kind === 'commendation' ? 'approved' : 'pending', cap(l.kind))),
+      h('p', { class: 'small muted' }, `From ${l.issued_by_name} · ${fmtDate(l.created_at, true)}`),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, l.body),
+      l.acknowledged_at ? h('div', { class: 'alert success' }, `Responded ${fmtDate(l.acknowledged_at, true)}${l.response ? ': ' + l.response : ''}`) : h('button', { class: 'btn sm', onclick: () => respond(l) }, l.kind === 'query' ? 'Reply to query' : 'Acknowledge')))
+      : h('div', { class: 'card empty' }, 'No letters.'));
+}
+
+async function appraisalsPage() {
+  const r = await get('/api/appraisals');
+  const d = new Date();
+  const period = `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
+  const rating = starInput(0);
+  const current = r.items.find((a) => a.period === period);
+  return h('div', null, pageHead('Appraisals'),
+    !current || current.status !== 'completed' ? h('div', { class: 'card' }, h('h3', null, `Self review for ${period}`),
+      form([{ name: 'self_review', label: 'What did you achieve this quarter? What can you improve? What support do you need?', type: 'textarea', rows: 7, required: true, value: current?.self_review || '' }],
+        { submitText: current ? 'Update self review' : 'Submit self review', extra: h('label', { class: 'field' }, h('span', null, 'Rate your own performance'), rating),
+          onSubmit: async (v) => { if (!rating.getValue()) return toast('Please choose a rating.', 'error'); if (await act(() => post('/api/appraisals', { period, self_review: v.self_review, self_rating: rating.getValue() }), 'Self review submitted.')) rerender(); } })) : null,
+    r.items.map((a) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, a.period), pill(a.status)),
+      h('p', null, h('strong', null, 'Your review '), a.self_rating ? stars(a.self_rating) : ''), h('p', { style: { whiteSpace: 'pre-wrap' } }, a.self_review),
+      a.manager_review ? [h('p', null, h('strong', null, 'Manager review '), stars(a.manager_rating)), h('p', { style: { whiteSpace: 'pre-wrap' } }, a.manager_review)] : null)));
+}
+
+// ---------------- settings & security ----------------
+async function settingsPage() {
+  const logins = await get('/api/me/logins');
+  return h('div', null, pageHead('Settings & security'),
+    h('div', { class: 'grid grid-2' },
+      h('div', { class: 'card' }, h('h3', null, 'Change password'),
+        form([
+          { name: 'current', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' },
+          { name: 'next', label: 'New password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 10 characters, with letters and numbers.' },
+          { name: 'again', label: 'Repeat new password', type: 'password', required: true, autocomplete: 'new-password' },
+        ], { submitText: 'Change password', onSubmit: async (v, f) => {
+          if (!strongPassword(v.next)) return toast('Use at least 10 characters with letters and numbers.', 'error');
+          if (v.next !== v.again) return toast('The new passwords do not match.', 'error');
+          try { await changePassword(v.current, v.next); toast('Password changed.', 'success'); f.reset(); } catch (e) { toast(authError(e), 'error'); }
+        } })),
+      h('div', { class: 'card' }, h('h3', null, 'Devices'),
+        h('p', { class: 'muted' }, 'If you think someone else has used your account, sign out everywhere and change your password.'),
+        h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox('Sign out everywhere?', 'All devices (including this one) will be logged out.', { danger: true, okText: 'Sign out everywhere' }) && (await act(() => post('/api/me/signout-all')))) logout(); } }, 'Sign out from all devices'),
+        h('h3', { style: { marginTop: '18px' } }, 'Recent logins'),
+        h('ul', { class: 'list small' }, logins.items.map((l) => h('li', null, h('span', null, fmtDate(l.created_at, true)), h('span', { class: 'muted', title: l.user_agent }, l.ip || '')))))));
+}
+
+export const staffRoutes = [
+  ['/', dashboard],
+  ['/reports', reportsList],
+  ['/reports/new', reportEditor],
+  ['/reports/:id', reportEditor],
+  ['/tasks', tasksPage],
+  ['/wallet', walletPage],
+  ['/performance', performancePage],
+  ['/leave', leavePage],
+  ['/attendance', attendancePage],
+  ['/messages', messagesPage],
+  ['/messages/:id', messagesPage],
+  ['/announcements', announcementsPage],
+  ['/support', supportPage],
+  ['/support/:id', supportPage],
+  ['/suggestion', suggestionPage],
+  ['/feedback', feedbackPage],
+  ['/profile', profilePage],
+  ['/job', jobPage],
+  ['/policy', policyPage],
+  ['/rules', rulesPage],
+  ['/strikes', strikesPage],
+  ['/letters', lettersPage],
+  ['/appraisals', appraisalsPage],
+  ['/settings', settingsPage],
+];
+
+export { reportView };

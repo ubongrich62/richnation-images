@@ -1,0 +1,47 @@
+# RichNation Global Limited — Staff Portal
+# One Cloudflare Worker serves the website (public/) and the API (/api/*).
+name = "richnation-staff-portal"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "richnation-staff"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "richnation-staff-files"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "ChatHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatHub"]
+
+[triggers]
+# 01:00 UTC = 2:00 am Lagos (backup + strike expiry); 17:00 UTC = 6:00 pm Lagos (report reminder)
+crons = ["0 1 * * *", "0 17 * * *"]
+
+[vars]
+FIREBASE_PROJECT_ID = "REPLACE_WITH_FIREBASE_PROJECT_ID"
+SUPER_ADMIN_EMAIL = "REPLACE_WITH_OWNER_EMAIL"
+# Extra website addresses allowed to call the API (comma separated), e.g. if the
+# website is uploaded to Cloudflare Pages separately: "https://staff.example.com"
+ALLOWED_ORIGINS = ""
+
+# Secrets (never put these in this file). Set them with:
+#   npx wrangler secret put APP_SECRET            (any long random text, 32+ characters)
+#   npx wrangler secret put PAYSTACK_SECRET_KEY   (optional, for Paystack payouts)

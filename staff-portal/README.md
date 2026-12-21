@@ -1,0 +1,151 @@
+# RichNation Global Limited — Staff Portal
+
+A private website for RichNation staff and management. It covers reports, wallet and withdrawals, the 3-strike system, leave and sick permission, chat, support, the policy handbook and an AI assistant.
+
+**How it is built (plain English)**
+
+| Part | What it does | Where it lives |
+|---|---|---|
+| Firebase (free Spark plan) | Email and password login only | Your new Firebase project |
+| Cloudflare Worker | The website and all the rules (who can see and approve what) | `src/` and `public/` |
+| Cloudflare D1 | The database: staff, reports, wallet ledger, strikes, leave, chat | `schema.sql` |
+| Cloudflare R2 | Private file store: uploaded reports, ID cards, doctor's notes | Bucket `richnation-staff-files` |
+| Workers AI | The staff assistant chatbot | Built into Cloudflare |
+| Durable Object | Live chat and instant notifications | `src/hub.js` |
+
+Nobody can create their own account. HR adds a staff member first, then that person "activates" with the same email.
+
+---
+
+## 1. Create the Firebase project (login only) — about 5 minutes
+
+1. Go to <https://console.firebase.google.com> and click **Add project**. Name it, for example, `richnation-staff`. Google Analytics is not needed.
+2. Open **Build → Authentication → Get started**, then enable **Email/Password**. Leave "Email link" off.
+3. Open **Authentication → Settings → Authorized domains** and add the web address the portal will use (for example `staff.richnationglobal.com`). Remove any domain you don't use.
+4. Open **Project settings (⚙) → General → Your apps → Web app (</>)** and register an app. Copy the `apiKey`, `authDomain`, `projectId` and `appId`.
+5. Optional but recommended: **Authentication → Settings → User actions**: turn off "Enable create (sign-up)" **only after** every staff member has activated. Until then leave it on, because activation uses it.
+
+These Firebase values are not secret. They are protected by the authorized domains and by the server checking every login.
+
+## 2. Fill in the settings
+
+**`public/js/config.js`**: paste the four Firebase values.
+
+**`wrangler.toml`** → `[vars]`:
+- `FIREBASE_PROJECT_ID`: the Firebase project ID.
+- `SUPER_ADMIN_EMAIL`: the owner's email. The first login with this email becomes Super Admin, and the company handbook, rules and departments are loaded automatically.
+- `ALLOWED_ORIGINS`: leave empty unless the website is uploaded separately (see step 6).
+
+## 3. Create the Cloudflare parts (one time)
+
+Run these in the `staff-portal` folder. `npx wrangler login` opens your browser so **you** can sign in to Cloudflare.
+
+```bash
+npm install
+```
+
+```bash
+npx wrangler login
+```
+
+```bash
+npx wrangler d1 create richnation-staff
+```
+
+Copy the `database_id` it prints into `wrangler.toml` (replace `REPLACE_WITH_D1_DATABASE_ID`).
+
+```bash
+npx wrangler r2 bucket create richnation-staff-files
+```
+
+```bash
+npm run db:remote
+```
+
+## 4. Add the secrets (never put these in files or Git)
+
+```bash
+npx wrangler secret put APP_SECRET
+```
+
+When asked, paste a long random password (at least 32 characters). It signs file links and chat tickets. One way to make one:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+Paystack (optional, for one-click payouts):
+
+```bash
+npx wrangler secret put PAYSTACK_SECRET_KEY
+```
+
+Then in the Paystack dashboard:
+- **Settings → API Keys & Webhooks → Webhook URL**: `https://<your-portal-address>/api/webhooks/paystack`
+- **Settings → Preferences → Transfers**: turn **off** "Confirm transfers before sending" (OTP). The portal already requires management approval and a fresh password before any payout.
+
+Without Paystack, Finance pays by normal bank transfer and clicks **Mark paid** with the bank reference.
+
+## 5. Publish
+
+```bash
+npm run deploy
+```
+
+The portal is then live at `https://richnation-staff-portal.<your-account>.workers.dev`. Log in with the owner email first, then add staff under **Management → Staff → Invite staff**.
+
+To use your own address (for example `staff.richnationglobal.com`), open Cloudflare → **Workers & Pages → richnation-staff-portal → Settings → Domains & Routes → Add custom domain**. Then add that address to Firebase's authorized domains (step 1.3).
+
+## 6. (Optional) Upload the website separately
+
+The Worker already serves the website. If you would rather upload the `public/` folder yourself (for example to Cloudflare Pages):
+1. In `public/js/config.js`, set `API_BASE` to the Worker address.
+2. In `wrangler.toml`, set `ALLOWED_ORIGINS` to the website address, then run `npm run deploy` again.
+3. In `public/_headers`, add the Worker address to `connect-src` (for example `connect-src 'self' https://richnation-staff-portal.<account>.workers.dev wss://richnation-staff-portal.<account>.workers.dev …`).
+
+## 7. Extra protection (recommended, free)
+
+- **Rate limiting:** Cloudflare dashboard → your domain → **Security → WAF → Rate limiting rules**. Add a rule: if the URI path starts with `/api/`, allow at most 100 requests per 10 seconds per IP, then block for 1 minute.
+- **Cloudflare Access for management (optional):** Zero Trust → Access → Applications. Protect your portal address with a one-time email code for management staff only. This adds a second lock on top of the password.
+- **Backups:** every night at 2 am (Lagos time) the whole database is copied to R2 as `backups/YYYY-MM-DD.json`. The last 30 days are kept.
+
+---
+
+## Security built in
+
+- Every request is checked on the server with Firebase's signing keys. Roles come from the database, never from the browser.
+- **Two-person rule:** whoever enters a payment cannot approve it. Nobody can approve money to themselves. Withdrawals of ₦500,000 or more need two approvers.
+- Approving money or marking a payout as paid asks for the password again if the last login was more than 5 minutes ago.
+- The wallet is a ledger that **cannot be edited or deleted**, not even by the Super Admin. The same is true of the audit log.
+- Files are private. They open only through links that expire after 5 minutes. Fake files (for example, a web page renamed `.png`) are refused. Photos are shrunk, and their hidden location data is removed.
+- Report and policy text is cleaned on the server, so no scripts can be hidden inside.
+- Staff are logged out after 30 minutes of inactivity. "Sign out on all devices" ends every session at once. Suspended or exited staff are locked out immediately.
+- Strict browser security headers (no framing, no outside scripts except Firebase), and search engines are told not to index the portal.
+- Suggestion box messages store **no** sender information.
+
+## Who can do what
+
+| Role | Main powers |
+|---|---|
+| Super Admin | Everything, including system settings and approving payments |
+| Management (admin) | Staff, reports, discipline decisions, leave, announcements, policy, audit log |
+| HR | Staff records, bank-change approval, strikes, letters, leave, announcements, tickets |
+| Finance | Enter and approve payments, approve and pay withdrawals, salary/wallet tickets |
+| Supervisor | Own department only: review reports, recommend leave, assign tasks, appraisals |
+| Staff | Their own work, wallet, leave, chat, support |
+
+## Testing on your own computer (optional)
+
+```bash
+npm test
+```
+
+This starts a **fresh local copy** (nothing touches the live site), then runs 91 checks covering logins, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
+
+## Changing things later
+
+- Withdrawal minimum, leave days, strike limit, work start time and more: **Management → System settings** (Super Admin only).
+- Departments, positions and job descriptions: **Management → Departments & jobs**.
+- Rules: **Management → Discipline → Rulebook**.
+- Company handbook: **Management → Policy & acceptance → Publish new version**. Every staff member must accept the new version before continuing.
+- Assistant answers: `src/handlers/assistant.js` (the `FAQ` list). Update it whenever a feature changes.

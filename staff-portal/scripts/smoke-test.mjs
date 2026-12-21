@@ -1,0 +1,139 @@
+// Full API test. Run with: npm test  (starts a fresh local copy; nothing touches the live site).
+// End-to-end API smoke test against local wrangler dev (dev token bypass).
+const B = 'http://127.0.0.1:8787';
+let pass = 0, fail = 0;
+const ok = (c, m, extra = '') => { if (c) { pass++; console.log('  ✔', m); } else { fail++; console.log('  ✘', m, extra); } };
+async function call(who, method, path, body, headers = {}) {
+  const init = { method, headers: { authorization: 'Bearer dev:' + who, ...headers } };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) { init.body = JSON.stringify(body); init.headers['content-type'] = 'application/json'; }
+  const r = await fetch(B + path, init);
+  let j; try { j = await r.json(); } catch { j = null; }
+  return { s: r.status, j };
+}
+const O = 'owner@test.local', A = 'ada@test.local', F = 'fin@test.local', M = 'mgr@test.local';
+const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+
+console.log('Auth & bootstrap');
+let r = await fetch(B + '/api/me'); ok(r.status === 401, 'no token → 401');
+r = await call('stranger@x.com', 'POST', '/api/session'); ok(r.s === 403 || r.s === 401, 'non-staff email refused', r.s);
+r = await call(O, 'POST', '/api/session'); ok(r.s === 200 && r.j.user.role === 'super_admin', 'owner becomes super admin', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/dashboard'); ok(r.s === 428, 'policy gate blocks until accepted', r.s);
+const pol = await call(O, 'GET', '/api/policy'); ok(pol.j.policy?.version >= 1, 'default handbook seeded');
+r = await call(O, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); ok(r.s === 200, 'owner accepts policy', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/departments'); ok(r.j.departments.length >= 8, 'departments seeded: ' + r.j.departments.length);
+const dept = r.j.departments[0].id; const pos = r.j.positions.find((p) => p.department_id === dept)?.id;
+r = await call(O, 'GET', '/api/rules'); ok(r.j.items.length >= 16, 'rules seeded: ' + r.j.items.length); const rule = r.j.items[0].id;
+
+console.log('Staff');
+const mk = async (email, name, role) => (await call(O, 'POST', '/api/admin/staff', { email, full_name: name, role, department_id: dept, position_id: pos, date_joined: today })).j;
+const a = await mk(A, 'Ada Obi', 'staff'); ok(a.staff_no?.startsWith('RNG-'), 'create staff ' + a.staff_no, JSON.stringify(a));
+const f = await mk(F, 'Femi Finance', 'finance'); ok(f.id, 'create finance');
+const m = await mk(M, 'Mary Manager', 'admin'); ok(m.id, 'create management');
+r = await call(O, 'POST', '/api/admin/staff', { email: A, full_name: 'Dup', role: 'staff' }); ok(r.s === 400 || r.s === 409, 'duplicate email refused', r.s);
+for (const e of [A, F, M]) { await call(e, 'POST', '/api/session'); await call(e, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); }
+r = await call(A, 'GET', '/api/me'); ok(r.j.user.status === 'active', 'staff activated on first login', r.j.user?.status);
+r = await call(A, 'GET', '/api/admin/staff'); ok(r.s === 403, 'staff blocked from admin list', r.s);
+r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.s === 200 && r.j.staff.email === A, 'staff detail');
+
+console.log('Reports');
+r = await call(A, 'POST', '/api/reports', { type: 'daily', period: today, title: 'Daily', content_html: '<h3>Tasks completed</h3><p>Called twelve customers about the new price list and logged every response in the sales sheet. Did <b>work</b><script>alert(1)</script><img src=x onerror=alert(2)></p><a href="javascript:x">l</a>' });
+ok(r.s === 200, 'create daily report', JSON.stringify(r.j)); const rid = r.j.id || r.j.report?.id;
+r = await call(A, 'GET', '/api/reports/' + rid); const html = r.j.report?.content_html || '';
+ok(!/script|onerror|javascript|<img/i.test(html) && html.includes('<b>work</b>'), 'HTML sanitised: ' + html);
+r = await call(A, 'POST', `/api/reports/${rid}/submit`); ok(r.s === 200, 'submit report', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/reports'); ok(r.j.items.some((x) => x.id === rid), 'appears in review queue');
+r = await call(O, 'POST', `/api/admin/reports/${rid}/review`, { decision: 'approve' }); ok(r.s === 400, 'approve without rating refused');
+r = await call(O, 'POST', `/api/admin/reports/${rid}/review`, { decision: 'approve', rating: 4, note: 'Good' }); ok(r.s === 200, 'approved with rating', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/reports/missing?date=' + today); ok(r.s === 200 && !r.j.items.some((x) => x.id === a.id), 'missing list excludes Ada');
+
+console.log('Wallet');
+r = await call(O, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Dec 2026', items: [{ staff_id: a.id, amount: '100000' }] }); ok(r.s === 200, 'payment entered', JSON.stringify(r.j)); const pid = r.j.ids?.[0];
+r = await call(O, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(r.s === 403, 'maker cannot approve own entry', r.s);
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === 0, 'not in wallet before approval', r.j.balance_kobo);
+r = await call(F, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(r.s === 200, 'finance approves', JSON.stringify(r.j));
+r = await call(F, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(r.s === 400, 'double approval refused', r.s);
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === 10000000, 'wallet ₦100,000', r.j.balance_kobo);
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50000' }); ok(r.s === 400, 'below ₦80k refused', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 400, 'no bank details → refused', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Ada Obi' }); ok(r.s === 200, 'bank change requested', JSON.stringify(r.j));
+r = await call(O, 'POST', `/api/admin/staff/${a.id}/bank`, { approve: true }); ok(r.s === 200, 'bank change approved', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 200, 'withdraw ₦80,000', JSON.stringify(r.j)); const wid = r.j.id;
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 400, 'second withdraw (insufficient) refused', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === 2000000, 'balance held → ₦20,000', r.j.balance_kobo);
+r = await call(A, 'POST', `/api/admin/withdrawals/${wid}/approve`); ok(r.s === 403, 'staff cannot approve', r.s);
+r = await call(F, 'POST', `/api/admin/withdrawals/${wid}/approve`); ok(r.j?.status === 'approved', 'finance approves withdrawal', JSON.stringify(r.j));
+r = await call(F, 'POST', `/api/admin/withdrawals/${wid}/paid`, { reference: 'TRF-123456' }); ok(r.s === 200, 'marked paid', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/wallets'); ok(r.j.total_liability_kobo === 2000000, 'liability ₦20,000', r.j.total_liability_kobo);
+
+console.log('Discipline (3 strikes)');
+let last;
+for (let i = 1; i <= 3; i++) last = await call(O, 'POST', '/api/admin/strikes', { staff_id: a.id, rule_id: rule, details: `Test breach number ${i} on ${today}` });
+ok(last.j?.restricted === true && last.j.active_strikes === 3, '3rd strike restricts account', JSON.stringify(last.j));
+r = await call(A, 'GET', '/api/me'); ok(r.j.user.status === 'restricted', 'Ada restricted');
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 403 || r.s === 400, 'restricted cannot withdraw', r.s);
+r = await call(O, 'GET', '/api/admin/cases'); const cs = r.j.items.find((c) => c.status === 'open'); ok(!!cs, 'case opened automatically');
+r = await call(A, 'GET', '/api/strikes'); const sk = r.j.items[0];
+r = await call(A, 'POST', `/api/strikes/${sk.id}/appeal`, { text: 'I was on approved duty elsewhere at that time.' }); ok(r.s === 200, 'appeal submitted', JSON.stringify(r.j));
+r = await call(M, 'POST', `/api/admin/strikes/${sk.id}/appeal`, { uphold: false, note: 'Appeal accepted after checking.' }); ok(r.s === 200, 'appeal decided by other manager', JSON.stringify(r.j));
+r = await call(O, 'POST', `/api/admin/cases/${cs.id}/close`, { outcome: 'reinstated', notes: 'Met with staff; reinstated with warning.' }); ok(r.s === 200, 'case closed', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me'); ok(r.j.user.status === 'active', 'Ada reinstated');
+r = await call(O, 'POST', '/api/admin/letters', { staff_id: a.id, kind: 'commendation', subject: 'Well done', body: 'Management commends you for excellent December work.' }); ok(r.s === 200, 'letter issued', JSON.stringify(r.j));
+
+console.log('Leave, attendance, tasks, appraisal');
+r = await call(A, 'POST', '/api/leave', { type: 'annual', start_date: '2027-02-01', end_date: '2027-02-03', reason: 'Family travel plans' }); ok(r.s === 400 && /yearly/i.test(r.j?.error || ''), 'annual leave needs yearly report', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/leave', { type: 'casual', start_date: '2027-01-11', end_date: '2027-01-11', reason: 'Personal errand' }); ok(r.s === 200, 'casual leave requested', JSON.stringify(r.j)); const lid = r.j.id;
+r = await call(O, 'POST', `/api/admin/leave/${lid}/decide`, { decision: 'approve' }); ok(r.s === 200, 'leave approved', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/attendance', { action: 'in' }); ok(r.s === 200, 'clock in', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/attendance', { action: 'in' }); ok(r.s === 400, 'double clock-in refused', r.s);
+r = await call(O, 'POST', '/api/admin/tasks', { assigned_to: a.id, title: 'Prepare price list', priority: 'high' }); ok(r.s === 200, 'task assigned', JSON.stringify(r.j)); const tid = r.j.id;
+r = await call(A, 'POST', `/api/tasks/${tid}/status`, { status: 'done' }); ok(r.s === 200, 'task done');
+r = await call(A, 'POST', `/api/tasks/${tid}/status`, { status: 'approved' }); ok(r.s === 403, 'staff cannot self-approve task', r.s);
+r = await call(O, 'POST', `/api/tasks/${tid}/status`, { status: 'approved' }); ok(r.s === 200, 'manager approves task');
+r = await call(A, 'POST', '/api/appraisals', { period: '2026-Q4', self_review: 'I delivered all daily reports and helped the sales team close deals.', self_rating: 4 }); ok(r.s === 200, 'self appraisal', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/appraisals'); const ap = r.j.items[0];
+r = await call(O, 'POST', '/api/admin/appraisals/' + ap.id, { manager_review: 'Reliable and consistent. Next goal: lead a project.', manager_rating: 4 }); ok(r.s === 200, 'appraisal completed', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/performance'); ok(r.s === 200 && r.j.items.length >= 1, 'team performance: ' + JSON.stringify(r.j.items[0]));
+
+console.log('Comms');
+r = await call(A, 'POST', '/api/chat/direct', { staff_id: m.id }); ok(r.s === 200, 'open direct chat', JSON.stringify(r.j)); const cid = r.j.id || r.j.conversation_id;
+r = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'Hello manager' }); ok(r.s === 200, 'send message', JSON.stringify(r.j));
+r = await call(F, 'GET', `/api/chat/${cid}/messages`); ok(r.s === 403 || r.s === 404, 'outsider cannot read chat', r.s);
+r = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(r.j?.items?.some((x) => x.body === 'Hello manager'), 'recipient reads message');
+r = await call(A, 'POST', '/api/chat/ticket'); ok(r.s === 200 && r.j.ticket, 'websocket ticket issued');
+r = await call(O, 'POST', '/api/admin/announcements', { title: 'Year-end party', body: 'Join us on Friday at 5pm.' }); ok(r.s === 200, 'announcement');
+r = await call(A, 'POST', '/api/tickets', { category: 'Salary / Wallet', subject: 'Question', body: 'When is salary paid?' }); ok(r.s === 200, 'ticket created', JSON.stringify(r.j));
+r = await call(F, 'GET', '/api/tickets?all=1'); ok(r.j.items.length >= 1, 'finance sees wallet ticket');
+r = await call(A, 'POST', '/api/suggestions', { category: 'Suggestion', body: 'Please add a water dispenser on floor 2.' }); ok(r.s === 200, 'anonymous suggestion', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/suggestions'); ok(r.j.items.length && !('staff_id' in r.j.items[0]), 'suggestion stores no sender');
+r = await call(A, 'POST', '/api/feedback', { topic: 'portal', rating: 5, body: 'Easy to use portal.' }); ok(r.s === 200, 'review left');
+r = await call(A, 'POST', '/api/assistant', { message: 'How do I withdraw money?' }); ok(r.s === 200 && (r.j.reply || r.j.answer), 'assistant answers (FAQ): ' + String(r.j?.reply || r.j?.answer || JSON.stringify(r.j)).slice(0, 80));
+
+console.log('Files');
+const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+let fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'x.png'); fd.append('purpose', 'report');
+r = await call(A, 'POST', '/api/files', fd); ok(r.s === 200 && r.j.file?.id, 'upload PNG', JSON.stringify(r.j)); const fid = r.j.file?.id;
+fd = new FormData(); fd.append('file', new Blob(['<html><script>alert(1)</script>'], { type: 'image/png' }), 'evil.png'); fd.append('purpose', 'report');
+r = await call(A, 'POST', '/api/files', fd); ok(r.s === 400, 'fake image (HTML) refused', JSON.stringify(r.j));
+r = await call(A, 'GET', `/api/files/${fid}/link`); ok(r.j?.url?.includes('sig='), 'signed link');
+let raw = await fetch(B + r.j.url); ok(raw.status === 200 && raw.headers.get('content-type') === 'image/png', 'signed link serves file');
+raw = await fetch(B + r.j.url.replace(/sig=[^&]+/, 'sig=AAAA')); ok(raw.status === 403, 'tampered signature refused', raw.status);
+r = await call(F, 'GET', `/api/files/${fid}/link`); ok(r.s === 403 || r.s === 404, 'other staff cannot get file link', r.s);
+
+console.log('Admin & security');
+r = await call(O, 'GET', '/api/admin/overview'); ok(r.s === 200 && r.j.staff >= 3, 'overview: ' + JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '9000000' }); ok(r.j?.settings?.min_withdrawal_kobo === '9000000', 'settings saved');
+r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '1; DROP TABLE x' }); ok(r.s === 400, 'bad setting refused');
+r = await call(M, 'GET', '/api/admin/settings'); ok(r.s === 403, 'only super admin edits settings', r.s);
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.length > 10, 'audit log entries: ' + r.j.items.length);
+r = await call(O, 'GET', '/api/admin/policy/acceptance'); ok(r.s === 200, 'acceptance report');
+r = await call(O, 'GET', '/api/me', undefined, { origin: 'https://evil.example' }); ok(r.s === 403, 'foreign origin blocked', r.s);
+r = await call(A, 'PUT', '/api/admin/staff/' + a.id, { role: 'super_admin' }); ok(r.s === 403, 'staff cannot promote self', r.s);
+r = await call(O, 'PUT', '/api/admin/staff/' + a.id, { status: 'suspended' }); ok(r.s === 200, 'suspend staff', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me'); ok(r.s === 403 || r.s === 401, 'suspended staff locked out', r.s);
+r = await call(O, 'PUT', '/api/admin/staff/' + a.id, { status: 'active' }); ok(r.s === 200, 'reactivate');
+const page = await fetch(B + '/'); ok(page.status === 200 && page.headers.get('content-security-policy'), 'index served with CSP header');
+const js = await fetch(B + '/js/pages-admin.js'); ok(js.status === 200, 'admin page script served');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exitCode = fail ? 1 : 0;

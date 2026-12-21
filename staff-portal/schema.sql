@@ -1,0 +1,397 @@
+-- RichNation Global Limited — Staff Portal database (Cloudflare D1)
+-- Money is always stored in KOBO (whole numbers). ₦1 = 100 kobo.
+
+CREATE TABLE IF NOT EXISTS departments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS positions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  department_id INTEGER REFERENCES departments(id),
+  title TEXT NOT NULL,
+  job_description TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_positions_dept ON positions(department_id);
+
+CREATE TABLE IF NOT EXISTS staff (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid TEXT UNIQUE,                       -- Firebase user id (set on first login)
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  staff_no TEXT UNIQUE,
+  full_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'staff',    -- super_admin | admin | hr | finance | supervisor | staff
+  status TEXT NOT NULL DEFAULT 'invited',-- invited | active | restricted | suspended | exited
+  department_id INTEGER REFERENCES departments(id),
+  position_id INTEGER REFERENCES positions(id),
+  position_title TEXT NOT NULL DEFAULT '',
+  job_description TEXT NOT NULL DEFAULT '',
+  line_manager_id INTEGER REFERENCES staff(id),
+  phone TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  next_of_kin TEXT NOT NULL DEFAULT '',
+  date_joined TEXT,
+  photo_file_id INTEGER,
+  bank_name TEXT NOT NULL DEFAULT '',
+  bank_code TEXT NOT NULL DEFAULT '',
+  bank_account_no TEXT NOT NULL DEFAULT '',
+  bank_account_name TEXT NOT NULL DEFAULT '',
+  bank_change_pending TEXT,              -- JSON of a requested bank change, waiting for HR
+  paystack_recipient TEXT,
+  policy_version_accepted INTEGER NOT NULL DEFAULT 0,
+  sessions_valid_after INTEGER NOT NULL DEFAULT 0, -- unix seconds; "sign out everywhere"
+  last_login_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
+CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
+
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL REFERENCES staff(id),
+  r2_key TEXT NOT NULL UNIQUE,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  purpose TEXT NOT NULL,                 -- report | chat | profile | document | leave | ticket | policy
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  type TEXT NOT NULL,                    -- daily | weekly | monthly | yearly
+  period TEXT NOT NULL,                  -- 2026-12-21 | 2026-W51 | 2026-12 | 2026
+  title TEXT NOT NULL DEFAULT '',
+  content_html TEXT NOT NULL DEFAULT '',
+  attachments TEXT NOT NULL DEFAULT '[]',-- JSON array of file ids
+  status TEXT NOT NULL DEFAULT 'draft',  -- draft | pending | approved | rejected | returned
+  rating INTEGER,
+  review_note TEXT NOT NULL DEFAULT '',
+  reviewed_by INTEGER REFERENCES staff(id),
+  submitted_at TEXT,
+  on_time INTEGER,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_reports_staff ON reports(staff_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(staff_id, type, period);
+
+-- Append-only money ledger. Balance = SUM(amount_kobo). Rows are never edited or deleted.
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  amount_kobo INTEGER NOT NULL,          -- positive = money in, negative = money out
+  kind TEXT NOT NULL,                    -- payment | withdrawal | withdrawal_reversal | adjustment
+  description TEXT NOT NULL DEFAULT '',
+  ref_type TEXT,
+  ref_id INTEGER,
+  created_by INTEGER REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_staff ON ledger(staff_id, created_at);
+
+-- Money management wants to pay a staff member. Lands in the wallet only after approval.
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  amount_kobo INTEGER NOT NULL,
+  category TEXT NOT NULL,                -- salary | bonus | commission | allowance | refund | other
+  period TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',-- pending | approved | rejected
+  created_by INTEGER NOT NULL REFERENCES staff(id),
+  approved_by INTEGER REFERENCES staff(id),
+  decision_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_payments_staff ON payments(staff_id, created_at);
+
+CREATE TABLE IF NOT EXISTS withdrawals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  amount_kobo INTEGER NOT NULL,
+  bank_snapshot TEXT NOT NULL,           -- JSON copy of bank details at request time
+  status TEXT NOT NULL DEFAULT 'pending',-- pending | approved | processing | paid | rejected | failed
+  approvals TEXT NOT NULL DEFAULT '[]',  -- JSON array of staff ids who approved
+  method TEXT,                           -- manual | paystack
+  paid_ref TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT,
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_staff ON withdrawals(staff_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_ref ON withdrawals(paid_ref);
+
+CREATE TABLE IF NOT EXISTS rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'General',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS strikes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  rule_id INTEGER REFERENCES rules(id),
+  rule_text TEXT NOT NULL,
+  details TEXT NOT NULL,
+  evidence_file_id INTEGER,
+  issued_by INTEGER NOT NULL REFERENCES staff(id),
+  status TEXT NOT NULL DEFAULT 'active', -- active | appealed | cancelled | expired
+  appeal_text TEXT,
+  appeal_decision TEXT,
+  appeal_decided_by INTEGER REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_strikes_staff ON strikes(staff_id, status);
+CREATE INDEX IF NOT EXISTS idx_strikes_expiry ON strikes(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS cases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  status TEXT NOT NULL DEFAULT 'open',   -- open | closed
+  outcome TEXT,                          -- reinstated | suspended | deduction | terminated | other
+  notes TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cases_status ON cases(status);
+
+CREATE TABLE IF NOT EXISTS letters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  kind TEXT NOT NULL,                    -- query | warning | final_warning | suspension | commendation | other
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  issued_by INTEGER NOT NULL REFERENCES staff(id),
+  response TEXT,
+  acknowledged_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_letters_staff ON letters(staff_id, created_at);
+
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  type TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  days INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  cover_staff_id INTEGER REFERENCES staff(id),
+  file_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'pending',-- pending | recommended | approved | rejected | cancelled
+  supervisor_note TEXT NOT NULL DEFAULT '',
+  decision_note TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_leave_staff ON leave_requests(staff_id, start_date);
+CREATE INDEX IF NOT EXISTS idx_leave_status ON leave_requests(status, start_date);
+
+CREATE TABLE IF NOT EXISTS attendance (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  day TEXT NOT NULL,
+  clock_in TEXT,
+  clock_out TEXT,
+  late INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(staff_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_day ON attendance(day);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  assigned_to INTEGER NOT NULL REFERENCES staff(id),
+  assigned_by INTEGER NOT NULL REFERENCES staff(id),
+  due_date TEXT,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  status TEXT NOT NULL DEFAULT 'todo',   -- todo | in_progress | done | approved
+  done_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assigned_to, status);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                    -- direct | group | company
+  name TEXT NOT NULL DEFAULT '',
+  direct_key TEXT UNIQUE,                -- "smallId:bigId" for direct chats
+  department_id INTEGER,
+  admin_only_post INTEGER NOT NULL DEFAULT 0,
+  last_message_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS conversation_members (
+  conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  last_read_id INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (conversation_id, staff_id)
+);
+CREATE INDEX IF NOT EXISTS idx_members_staff ON conversation_members(staff_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+  sender_id INTEGER NOT NULL REFERENCES staff(id),
+  body TEXT NOT NULL DEFAULT '',
+  file_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  department_id INTEGER,                 -- NULL = everyone
+  created_by INTEGER NOT NULL REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_created ON announcements(created_at);
+
+CREATE TABLE IF NOT EXISTS announcement_reads (
+  announcement_id INTEGER NOT NULL,
+  staff_id INTEGER NOT NULL,
+  read_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (announcement_id, staff_id)
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  category TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',   -- open | in_progress | resolved
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_staff ON tickets(staff_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, updated_at);
+
+CREATE TABLE IF NOT EXISTS ticket_replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_replies ON ticket_replies(ticket_id, id);
+
+-- Anonymous: no staff id is stored, on purpose.
+CREATE TABLE IF NOT EXISTS suggestions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  category TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL DEFAULT (date('now'))
+);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  topic TEXT NOT NULL,                   -- company | management | process | portal
+  rating INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS appraisals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  period TEXT NOT NULL,                  -- 2026-Q4
+  self_review TEXT NOT NULL DEFAULT '',
+  self_rating INTEGER,
+  manager_review TEXT NOT NULL DEFAULT '',
+  manager_rating INTEGER,
+  reviewed_by INTEGER REFERENCES staff(id),
+  status TEXT NOT NULL DEFAULT 'self',   -- self | submitted | completed
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(staff_id, period)
+);
+
+CREATE TABLE IF NOT EXISTS policies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  version INTEGER NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  content_html TEXT NOT NULL,
+  change_note TEXT NOT NULL DEFAULT '',
+  published_by INTEGER REFERENCES staff(id),
+  published_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS policy_acceptances (
+  staff_id INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  accepted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ip TEXT,
+  PRIMARY KEY (staff_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_staff ON notifications(staff_id, is_read, id);
+
+-- Tamper-proof record. The API has no way to edit or delete these rows.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id INTEGER,
+  action TEXT NOT NULL,
+  entity TEXT NOT NULL DEFAULT '',
+  entity_id INTEGER,
+  details TEXT NOT NULL DEFAULT '',
+  ip TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id, created_at);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+  staff_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (staff_id, day)
+);
+
+-- Belt and braces: block edits/deletes of money and audit rows at the database level.
+CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger
+BEGIN SELECT RAISE(ABORT, 'ledger rows cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger
+BEGIN SELECT RAISE(ABORT, 'ledger rows cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit rows cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit rows cannot be deleted'); END;

@@ -1,0 +1,237 @@
+// RichNation Global Limited — Staff Portal API (Cloudflare Worker).
+import { json, HttpError, verifySig, signingSecret } from './lib.js';
+import { authenticate } from './auth.js';
+import { runScheduled } from './cron.js';
+import * as core from './handlers/core.js';
+import * as reports from './handlers/reports.js';
+import * as wallet from './handlers/wallet.js';
+import * as disc from './handlers/discipline.js';
+import * as people from './handlers/people.js';
+import * as comms from './handlers/comms.js';
+import * as files from './handlers/files.js';
+import { assistant } from './handlers/assistant.js';
+
+export { ChatHub } from './hub.js';
+
+// [method, path pattern, handler, options]
+const R = [
+  // session & profile
+  ['POST', '/api/session', core.session],
+  ['GET', '/api/me', core.me],
+  ['PUT', '/api/me', core.updateMe],
+  ['POST', '/api/me/bank', core.requestBankChange],
+  ['POST', '/api/me/signout-all', core.signOutAll],
+  ['GET', '/api/me/logins', core.loginHistory],
+  ['GET', '/api/dashboard', core.dashboard],
+  ['GET', '/api/directory', core.directory],
+  ['GET', '/api/departments', core.listDepartments],
+  ['GET', '/api/policy', core.getPolicy],
+  ['POST', '/api/policy/accept', core.acceptPolicy],
+  ['GET', '/api/notifications', core.listNotifications],
+  ['POST', '/api/notifications/read', core.readNotifications],
+  ['GET', '/api/unread', comms.unreadCount],
+
+  // reports
+  ['GET', '/api/reports', reports.listMyReports],
+  ['POST', '/api/reports', reports.createReport],
+  ['GET', '/api/reports/:id', reports.getReport],
+  ['PUT', '/api/reports/:id', reports.updateReport],
+  ['DELETE', '/api/reports/:id', reports.deleteDraft],
+  ['POST', '/api/reports/:id/submit', reports.submitReport],
+
+  // wallet
+  ['GET', '/api/wallet', wallet.myWallet],
+  ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
+  ['GET', '/api/banks', wallet.listBanks],
+
+  // discipline
+  ['GET', '/api/rules', disc.listRules],
+  ['GET', '/api/strikes', disc.myStrikes],
+  ['POST', '/api/strikes/:id/appeal', disc.appealStrike],
+  ['GET', '/api/letters', disc.myLetters],
+  ['POST', '/api/letters/:id/respond', disc.respondLetter],
+
+  // people
+  ['GET', '/api/leave', people.myLeave],
+  ['POST', '/api/leave', people.requestLeave],
+  ['POST', '/api/leave/:id/cancel', people.cancelLeave],
+  ['POST', '/api/attendance', people.clock],
+  ['GET', '/api/attendance', people.myAttendance],
+  ['GET', '/api/tasks', people.myTasks],
+  ['POST', '/api/tasks/:id/status', people.updateTaskStatus],
+  ['GET', '/api/performance', people.myPerformance],
+  ['GET', '/api/appraisals', people.myAppraisals],
+  ['POST', '/api/appraisals', people.submitSelfAppraisal],
+
+  // communication
+  ['GET', '/api/chat', comms.listConversations],
+  ['POST', '/api/chat/direct', comms.openDirect],
+  ['POST', '/api/chat/ticket', comms.chatTicket],
+  ['GET', '/api/chat/:id/messages', comms.listMessages],
+  ['POST', '/api/chat/:id/messages', comms.sendMessage],
+  ['GET', '/api/announcements', comms.listAnnouncements],
+  ['POST', '/api/announcements/:id/read', comms.readAnnouncement],
+  ['GET', '/api/tickets', comms.listTickets],
+  ['POST', '/api/tickets', comms.createTicket],
+  ['GET', '/api/tickets/:id', comms.getTicket],
+  ['POST', '/api/tickets/:id/reply', comms.replyTicket],
+  ['POST', '/api/suggestions', comms.createSuggestion],
+  ['POST', '/api/feedback', comms.createFeedback],
+
+  // files & assistant
+  ['POST', '/api/files', files.uploadFile],
+  ['GET', '/api/files/:id/link', files.fileLink],
+  ['POST', '/api/assistant', assistant],
+
+  // ---------- management ----------
+  ['GET', '/api/admin/overview', core.adminOverview],
+  ['GET', '/api/admin/staff', core.listStaff],
+  ['POST', '/api/admin/staff', core.createStaff],
+  ['GET', '/api/admin/staff/:id', core.getStaff],
+  ['PUT', '/api/admin/staff/:id', core.updateStaff],
+  ['POST', '/api/admin/staff/:id/bank', core.decideBankChange],
+  ['GET', '/api/admin/staff/:id/ledger', wallet.staffLedger],
+  ['POST', '/api/admin/departments', core.saveDepartment],
+  ['POST', '/api/admin/positions', core.savePosition],
+  ['POST', '/api/admin/policy', core.publishPolicy],
+  ['GET', '/api/admin/policy/acceptance', core.policyAcceptanceReport],
+  ['GET', '/api/admin/settings', core.getSettingsRoute],
+  ['PUT', '/api/admin/settings', core.saveSettings],
+  ['GET', '/api/admin/audit', core.listAudit],
+
+  ['GET', '/api/admin/reports', reports.reviewQueue],
+  ['GET', '/api/admin/reports/missing', reports.missingReports],
+  ['POST', '/api/admin/reports/:id/review', reports.reviewReport],
+
+  ['GET', '/api/admin/payments', wallet.listPayments],
+  ['POST', '/api/admin/payments', wallet.createPayment],
+  ['POST', '/api/admin/payments/:id/decide', wallet.decidePayment],
+  ['GET', '/api/admin/withdrawals', wallet.listWithdrawals],
+  ['POST', '/api/admin/withdrawals/:id/approve', wallet.approveWithdrawal],
+  ['POST', '/api/admin/withdrawals/:id/reject', wallet.rejectWithdrawal],
+  ['POST', '/api/admin/withdrawals/:id/paid', wallet.markPaid],
+  ['POST', '/api/admin/withdrawals/:id/paystack', wallet.payWithPaystack],
+  ['GET', '/api/admin/wallets', wallet.walletOverview],
+
+  ['POST', '/api/admin/rules', disc.saveRule],
+  ['GET', '/api/admin/strikes', disc.listStrikes],
+  ['POST', '/api/admin/strikes', disc.issueStrike],
+  ['POST', '/api/admin/strikes/:id/appeal', disc.decideAppeal],
+  ['POST', '/api/admin/strikes/:id/cancel', disc.cancelStrike],
+  ['GET', '/api/admin/cases', disc.listCases],
+  ['POST', '/api/admin/cases/:id/close', disc.closeCase],
+  ['GET', '/api/admin/letters', disc.listLetters],
+  ['POST', '/api/admin/letters', disc.issueLetter],
+
+  ['GET', '/api/admin/leave', people.leaveQueue],
+  ['GET', '/api/admin/leave/calendar', people.leaveCalendar],
+  ['POST', '/api/admin/leave/:id/decide', people.decideLeave],
+  ['GET', '/api/admin/attendance', people.attendanceReport],
+  ['GET', '/api/admin/tasks', people.teamTasks],
+  ['POST', '/api/admin/tasks', people.createTask],
+  ['GET', '/api/admin/performance', people.teamPerformance],
+  ['GET', '/api/admin/appraisals', people.appraisalQueue],
+  ['POST', '/api/admin/appraisals/:id', people.completeAppraisal],
+
+  ['POST', '/api/admin/announcements', comms.createAnnouncement],
+  ['GET', '/api/admin/suggestions', comms.listSuggestions],
+  ['POST', '/api/admin/suggestions/:id', comms.updateSuggestion],
+  ['GET', '/api/admin/feedback', comms.listFeedback],
+
+  // public (no login) — protected by their own checks
+  ['GET', '/api/f/:id', files.serveFile, { public: true }],
+  ['POST', '/api/webhooks/paystack', wallet.paystackWebhook, { public: true }],
+  ['GET', '/api/health', () => json({ ok: true }), { public: true }],
+].map(([method, path, handler, opts = {}]) => {
+  const keys = [];
+  const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '(\\d+)')) + '$');
+  return { method, path, re, keys, handler, ...opts };
+});
+
+function match(method, pathname) {
+  let pathMatched = false;
+  for (const r of R) {
+    const m = pathname.match(r.re);
+    if (!m) continue;
+    pathMatched = true;
+    if (r.method !== method) continue;
+    const params = {};
+    r.keys.forEach((k, i) => (params[k] = m[i + 1]));
+    return { route: r, params };
+  }
+  return pathMatched ? 'method' : null;
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('origin');
+  const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (origin && allowed.includes(origin)) {
+    return {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'access-control-max-age': '86400',
+      vary: 'origin',
+    };
+  }
+  return {};
+}
+
+async function handleWebSocket(request, env, url) {
+  // ticket = "<staffId>.<exp>.<sig>"
+  const [staffId, exp, sig] = (url.searchParams.get('ticket') || '').split('.');
+  if (!staffId || !exp || Number(exp) < Date.now() / 1000) return new Response('Expired', { status: 401 });
+  if (!(await verifySig(signingSecret(env), `ws:${staffId}.${exp}`, sig))) return new Response('Forbidden', { status: 403 });
+  const s = await env.DB.prepare("SELECT id FROM staff WHERE id = ? AND status IN ('active','restricted')").bind(Number(staffId)).first();
+  if (!s) return new Response('Forbidden', { status: 403 });
+  const stub = env.HUB.get(env.HUB.idFromName('hub'));
+  return stub.fetch(`https://hub/connect?staff=${s.id}`, request);
+}
+
+async function handleApi(request, env, ctx, url) {
+  const cors = corsHeaders(request, env);
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  // Block cross-site form posts: state-changing requests must be JSON or file uploads from an allowed origin.
+  const origin = request.headers.get('origin');
+  if (origin && origin !== url.origin && !cors['access-control-allow-origin'] && !url.pathname.startsWith('/api/webhooks/')) {
+    return json({ error: 'Origin not allowed.' }, 403);
+  }
+  if (url.pathname === '/api/chat/ws') return handleWebSocket(request, env, url);
+
+  const found = match(request.method, url.pathname);
+  if (!found) return json({ error: 'Not found.' }, 404, cors);
+  if (found === 'method') return json({ error: 'Method not allowed.' }, 405, cors);
+
+  const { route, params } = found;
+  const c = {
+    params,
+    query: url.searchParams,
+    ip: request.headers.get('cf-connecting-ip') || '',
+    ua: request.headers.get('user-agent') || '',
+    url,
+    waitUntil: (p) => ctx.waitUntil(p),
+  };
+  try {
+    if (!route.public) await authenticate(request, env, c, `${route.method} ${route.path}`);
+    const res = await route.handler(request, env, c);
+    for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    return res;
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message, code: e.code }, e.status, cors);
+    console.log('Unhandled error', route.path, e?.stack || e);
+    return json({ error: 'Something went wrong. Please try again.', code: 'server_error' }, 500, cors);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) return handleApi(request, env, ctx, url);
+    // Everything else is the website (static files).
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return new Response('Not found', { status: 404 });
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduled(event, env));
+  },
+};

@@ -1,0 +1,339 @@
+// Wallet: payments (maker -> checker) land in an append-only ledger; withdrawals need Finance approval.
+import {
+  json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, audit, notify,
+  getSettings, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
+} from '../lib.js';
+import { requireRecentLogin } from '../auth.js';
+
+const CATEGORIES = ['salary', 'bonus', 'commission', 'allowance', 'refund', 'other'];
+
+// ---------- staff side ----------
+export async function myWallet(request, env, ctx) {
+  const id = ctx.user.id;
+  const [bal, pending, ledger, wds, settings] = await Promise.all([
+    balanceOf(env, id),
+    env.DB.prepare("SELECT id, amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC").bind(id).all(),
+    env.DB.prepare('SELECT id, amount_kobo, kind, description, created_at FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 100').bind(id).all(),
+    env.DB.prepare('SELECT id, amount_kobo, status, method, paid_ref, note, created_at, decided_at, paid_at FROM withdrawals WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
+    getSettings(env),
+  ]);
+  return json({
+    balance_kobo: bal,
+    pending_payments: pending.results,
+    ledger: ledger.results,
+    withdrawals: wds.results,
+    min_withdrawal_kobo: Number(settings.min_withdrawal_kobo),
+    frozen: ctx.user.status === 'restricted',
+    has_bank: !!(ctx.user.bank_account_no && ctx.user.bank_name),
+  });
+}
+
+export async function requestWithdrawal(request, env, ctx) {
+  const u = ctx.user;
+  if (u.status === 'restricted') throw forbidden('Your wallet is frozen while management reviews your case.');
+  if (!u.bank_account_no || !u.bank_name) throw bad('Please add your bank details in your profile first (HR must approve them).');
+  requireRecentLogin(ctx);
+  const b = await readJson(request);
+  const amount = nairaToKobo(b.amount);
+  const settings = await getSettings(env);
+  const min = Number(settings.min_withdrawal_kobo);
+  if (amount < min) throw bad(`The minimum withdrawal is ${koboToNaira(min)}.`);
+  const bal = await balanceOf(env, u.id);
+  if (amount > bal) throw bad(`You can withdraw up to ${koboToNaira(bal)}.`);
+  const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
+  // Atomic: the withdrawal is only created if the balance is enough and no other one is open,
+  // and the money is held (debited) in the same transaction.
+  const res = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO withdrawals (staff_id, amount_kobo, bank_snapshot)
+       SELECT ?, ?, ? WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ?) >= ?
+         AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing'))`
+    ).bind(u.id, amount, snapshot, u.id, amount, u.id),
+    env.DB.prepare(
+      `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
+       SELECT ?, ?, 'withdrawal', 'Withdrawal request (held until paid or rejected)', 'withdrawal', last_insert_rowid(), ? WHERE changes() = 1`
+    ).bind(u.id, -amount, u.id),
+  ]);
+  if (res[0].meta.changes !== 1) throw bad('You already have a withdrawal in progress, or your balance is not enough.');
+  const wid = res[0].meta.last_row_id;
+  await audit(env, ctx, 'withdrawal.request', 'withdrawal', wid, { amount });
+  await notify(env, await staffIdsWithRoles(env, ['finance', 'super_admin']), 'Withdrawal request', `${u.full_name} requested ${koboToNaira(amount)}.`, '#/admin/withdrawals');
+  return json({ ok: true, id: wid });
+}
+
+// ---------- management: payments ----------
+async function insertPayment(env, ctx, staffId, amount, category, period, note) {
+  const s = await env.DB.prepare('SELECT id, full_name, status FROM staff WHERE id = ?').bind(staffId).first();
+  if (!s || s.status === 'exited') throw bad(`Staff #${staffId} not found or has exited.`);
+  const r = await env.DB.prepare('INSERT INTO payments (staff_id, amount_kobo, category, period, note, created_by) VALUES (?,?,?,?,?,?)')
+    .bind(staffId, amount, category, period, note, ctx.user.id).run();
+  return { id: r.meta.last_row_id, staff: s };
+}
+
+export async function createPayment(request, env, ctx) {
+  need(ctx.user, 'createPayments');
+  const b = await readJson(request, 200_000);
+  const category = oneOf(b.category, CATEGORIES, 'Category');
+  const period = str(b.period, { max: 20, name: 'Period' });
+  const note = str(b.note, { max: 500, name: 'Note' });
+  const items = Array.isArray(b.items) ? b.items : [{ staff_id: b.staff_id, amount: b.amount }];
+  if (!items.length || items.length > 500) throw bad('Add between 1 and 500 staff.');
+  const created = [];
+  for (const it of items) {
+    const staffId = int(it.staff_id, { min: 1, name: 'Staff' });
+    const amount = nairaToKobo(it.amount);
+    const p = await insertPayment(env, ctx, staffId, amount, category, period, note);
+    created.push(p.id);
+  }
+  await audit(env, ctx, 'payment.create', 'payment', created[0], { count: created.length, category, period });
+  const approvers = (await staffIdsWithRoles(env, ['finance', 'super_admin'])).filter((x) => x !== ctx.user.id);
+  await notify(env, approvers, 'Payments waiting for approval', `${created.length} ${category} payment(s) entered by ${ctx.user.full_name}.`, '#/admin/payments');
+  const staffIds = items.map((i) => Number(i.staff_id));
+  await notify(env, staffIds, 'Payment on the way', `A ${category} payment has been entered and is waiting for approval.`, '#/wallet');
+  return json({ ok: true, ids: created });
+}
+
+export async function listPayments(request, env, ctx) {
+  if (!can(ctx.user, 'createPayments') && !can(ctx.user, 'approvePayments')) throw forbidden();
+  const status = oneOf(ctx.query.get('status') || 'pending', ['pending', 'approved', 'rejected'], 'Status');
+  const { results } = await env.DB.prepare(
+    `SELECT p.*, s.full_name, s.staff_no, c.full_name AS created_by_name, a.full_name AS approved_by_name
+     FROM payments p JOIN staff s ON s.id = p.staff_id JOIN staff c ON c.id = p.created_by LEFT JOIN staff a ON a.id = p.approved_by
+     WHERE p.status = ? ORDER BY p.id DESC LIMIT 300`
+  ).bind(status).all();
+  return json({ items: results });
+}
+
+export async function decidePayment(request, env, ctx) {
+  need(ctx.user, 'approvePayments');
+  requireRecentLogin(ctx);
+  const id = int(ctx.params.id, { min: 1 });
+  const b = await readJson(request);
+  const approve = b.approve === true;
+  const note = str(b.note, { max: 500 });
+  const p = await env.DB.prepare('SELECT * FROM payments WHERE id = ?').bind(id).first();
+  if (!p) throw notFound();
+  if (p.status !== 'pending') throw bad('This payment has already been decided.');
+  if (p.staff_id === ctx.user.id) throw forbidden('You cannot approve a payment to yourself.');
+  const settings = await getSettings(env);
+  const selfOk = settings.single_approver_mode === '1' && ctx.user.role === 'super_admin';
+  if (p.created_by === ctx.user.id && !selfOk) throw forbidden('A different person must approve a payment you entered (two-person rule).');
+  const stmts = [];
+  if (approve) {
+    stmts.push(env.DB.prepare(
+      `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
+       SELECT staff_id, amount_kobo, 'payment', ? , 'payment', id, ? FROM payments WHERE id = ? AND status = 'pending'`
+    ).bind(`${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, id));
+  }
+  stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
+    .bind(approve ? 'approved' : 'rejected', ctx.user.id, note, id));
+  stmts.push(auditStmt(env, ctx, approve ? 'payment.approve' : 'payment.reject', 'payment', id, { amount: p.amount_kobo, staff: p.staff_id }));
+  const res = await env.DB.batch(stmts);
+  if (res[approve ? 1 : 0].meta.changes !== 1) throw bad('This payment has already been decided.');
+  await notify(env, p.staff_id, approve ? 'Money added to your wallet' : 'Payment not approved',
+    approve ? `${koboToNaira(p.amount_kobo)} (${p.category}) is now in your wallet.` : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
+  return json({ ok: true });
+}
+
+// ---------- management: withdrawals ----------
+export async function listWithdrawals(request, env, ctx) {
+  need(ctx.user, 'approveWithdrawals');
+  const status = ctx.query.get('status') || 'open';
+  const where = status === 'open' ? "w.status IN ('pending','approved','processing')" : 'w.status = ?';
+  const stmt = env.DB.prepare(
+    `SELECT w.*, s.full_name, s.staff_no, d.full_name AS decided_by_name FROM withdrawals w JOIN staff s ON s.id = w.staff_id
+     LEFT JOIN staff d ON d.id = w.decided_by WHERE ${where} ORDER BY w.id DESC LIMIT 300`
+  );
+  const { results } = await (status === 'open' ? stmt : stmt.bind(status)).all();
+  const settings = await getSettings(env);
+  return json({ items: results.map((w) => ({ ...w, bank: JSON.parse(w.bank_snapshot), approvals: parseJsonArray(w.approvals) })), dual_approval_kobo: Number(settings.dual_approval_kobo) });
+}
+
+async function loadWd(env, ctx, id) {
+  const w = await env.DB.prepare('SELECT * FROM withdrawals WHERE id = ?').bind(id).first();
+  if (!w) throw notFound();
+  if (w.staff_id === ctx.user.id) throw forbidden('You cannot handle your own withdrawal.');
+  return w;
+}
+
+export async function approveWithdrawal(request, env, ctx) {
+  need(ctx.user, 'approveWithdrawals');
+  requireRecentLogin(ctx);
+  const id = int(ctx.params.id, { min: 1 });
+  const w = await loadWd(env, ctx, id);
+  if (w.status !== 'pending') throw bad('This withdrawal is not waiting for approval.');
+  const approvals = parseJsonArray(w.approvals);
+  if (approvals.includes(ctx.user.id)) throw bad('You have already approved this. A second approver is needed.');
+  approvals.push(ctx.user.id);
+  const settings = await getSettings(env);
+  const needed = w.amount_kobo >= Number(settings.dual_approval_kobo) ? 2 : 1;
+  const done = approvals.length >= needed;
+  const res = await env.DB.batch([
+    env.DB.prepare(`UPDATE withdrawals SET approvals = ?, status = ?, decided_by = ?, decided_at = CASE WHEN ? THEN datetime('now') ELSE decided_at END WHERE id = ? AND status = 'pending'`)
+      .bind(JSON.stringify(approvals), done ? 'approved' : 'pending', ctx.user.id, done ? 1 : 0, id),
+    auditStmt(env, ctx, 'withdrawal.approve', 'withdrawal', id, { approvals: approvals.length, needed }),
+  ]);
+  if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
+  if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${koboToNaira(w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
+  else await notify(env, (await staffIdsWithRoles(env, ['finance', 'super_admin'])).filter((x) => x !== ctx.user.id && x !== w.staff_id), 'Second approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) needs a second approval.`, '#/admin/withdrawals');
+  return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed });
+}
+
+export async function rejectWithdrawal(request, env, ctx) {
+  need(ctx.user, 'approveWithdrawals');
+  const id = int(ctx.params.id, { min: 1 });
+  const w = await loadWd(env, ctx, id);
+  const b = await readJson(request);
+  const note = str(b.note, { min: 5, max: 500, name: 'Reason' });
+  if (!['pending', 'approved'].includes(w.status)) throw bad('This withdrawal can no longer be rejected.');
+  const res = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
+       SELECT staff_id, amount_kobo, 'withdrawal_reversal', 'Withdrawal rejected — money returned to wallet', 'withdrawal', id, ? FROM withdrawals WHERE id = ? AND status IN ('pending','approved')`
+    ).bind(ctx.user.id, id),
+    env.DB.prepare("UPDATE withdrawals SET status = 'rejected', note = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ? AND status IN ('pending','approved')").bind(note, ctx.user.id, id),
+    auditStmt(env, ctx, 'withdrawal.reject', 'withdrawal', id, note),
+  ]);
+  if (res[1].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
+  await notify(env, w.staff_id, 'Withdrawal rejected', `Your withdrawal of ${koboToNaira(w.amount_kobo)} was rejected: ${note}. The money is back in your wallet.`, '#/wallet');
+  return json({ ok: true });
+}
+
+export async function markPaid(request, env, ctx) {
+  need(ctx.user, 'approveWithdrawals');
+  requireRecentLogin(ctx);
+  const id = int(ctx.params.id, { min: 1 });
+  const w = await loadWd(env, ctx, id);
+  const b = await readJson(request);
+  const ref = str(b.reference, { min: 3, max: 100, name: 'Bank transfer reference' });
+  if (w.status !== 'approved') throw bad('Only approved withdrawals can be marked as paid.');
+  await env.DB.batch([
+    env.DB.prepare("UPDATE withdrawals SET status = 'paid', method = 'manual', paid_ref = ?, paid_at = datetime('now') WHERE id = ? AND status = 'approved'").bind(ref, id),
+    auditStmt(env, ctx, 'withdrawal.paid_manual', 'withdrawal', id, ref),
+  ]);
+  await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account. Reference: ${ref}`, '#/wallet');
+  return json({ ok: true });
+}
+
+// ---------- Paystack ----------
+async function paystack(env, path, method = 'GET', body) {
+  if (!env.PAYSTACK_SECRET_KEY) throw bad('Paystack is not connected. Add the PAYSTACK_SECRET_KEY secret first.');
+  const res = await fetch('https://api.paystack.co' + path, {
+    method,
+    headers: { authorization: 'Bearer ' + env.PAYSTACK_SECRET_KEY, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.status === false) throw new HttpError(502, 'Paystack: ' + (data.message || 'request failed'), 'paystack');
+  return data.data;
+}
+
+export async function listBanks(request, env) {
+  if (!env.PAYSTACK_SECRET_KEY) return json({ items: [] });
+  const cache = caches.default;
+  const key = new Request('https://cache.internal/paystack-banks');
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  const data = await paystack(env, '/bank?country=nigeria&perPage=200');
+  const resp = json({ items: data.map((b) => ({ name: b.name, code: b.code })) });
+  resp.headers.set('cache-control', 'public, max-age=86400');
+  await cache.put(key, resp.clone());
+  resp.headers.set('cache-control', 'no-store');
+  return resp;
+}
+
+export async function payWithPaystack(request, env, ctx) {
+  need(ctx.user, 'approveWithdrawals');
+  requireRecentLogin(ctx);
+  const id = int(ctx.params.id, { min: 1 });
+  const w = await loadWd(env, ctx, id);
+  if (w.status !== 'approved') throw bad('Only approved withdrawals can be paid.');
+  const bank = JSON.parse(w.bank_snapshot);
+  if (!bank.bank_code) throw bad('This staff member has no bank code saved. Ask HR to update their bank details, or pay manually.');
+  const staff = await env.DB.prepare('SELECT paystack_recipient FROM staff WHERE id = ?').bind(w.staff_id).first();
+  let recipient = staff.paystack_recipient;
+  if (!recipient) {
+    const r = await paystack(env, '/transferrecipient', 'POST', {
+      type: 'nuban', name: bank.account_name, account_number: bank.account_no, bank_code: bank.bank_code, currency: 'NGN',
+    });
+    recipient = r.recipient_code;
+    await env.DB.prepare('UPDATE staff SET paystack_recipient = ? WHERE id = ?').bind(recipient, w.staff_id).run();
+  }
+  const reference = `rngwd${id}${randomId(6).replace(/[^a-z0-9]/gi, '').toLowerCase()}`.slice(0, 50);
+  // Mark processing first so it cannot be paid twice.
+  const lock = await env.DB.prepare("UPDATE withdrawals SET status = 'processing', method = 'paystack', paid_ref = ? WHERE id = ? AND status = 'approved'").bind(reference, id).run();
+  if (lock.meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
+  try {
+    const t = await paystack(env, '/transfer', 'POST', {
+      source: 'balance', amount: w.amount_kobo, recipient, reference, reason: `RichNation staff wallet withdrawal #${id}`,
+    });
+    await audit(env, ctx, 'withdrawal.paystack_started', 'withdrawal', id, { reference, status: t.status });
+    if (t.status === 'success') {
+      await env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ?").bind(id).run();
+      await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+    }
+    return json({ ok: true, paystack_status: t.status, reference });
+  } catch (e) {
+    await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind('Paystack error: ' + e.message, id).run();
+    await audit(env, ctx, 'withdrawal.paystack_failed', 'withdrawal', id, e.message);
+    throw e;
+  }
+}
+
+// Paystack webhook: confirms final transfer status. Verified with HMAC SHA-512.
+export async function paystackWebhook(request, env) {
+  if (!env.PAYSTACK_SECRET_KEY) return new Response('not configured', { status: 404 });
+  const raw = await request.text();
+  const sig = request.headers.get('x-paystack-signature') || '';
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.PAYSTACK_SECRET_KEY), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']);
+  const mac = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (mac.length !== sig.length || !timingSafeEqual(mac, sig)) return new Response('bad signature', { status: 401 });
+  const evt = JSON.parse(raw);
+  const ref = evt?.data?.reference;
+  if (!ref) return new Response('ok');
+  const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE paid_ref = ? AND method = 'paystack'").bind(ref).first();
+  if (!w) return new Response('ok');
+  const sys = { user: null, ip: 'paystack', ua: 'webhook' };
+  if (evt.event === 'transfer.success' && w.status === 'processing') {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id),
+      auditStmt(env, sys, 'withdrawal.paystack_success', 'withdrawal', w.id, ref),
+    ]);
+    await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+  } else if ((evt.event === 'transfer.failed' || evt.event === 'transfer.reversed') && ['processing', 'paid'].includes(w.status)) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ?").bind(`Paystack ${evt.event.split('.')[1]} — retry or pay manually`, w.id),
+      auditStmt(env, sys, 'withdrawal.' + evt.event.replace('.', '_'), 'withdrawal', w.id, ref),
+    ]);
+    await notify(env, await staffIdsWithRoles(env, ['finance', 'super_admin']), 'Paystack transfer failed', `Withdrawal #${w.id} failed on Paystack. Retry or pay manually.`, '#/admin/withdrawals');
+  }
+  return new Response('ok');
+}
+
+function timingSafeEqual(a, b) {
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+// Full ledger for a staff member (finance view) + company liability.
+export async function walletOverview(request, env, ctx) {
+  if (!can(ctx.user, 'approvePayments') && !can(ctx.user, 'createPayments')) throw forbidden();
+  const [total, rows] = await Promise.all([
+    env.DB.prepare('SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger').first(),
+    env.DB.prepare(
+      `SELECT s.id, s.full_name, s.staff_no, COALESCE(SUM(l.amount_kobo),0) AS balance_kobo FROM staff s LEFT JOIN ledger l ON l.staff_id = s.id
+       WHERE s.status != 'exited' GROUP BY s.id ORDER BY balance_kobo DESC LIMIT 1000`
+    ).all(),
+  ]);
+  return json({ total_liability_kobo: total.s, items: rows.results });
+}
+
+export async function staffLedger(request, env, ctx) {
+  if (!can(ctx.user, 'approvePayments') && !can(ctx.user, 'createPayments')) throw forbidden();
+  const id = int(ctx.params.id, { min: 1 });
+  const { results } = await env.DB.prepare(
+    'SELECT l.*, c.full_name AS created_by_name FROM ledger l LEFT JOIN staff c ON c.id = l.created_by WHERE l.staff_id = ? ORDER BY l.id DESC LIMIT 500'
+  ).bind(id).all();
+  return json({ balance_kobo: await balanceOf(env, id), items: results });
+}
