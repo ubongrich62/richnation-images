@@ -18,7 +18,7 @@ export const hasRole = (...roles) => roles.includes(state.me?.user?.role);
 function authShell(title, ...content) {
   return h('div', { class: 'auth-wrap' },
     h('div', { class: 'auth-card' },
-      h('div', { class: 'brand' }, h('img', { src: '/img/logo.svg', alt: '' }), h('span', null, 'Rich', h('b', null, 'Nation'), h('small', null, 'Global Limited · Staff Portal'))),
+      h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, 'Staff Portal')),
       h('h1', null, title),
       content,
       DEV_MODE ? h('div', { class: 'alert warn small', style: { marginTop: '14px' } }, 'Local test mode: Firebase is not connected. Any email logs in; the server decides who is staff.') : null));
@@ -155,7 +155,7 @@ function layout() {
   if (u.photo_file_id) fileUrl(u.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', onclick: () => sidebar.classList.toggle('open') }, '☰'),
-    h('a', { href: '#/', class: 'brand' }, h('img', { src: '/img/logo.svg', alt: '' }), h('span', null, 'Rich', h('b', null, 'Nation'), h('small', null, 'Staff Portal'))),
+    h('a', { href: '#/', class: 'brand' }, h('img', { src: '/img/icon-96.png', alt: '' }), h('span', null, 'Rich', h('b', null, 'Nation'), h('small', null, 'Staff Portal'))),
     h('div', { class: 'spacer' }),
     h('span', { class: 'small', style: { color: '#bbb', marginRight: '6px' } }, ROLE_LABEL[u.role]),
     themeBtn, notifBtn, avatar,

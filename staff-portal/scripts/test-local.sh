@@ -5,6 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 # Local test config: same as wrangler.toml but without Workers AI (which needs a Cloudflare login).
 sed '/^\[ai\]$/,/^binding = "AI"$/d' wrangler.toml > wrangler.test.toml
+node scripts/build-static.mjs
 [ -f .dev.vars ] || cp .dev.vars.example .dev.vars
 grep -q '^SUPER_ADMIN_EMAIL=owner@test.local' .dev.vars || echo 'SUPER_ADMIN_EMAIL=owner@test.local' >> .dev.vars
 rm -rf .wrangler/state

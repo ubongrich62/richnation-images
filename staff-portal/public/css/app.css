@@ -272,3 +272,8 @@ table.table { width: 100%; border-collapse: collapse; }
   .card { border: 0; box-shadow: none; padding: 0; }
   .doc-view { box-shadow: none; padding: 0; max-width: none; }
 }
+
+/* Login logo */
+.auth-logo { background: #000; border-radius: 12px; padding: 14px 10px 12px; text-align: center; margin-bottom: 18px; }
+.auth-logo img { display: block; width: 100%; max-width: 300px; height: auto; margin: 0 auto; }
+.auth-logo div { color: #fff; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; margin-top: 6px; opacity: .85; }

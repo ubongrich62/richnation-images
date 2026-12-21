@@ -33,7 +33,6 @@ These Firebase values are not secret. They are protected by the authorized domai
 
 **`wrangler.toml`** → `[vars]`:
 - `FIREBASE_PROJECT_ID`: the Firebase project ID.
-- `SUPER_ADMIN_EMAIL`: the owner's email. The first login with this email becomes Super Admin, and the company handbook, rules and departments are loaded automatically.
 - `ALLOWED_ORIGINS`: leave empty unless the website is uploaded separately (see step 6).
 
 ## 3. Create the Cloudflare parts (one time)
@@ -72,6 +71,12 @@ When asked, paste a long random password (at least 32 characters). It signs file
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+The owner's email (the first login with this email becomes Super Admin, and the handbook, rules and departments load automatically). It is kept as a secret so it never appears in Git:
+
+```bash
+npx wrangler secret put SUPER_ADMIN_EMAIL
 ```
 
 Paystack (optional, for one-click payouts):

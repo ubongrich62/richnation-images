@@ -1,5 +1,6 @@
 // RichNation Global Limited — Staff Portal API (Cloudflare Worker).
 import { json, HttpError, verifySig, signingSecret } from './lib.js';
+import { serveStatic } from './static.js';
 import { authenticate } from './auth.js';
 import { runScheduled } from './cron.js';
 import * as core from './handlers/core.js';
@@ -228,8 +229,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) return handleApi(request, env, ctx, url);
     // Everything else is the website (static files).
-    if (env.ASSETS) return env.ASSETS.fetch(request);
-    return new Response('Not found', { status: 404 });
+    return serveStatic(request, url);
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runScheduled(event, env));

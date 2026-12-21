@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "build": "node scripts/build-static.mjs",
+    "dev": "node scripts/build-static.mjs && wrangler dev",
     "db:local": "wrangler d1 execute richnation-staff --local --file=schema.sql",
     "db:remote": "wrangler d1 execute richnation-staff --remote --file=schema.sql",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/build-static.mjs && wrangler deploy",
     "test": "bash scripts/test-local.sh"
   },
   "devDependencies": {
