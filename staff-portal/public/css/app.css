@@ -514,3 +514,26 @@ body.loading .route-progress { opacity: 1; animation: progress 1s linear infinit
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   .aurora .shard, .auth-logo::after, .btn.shine::after, .fab .pulse { display: none; }
 }
+
+/* ---------- phone fit: no zooming, nothing cut off ---------- */
+html, body { max-width: 100%; overflow-x: clip; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.layout { grid-template-columns: 250px minmax(0, 1fr); }
+main { min-width: 0; }
+main img, main video, main canvas, main iframe { max-width: 100%; height: auto; }
+.page-head > *, .card-head > * { min-width: 0; }
+.page-head h1 { overflow-wrap: anywhere; }
+.card, .modal, .auth-card { overflow-wrap: anywhere; }
+.table-wrap, .tabs { max-width: 100%; }
+.menu-backdrop { display: none; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .menu-backdrop { display: block; position: fixed; inset: 60px 0 0 0; z-index: 24; background: rgba(0, 0, 0, 0.45); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  body.menu-open .menu-backdrop { opacity: 1; pointer-events: auto; }
+  body.menu-open { overflow: hidden; }
+  .page-head { align-items: flex-start; }
+  .page-head .actions { width: 100%; }
+  .page-head .actions > select, .page-head .actions > input { flex: 1 1 140px; width: auto; min-width: 0; }
+  /* 16px text boxes stop iPhones zooming in when you tap them */
+  input, select, textarea, .editor-toolbar select { font-size: 16px; }
+  .modal { max-height: calc(100dvh - 32px); }
+}

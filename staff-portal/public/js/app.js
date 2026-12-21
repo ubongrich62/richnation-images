@@ -332,18 +332,34 @@ function layout() {
   const avatar = h('a', { href: '#/profile', class: 'avatar', title: u.full_name, style: { width: '34px', height: '34px' } }, initials(u.full_name));
   if (u.photo_file_id) fileUrl(u.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
   const top = h('header', { class: 'topbar' },
-    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', onclick: () => sidebar.classList.toggle('open') }, icon('menu')),
+    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); setMenu(!sidebar.classList.contains('open')); } }, icon('menu')),
     h('a', { href: view === 'admin' ? '#/admin' : '#/', class: 'brand' },
-      h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 90, height: 50, class: 'brand-logo' }),
+      h('img', { src: '/img/logo-full-dark.webp', alt: 'RichNation Global Ltd', width: 90, height: 50, class: 'brand-logo' }),
       h('span', { class: 'brand-label' + (view === 'admin' ? ' mgmt' : '') }, view === 'admin' ? 'Management' : 'Staff Portal')),
     h('div', { class: 'spacer' }),
     h('span', { class: 'small role-label' }, ROLE_LABEL[u.role]),
     themeBtn, notifBtn, avatar,
     h('button', { class: 'icon-btn', 'aria-label': 'Log out', title: 'Log out', onclick: logout }, icon('logout')));
-  mount(app, h('div', { class: 'route-progress', 'aria-hidden': 'true' }), top, h('div', { class: 'layout' }, sidebar, mainEl), assistantWidget());
+  const backdrop = h('div', { class: 'menu-backdrop', 'aria-hidden': 'true', onclick: () => setMenu(false) });
+  mount(app, h('div', { class: 'route-progress', 'aria-hidden': 'true' }), top, h('div', { class: 'layout' }, sidebar, backdrop, mainEl), assistantWidget());
   refreshInboxCount();
-  sidebar.addEventListener('click', (e) => e.target.closest('a') && sidebar.classList.remove('open'));
+  sidebar.addEventListener('click', (e) => (e.target.closest('a') || e.target.closest('.view-switch')) && setMenu(false));
 }
+
+// The phone menu and the notifications list close when you tap anywhere else, or press Escape.
+function setMenu(open) {
+  if (!sidebar) return;
+  sidebar.classList.toggle('open', open);
+  document.body.classList.toggle('menu-open', open);
+  document.querySelector('.menu-toggle')?.setAttribute('aria-expanded', String(open));
+}
+function closePanel() { panel?.remove(); panel = null; }
+document.addEventListener('pointerdown', (e) => {
+  if (sidebar?.classList.contains('open') && !sidebar.contains(e.target) && !e.target.closest('.menu-toggle')) setMenu(false);
+  if (panel && !panel.contains(e.target) && !notifBtn?.contains(e.target)) closePanel();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { setMenu(false); closePanel(); } });
+window.addEventListener('hashchange', () => setMenu(false));
 
 function toggleTheme(e) {
   const dark = document.documentElement.dataset.theme !== 'dark';
@@ -355,7 +371,7 @@ function toggleTheme(e) {
 // ---------------- notifications ----------------
 let panel = null;
 async function toggleNotifications() {
-  if (panel) { panel.remove(); panel = null; return; }
+  if (panel) { closePanel(); return; }
   panel = h('div', { class: 'notif-panel' }, spinner());
   document.querySelector('.topbar').append(panel);
   const r = await act(() => get('/api/notifications'));
