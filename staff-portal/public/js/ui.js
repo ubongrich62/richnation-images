@@ -1,6 +1,8 @@
 // Small UI toolkit. Text is always inserted as text (never as HTML) to stop script injection.
 // The only HTML inserted is report/policy content that the server has already cleaned.
 
+import { icon } from './icons.js';
+
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   if (attrs) {
@@ -78,7 +80,7 @@ const PILL = {
 };
 export const pill = (status, label) => h('span', { class: 'pill ' + (PILL[status] ?? '') }, label || cap(status));
 
-export const stars = (n) => h('span', { class: 'stars', title: `${n} of 5` }, '★'.repeat(n || 0) + '☆'.repeat(5 - (n || 0)));
+export const stars = (n) => h('span', { class: 'stars', title: `${n || 0} of 5`, 'aria-label': `${n || 0} of 5` }, [1, 2, 3, 4, 5].map((i) => icon(i <= (n || 0) ? 'starFill' : 'star')));
 
 export function initials(name) {
   return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
@@ -97,7 +99,7 @@ export function modal(title, body, { wide = false, onClose } = {}) {
   const close = () => { back.remove(); document.removeEventListener('keydown', esc); onClose?.(); };
   const esc = (e) => e.key === 'Escape' && close();
   const box = h('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' },
-    h('div', { class: 'card-head' }, h('h2', null, title), h('button', { class: 'icon-btn', style: { color: 'var(--text)' }, 'aria-label': 'Close', onclick: close }, '✕')),
+    h('div', { class: 'card-head' }, h('h2', null, title), h('button', { class: 'icon-btn', style: { color: 'var(--text)' }, 'aria-label': 'Close', onclick: close }, icon('x'))),
     body);
   const back = h('div', { class: 'modal-back', onclick: (e) => e.target === back && close() }, box);
   document.body.append(back);
@@ -182,7 +184,7 @@ export function starInput(initial = 0) {
   const wrap = h('div', { class: 'star-input', role: 'radiogroup', 'aria-label': 'Rating' });
   const draw = () => [...wrap.children].forEach((b, i) => b.classList.toggle('on', i < value));
   for (let i = 1; i <= 5; i++) {
-    wrap.append(h('button', { type: 'button', 'aria-label': `${i} star${i > 1 ? 's' : ''}`, onclick: () => { value = i; draw(); } }, '★'));
+    wrap.append(h('button', { type: 'button', 'aria-label': `${i} star${i > 1 ? 's' : ''}`, onclick: () => { value = i; draw(); } }, icon('starFill')));
   }
   draw();
   wrap.getValue = () => value;

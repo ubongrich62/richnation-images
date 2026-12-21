@@ -1,9 +1,11 @@
 // App shell: login flow, layout, menu, router, notifications, idle logout, assistant.
 import { CONFIG } from './config.js';
-import { h, mount, toast, modal, spinner, initials, ROLE_LABEL, timeAgo } from './ui.js';
+import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo } from './ui.js';
+import { icon } from './icons.js';
+import qrcode from './vendor/qrcode.js';
 import {
-  initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword,
-  api, get, post, act, setPolicyHandler, connectLive, onLive, DEV_MODE, fileUrl,
+  initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword, changePassword,
+  api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, setPortal, setMfaToken,
 } from './api.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
@@ -13,25 +15,54 @@ const app = document.getElementById('app');
 const MGMT = ['super_admin', 'admin', 'hr', 'finance', 'supervisor'];
 export const isMgmt = () => MGMT.includes(state.me?.user?.role);
 export const hasRole = (...roles) => roles.includes(state.me?.user?.role);
+// Managers can look at the portal as Management (default) or switch to their own staff pages.
+const getView = () => (isMgmt() && localStorage.getItem('rng-view') !== 'staff' ? 'admin' : 'staff');
 
 // ---------------- login screens ----------------
 function authShell(title, ...content) {
   return h('div', { class: 'auth-wrap' },
     h('div', { class: 'auth-card' },
-      h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, 'Staff Portal')),
+      h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, getPortal() === 'admin' ? 'Management Portal' : 'Staff Portal')),
       h('h1', null, title),
       content,
       DEV_MODE ? h('div', { class: 'alert warn small', style: { marginTop: '14px' } }, 'Local test mode: Firebase is not connected. Any email logs in; the server decides who is staff.') : null));
 }
 
-function loginPage(mode = 'login') {
-  const err = h('div', { class: 'alert danger hidden' });
+// Password box with a show / hide (eye) button.
+export function passwordField(attrs = {}) {
+  const input = h('input', { type: 'password', ...attrs });
+  const btn = h('button', { type: 'button', class: 'eye', 'aria-label': 'Show password', title: 'Show password' }, icon('eye'));
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.replaceChildren(icon(show ? 'eyeOff' : 'eye'));
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    btn.title = btn.getAttribute('aria-label');
+    input.focus();
+  });
+  const wrap = h('div', { class: 'pw' }, input, btn);
+  wrap.input = input;
+  return wrap;
+}
+
+function portalSwitch(onChange) {
+  const mk = (p, label, ic) => h('button', {
+    type: 'button', role: 'tab', 'aria-selected': String(getPortal() === p), class: getPortal() === p ? 'on' : '',
+    onclick: () => { if (getPortal() !== p) { setPortal(p); onChange(); } },
+  }, icon(ic), label);
+  return h('div', { class: 'portal-switch', role: 'tablist', 'aria-label': 'Choose your login' }, mk('staff', 'Staff', 'user'), mk('admin', 'Management', 'shield'));
+}
+
+function loginPage(mode = 'login', message = '') {
+  const err = h('div', { class: 'alert danger' + (message ? '' : ' hidden') }, message);
   const info = h('div', { class: 'alert success hidden' });
   const show = (el, msg) => { el.textContent = msg; el.classList.remove('hidden'); };
+  const admin = getPortal() === 'admin';
   const email = h('input', { type: 'email', autocomplete: 'username', required: true, placeholder: 'you@company.com' });
-  const pass = h('input', { type: 'password', autocomplete: mode === 'activate' ? 'new-password' : 'current-password', required: true });
-  const pass2 = h('input', { type: 'password', autocomplete: 'new-password' });
-  const btn = h('button', { class: 'btn block', type: 'submit' }, mode === 'login' ? 'Log in' : mode === 'activate' ? 'Activate my account' : 'Send reset link');
+  const pass = passwordField({ autocomplete: mode === 'activate' ? 'new-password' : 'current-password', required: mode !== 'reset' });
+  const pass2 = passwordField({ autocomplete: 'new-password' });
+  const btn = h('button', { class: 'btn block', type: 'submit' }, mode === 'login' ? (admin ? 'Log in to Management' : 'Log in') : mode === 'activate' ? 'Create my login' : 'Send reset link');
+  const go = (m) => (e) => { e.preventDefault(); mount(app, loginPage(m)); };
 
   const f = h('form', {
     onsubmit: async (e) => {
@@ -39,15 +70,15 @@ function loginPage(mode = 'login') {
       err.classList.add('hidden'); info.classList.add('hidden');
       btn.disabled = true;
       try {
-        if (mode === 'login') await login(email.value.trim(), pass.value);
+        if (mode === 'login') await login(email.value.trim(), pass.input.value);
         else if (mode === 'activate') {
-          if (!strongPassword(pass.value)) throw { message: 'Use at least 10 characters with letters and numbers.' };
-          if (pass.value !== pass2.value) throw { message: 'The two passwords do not match.' };
-          await activate(email.value.trim(), pass.value);
-          show(info, 'Account created. We sent a verification link to your email. Open it, then come back and log in.');
+          if (!strongPassword(pass.input.value)) throw { message: 'Use at least 10 characters with letters and numbers.' };
+          if (pass.input.value !== pass2.input.value) throw { message: 'The two passwords do not match.' };
+          await activate(email.value.trim(), pass.input.value);
+          show(info, 'Login created. We sent a verification link to your email. Open it, then come back and log in.');
         } else {
           await resetPassword(email.value.trim());
-          show(info, 'If this email is registered, a password reset link has been sent.');
+          show(info, 'If this email is registered, a password reset link has been sent. Check your inbox and spam folder.');
         }
       } catch (ex) { show(err, authError(ex)); }
       btn.disabled = false;
@@ -58,19 +89,27 @@ function loginPage(mode = 'login') {
     mode !== 'reset' ? h('label', { class: 'field' }, h('span', null, mode === 'activate' ? 'Create a password' : 'Password'), pass, mode === 'activate' ? h('small', null, 'At least 10 characters, with letters and numbers.') : null) : null,
     mode === 'activate' ? h('label', { class: 'field' }, h('span', null, 'Repeat password'), pass2) : null,
     btn);
-  if (mode === 'reset') pass.required = false;
 
   const links = h('div', { class: 'actions small', style: { justifyContent: 'space-between', marginTop: '14px' } },
-    mode !== 'login' ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); mount(app, loginPage('login')); } }, '← Back to log in') : h('a', { href: '#', onclick: (e) => { e.preventDefault(); mount(app, loginPage('reset')); } }, 'Forgot password?'),
-    mode === 'login' ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); mount(app, loginPage('activate')); } }, 'First time? Activate account') : null);
+    mode !== 'login'
+      ? h('a', { href: '#', onclick: go('login') }, icon('back'), 'Back to log in')
+      : h('a', { href: '#', onclick: go('reset') }, 'Forgot password?'),
+    mode === 'login' && admin ? h('a', { href: '#', onclick: go('activate') }, 'Owner first-time setup') : null);
 
-  const sub = { login: 'Log in with your work email.', activate: 'HR has invited you. Use the same email HR registered.', reset: 'We will email you a reset link.' }[mode];
-  return authShell(mode === 'login' ? 'Welcome back' : mode === 'activate' ? 'Activate your account' : 'Reset password', h('p', { class: 'muted', style: { textAlign: 'center' } }, sub), f, links);
+  const sub = {
+    login: admin ? 'For Management, HR, Finance and Supervisors. You will also need your authenticator app.' : 'Use the email and password HR gave you.',
+    activate: 'Only for the company owner’s very first login. Staff get their login from HR.',
+    reset: 'We will email you a link to set a new password.',
+  }[mode];
+  const title = mode === 'login' ? (admin ? 'Management login' : 'Staff login') : mode === 'activate' ? 'First-time setup' : 'Reset password';
+  return authShell(title,
+    mode === 'login' ? portalSwitch(() => mount(app, loginPage('login'))) : null,
+    h('p', { class: 'muted', style: { textAlign: 'center' } }, sub), f, links);
 }
 
-function verifyPage(user) {
+function verifyPage(email) {
   return authShell('Verify your email',
-    h('p', null, `We sent a verification link to ${user.email}. Open it, then press the button below.`),
+    h('p', null, `We sent a verification link to ${email}. Open it, then press the button below.`),
     h('div', { class: 'actions', style: { flexDirection: 'column', alignItems: 'stretch' } },
       h('button', { class: 'btn', onclick: async () => { const u = await reloadUser(); if (u?.emailVerified) { await u.getIdToken(true); start(u); } else toast('Not verified yet. Check your inbox and spam folder.', 'error'); } }, 'I have verified my email'),
       h('button', { class: 'btn secondary', onclick: () => act(resendVerification, 'Verification email sent again.') }, 'Send the email again'),
@@ -81,85 +120,215 @@ function blockedPage(message) {
   return authShell('Access not available', h('div', { class: 'alert danger' }, message), h('button', { class: 'btn block secondary', onclick: logout }, 'Log out'));
 }
 
-// ---------------- layout ----------------
-let sidebar, mainEl, notifBtn, msgCount;
+function qrSvg(text) {
+  const q = qrcode(0, 'M');
+  q.addData(text);
+  q.make();
+  const n = q.getModuleCount();
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`);
+  svg.setAttribute('class', 'qr');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'QR code for your authenticator app');
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+  const bg = document.createElementNS(NS, 'rect');
+  Object.entries({ x: -4, y: -4, width: n + 8, height: n + 8, fill: '#fff' }).forEach(([k, v]) => bg.setAttribute(k, v));
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', '#0b0b0b');
+  svg.append(bg, path);
+  return svg;
+}
 
-function navLink(href, icon, label, countKey) {
-  const a = h('a', { href, 'data-href': href }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon), label);
+function codeInput() {
+  return h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9 ]{6,7}', maxlength: 7, required: true, class: 'otp', placeholder: '000000', 'aria-label': '6-digit code' });
+}
+
+// Management: enter (or set up) the 6-digit authenticator code.
+async function mfaPage(setupNeeded) {
+  const err = h('div', { class: 'alert danger hidden' });
+  const code = codeInput();
+  const btn = h('button', { class: 'btn block', type: 'submit' }, setupNeeded ? 'Finish setup' : 'Continue');
+  let setup = null;
+  let setupBox = null;
+  if (setupNeeded) {
+    const r = await api('POST', '/api/mfa/setup', {}, { gate: false });
+    setup = r.setup;
+    setupBox = h('div', null,
+      h('ol', { class: 'steps' },
+        h('li', null, 'Install ', h('b', null, 'Google Authenticator'), ' or ', h('b', null, 'Microsoft Authenticator'), ' on your phone (free).'),
+        h('li', null, 'In the app, tap ', h('b', null, '+'), ' and scan this code:'),
+      ),
+      h('div', { class: 'qr-wrap' }, qrSvg(r.uri)),
+      h('p', { class: 'small muted', style: { textAlign: 'center' } }, 'Cannot scan? Choose “Enter a setup key” and type:'),
+      h('div', { class: 'secret' }, r.secret),
+      h('p', { class: 'small', style: { textAlign: 'center' } }, h('a', { href: r.uri }, 'On this phone? Open in authenticator app')),
+      h('ol', { class: 'steps', start: 3 }, h('li', null, 'Type the 6-digit code the app shows:')));
+  }
+  const f = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const r = await api('POST', '/api/mfa/verify', { code: code.value, setup }, { gate: false });
+        setMfaToken(r.mfa_token);
+        toast(setupNeeded ? 'Authenticator app set up. Keep that phone safe.' : 'Code accepted.', 'success');
+        restart();
+      } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); code.value = ''; code.focus(); btn.disabled = false; }
+    },
+  }, err, setupBox, h('label', { class: 'field' }, h('span', null, '6-digit code'), code), btn);
+  return authShell(setupNeeded ? 'Set up your authenticator app' : 'Enter your code',
+    h('p', { class: 'muted', style: { textAlign: 'center' } }, setupNeeded
+      ? 'Management accounts need a second step: a code from an app on your phone. This keeps the company safe even if a password is stolen.'
+      : 'Open your authenticator app and type the 6-digit code for RichNation Global.'),
+    f,
+    h('div', { class: 'actions small', style: { justifyContent: 'space-between', marginTop: '14px' } },
+      h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out'),
+      setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask the Super Admin to reset it.')));
+}
+
+// First login: replace the temporary password from HR with a private one.
+function passwordChangePage() {
+  const err = h('div', { class: 'alert danger hidden' });
+  const cur = passwordField({ autocomplete: 'current-password', required: true });
+  const next = passwordField({ autocomplete: 'new-password', required: true });
+  const next2 = passwordField({ autocomplete: 'new-password', required: true });
+  const btn = h('button', { class: 'btn block', type: 'submit' }, 'Save my new password');
+  const f = h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add('hidden');
+      try {
+        if (!strongPassword(next.input.value)) throw { message: 'Use at least 10 characters with letters and numbers.' };
+        if (next.input.value !== next2.input.value) throw { message: 'The two new passwords do not match.' };
+        if (next.input.value === cur.input.value) throw { message: 'Your new password must be different from the temporary one.' };
+        btn.disabled = true;
+        await changePassword(cur.input.value, next.input.value);
+        await api('POST', '/api/me/password-changed', {}, { gate: false });
+        toast('Password changed. Only you know it now.', 'success');
+        restart();
+      } catch (ex) { err.textContent = authError(ex); err.classList.remove('hidden'); btn.disabled = false; }
+    },
+  },
+    err,
+    h('label', { class: 'field' }, h('span', null, 'Temporary password (from HR)'), cur),
+    h('label', { class: 'field' }, h('span', null, 'New password'), next, h('small', null, 'At least 10 characters, with letters and numbers. Do not share it with anyone.')),
+    h('label', { class: 'field' }, h('span', null, 'Repeat new password'), next2),
+    btn);
+  return authShell('Change your password',
+    h('div', { class: 'alert info' }, icon('key'), ' HR gave you a temporary password. Please choose your own private password now. After this, HR will no longer see it.'),
+    f,
+    h('div', { class: 'actions small', style: { marginTop: '14px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out')));
+}
+
+// ---------------- layout ----------------
+let sidebar, mainEl, notifBtn;
+
+function navLink(href, ic, label, countKey) {
+  const a = h('a', { href, 'data-href': href }, h('span', { class: 'ico' }, icon(ic)), label);
   if (countKey) a.append(h('span', { class: 'count hidden', 'data-count': countKey }));
   return a;
 }
+const sec = (t) => h('div', { class: 'nav-section' }, t);
+
+function staffNav() {
+  return [
+    sec('My work'),
+    navLink('#/', 'home', 'Dashboard'),
+    navLink('#/reports', 'report', 'My reports'),
+    navLink('#/tasks', 'tasks', 'Tasks'),
+    navLink('#/wallet', 'wallet', 'Wallet'),
+    navLink('#/performance', 'chart', 'Performance'),
+    navLink('#/leave', 'leave', 'Leave & permission'),
+    navLink('#/attendance', 'clock', 'Attendance'),
+    sec('Communication'),
+    navLink('#/messages', 'message', 'Messages', 'messages'),
+    navLink('#/announcements', 'megaphone', 'Announcements'),
+    navLink('#/support', 'support', 'Support'),
+    navLink('#/suggestion', 'inbox', 'Suggestion box'),
+    navLink('#/feedback', 'star', 'Leave a review'),
+    sec('Company'),
+    navLink('#/profile', 'user', 'My profile'),
+    navLink('#/job', 'clipboard', 'Job description'),
+    navLink('#/policy', 'book', 'Company policy'),
+    navLink('#/rules', 'scale', 'Rules'),
+    navLink('#/strikes', 'alert', 'My strikes'),
+    navLink('#/letters', 'mail', 'Letters'),
+    navLink('#/appraisals', 'target', 'Appraisals'),
+    navLink('#/settings', 'settings', 'Settings & security'),
+  ];
+}
+
+function adminNav(r) {
+  const any = (...roles) => roles.includes(r);
+  return [
+    sec('Management'),
+    navLink('#/admin', 'overview', 'Overview'),
+    navLink('#/admin/staff', 'users', 'Staff'),
+    any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
+    any('super_admin', 'admin', 'finance') ? navLink('#/admin/payments', 'cash', 'Payments') : null,
+    any('super_admin', 'finance') ? navLink('#/admin/withdrawals', 'bank', 'Withdrawals') : null,
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline') : null,
+    any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests') : null,
+    navLink('#/admin/attendance', 'timer', 'Attendance'),
+    any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/tasks', 'pin', 'Team tasks') : null,
+    navLink('#/admin/performance', 'trophy', 'Performance'),
+    any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/appraisals', 'target', 'Appraisals') : null,
+    any('super_admin', 'admin', 'hr') ? [
+      navLink('#/admin/announce', 'megaphone', 'Announce'),
+      navLink('#/admin/policy', 'book', 'Policy & acceptance'),
+      navLink('#/admin/departments', 'building', 'Departments & jobs'),
+    ] : null,
+    any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
+    any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestions'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
+    any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
+    r === 'super_admin' ? navLink('#/admin/settings', 'tools', 'System settings') : null,
+    sec('Communication'),
+    navLink('#/messages', 'message', 'Messages', 'messages'),
+    navLink('#/announcements', 'megaphone', 'Announcements'),
+    sec('My account'),
+    navLink('#/profile', 'user', 'My profile'),
+    navLink('#/settings', 'settings', 'Settings & security'),
+  ];
+}
 
 function buildNav() {
-  const r = state.me.user.role;
-  const nav = h('nav', { class: 'nav' },
-    h('div', { class: 'nav-section' }, 'My work'),
-    navLink('#/', '🏠', 'Dashboard'),
-    navLink('#/reports', '📝', 'My reports'),
-    navLink('#/tasks', '✅', 'Tasks'),
-    navLink('#/wallet', '💰', 'Wallet'),
-    navLink('#/performance', '📈', 'Performance'),
-    navLink('#/leave', '🌴', 'Leave & permission'),
-    navLink('#/attendance', '⏰', 'Attendance'),
-    h('div', { class: 'nav-section' }, 'Communication'),
-    navLink('#/messages', '💬', 'Messages', 'messages'),
-    navLink('#/announcements', '📣', 'Announcements'),
-    navLink('#/support', '🛟', 'Support'),
-    navLink('#/suggestion', '📮', 'Suggestion box'),
-    navLink('#/feedback', '⭐', 'Leave a review'),
-    h('div', { class: 'nav-section' }, 'Company'),
-    navLink('#/profile', '👤', 'My profile'),
-    navLink('#/job', '📋', 'Job description'),
-    navLink('#/policy', '📘', 'Company policy'),
-    navLink('#/rules', '⚖️', 'Rules'),
-    navLink('#/strikes', '⚠️', 'My strikes'),
-    navLink('#/letters', '✉️', 'Letters'),
-    navLink('#/appraisals', '🎯', 'Appraisals'),
-    navLink('#/settings', '⚙️', 'Settings & security'));
-  if (MGMT.includes(r)) {
-    nav.append(h('div', { class: 'nav-section' }, 'Management'));
-    nav.append(navLink('#/admin', '📊', 'Overview'));
-    if (['super_admin', 'admin', 'hr', 'finance', 'supervisor'].includes(r)) nav.append(navLink('#/admin/staff', '👥', 'Staff'));
-    if (['super_admin', 'admin', 'supervisor'].includes(r)) nav.append(navLink('#/admin/reports', '🗂️', 'Review reports'));
-    if (['super_admin', 'admin', 'finance'].includes(r)) nav.append(navLink('#/admin/payments', '💵', 'Payments'));
-    if (['super_admin', 'finance'].includes(r)) nav.append(navLink('#/admin/withdrawals', '🏦', 'Withdrawals'));
-    if (['super_admin', 'admin', 'hr'].includes(r)) nav.append(navLink('#/admin/discipline', '⚖️', 'Discipline'));
-    if (['super_admin', 'admin', 'hr', 'supervisor'].includes(r)) nav.append(navLink('#/admin/leave', '🗓️', 'Leave requests'));
-    nav.append(navLink('#/admin/attendance', '⏱️', 'Attendance'));
-    if (['super_admin', 'admin', 'hr', 'supervisor'].includes(r)) nav.append(navLink('#/admin/tasks', '📌', 'Team tasks'));
-    nav.append(navLink('#/admin/performance', '🏆', 'Performance'));
-    if (['super_admin', 'admin', 'supervisor'].includes(r)) nav.append(navLink('#/admin/appraisals', '🎯', 'Appraisals'));
-    if (['super_admin', 'admin', 'hr'].includes(r)) {
-      nav.append(navLink('#/admin/announce', '📣', 'Announce'));
-      nav.append(navLink('#/admin/policy', '📘', 'Policy & acceptance'));
-      nav.append(navLink('#/admin/departments', '🏢', 'Departments & jobs'));
-    }
-    if (['super_admin', 'admin', 'hr', 'finance'].includes(r)) nav.append(navLink('#/admin/tickets', '🛟', 'Support tickets'));
-    if (['super_admin', 'admin'].includes(r)) {
-      nav.append(navLink('#/admin/suggestions', '📮', 'Suggestions'));
-      nav.append(navLink('#/admin/audit', '🔒', 'Audit log'));
-    }
-    if (['super_admin', 'admin', 'hr', 'finance'].includes(r)) nav.append(navLink('#/admin/feedback', '⭐', 'Staff reviews'));
-    if (r === 'super_admin') nav.append(navLink('#/admin/settings', '🛠️', 'System settings'));
-  }
-  return nav;
+  return h('nav', { class: 'nav' }, getView() === 'admin' ? adminNav(state.me.user.role) : staffNav());
+}
+
+function switchView() {
+  const toStaff = getView() === 'admin';
+  localStorage.setItem('rng-view', toStaff ? 'staff' : 'admin');
+  mainEl = null;
+  layout();
+  if (location.hash === (toStaff ? '#/' : '#/admin')) route();
+  else location.hash = toStaff ? '#/' : '#/admin';
 }
 
 function layout() {
   const u = state.me.user;
-  sidebar = h('aside', { class: 'sidebar' }, buildNav());
+  const view = getView();
+  sidebar = h('aside', { class: 'sidebar' },
+    isMgmt() ? h('button', { class: 'view-switch', onclick: switchView, title: 'Switch between the Management pages and your own staff pages' },
+      icon('swap'), view === 'admin' ? 'Switch to my staff view' : 'Back to Management view') : null,
+    buildNav());
   mainEl = h('main', { id: 'main', tabindex: '-1' });
-  notifBtn = h('button', { class: 'icon-btn', 'aria-label': 'Notifications', onclick: toggleNotifications }, '🔔', h('span', { class: 'badge-dot hidden' }));
-  const themeBtn = h('button', { class: 'icon-btn', 'aria-label': 'Switch dark / light mode', title: 'Dark / light mode', onclick: toggleTheme }, document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙');
+  notifBtn = h('button', { class: 'icon-btn', 'aria-label': 'Notifications', onclick: toggleNotifications }, icon('bell'), h('span', { class: 'badge-dot hidden' }));
+  const themeBtn = h('button', { class: 'icon-btn', 'aria-label': 'Switch dark / light mode', title: 'Dark / light mode', onclick: toggleTheme }, icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'));
   const avatar = h('a', { href: '#/profile', class: 'avatar', title: u.full_name, style: { width: '34px', height: '34px' } }, initials(u.full_name));
   if (u.photo_file_id) fileUrl(u.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
   const top = h('header', { class: 'topbar' },
-    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', onclick: () => sidebar.classList.toggle('open') }, '☰'),
-    h('a', { href: '#/', class: 'brand' }, h('img', { src: '/img/icon-96.png', alt: '' }), h('span', null, 'Rich', h('b', null, 'Nation'), h('small', null, 'Staff Portal'))),
+    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', onclick: () => sidebar.classList.toggle('open') }, icon('menu')),
+    h('a', { href: view === 'admin' ? '#/admin' : '#/', class: 'brand' },
+      h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 90, height: 50, class: 'brand-logo' }),
+      h('span', { class: 'brand-label' + (view === 'admin' ? ' mgmt' : '') }, view === 'admin' ? 'Management' : 'Staff Portal')),
     h('div', { class: 'spacer' }),
-    h('span', { class: 'small', style: { color: '#bbb', marginRight: '6px' } }, ROLE_LABEL[u.role]),
+    h('span', { class: 'small role-label' }, ROLE_LABEL[u.role]),
     themeBtn, notifBtn, avatar,
-    h('button', { class: 'icon-btn', 'aria-label': 'Log out', title: 'Log out', onclick: logout }, '⎋'));
+    h('button', { class: 'icon-btn', 'aria-label': 'Log out', title: 'Log out', onclick: logout }, icon('logout')));
   mount(app, top, h('div', { class: 'layout' }, sidebar, mainEl), assistantWidget());
   sidebar.addEventListener('click', (e) => e.target.closest('a') && sidebar.classList.remove('open'));
 }
@@ -168,7 +337,7 @@ function toggleTheme(e) {
   const dark = document.documentElement.dataset.theme !== 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   localStorage.setItem('rng-theme', dark ? 'dark' : 'light');
-  e.currentTarget.textContent = dark ? '☀️' : '🌙';
+  e.currentTarget.replaceChildren(icon(dark ? 'sun' : 'moon'));
 }
 
 // ---------------- notifications ----------------
@@ -211,6 +380,7 @@ async function route() {
   if (!state.me) return;
   const raw = location.hash.slice(1) || '/';
   const [path, qs] = raw.split('?');
+  if (path === '/' && getView() === 'admin') { location.replace('#/admin'); return; }
   const query = new URLSearchParams(qs || '');
   if (!mainEl) layout();
   sidebar.querySelectorAll('a[data-href]').forEach((a) => {
@@ -222,12 +392,15 @@ async function route() {
     if (!m) continue;
     const params = {};
     r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
-    mount(mainEl, spinner());
+    const target = mainEl;
+    const stale = () => target !== mainEl || !target.isConnected || (location.hash.slice(1) || '/').split('?')[0] !== raw.split('?')[0];
+    mount(target, spinner());
     try {
       const node = await r.fn({ params, query, state });
-      if (node) mount(mainEl, node);
+      if (node && !stale()) mount(target, node);
     } catch (e) {
-      mount(mainEl, h('div', { class: 'card' }, h('h2', null, 'Could not load this page'), h('p', { class: 'muted' }, e.message || String(e)), h('button', { class: 'btn secondary', onclick: route }, 'Try again')));
+      if (stale()) return;
+      mount(target, h('div', { class: 'card' }, h('h2', null, 'Could not load this page'), h('p', { class: 'muted' }, e.message || String(e)), h('button', { class: 'btn secondary', onclick: route }, 'Try again')));
     }
     window.scrollTo(0, 0);
     return;
@@ -268,26 +441,32 @@ function assistantWidget() {
     if (history.length > 12) history.splice(0, 2);
   };
   const box = h('div', { class: 'assistant hidden', role: 'dialog', 'aria-label': 'RichNation assistant' },
-    h('header', null, h('strong', null, '🤖 RichNation Assistant'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => box.classList.add('hidden') }, '✕')),
+    h('header', null, h('strong', null, icon('bot'), ' RichNation Assistant'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => box.classList.add('hidden') }, icon('x'))),
     body,
     h('form', { class: 'chat-input', onsubmit: (e) => { e.preventDefault(); ask(input.value); } }, input, h('button', { class: 'btn', type: 'submit' }, 'Send')));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input.value); } });
   addMsg('assistant', `Hello ${state.me.user.full_name.split(' ')[0]}! I can help with reports, your wallet, leave, rules and how to use the portal. I can also help you write a report.`);
   body.append(h('div', { class: 'chips' }, ['How do I submit my daily report?', 'How do I withdraw?', 'How many leave days do I have?', 'What is a strike?'].map((q) => h('button', { type: 'button', onclick: () => ask(q) }, q))));
-  const fab = h('button', { class: 'fab', 'aria-label': 'Open assistant', title: 'Need help? Ask the assistant', onclick: () => { box.classList.toggle('hidden'); input.focus(); } }, '💬');
+  const fab = h('button', { class: 'fab', 'aria-label': 'Open assistant', title: 'Need help? Ask the assistant', onclick: () => { box.classList.toggle('hidden'); input.focus(); } }, icon('bot', 'lg'));
   return [box, fab];
 }
 
 // ---------------- start ----------------
 let started = false;
+let currentUser = null;
+const restart = () => start(currentUser);
+
 async function start(user) {
+  currentUser = user;
   if (!user) { state.me = null; mainEl = null; mount(app, loginPage()); return; }
-  if (!user.emailVerified) { mount(app, verifyPage(user)); return; }
   mount(app, h('div', { class: 'auth-wrap' }, spinner()));
   try {
-    state.me = await api('POST', '/api/session');
+    state.me = await api('POST', '/api/session', {}, { gate: false });
   } catch (e) {
-    if (e.status === 428) { await showPolicyGate(); return; }
+    state.me = null; mainEl = null;
+    if (e.code === 'wrong_portal') { await logout(false); mount(app, loginPage('login', e.message)); return; }
+    if (e.code === 'email_unverified') { mount(app, verifyPage(user.email)); return; }
+    if (await showGate(e.code)) return;
     mount(app, blockedPage(e.message));
     return;
   }
@@ -308,11 +487,29 @@ async function start(user) {
   route();
 }
 
-async function showPolicyGate() {
-  const me = await api('GET', '/api/me');
-  state.me = me;
-  mount(app, await policyGate(async () => { state.me = null; start(await reloadUser() || { emailVerified: true, email: me.user.email }); }));
+// Screens that must be completed before the portal opens. Returns true when one was shown.
+let gateShowing = false;
+async function showGate(code) {
+  if (gateShowing && code !== 'policy_required') return true;
+  try {
+    gateShowing = true;
+    mainEl = null;
+    if (code === 'mfa_required' || code === 'mfa_setup_required') { mount(app, await mfaPage(code === 'mfa_setup_required')); return true; }
+    if (code === 'password_change_required') { mount(app, passwordChangePage()); return true; }
+    if (code === 'policy_required') {
+      const me = await api('GET', '/api/me', undefined, { gate: false });
+      state.me = me;
+      mount(app, await policyGate(() => { state.me = null; restart(); }));
+      return true;
+    }
+    return false;
+  } catch (e) {
+    mount(app, blockedPage(e.message));
+    return true;
+  } finally {
+    gateShowing = false;
+  }
 }
 
-setPolicyHandler(() => showPolicyGate());
+setGateHandler((code) => showGate(code));
 initAuth((user) => start(user)).catch((e) => mount(app, blockedPage('Could not start the login service: ' + e.message)));

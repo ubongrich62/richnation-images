@@ -1,7 +1,9 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
+import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope,
   audit, auditStmt, notify, getSettings, balanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
+  encryptText,
 } from '../lib.js';
 import { sanitizeHtml } from '../sanitize.js';
 import { DEFAULT_DEPARTMENTS, DEFAULT_RULES, DEFAULT_HANDBOOK, DEFAULT_HANDBOOK_TITLE, LEAVE_TYPES } from '../seed.js';
@@ -101,6 +103,8 @@ export async function me(request, env, ctx) {
       work_start_time: settings.work_start_time,
     },
     leave_types: LEAVE_TYPES.map(([key, label, sk]) => ({ key, label, days: Number(settings[sk]) })),
+    must_change_password: !!u.must_change_password,
+    mfa_enabled: !!u.totp_secret,
     paystack_enabled: !!env.PAYSTACK_SECRET_KEY,
     ai_enabled: !!env.AI,
   });
@@ -292,6 +296,11 @@ export async function getStaff(request, env, ctx) {
     out.bank_account_no = s.bank_account_no;
     out.bank_change_request = s.bank_change_pending ? JSON.parse(s.bank_change_pending) : null;
   }
+  if (can(ctx.user, 'manageStaff')) {
+    out.must_change_password = !!s.must_change_password;
+    out.temp_password = await tempPasswordFor(env, s);
+    out.mfa_enabled = !!s.totp_secret;
+  }
   const [bal, strikes, files] = await Promise.all([
     can(ctx.user, 'approvePayments') || can(ctx.user, 'createPayments') ? balanceOf(env, id) : null,
     env.DB.prepare('SELECT id, rule_text, details, status, created_at, expires_at FROM strikes WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
@@ -331,20 +340,26 @@ export async function createStaff(request, env, ctx) {
     const p = await env.DB.prepare('SELECT title, job_description FROM positions WHERE id = ?').bind(positionId).first();
     if (p) { positionTitle = positionTitle || p.title; jd = jd || p.job_description; }
   }
+  const fullName = str(b.full_name, { min: 3, max: 120, name: 'Full name' });
+  const tempPassword = checkTempPassword(b.temp_password);
   const staffNo = await nextStaffNo(env);
+  // Create the login first (Firebase), so HR can hand over the temporary password straight away.
+  const uid = await createLogin(env, email, tempPassword);
   const r = await env.DB.prepare(
-    `INSERT INTO staff (email, full_name, role, status, staff_no, department_id, position_id, position_title, job_description, line_manager_id, phone, date_joined)
-     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO staff (email, full_name, role, status, staff_no, department_id, position_id, position_title, job_description, line_manager_id, phone, date_joined,
+       uid, must_change_password, temp_password)
+     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
   ).bind(
-    email, str(b.full_name, { min: 3, max: 120, name: 'Full name' }), role, staffNo,
+    email, fullName, role, staffNo,
     int(b.department_id, { min: 1, optional: true }), positionId, positionTitle, jd,
     int(b.line_manager_id, { min: 1, optional: true }), str(b.phone, { max: 30 }),
-    dateStr(b.date_joined, 'Date joined', true) || new Date().toISOString().slice(0, 10)
+    dateStr(b.date_joined, 'Date joined', true) || new Date().toISOString().slice(0, 10),
+    uid, await encryptText(env, tempPassword)
   ).run();
   const id = r.meta.last_row_id;
   await syncMemberships(env, id);
   await audit(env, ctx, 'staff.create', 'staff', id, { email, role, staffNo });
-  return json({ ok: true, id, staff_no: staffNo });
+  return json({ ok: true, id, staff_no: staffNo, temp_password: tempPassword });
 }
 
 export async function updateStaff(request, env, ctx) {

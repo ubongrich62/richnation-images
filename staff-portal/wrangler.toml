@@ -36,6 +36,8 @@ crons = ["0 1 * * *", "0 17 * * *"]
 
 [vars]
 FIREBASE_PROJECT_ID = "richnationai"
+# Public web key (same as in public/js/config.js) — used to create staff logins with a temporary password.
+FIREBASE_API_KEY = "AIzaSyDcDfDfnEGtnLhSDTd0Dwb-2h8JY3Se-NA"
 # Extra website addresses allowed to call the API (comma separated), e.g. if the
 # website is uploaded to Cloudflare Pages separately: "https://staff.example.com"
 ALLOWED_ORIGINS = ""

@@ -1,6 +1,7 @@
 // RichNation Global Limited — Staff Portal API (Cloudflare Worker).
 import { json, HttpError, verifySig, signingSecret } from './lib.js';
 import { serveStatic } from './static.js';
+import * as security from './handlers/security.js';
 import { authenticate } from './auth.js';
 import { runScheduled } from './cron.js';
 import * as core from './handlers/core.js';
@@ -23,6 +24,9 @@ const R = [
   ['POST', '/api/me/bank', core.requestBankChange],
   ['POST', '/api/me/signout-all', core.signOutAll],
   ['GET', '/api/me/logins', core.loginHistory],
+  ['POST', '/api/mfa/setup', security.mfaSetup],
+  ['POST', '/api/mfa/verify', security.mfaVerify],
+  ['POST', '/api/me/password-changed', security.passwordChanged],
   ['GET', '/api/dashboard', core.dashboard],
   ['GET', '/api/directory', core.directory],
   ['GET', '/api/departments', core.listDepartments],
@@ -92,6 +96,8 @@ const R = [
   ['PUT', '/api/admin/staff/:id', core.updateStaff],
   ['POST', '/api/admin/staff/:id/bank', core.decideBankChange],
   ['GET', '/api/admin/staff/:id/ledger', wallet.staffLedger],
+  ['POST', '/api/admin/staff/:id/reset-password', security.resetStaffPassword],
+  ['POST', '/api/admin/staff/:id/reset-mfa', security.resetStaffMfa],
   ['POST', '/api/admin/departments', core.saveDepartment],
   ['POST', '/api/admin/positions', core.savePosition],
   ['POST', '/api/admin/policy', core.publishPolicy],
@@ -169,7 +175,7 @@ function corsHeaders(request, env) {
   if (origin && allowed.includes(origin)) {
     return {
       'access-control-allow-origin': origin,
-      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-headers': 'authorization, content-type, x-portal, x-mfa',
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'access-control-max-age': '86400',
       vary: 'origin',

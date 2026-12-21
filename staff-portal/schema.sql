@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS staff (
   policy_version_accepted INTEGER NOT NULL DEFAULT 0,
   sessions_valid_after INTEGER NOT NULL DEFAULT 0, -- unix seconds; "sign out everywhere"
   last_login_at TEXT,
+  totp_secret TEXT,                      -- encrypted authenticator key (management only)
+  totp_last_step INTEGER NOT NULL DEFAULT 0,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  temp_password TEXT,                    -- encrypted; shown to HR only until the staff member changes it
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);

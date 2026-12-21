@@ -1,4 +1,5 @@
 // Word-style report editor: simple toolbar, a "paper" page, ready templates, Word download, print to PDF.
+import { icon } from './icons.js';
 import { h, fmtDate, cap } from './ui.js';
 
 export const TEMPLATES = {
@@ -51,13 +52,13 @@ export function createEditor(initialHtml, { onChange } = {}) {
     h('span', { class: 'sep' }),
     btn('• List', 'Bullet list', () => cmd('insertUnorderedList')),
     btn('1. List', 'Numbered list', () => cmd('insertOrderedList')),
-    btn('⊞ Table', 'Insert table (3 columns)', () => cmd('insertHTML', '<table><tbody><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></tbody></table><p></p>')),
+    btn('Table', 'Insert table (3 columns)', () => cmd('insertHTML', '<table><tbody><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></tbody></table><p></p>')),
     btn('+ Row', 'Add a row to the table you are in', () => addRow()),
     btn('—', 'Line', () => cmd('insertHorizontalRule')),
     h('span', { class: 'sep' }),
-    btn('↶', 'Undo', () => cmd('undo')),
-    btn('↷', 'Redo', () => cmd('redo')),
-    btn('✕ Format', 'Clear formatting', () => cmd('removeFormat')));
+    btn(icon('undo'), 'Undo', () => cmd('undo')),
+    btn(icon('redo'), 'Redo', () => cmd('redo')),
+    btn('Clear format', 'Clear formatting', () => cmd('removeFormat')));
 
   function addRow() {
     const sel = window.getSelection();

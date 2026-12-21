@@ -286,3 +286,56 @@ export function parseJsonArray(s) {
     return [];
   }
 }
+
+// ---------- encryption for stored secrets (authenticator keys, temporary passwords) ----------
+async function aesKey(env) {
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode('rng-store:' + signingSecret(env)));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+export async function encryptText(env, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), enc.encode(text));
+  return b64url(iv) + '.' + b64url(data);
+}
+export async function decryptText(env, blob) {
+  if (!blob) return null;
+  const [iv, data] = blob.split('.');
+  const out = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(iv) }, await aesKey(env), b64urlDecode(data));
+  return new TextDecoder().decode(out);
+}
+
+// ---------- authenticator app codes (TOTP, RFC 6238: 6 digits, 30 seconds) ----------
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export function newTotpSecret() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  let bits = '', out = '';
+  for (const b of bytes) bits += b.toString(2).padStart(8, '0');
+  for (let i = 0; i + 5 <= bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5), 2)];
+  return out;
+}
+function b32decode(s) {
+  let bits = '';
+  for (const c of s.replace(/=+$/, '').toUpperCase()) bits += B32.indexOf(c).toString(2).padStart(5, '0');
+  const out = new Uint8Array(Math.floor(bits.length / 8));
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  return out;
+}
+export async function totpAt(secret, step) {
+  const key = await crypto.subtle.importKey('raw', b32decode(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const msg = new Uint8Array(8);
+  let s = step;
+  for (let i = 7; i >= 0; i--) { msg[i] = s & 0xff; s = Math.floor(s / 256); }
+  const h = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg));
+  const o = h[19] & 0xf;
+  const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(n % 1000000).padStart(6, '0');
+}
+// Returns the matching time step (to block re-use of the same code), or 0 if the code is wrong.
+export async function checkTotp(secret, code, lastStep = 0) {
+  if (!/^\d{6}$/.test(String(code || ''))) return 0;
+  const now = Math.floor(Date.now() / 30000);
+  for (const step of [now, now - 1, now + 1]) {
+    if (step > lastStep && (await totpAt(secret, step)) === String(code)) return step;
+  }
+  return 0;
+}

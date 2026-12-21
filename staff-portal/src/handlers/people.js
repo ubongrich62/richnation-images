@@ -261,7 +261,7 @@ export async function computePerformance(env, staffId, month) {
     month, score, grade: grade[0], bonus_multiplier: grade[1],
     parts: {
       submission: { score: Math.round(submission * 25), max: 25, detail: `${onTime} of ${expectedDays} daily reports on time` },
-      quality: { score: Math.round(quality * 30), max: 30, detail: rated.length ? `Average ${(quality * 5).toFixed(1)}★ from ${rated.length} rated report(s)` : 'No rated reports yet' },
+      quality: { score: Math.round(quality * 30), max: 30, detail: rated.length ? `Average ${(quality * 5).toFixed(1)}/5 from ${rated.length} rated report(s)` : 'No rated reports yet' },
       tasks: { score: Math.round(taskScore * 25), max: 25, detail: due ? `${doneOnTime} of ${due} tasks done on time` : 'No tasks due' },
       attendance: { score: Math.round(attendance * 20), max: 20, detail: `${attended} day(s) clocked in, ${lateDays} late` },
       strikes: { penalty: strikePenalty, detail: `${strikes.n} active strike(s)` },

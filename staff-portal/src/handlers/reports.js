@@ -189,7 +189,7 @@ export async function reviewReport(request, env, ctx) {
       .bind(status, rating, note, ctx.user.id, id),
     auditStmt(env, ctx, 'report.' + status, 'report', id, { rating, note: note.slice(0, 200) }),
   ]);
-  const msg = { approved: `Your ${r.type} report (${r.period}) was approved${rating ? ` — ${rating}★` : ''}.`, rejected: `Your ${r.type} report (${r.period}) was rejected: ${note}`, returned: `Your ${r.type} report (${r.period}) was returned for correction: ${note}` }[status];
+  const msg = { approved: `Your ${r.type} report (${r.period}) was approved${rating ? ` — rated ${rating}/5` : ''}.`, rejected: `Your ${r.type} report (${r.period}) was rejected: ${note}`, returned: `Your ${r.type} report (${r.period}) was returned for correction: ${note}` }[status];
   await notify(env, r.staff_id, 'Report ' + status, msg, '#/reports/' + id);
   return json({ ok: true });
 }

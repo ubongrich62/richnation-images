@@ -116,6 +116,14 @@ The Worker already serves the website. If you would rather upload the `public/` 
 
 ---
 
+## How login works
+
+- **One login page with a switch:** "Staff" or "Management". A staff account is refused on the Management login, and a Management account (Super Admin, Management, HR, Finance, Supervisor) is refused on the Staff login.
+- **HR creates the login.** When HR adds a staff member, they set a temporary password (the portal suggests one). HR can see it until the staff member logs in and is made to choose their own password. After that the password is private: nobody, including HR and the Super Admin, can see it. If someone forgets it, HR presses "Send password reset link".
+- **Authenticator code for Management.** Management accounts also type a 6-digit code from Google Authenticator or Microsoft Authenticator (asked about every 12 hours). The first login shows a QR code to scan. If a manager loses their phone, the Super Admin or Management presses "Reset authenticator" on that person's staff page.
+- **Managers' own pages.** Managers see the Management menu, and a "Switch to my staff view" button opens their own reports, wallet and leave.
+- Every password box has an eye button to show or hide what was typed.
+
 ## Security built in
 
 - Every request is checked on the server with Firebase's signing keys. Roles come from the database, never from the browser.
@@ -145,7 +153,7 @@ The Worker already serves the website. If you would rather upload the `public/` 
 npm test
 ```
 
-This starts a **fresh local copy** (nothing touches the live site), then runs 91 checks covering logins, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787/?dev=1` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
+This starts a **fresh local copy** (nothing touches the live site), then runs over 100 checks covering logins, the Staff / Management switch, authenticator codes, temporary passwords, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787/?dev=1` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
 
 ## Changing things later
 

@@ -3,6 +3,7 @@ import {
   h, mount, naira, fmtDate, timeAgo, todayLagos, isoWeek, cap, pill, stars, initials, ROLE_LABEL,
   toast, modal, confirmBox, form, table, tabs, starInput, spinner, pageHead,
 } from './ui.js';
+import { icon } from './icons.js';
 import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout } from './api.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender } from './app.js';
@@ -50,7 +51,7 @@ async function dashboard() {
 
   const clockWrap = h('div');
   const drawClock = (att) => mount(clockWrap,
-    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); drawClock({ clock_in: r.time }); } } }, '⏰ Clock in')
+    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); drawClock({ clock_in: r.time }); } } }, icon('clock'), 'Clock in')
       : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'out' })); if (r) drawClock({ ...att, clock_out: r.time }); } }, 'Clock out'))
         : h('span', { class: 'muted' }, `Today: ${att.clock_in} – ${att.clock_out}`));
   drawClock(d.attendance);
@@ -67,9 +68,9 @@ async function dashboard() {
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: pct + '%' } })),
         h('div', { class: 'sub' }, d.balance_kobo >= d.min_withdrawal_kobo ? 'You can withdraw now' : `${pct}% of ${naira(d.min_withdrawal_kobo)} minimum`)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, naira(d.pending_payments_kobo)), h('div', { class: 'sub' }, `${d.pending_payments_count} payment(s) from management`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, naira(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet →'))),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, naira(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet', icon('next')))),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strikes'), h('div', { class: 'strikes-meter', style: { marginTop: '8px' } },
-        Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))), h('div', { class: 'sub' }, d.strikes ? h('a', { href: '#/strikes' }, 'View details →') : 'Clean record — keep it up!'))),
+        Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))), h('div', { class: 'sub' }, d.strikes ? h('a', { href: '#/strikes' }, 'View details', icon('next')) : 'Clean record — keep it up!'))),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'My tasks'), h('a', { href: '#/tasks' }, 'All tasks')),
         d.tasks.length ? h('ul', { class: 'list' }, d.tasks.map((t) => h('li', null, h('span', null, t.title), h('span', { class: 'actions' }, t.due_date ? h('span', { class: 'small muted' }, 'Due ' + fmtDate(t.due_date)) : null, pill(t.status))))) : h('p', { class: 'muted' }, 'No open tasks.')),
@@ -79,11 +80,11 @@ async function dashboard() {
         d.leave.length ? h('ul', { class: 'list' }, d.leave.map((l) => h('li', null, h('span', null, `${cap(l.type)}: ${fmtDate(l.start_date)} – ${fmtDate(l.end_date)}`), pill(l.status)))) : h('p', { class: 'muted' }, 'No upcoming leave.')),
       h('div', { class: 'card' }, h('h3', null, 'Quick actions'),
         h('div', { class: 'actions' },
-          h('a', { class: 'btn', href: '#/reports/new?type=daily' }, '📝 Daily report'),
+          h('a', { class: 'btn', href: '#/reports/new?type=daily' }, icon('report'), 'Daily report'),
           h('a', { class: 'btn secondary', href: '#/reports/new?type=weekly' }, 'Weekly report'),
           h('a', { class: 'btn secondary', href: '#/reports/new?type=monthly' }, 'Monthly report'),
-          h('a', { class: 'btn secondary', href: '#/messages' }, '💬 Messages'),
-          h('a', { class: 'btn secondary', href: '#/support' }, '🛟 Get help')))));
+          h('a', { class: 'btn secondary', href: '#/messages' }, icon('message'), 'Messages'),
+          h('a', { class: 'btn secondary', href: '#/support' }, icon('support'), 'Get help')))));
 }
 
 // ---------------- reports ----------------
@@ -106,7 +107,7 @@ async function reportsList({ query }) {
       { label: 'Period', key: 'period', nowrap: true },
       { label: 'Title', render: (x) => x.title || '—' },
       { label: 'Status', render: (x) => pill(x.status) },
-      { label: 'On time', render: (x) => (x.on_time === null ? '—' : x.on_time ? '✔' : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
+      { label: 'On time', render: (x) => (x.on_time === null ? '—' : x.on_time ? icon('check') : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
       { label: 'Rating', render: (x) => (x.rating ? stars(x.rating) : '—') },
       { label: 'Submitted', render: (x) => fmtDate(x.submitted_at, true), nowrap: true },
     ], r.items, { onRow: (x) => go('#/reports/' + x.id), empty: 'No reports yet. Start with today’s daily report.' }));
@@ -130,13 +131,13 @@ async function reportEditor({ params, query }) {
     : h('input', { value: report.period, disabled: true });
   let files = [...(report.files || [])];
   const filesBox = h('div', { class: 'actions' });
-  const drawFiles = () => mount(filesBox, files.map((f) => h('span', { class: 'pill' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, '📎 ' + f.filename), ' ',
-    h('a', { href: '#', 'aria-label': 'Remove', onclick: (e) => { e.preventDefault(); files = files.filter((x) => x.id !== f.id); dirty = true; drawFiles(); } }, '✕'))),
+  const drawFiles = () => mount(filesBox, files.map((f) => h('span', { class: 'pill' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, icon('clip'), f.filename), ' ',
+    h('a', { href: '#', 'aria-label': 'Remove', onclick: (e) => { e.preventDefault(); files = files.filter((x) => x.id !== f.id); dirty = true; drawFiles(); } }, icon('x')))),
     h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => {
       if (files.length >= 10) return toast('Maximum 10 attachments.', 'error');
       const file = await pickFile(); if (!file) return;
       const up = await act(() => uploadFile(file, 'report'), 'File attached.'); if (up) { files.push(up); dirty = true; drawFiles(); }
-    } }, '📎 Attach file'));
+    } }, icon('clip'), 'Attach file'));
   drawFiles();
   const editor = createEditor(report.content_html, { onChange: () => { dirty = true; status.textContent = 'Unsaved changes'; } });
 
@@ -148,7 +149,7 @@ async function reportEditor({ params, query }) {
   }
   const timer = setInterval(() => { if (!document.body.contains(editor.paper)) return clearInterval(timer); if (dirty && id) save(true); }, 30000);
 
-  const aiBtn = state.me.ai_enabled ? h('button', { class: 'btn secondary', type: 'button', onclick: () => aiDraft(report.type, editor) }, '🤖 Help me write') : null;
+  const aiBtn = state.me.ai_enabled ? h('button', { class: 'btn secondary', type: 'button', onclick: () => aiDraft(report.type, editor) }, icon('bot'), 'Help me write') : null;
 
   return h('div', null,
     pageHead(`${cap(report.type)} report`, status, aiBtn,
@@ -170,7 +171,7 @@ async function reportEditor({ params, query }) {
 function aiDraft(type, editor) {
   const notes = h('textarea', { rows: 8, placeholder: 'Write your rough notes here, e.g.\n- called 25 customers, 6 placed orders\n- delivery van broke down at noon\n- tomorrow: follow up 10 leads' });
   const out = h('div');
-  const m = modal('🤖 Help me write my report', h('div', null,
+  const m = modal('Help me write my report', h('div', null,
     h('p', { class: 'muted' }, 'Write quick notes. The assistant arranges them into a clear report. Always check it before submitting — you are responsible for what you submit.'),
     notes, out,
     h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '10px' } },
@@ -195,15 +196,15 @@ function reportView(report) {
   const isOwner = report.staff_id === user().id;
   return h('div', null,
     pageHead(`${cap(report.type)} report · ${report.period}`,
-      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, '⬇ Download Word'),
-      h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print / PDF'),
-      isOwner ? h('a', { class: 'btn ghost', href: '#/reports' }, '← My reports') : null),
+      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, icon('download'), 'Download Word'),
+      h('button', { class: 'btn secondary', onclick: () => print() }, icon('print'), 'Print / PDF'),
+      isOwner ? h('a', { class: 'btn ghost', href: '#/reports' }, icon('back'), 'My reports') : null),
     h('div', { class: 'card no-print' },
       h('div', { class: 'actions', style: { justifyContent: 'space-between' } },
         h('div', { class: 'actions' }, pill(report.status), report.on_time === 0 ? pill('rejected', 'Submitted late') : report.on_time === 1 ? pill('approved', 'On time') : null, report.rating ? stars(report.rating) : null),
         report.reviewer_name ? h('span', { class: 'small muted' }, `Reviewed by ${report.reviewer_name} · ${fmtDate(report.reviewed_at, true)}`) : null),
       report.review_note ? h('div', { class: 'alert ' + (report.status === 'approved' ? 'success' : 'warn'), style: { marginTop: '12px', marginBottom: 0 } }, h('strong', null, 'Management note: '), report.review_note) : null,
-      report.files?.length ? h('div', { class: 'actions', style: { marginTop: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, '📎 ' + f.filename))) : null),
+      report.files?.length ? h('div', { class: 'actions', style: { marginTop: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, icon('clip'), f.filename))) : null),
     docView(report));
 }
 
@@ -233,7 +234,7 @@ async function walletPage() {
     ], { submitText: 'Request withdrawal', onSubmit: async (v) => { if (await act(() => post('/api/wallet/withdraw', { amount: v.amount }), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); } } }));
   };
   return h('div', null,
-    pageHead('My wallet', h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, '🏦 Withdraw')),
+    pageHead('My wallet', h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, icon('bank'), 'Withdraw')),
     w.frozen ? h('div', { class: 'alert danger' }, 'Your wallet is frozen while management reviews your 3-strike case.') : null,
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can withdraw (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'You have a withdrawal in progress. You can request another once it is finished.') : null,
@@ -252,7 +253,7 @@ async function walletPage() {
       { label: 'Status', render: (x) => pill(x.status) },
       { label: 'Reference / note', render: (x) => x.paid_ref || x.note || '—' },
     ], w.withdrawals, { empty: 'No withdrawals yet.' }),
-    h('div', { class: 'card-head', style: { marginTop: '20px' } }, h('h3', null, 'Statement'), h('button', { class: 'btn sm secondary', onclick: () => print() }, '🖨 Print statement')),
+    h('div', { class: 'card-head', style: { marginTop: '20px' } }, h('h3', null, 'Statement'), h('button', { class: 'btn sm secondary', onclick: () => print() }, icon('print'), 'Print statement')),
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
       { label: 'Description', key: 'description' },
@@ -287,7 +288,7 @@ async function leavePage() {
   const types = state.me.leave_types;
   const newReq = () => {
     let fileId = null;
-    const fileBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile('.pdf,image/*'); if (!f) return; const up = await act(() => uploadFile(f, 'leave'), 'Attached.'); if (up) { fileId = up.id; fileBtn.textContent = '📎 ' + up.filename; } } }, '📎 Attach doctor’s note / proof');
+    const fileBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile('.pdf,image/*'); if (!f) return; const up = await act(() => uploadFile(f, 'leave'), 'Attached.'); if (up) { fileId = up.id; fileBtn.replaceChildren(icon('clip'), up.filename); } } }, icon('clip'), 'Attach doctor’s note / proof');
     const m = modal('Request leave or permission', form([
       { name: 'type', label: 'Type', type: 'select', options: types.map((t) => [t.key, t.label]), required: true },
       { type: 'row', fields: [{ name: 'start_date', label: 'From', type: 'date', required: true, value: todayLagos() }, { name: 'end_date', label: 'To (last day of leave)', type: 'date', required: true, value: todayLagos() }] },
@@ -331,7 +332,7 @@ async function messagesPage({ params }) {
   const drawList = (items) => mount(listEl,
     h('div', { style: { padding: '10px' } }, h('button', { class: 'btn block', onclick: newChat }, '+ New chat')),
     items.map((c) => h('div', { class: 'item' + (c.id === activeId ? ' active' : ''), onclick: () => go('#/messages/' + c.id) },
-      h('span', { class: 'avatar' }, c.kind === 'direct' ? initials(c.title) : c.kind === 'company' ? '📣' : '👥'),
+      h('span', { class: 'avatar' }, c.kind === 'direct' ? initials(c.title) : c.kind === 'company' ? icon('megaphone') : icon('users')),
       h('div', { class: 'meta' }, h('div', { style: { fontWeight: 600 } }, c.title), h('div', { class: 'small muted' }, c.last_body || 'No messages yet')),
       c.unread ? h('span', { class: 'pill orange' }, c.unread) : null)));
   drawList(convs.items);
@@ -363,7 +364,7 @@ async function messagesPage({ params }) {
     msgsEl.append(h('div', { class: 'msg' + (me ? ' me' : '') },
       data.conversation.kind !== 'direct' ? h('div', { class: 'who' }, m.sender_name) : null,
       m.body,
-      m.file_id ? h('div', null, h('a', { href: '#', style: { color: 'inherit', textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); openFile(m.file_id); } }, '📎 ' + (m.filename || 'Attachment'))) : null,
+      m.file_id ? h('div', null, h('a', { href: '#', style: { color: 'inherit', textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); openFile(m.file_id); } }, icon('clip'), (m.filename || 'Attachment'))) : null,
       h('div', { class: 'time' }, timeAgo(m.created_at))));
     msgsEl.scrollTop = msgsEl.scrollHeight;
   };
@@ -390,11 +391,11 @@ async function messagesPage({ params }) {
   });
 
   mount(mainEl,
-    h('div', { class: 'chat-head' }, h('a', { href: '#/messages', class: 'btn sm ghost', 'aria-label': 'Back' }, '←'), conv.title,
+    h('div', { class: 'chat-head' }, h('a', { href: '#/messages', class: 'btn sm ghost', 'aria-label': 'Back' }, icon('back')), conv.title,
       h('span', { class: 'small muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `${data.members.length} member(s)`)),
     msgsEl,
     canPost ? h('div', { class: 'chat-input' },
-      h('button', { class: 'btn secondary', title: 'Attach file', 'aria-label': 'Attach file', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'chat')); if (up) { input.value = input.value || up.filename; send(up.id); } } }, '📎'),
+      h('button', { class: 'btn secondary', title: 'Attach file', 'aria-label': 'Attach file', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'chat')); if (up) { input.value = input.value || up.filename; send(up.id); } } }, icon('clip')),
       input, h('button', { class: 'btn', onclick: () => send() }, 'Send')) : h('div', { class: 'chat-input muted small' }, 'Company channel: announcements from management only.'));
   setTimeout(() => (msgsEl.scrollTop = msgsEl.scrollHeight), 0);
   return h('div', null, pageHead('Messages'), wrap);
@@ -408,7 +409,7 @@ async function announcementsPage() {
       h('div', { class: 'card-head' }, h('h3', null, a.title), a.is_read ? pill('approved', 'Read') : null),
       h('p', { class: 'small muted' }, `${a.author} · ${fmtDate(a.created_at, true)}${a.department_name ? ' · ' + a.department_name : ' · Everyone'}`),
       h('p', { style: { whiteSpace: 'pre-wrap' } }, a.body),
-      !a.is_read ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => post(`/api/announcements/${a.id}/read`), 'Thank you.')) rerender(); } }, '✔ I have read this') : null))
+      !a.is_read ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => post(`/api/announcements/${a.id}/read`), 'Thank you.')) rerender(); } }, icon('check'), 'I have read this') : null))
       : h('div', { class: 'card empty' }, 'No announcements yet.'));
 }
 
@@ -432,7 +433,7 @@ export async function ticketPage(id, back = '#/support') {
   const mgmt = ['super_admin', 'admin', 'hr', 'finance'].includes(user().role) && t.staff_id !== user().id;
   const reply = h('textarea', { rows: 3, placeholder: 'Write a reply…' });
   const statusSel = mgmt ? h('select', { style: { width: 'auto' } }, ['open', 'in_progress', 'resolved'].map((s) => h('option', { value: s, selected: s === t.status }, cap(s)))) : null;
-  return h('div', null, pageHead(`Ticket #${t.id}: ${t.subject}`, h('a', { class: 'btn ghost', href: back }, '← Back')),
+  return h('div', null, pageHead(`Ticket #${t.id}: ${t.subject}`, h('a', { class: 'btn ghost', href: back }, icon('back'), 'Back')),
     h('div', { class: 'actions', style: { marginBottom: '12px' } }, pill(t.status), h('span', { class: 'muted small' }, `${t.category} · opened by ${t.full_name} · ${fmtDate(t.created_at, true)}`)),
     r.replies.map((x) => h('div', { class: 'card' }, h('div', { class: 'small muted' }, `${x.full_name}${x.staff_id !== t.staff_id ? ' (' + (ROLE_LABEL[x.role] || '') + ')' : ''} · ${fmtDate(x.created_at, true)}`), h('p', { style: { whiteSpace: 'pre-wrap', margin: '6px 0 0' } }, x.body))),
     h('div', { class: 'card' }, reply, h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '10px' } },
@@ -445,7 +446,7 @@ export async function ticketPage(id, back = '#/support') {
 function suggestionPage() {
   return h('div', null, pageHead('Anonymous suggestion box'),
     h('div', { class: 'card' },
-      h('div', { class: 'alert info' }, '🔒 Your name is NOT saved with this message. Use it for ideas, complaints or to report wrongdoing safely.'),
+      h('div', { class: 'alert info' }, icon('lock'), 'Your name is NOT saved with this message. Use it for ideas, complaints or to report wrongdoing safely.'),
       form([
         { name: 'category', label: 'Type', type: 'select', options: ['Suggestion', 'Complaint', 'Report wrongdoing', 'Other'] },
         { name: 'body', label: 'Your message', type: 'textarea', required: true, rows: 7, placeholder: 'Write clearly what happened or what you suggest. Do not include your name if you want to stay anonymous.' },
@@ -519,7 +520,7 @@ async function jobPage() {
 
 async function policyPage() {
   const { policy, accepted_version } = await get('/api/policy');
-  return h('div', null, pageHead('Company policy', h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print / PDF')),
+  return h('div', null, pageHead('Company policy', h('button', { class: 'btn secondary', onclick: () => print() }, icon('print'), 'Print / PDF')),
     h('p', { class: 'muted no-print' }, `Version ${policy.version} · published ${fmtDate(policy.published_at)} · you accepted version ${accepted_version}`),
     h('div', { class: 'doc-view', html: `<h1 style="font-size:16pt">${policy.title.replace(/</g, '&lt;')}</h1>` + policy.content_html }));
 }
@@ -551,7 +552,7 @@ async function strikesPage() {
         k.appeal_text ? h('div', { class: 'alert info' }, h('strong', null, 'Your appeal: '), k.appeal_text) : null,
         k.appeal_decision ? h('div', { class: 'alert ' + (k.status === 'cancelled' ? 'success' : 'warn') }, h('strong', null, 'Decision: '), k.appeal_decision) : null,
         k.status === 'active' && !k.appeal_text && hoursLeft > 0 ? h('button', { class: 'btn sm secondary', onclick: () => appeal(k) }, `Appeal (${Math.floor(hoursLeft)} h left)`) : null);
-    }) : h('div', { class: 'card empty' }, '🎉 You have no strikes. Keep following the rules!'));
+    }) : h('div', { class: 'card empty' }, icon('sparkle'), 'You have no strikes. Keep following the rules!'));
 }
 
 async function lettersPage() {

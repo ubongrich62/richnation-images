@@ -3,8 +3,13 @@
 const B = 'http://127.0.0.1:8787';
 let pass = 0, fail = 0;
 const ok = (c, m, extra = '') => { if (c) { pass++; console.log('  ✔', m); } else { fail++; console.log('  ✘', m, extra); } };
+import { createHmac } from 'node:crypto';
+// Which login each test person uses, and their 12-hour Management pass (after the authenticator code).
+const PORTAL = {}, MFA = {}, SECRET = {};
 async function call(who, method, path, body, headers = {}) {
-  const init = { method, headers: { authorization: 'Bearer dev:' + who, ...headers } };
+  const base = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff' };
+  if (MFA[who]) base['x-mfa'] = MFA[who];
+  const init = { method, headers: { ...base, ...headers } };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) { init.body = JSON.stringify(body); init.headers['content-type'] = 'application/json'; }
   const r = await fetch(B + path, init);
@@ -13,10 +18,41 @@ async function call(who, method, path, body, headers = {}) {
 }
 const O = 'owner@test.local', A = 'ada@test.local', F = 'fin@test.local', M = 'mgr@test.local';
 const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
+function totp(secret, offset = 0) {
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = ''; for (const c of secret) bits += B32.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset));
+  const h = createHmac('sha1', key).update(msg).digest(); const o = h[19] & 15;
+  return String(((h.readUInt32BE(o) & 0x7fffffff) % 1e6)).padStart(6, '0');
+}
+async function mgmtLogin(who) {
+  PORTAL[who] = 'admin';
+  let r = await call(who, 'POST', '/api/session');
+  if (r.j?.code === 'mfa_setup_required') {
+    const st = await call(who, 'POST', '/api/mfa/setup');
+    SECRET[who] = new URL(st.j.uri).searchParams.get('secret');
+    r = await call(who, 'POST', '/api/mfa/verify', { code: totp(SECRET[who]), setup: st.j.setup });
+    MFA[who] = r.j?.mfa_token;
+  }
+  return call(who, 'POST', '/api/session');
+}
+PORTAL['ada@test.local'] = 'staff';
 
 console.log('Auth & bootstrap');
 let r = await fetch(B + '/api/me'); ok(r.status === 401, 'no token → 401');
 r = await call('stranger@x.com', 'POST', '/api/session'); ok(r.s === 403 || r.s === 401, 'non-staff email refused', r.s);
+r = await call(O, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'owner refused on Staff login', JSON.stringify(r.j));
+PORTAL[O] = 'admin';
+r = await call(O, 'POST', '/api/session'); ok(r.s === 401 && r.j.code === 'mfa_setup_required', 'Management login asks for authenticator setup', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 401, 'no management data before code', r.s);
+{ const st = await call(O, 'POST', '/api/mfa/setup'); ok(st.j?.uri?.startsWith('otpauth://totp/'), 'authenticator QR link made');
+  SECRET[O] = new URL(st.j.uri).searchParams.get('secret');
+  r = await call(O, 'POST', '/api/mfa/verify', { code: '000000', setup: st.j.setup }); ok(r.s === 400, 'wrong code refused');
+  r = await call(O, 'POST', '/api/mfa/verify', { code: totp(SECRET[O]), setup: st.j.setup }); ok(r.s === 200 && r.j.mfa_token, 'right code accepted', JSON.stringify(r.j));
+  MFA[O] = r.j.mfa_token;
+  r = await call(O, 'POST', '/api/mfa/verify', { code: totp(SECRET[O]) }); ok(r.s === 400, 'same code cannot be used twice'); }
+r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-mfa': MFA[O].replace(/\.(\d+)\./, (_, e) => '.' + (Number(e) + 999) + '.') }); ok(r.s === 401, 'tampered management pass refused', r.s);
 r = await call(O, 'POST', '/api/session'); ok(r.s === 200 && r.j.user.role === 'super_admin', 'owner becomes super admin', JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/dashboard'); ok(r.s === 428, 'policy gate blocks until accepted', r.s);
 const pol = await call(O, 'GET', '/api/policy'); ok(pol.j.policy?.version >= 1, 'default handbook seeded');
@@ -26,12 +62,23 @@ const dept = r.j.departments[0].id; const pos = r.j.positions.find((p) => p.depa
 r = await call(O, 'GET', '/api/rules'); ok(r.j.items.length >= 16, 'rules seeded: ' + r.j.items.length); const rule = r.j.items[0].id;
 
 console.log('Staff');
-const mk = async (email, name, role) => (await call(O, 'POST', '/api/admin/staff', { email, full_name: name, role, department_id: dept, position_id: pos, date_joined: today })).j;
+r = await call(O, 'POST', '/api/admin/staff', { email: 'x@test.local', full_name: 'No Password', role: 'staff' }); ok(r.s === 400, 'temporary password required');
+const mk = async (email, name, role) => (await call(O, 'POST', '/api/admin/staff', { email, full_name: name, role, department_id: dept, position_id: pos, date_joined: today, temp_password: 'Welcome2026x' })).j;
 const a = await mk(A, 'Ada Obi', 'staff'); ok(a.staff_no?.startsWith('RNG-'), 'create staff ' + a.staff_no, JSON.stringify(a));
 const f = await mk(F, 'Femi Finance', 'finance'); ok(f.id, 'create finance');
 const m = await mk(M, 'Mary Manager', 'admin'); ok(m.id, 'create management');
 r = await call(O, 'POST', '/api/admin/staff', { email: A, full_name: 'Dup', role: 'staff' }); ok(r.s === 400 || r.s === 409, 'duplicate email refused', r.s);
-for (const e of [A, F, M]) { await call(e, 'POST', '/api/session'); await call(e, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); }
+ok(a.temp_password === 'Welcome2026x', 'HR sees the temporary password once created');
+r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === 'Welcome2026x' && r.j.staff.must_change_password, 'temporary password visible to HR until changed');
+PORTAL[A] = 'admin'; r = await call(A, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'staff refused on Management login'); PORTAL[A] = 'staff';
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'password_change_required', 'staff must change temporary password first', JSON.stringify(r.j));
+await mgmtLogin(F); await mgmtLogin(M);
+for (const e of [A, F, M]) { await call(e, 'POST', '/api/me/password-changed'); await call(e, 'POST', '/api/session'); await call(e, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); }
+r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === null && !r.j.staff.must_change_password, 'temporary password hidden after change');
+r = await call(O, 'POST', `/api/admin/staff/${m.id}/reset-mfa`); ok(r.s === 200, 'management can reset a lost authenticator');
+r = await call(M, 'GET', '/api/admin/overview'); ok(r.s === 401, 'reset authenticator ends that manager’s pass', r.s);
+MFA[M] = null; await mgmtLogin(M); r = await call(M, 'GET', '/api/admin/overview'); ok(r.s === 200, 'manager sets authenticator up again', r.s);
+r = await call(O, 'POST', `/api/admin/staff/${a.id}/reset-password`); ok(r.s === 200, 'password reset email (skipped locally)');
 r = await call(A, 'GET', '/api/me'); ok(r.j.user.status === 'active', 'staff activated on first login', r.j.user?.status);
 r = await call(A, 'GET', '/api/admin/staff'); ok(r.s === 403, 'staff blocked from admin list', r.s);
 r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.s === 200 && r.j.staff.email === A, 'staff detail');

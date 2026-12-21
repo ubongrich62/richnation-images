@@ -10,6 +10,13 @@ export const DEV_MODE = isLocal && (CONFIG.FIREBASE.apiKey.startsWith('REPLACE')
 let fbAuth = null;
 let fb = null;
 
+// Which login the person chose on the login page: 'staff' or 'admin' (Management).
+// The server refuses a staff account on the Management login and a Management account on the Staff login.
+export const getPortal = () => (localStorage.getItem('rng-portal') === 'admin' ? 'admin' : 'staff');
+export const setPortal = (p) => localStorage.setItem('rng-portal', p === 'admin' ? 'admin' : 'staff');
+// 12-hour pass given after a correct authenticator code (Management only).
+export const setMfaToken = (t) => (t ? localStorage.setItem('rng-mfa', t) : localStorage.removeItem('rng-mfa'));
+
 export async function initAuth(onChange) {
   if (DEV_MODE) {
     const email = sessionStorage.getItem('rng-dev-email');
@@ -58,17 +65,21 @@ export const resendVerification = () => fbAuth?.currentUser && fb.sendEmailVerif
 export const resetPassword = (email) => (DEV_MODE ? Promise.resolve() : fb.sendPasswordResetEmail(fbAuth, email));
 export const reloadUser = async () => { await fbAuth?.currentUser?.reload(); return fbAuth?.currentUser; };
 
-export async function logout() {
+export async function logout(reload = true) {
   stopLive();
+  setMfaToken(null);
+  if (!reload) { if (DEV_MODE) sessionStorage.removeItem('rng-dev-email'); else await fb?.signOut(fbAuth); return; }
   if (DEV_MODE) { sessionStorage.removeItem('rng-dev-email'); location.hash = '#/'; location.reload(); return; }
   await fb.signOut(fbAuth);
   location.hash = '#/';
 }
 
 export async function changePassword(current, next) {
+  if (DEV_MODE) return;
   const u = fbAuth.currentUser;
   await fb.reauthenticateWithCredential(u, fb.EmailAuthProvider.credential(u.email, current));
   await fb.updatePassword(u, next);
+  await u.getIdToken(true);
 }
 
 // Asks for the password again (step-up security) before money actions and similar.
@@ -108,11 +119,15 @@ export class ApiError extends Error {
   constructor(message, status, code) { super(message); this.status = status; this.code = code; }
 }
 
-let onPolicyRequired = () => {};
-export const setPolicyHandler = (fn) => (onPolicyRequired = fn);
+// Called when the server needs something first: the policy, a new password, or the authenticator code.
+let onGate = () => {};
+export const setGateHandler = (fn) => (onGate = fn);
+const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required'];
 
-export async function api(method, path, body, { retry = true, raw = false } = {}) {
-  const headers = { authorization: 'Bearer ' + (await token()) };
+export async function api(method, path, body, { retry = true, raw = false, gate = true } = {}) {
+  const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal() };
+  const mfa = localStorage.getItem('rng-mfa');
+  if (mfa) headers['x-mfa'] = mfa;
   let payload;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -126,14 +141,18 @@ export async function api(method, path, body, { retry = true, raw = false } = {}
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
   if (res.status === 401 && data.code === 'reauth_required' && retry) {
-    if (await reauthPrompt()) return api(method, path, body, { retry: false });
+    if (await reauthPrompt()) return api(method, path, body, { retry: false, gate });
     throw new ApiError('Cancelled.', 401, 'cancelled');
+  }
+  if (GATES.includes(data.code)) {
+    if (data.code === 'mfa_required' || data.code === 'mfa_setup_required') setMfaToken(null);
+    if (gate) onGate(data.code);
+    throw new ApiError(data.error || 'Please continue.', res.status, data.code);
   }
   if (res.status === 401 && retry) {
     await token(true).catch(() => {});
-    return api(method, path, body, { retry: false });
+    return api(method, path, body, { retry: false, gate });
   }
-  if (res.status === 428) onPolicyRequired();
   throw new ApiError(data.error || 'Something went wrong.', res.status, data.code);
 }
 

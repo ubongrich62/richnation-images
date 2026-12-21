@@ -1,6 +1,6 @@
 // Verifies Firebase ID tokens inside the Worker (no Firebase Admin SDK needed),
 // then loads the staff member from D1. The role always comes from OUR database.
-import { HttpError, b64urlDecode, audit } from './lib.js';
+import { HttpError, b64urlDecode, audit, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 let jwksCache = { keys: null, exp: 0 };
@@ -64,7 +64,25 @@ function devPayload(token, request, env) {
 }
 
 // Paths a staff member may use before accepting the current company policy.
-const PRE_POLICY = new Set(['GET /api/me', 'GET /api/policy', 'POST /api/policy/accept', 'POST /api/me/signout-all']);
+const PRE_MFA = new Set(['GET /api/me', 'POST /api/mfa/setup', 'POST /api/mfa/verify', 'POST /api/me/signout-all']);
+const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'POST /api/me/signout-all', 'POST /api/mfa/setup', 'POST /api/mfa/verify']);
+const PRE_POLICY = new Set([...PRE_PASSWORD, 'GET /api/policy', 'POST /api/policy/accept']);
+
+// Proof that a manager entered their authenticator code: "<staffId>.<expiry>.<signature>", valid 12 hours.
+const MFA_HOURS = 12;
+function mfaData(user, payload, exp) {
+  return `mfa|${user.id}|${exp}|${payload.sub}|${user.sessions_valid_after || 0}`;
+}
+export async function issueMfaToken(env, user, payload) {
+  const exp = Math.floor(Date.now() / 1000) + MFA_HOURS * 3600;
+  return `${user.id}.${exp}.${await sign(signingSecret(env), mfaData(user, payload, exp))}`;
+}
+async function validMfaToken(env, user, payload, t) {
+  if (!t || !user.totp_secret) return false;
+  const [id, exp, sig] = t.split('.');
+  if (Number(id) !== user.id || !(Number(exp) > Date.now() / 1000)) return false;
+  return verifySig(signingSecret(env), mfaData(user, payload, Number(exp)), sig);
+}
 
 export async function authenticate(request, env, ctx, routeKey) {
   const header = request.headers.get('authorization') || '';
@@ -72,12 +90,22 @@ export async function authenticate(request, env, ctx, routeKey) {
   if (!token) throw unauth();
 
   const payload = devPayload(token, request, env) || (await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID));
-  if (!payload.email || payload.email_verified !== true) {
-    throw new HttpError(403, 'Please verify your email address first. Check your inbox for the link.', 'email_unverified');
-  }
+  if (!payload.email) throw unauth();
   const email = String(payload.email).toLowerCase();
 
+  // Accounts that HR created (with a temporary password) are already linked to this login,
+  // so they do not need the email-verification step. Self-activated accounts do.
   let user = await env.DB.prepare('SELECT * FROM staff WHERE uid = ?').bind(payload.sub).first();
+  if (!user && payload.email_verified !== true) {
+    throw new HttpError(403, 'Please verify your email address first. Check your inbox for the link.', 'email_unverified');
+  }
+  if (user && user.status === 'invited') {
+    // First login with the temporary password that HR gave them.
+    await env.DB.prepare("UPDATE staff SET status = 'active' WHERE id = ?").bind(user.id).run();
+    user.status = 'active';
+    ctx.user = user;
+    await audit(env, ctx, 'account.activated', 'staff', user.id, '');
+  }
   if (!user) {
     user = await env.DB.prepare('SELECT * FROM staff WHERE email = ?').bind(email).first();
     if (user && user.uid && user.uid !== payload.sub) throw new HttpError(403, 'This account is already linked. Contact HR.', 'forbidden');
@@ -110,6 +138,28 @@ export async function authenticate(request, env, ctx, routeKey) {
 
   ctx.user = user;
   ctx.token = payload;
+  ctx.dev = String(payload.sub).startsWith('dev-') && env.DEV_AUTH_BYPASS === 'true';
+
+  // 1. Staff and Management log in separately: each login only accepts its own kind of account.
+  const portal = request.headers.get('x-portal');
+  const isMgmt = MANAGEMENT.includes(user.role);
+  if (portal !== 'admin' && portal !== 'staff') throw new HttpError(400, 'Please reload the portal.', 'portal_missing');
+  if (isMgmt && portal !== 'admin') {
+    throw new HttpError(403, 'This is a Management account. Please log in with the "Management" button.', 'wrong_portal');
+  }
+  if (!isMgmt && portal === 'admin') {
+    throw new HttpError(403, 'Staff accounts cannot log in to Management. Please log in with the "Staff" button.', 'wrong_portal');
+  }
+
+  // 2. Management must also enter the 6-digit code from their authenticator app.
+  if (isMgmt && !PRE_MFA.has(routeKey) && !(await validMfaToken(env, user, payload, request.headers.get('x-mfa')))) {
+    throw new HttpError(401, 'Enter the 6-digit code from your authenticator app.', user.totp_secret ? 'mfa_required' : 'mfa_setup_required');
+  }
+
+  // 3. A temporary password from HR must be changed before anything else.
+  if (user.must_change_password && !PRE_PASSWORD.has(routeKey)) {
+    throw new HttpError(428, 'Please change your temporary password to continue.', 'password_change_required');
+  }
 
   if (!PRE_POLICY.has(routeKey)) {
     const latest = await env.DB.prepare('SELECT MAX(version) AS v FROM policies').first();

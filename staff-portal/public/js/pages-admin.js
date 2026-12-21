@@ -2,6 +2,7 @@
 import {
   h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner,
 } from './ui.js';
+import { icon } from './icons.js';
 import { get, post, put, act, uploadFile, pickFile, openFile } from './api.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
@@ -25,7 +26,7 @@ async function overview() {
     h('div', { class: 'grid grid-4' },
       card('Active staff', o.staff, `${o.clocked_in_today} clocked in · ${o.on_leave_today} on leave`, '#/admin/staff', true),
       card('Reports to review', o.pending_reports, 'Waiting for your decision', '#/admin/reports'),
-      card('Daily reports today', `${o.submitted_today} / ${o.staff}`, h('span', null, 'See who is missing →'), '#/admin/reports?tab=missing'),
+      card('Daily reports today', `${o.submitted_today} / ${o.staff}`, h('span', null, 'See who is missing', icon('next')), '#/admin/reports?tab=missing'),
       card('Leave requests', o.open_leave, 'Waiting for a decision', '#/admin/leave'),
       o.withdrawals ? card('Withdrawals open', o.withdrawals.n, naira(o.withdrawals.s), '#/admin/withdrawals') : null,
       o.payments ? card('Payments to approve', o.payments.n, naira(o.payments.s), '#/admin/payments') : null,
@@ -35,6 +36,29 @@ async function overview() {
 }
 
 // ---------------- staff ----------------
+// A random temporary password (letters and numbers, easy to read out: no 0/O or 1/l).
+function suggestTempPassword() {
+  const L = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz', D = '23456789';
+  const pick = (set, n) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => set[x % set.length]).join('');
+  return 'Rn' + pick(L, 4) + '-' + pick(D, 4) + pick(L, 2);
+}
+const MGMT_ROLES = ['super_admin', 'admin', 'hr', 'finance', 'supervisor'];
+
+function loginMessage(name, email, staffNo, tempPassword, role) {
+  const mgmt = MGMT_ROLES.includes(role);
+  return `Hello ${name},
+
+You have been registered on the RichNation Global ${mgmt ? 'Management' : 'Staff'} Portal (Staff ID ${staffNo}).
+
+1. Open ${location.origin}
+2. On the login page, choose "${mgmt ? 'Management' : 'Staff'}".
+3. Email: ${email}
+4. Temporary password: ${tempPassword}
+5. You will be asked to choose your own private password straight away.${mgmt ? '\n6. Install Google Authenticator or Microsoft Authenticator on your phone. The portal will show you a code to scan.' : ''}
+
+Do not share your password with anyone. Welcome to the team!`;
+}
+
 async function staffList({ query }) {
   const q = query.get('q') || '';
   const status = query.get('status') || '';
@@ -46,21 +70,25 @@ async function staffList({ query }) {
       { type: 'row', fields: [{ name: 'full_name', label: 'Full name', required: true }, { name: 'email', label: 'Work email', type: 'email', required: true }] },
       { type: 'row', fields: [{ name: 'department_id', label: 'Department', type: 'select', options: [['', '— Choose —'], ...d.departments.map((x) => [x.id, x.name])] }, posSel] },
       { type: 'row', fields: [{ name: 'role', label: 'Portal role', type: 'select', options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin')), value: 'staff' }, { name: 'phone', label: 'Phone' }] },
-      { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
+      { type: 'row', fields: [
+        { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
+        { name: 'temp_password', label: 'Temporary password', value: suggestTempPassword(), required: true, help: 'They must change it on first login. You can see it until they do.' }] },
     ], { submitText: 'Create staff account', onSubmit: async (v) => {
+      if (!/^(?=.*[A-Za-z])(?=.*\d).{10,}$/.test(v.temp_password)) { toast('Temporary password: at least 10 characters, with letters and numbers.', 'error'); return; }
       const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: v.position_id || null }));
       if (r2) {
         m.close(); cache.staff = null;
         modal('Staff account created', h('div', null,
           h('p', null, `${v.full_name} is registered as ${r2.staff_no}.`),
-          h('div', { class: 'alert info' }, 'Send them this message:'),
-          h('textarea', { rows: 6, readonly: true }, `Hello ${v.full_name},\n\nYou have been registered on the RichNation Global Staff Portal (Staff ID ${r2.staff_no}).\n\n1. Open ${location.origin}\n2. Click "First time? Activate account"\n3. Use this email: ${v.email}\n4. Create a strong password and verify your email.\n\nWelcome to the team!`)));
+          h('p', null, 'Temporary password: ', h('span', { class: 'temp-pass' }, r2.temp_password)),
+          h('div', { class: 'alert info' }, 'Send them this message privately (for example on WhatsApp or by phone):'),
+          h('textarea', { rows: 11, readonly: true }, loginMessage(v.full_name, v.email, r2.staff_no, r2.temp_password, v.role))));
         rerender();
       }
     } }), { wide: true });
   };
   return h('div', null,
-    pageHead('Staff', hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn', onclick: add }, '+ Invite staff') : null),
+    pageHead('Staff', hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn', onclick: add }, icon('plus'), 'Invite staff') : null),
     h('div', { class: 'actions', style: { marginBottom: '12px' } }, search,
       h('select', { style: { width: 'auto' }, onchange: (e) => go(`#/admin/staff?q=${encodeURIComponent(q)}&status=${e.target.value}`) },
         [['', 'All statuses'], ['active', 'Active'], ['invited', 'Invited (not activated)'], ['restricted', 'Restricted'], ['suspended', 'Suspended'], ['exited', 'Exited']].map(([v, l]) => h('option', { value: v, selected: v === status }, l)))),
@@ -94,11 +122,24 @@ async function staffDetail({ params }) {
   ], { submitText: 'Save changes', onSubmit: async (v) => { if (await act(() => put('/api/admin/staff/' + s.id, { ...v, department_id: v.department_id || null, line_manager_id: v.line_manager_id || null, date_joined: v.date_joined || null }), 'Staff updated.')) { cache.staff = null; rerender(); } } }) : null;
 
   const docs = h('div', null,
-    r.documents.length ? h('ul', { class: 'list' }, r.documents.map((f) => h('li', null, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, '📄 ' + f.filename), h('span', { class: 'small muted' }, fmtDate(f.created_at))))) : h('p', { class: 'muted' }, 'No documents uploaded.'),
-    canEdit ? h('button', { class: 'btn sm secondary', onclick: async () => { const f = await pickFile('.pdf,.doc,.docx,image/*'); if (!f) return; if (await act(() => uploadFile(f, 'document', { staff_id: s.id }), 'Document saved.')) rerender(); } }, '⬆ Upload ID / contract / certificate') : null);
+    r.documents.length ? h('ul', { class: 'list' }, r.documents.map((f) => h('li', null, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, icon('file'), f.filename), h('span', { class: 'small muted' }, fmtDate(f.created_at))))) : h('p', { class: 'muted' }, 'No documents uploaded.'),
+    canEdit ? h('button', { class: 'btn sm secondary', onclick: async () => { const f = await pickFile('.pdf,.doc,.docx,image/*'); if (!f) return; if (await act(() => uploadFile(f, 'document', { staff_id: s.id }), 'Document saved.')) rerender(); } }, icon('upload'), 'Upload ID / contract / certificate') : null);
+
+  const isMgmtAcct = MGMT_ROLES.includes(s.role);
+  const security = canEdit ? h('div', { class: 'card' }, h('h3', null, icon('lock'), 'Login & security'),
+    s.must_change_password && s.temp_password
+      ? h('div', null,
+        h('p', null, 'Temporary password: ', h('span', { class: 'temp-pass' }, s.temp_password)),
+        h('p', { class: 'small muted' }, 'They have not changed it yet. Once they choose their own password, it is private and nobody (not even HR) can see it.'),
+        h('button', { class: 'btn sm secondary', onclick: () => modal('Login message', h('textarea', { rows: 11, readonly: true }, loginMessage(s.full_name, s.email, s.staff_no, s.temp_password, s.role))) }, icon('mail'), 'Show login message'))
+      : h('p', { class: 'small muted' }, 'They have set their own private password. If they forget it, send a reset link to their email.'),
+    h('div', { class: 'actions', style: { marginTop: '10px' } },
+      h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Send password reset?', `A link to set a new password will be emailed to ${s.email}.`, { okText: 'Send link' })) act(() => post(`/api/admin/staff/${s.id}/reset-password`), 'Reset link sent.'); } }, icon('key'), 'Send password reset link'),
+      isMgmtAcct && hasRole('super_admin', 'admin') && s.id !== state.me.user.id ? h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox('Reset authenticator?', `Use this only if ${s.full_name} lost or changed their phone. They will be logged out and must scan a new code at their next login.`, { danger: true, okText: 'Reset authenticator' }) && (await act(() => post(`/api/admin/staff/${s.id}/reset-mfa`), 'Authenticator reset.'))) rerender(); } }, icon('phone'), 'Reset authenticator') : null),
+    isMgmtAcct ? h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Authenticator app: ', s.mfa_enabled ? pill('active', 'Set up') : pill('pending', 'Not set up yet')) : null) : null;
 
   return h('div', null,
-    pageHead(`${s.full_name} · ${s.staff_no}`, h('a', { class: 'btn ghost', href: '#/admin/staff' }, '← All staff'),
+    pageHead(`${s.full_name} · ${s.staff_no}`, h('a', { class: 'btn ghost', href: '#/admin/staff' }, icon('back'), 'All staff'),
       h('a', { class: 'btn secondary', href: `#/admin/reports?tab=approved&staff_id=${s.id}` }, 'Reports'),
       hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn secondary', onclick: () => ledgerModal(s) }, 'Wallet ledger') : null,
       hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null),
@@ -116,6 +157,7 @@ async function staffDetail({ params }) {
             r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, naira(r.balance_kobo))] : null,
             h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
+        security,
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
         h('div', { class: 'card' }, h('h3', null, 'Strike history'),
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
@@ -136,7 +178,7 @@ async function ledgerModal(s) {
 async function strikeModal(s) {
   const rules = (await get('/api/rules')).items.filter((x) => x.active);
   let evidence = null;
-  const evBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'evidence'), 'Evidence attached.'); if (up) { evidence = up.id; evBtn.textContent = '📎 ' + up.filename; } } }, '📎 Attach evidence (optional)');
+  const evBtn = h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'evidence'), 'Evidence attached.'); if (up) { evidence = up.id; evBtn.replaceChildren(icon('clip'), up.filename); } } }, icon('clip'), 'Attach evidence (optional)');
   const m = modal(`Issue strike to ${s.full_name}`, form([
     { name: 'rule_id', label: 'Rule broken', type: 'select', required: true, options: [['', '— Choose rule —'], ...rules.map((x) => [x.id, `${x.code} — ${x.title}`])] },
     { name: 'details', label: 'What happened (date, facts)', type: 'textarea', rows: 5, required: true },
@@ -153,7 +195,7 @@ async function reportsQueue({ query }) {
     return h('div', null, pageHead('Review reports'), reportTabs(tab),
       h('div', { class: 'actions', style: { marginBottom: '12px' } }, h('span', null, 'Daily reports missing on'), h('input', { type: 'date', value: date, style: { width: 'auto' }, onchange: (e) => go('#/admin/reports?tab=missing&date=' + e.target.value) })),
       table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Department', render: (s) => s.department_name || '—' },
-        { label: '', render: (s) => h('a', { class: 'btn sm secondary', href: '#/admin/staff/' + s.id }, 'Open') }], r.items, { empty: '🎉 Everyone has submitted their daily report (or is on leave).' }));
+        { label: '', render: (s) => h('a', { class: 'btn sm secondary', href: '#/admin/staff/' + s.id }, 'Open') }], r.items, { empty: 'Everyone has submitted their daily report (or is on leave).' }));
   }
   const staffId = query.get('staff_id');
   const r = await get(`/api/admin/reports?status=${tab}${staffId ? '&staff_id=' + staffId : ''}`);
@@ -162,10 +204,10 @@ async function reportsQueue({ query }) {
       { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, `${x.staff_no} · ${x.department_name || ''}`)) },
       { label: 'Type', render: (x) => cap(x.type) },
       { label: 'Period', key: 'period', nowrap: true },
-      { label: 'On time', render: (x) => (x.on_time ? '✔' : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
+      { label: 'On time', render: (x) => (x.on_time ? icon('check') : h('span', { style: { color: 'var(--red)' } }, 'Late')) },
       { label: 'Submitted', render: (x) => fmtDate(x.submitted_at, true), nowrap: true },
       { label: 'Status', render: (x) => h('div', { class: 'actions' }, pill(x.status), x.rating ? stars(x.rating) : null) },
-    ], r.items, { onRow: (x) => go('#/admin/reports/' + x.id), empty: tab === 'pending' ? 'No reports waiting for review. 👍' : 'Nothing here.' }));
+    ], r.items, { onRow: (x) => go('#/admin/reports/' + x.id), empty: tab === 'pending' ? 'No reports waiting for review.' : 'Nothing here.' }));
 }
 const reportTabs = (t) => tabs([['#/admin/reports', 'Pending'], ['#/admin/reports?tab=missing', 'Missing today'], ['#/admin/reports?tab=approved', 'Approved'], ['#/admin/reports?tab=returned', 'Returned'], ['#/admin/reports?tab=rejected', 'Rejected']], t === 'pending' ? '#/admin/reports' : '#/admin/reports?tab=' + t);
 
@@ -179,18 +221,18 @@ async function reviewPage({ params }) {
   };
   const own = report.staff_id === me().id;
   return h('div', null,
-    pageHead(`${report.full_name} — ${cap(report.type)} report ${report.period}`, h('a', { class: 'btn ghost', href: '#/admin/reports' }, '← Queue'),
-      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, '⬇ Word'), h('button', { class: 'btn secondary', onclick: () => print() }, '🖨 Print')),
+    pageHead(`${report.full_name} — ${cap(report.type)} report ${report.period}`, h('a', { class: 'btn ghost', href: '#/admin/reports' }, icon('back'), 'Queue'),
+      h('button', { class: 'btn secondary', onclick: () => downloadWord(report) }, icon('download'), 'Word'), h('button', { class: 'btn secondary', onclick: () => print() }, icon('print'), 'Print')),
     report.status === 'pending' && !own ? h('div', { class: 'card no-print' },
       h('div', { class: 'grid grid-2' },
-        h('div', null, h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'Quality rating'), rating, h('div', { class: 'small muted' }, report.on_time ? '✔ Submitted on time' : '⚠ Submitted after the deadline')),
+        h('div', null, h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'Quality rating'), rating, h('div', { class: 'small muted' }, report.on_time ? [icon('check'), 'Submitted on time'] : [icon('alert'), 'Submitted after the deadline'])),
         note),
       h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '12px' } },
-        h('button', { class: 'btn secondary', onclick: () => decide('return') }, '↩ Return for correction'),
-        h('button', { class: 'btn danger', onclick: () => decide('reject') }, '✕ Reject'),
-        h('button', { class: 'btn success', onclick: () => decide('approve') }, '✔ Approve'))) :
+        h('button', { class: 'btn secondary', onclick: () => decide('return') }, icon('undo'), 'Return for correction'),
+        h('button', { class: 'btn danger', onclick: () => decide('reject') }, icon('x'), 'Reject'),
+        h('button', { class: 'btn success', onclick: () => decide('approve') }, icon('check'), 'Approve'))) :
       h('div', { class: 'card no-print' }, h('div', { class: 'actions' }, pill(report.status), report.rating ? stars(report.rating) : null, report.review_note ? h('span', null, '— ' + report.review_note) : null, report.reviewer_name ? h('span', { class: 'small muted' }, `by ${report.reviewer_name}`) : null)),
-    report.files?.length ? h('div', { class: 'actions no-print', style: { marginBottom: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, '📎 ' + f.filename))) : null,
+    report.files?.length ? h('div', { class: 'actions no-print', style: { marginBottom: '12px' } }, report.files.map((f) => h('button', { class: 'btn sm secondary', onclick: () => openFile(f.id) }, icon('clip'), f.filename))) : null,
     docView(report));
 }
 
@@ -231,7 +273,7 @@ async function newPayment() {
   const addRow = (staffId = '', amount = '') => {
     const sel = h('select', null, staffOptions(dir).map(([v, l]) => h('option', { value: v, selected: String(v) === String(staffId) }, l)));
     const amt = h('input', { type: 'number', min: '1', step: '0.01', placeholder: '₦ amount', value: amount });
-    const tr = h('tr', null, h('td', null, sel), h('td', { style: { width: '170px' } }, amt), h('td', { style: { width: '40px' } }, h('button', { class: 'btn sm ghost', type: 'button', onclick: () => tr.remove() }, '✕')));
+    const tr = h('tr', null, h('td', null, sel), h('td', { style: { width: '170px' } }, amt), h('td', { style: { width: '40px' } }, h('button', { class: 'btn sm ghost', type: 'button', onclick: () => tr.remove() }, icon('x'))));
     rows.append(tr);
   };
   addRow();
@@ -300,7 +342,7 @@ async function disciplinePage({ query }) {
     return h('div', null, head, t, table([
       { label: 'Staff', render: (k) => h('div', null, h('strong', null, k.full_name), h('div', { class: 'small muted' }, k.staff_no)) },
       { label: 'Rule', key: 'rule_text' },
-      { label: 'Details', render: (k) => h('div', null, k.details, k.appeal_text ? h('div', { class: 'alert info small', style: { margin: '6px 0 0' } }, h('strong', null, 'Appeal: '), k.appeal_text) : null, k.evidence_file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(k.evidence_file_id); } }, '📎 Evidence') : null) },
+      { label: 'Details', render: (k) => h('div', null, k.details, k.appeal_text ? h('div', { class: 'alert info small', style: { margin: '6px 0 0' } }, h('strong', null, 'Appeal: '), k.appeal_text) : null, k.evidence_file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(k.evidence_file_id); } }, icon('clip'), 'Evidence') : null) },
       { label: 'Issued', render: (k) => h('div', { class: 'small' }, fmtDate(k.created_at), h('br'), k.issued_by_name) },
       { label: 'Status', render: (k) => pill(k.status) },
       { label: '', render: (k) => decideCase ? h('div', { class: 'actions' },
@@ -393,7 +435,7 @@ async function leaveAdmin({ query }) {
       { label: 'Staff', render: (l) => h('div', null, h('strong', null, l.full_name), h('div', { class: 'small muted' }, l.department_name || '')) },
       { label: 'Type', render: (l) => cap(l.type) },
       { label: 'Dates', render: (l) => h('div', { class: 'nowrap' }, `${fmtDate(l.start_date)} – ${fmtDate(l.end_date)}`, h('div', { class: 'small muted' }, `${l.days} working day(s)`)) },
-      { label: 'Reason', render: (l) => h('div', null, l.reason, l.cover_name ? h('div', { class: 'small muted' }, 'Cover: ' + l.cover_name) : null, l.file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(l.file_id); } }, '📎 Attachment') : null, l.supervisor_note ? h('div', { class: 'small muted' }, 'Supervisor: ' + l.supervisor_note) : null) },
+      { label: 'Reason', render: (l) => h('div', null, l.reason, l.cover_name ? h('div', { class: 'small muted' }, 'Cover: ' + l.cover_name) : null, l.file_id ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(l.file_id); } }, icon('clip'), 'Attachment') : null, l.supervisor_note ? h('div', { class: 'small muted' }, 'Supervisor: ' + l.supervisor_note) : null) },
       { label: 'Status', render: (l) => pill(l.status) },
       tab === 'open' ? { label: '', render: (l) => l.staff_id === me().id ? null : h('div', { class: 'actions' },
         sup ? (l.status === 'pending' ? h('button', { class: 'btn sm', onclick: () => leaveDecision(l, 'recommend') }, 'Recommend') : null)
@@ -433,10 +475,10 @@ async function performanceAdmin({ query }) {
   const month = query.get('month') || todayLagos().slice(0, 7);
   const r = await get('/api/admin/performance?month=' + month);
   return h('div', null, pageHead('Team performance', h('input', { type: 'month', value: month, style: { width: 'auto' }, onchange: (e) => go('#/admin/performance?month=' + e.target.value) })),
-    r.items[0] ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, '🏆 Top performer (Staff of the Month candidate)'), h('div', { class: 'value' }, r.items[0].full_name), h('div', { class: 'sub' }, `${r.items[0].score}/100 · ${r.items[0].grade}`)) : null,
+    r.items[0] ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, icon('trophy'), 'Top performer (Staff of the Month candidate)'), h('div', { class: 'value' }, r.items[0].full_name), h('div', { class: 'sub' }, `${r.items[0].score}/100 · ${r.items[0].grade}`)) : null,
     table([{ label: '#', render: (x) => r.items.indexOf(x) + 1 }, { label: 'Staff', render: (x) => `${x.full_name} (${x.staff_no})` }, { label: 'Score', render: (x) => h('strong', null, x.score) },
       { label: 'Grade', render: (x) => pill(x.score >= 75 ? 'approved' : x.score >= 60 ? 'in_progress' : x.score >= 40 ? 'pending' : 'rejected', x.grade) }, { label: 'Bonus level', render: (x) => (x.bonus_multiplier ? x.bonus_multiplier + '×' : '—') }], r.items),
-    h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Use the bonus level as a guide when entering bonus payments (Payments → New payment → Bonus).'));
+    h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Use the bonus level as a guide when entering bonus payments (Payments › New payment › Bonus).'));
 }
 
 async function appraisalsAdmin() {
@@ -501,7 +543,7 @@ async function departmentsAdmin() {
     d.departments.map((dep) => h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h3', null, `${dep.name} `, h('span', { class: 'muted small' }, `(${dep.staff_count} staff)`)), h('button', { class: 'btn sm ghost', onclick: () => editDept(dep) }, 'Rename')),
       h('ul', { class: 'list' }, d.positions.filter((p) => p.department_id === dep.id).map((p) => h('li', { style: { cursor: 'pointer' }, onclick: () => editPos(p) },
-        h('span', null, h('strong', null, p.title), h('div', { class: 'small muted' }, (p.job_description || '').slice(0, 140))), '✎')))
+        h('span', null, h('strong', null, p.title), h('div', { class: 'small muted' }, (p.job_description || '').slice(0, 140))), icon('pencil'))))
     )));
 }
 
@@ -525,7 +567,7 @@ async function suggestionsAdmin() {
 async function feedbackAdmin() {
   const r = await get('/api/admin/feedback');
   const avg = r.items.length ? (r.items.reduce((a, f) => a + f.rating, 0) / r.items.length).toFixed(1) : '—';
-  return h('div', null, pageHead('Staff reviews'), h('p', null, `Average rating: ${avg} ★ from ${r.items.length} review(s).`),
+  return h('div', null, pageHead('Staff reviews'), h('p', null, `Average rating: ${avg} out of 5 from ${r.items.length} review(s).`),
     table([{ label: 'Date', render: (f) => fmtDate(f.created_at) }, { label: 'Staff', key: 'full_name' }, { label: 'About', render: (f) => cap(f.topic) }, { label: 'Rating', render: (f) => stars(f.rating) }, { label: 'Review', key: 'body' }], r.items));
 }
 
@@ -535,7 +577,7 @@ async function auditAdmin({ query }) {
   return h('div', null, pageHead('Audit log',
     h('select', { style: { width: 'auto' }, onchange: (e) => go('#/admin/audit' + (e.target.value ? '?action=' + e.target.value : '')) },
       [['', 'All actions'], ['auth', 'Logins'], ['payment', 'Payments'], ['withdrawal', 'Withdrawals'], ['strike', 'Strikes'], ['staff', 'Staff changes'], ['report', 'Reports'], ['settings', 'Settings'], ['policy', 'Policy'], ['bank', 'Bank changes']].map(([v, l]) => h('option', { value: v, selected: v === action }, l)))),
-    h('div', { class: 'alert info' }, '🔒 This record cannot be edited or deleted by anyone, including the Super Admin.'),
+    h('div', { class: 'alert info' }, icon('lock'), 'This record cannot be edited or deleted by anyone, including the Super Admin.'),
     table([{ label: 'When', render: (a) => fmtDate(a.created_at, true), nowrap: true }, { label: 'Who', render: (a) => a.actor_name || 'System' }, { label: 'Action', key: 'action' }, { label: 'Item', render: (a) => (a.entity ? `${a.entity} #${a.entity_id ?? ''}` : '') }, { label: 'Details', render: (a) => h('span', { class: 'small' }, (a.details || '').slice(0, 160)) }, { label: 'IP', key: 'ip' }], r.items));
 }
 
