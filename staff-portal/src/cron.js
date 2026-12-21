@@ -5,7 +5,7 @@ const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
   'letters', 'leave_requests', 'attendance', 'tasks', 'conversations', 'conversation_members', 'messages', 'announcements',
   'announcement_reads', 'tickets', 'ticket_replies', 'suggestions', 'feedback', 'appraisals', 'policies', 'policy_acceptances',
-  'audit_log', 'settings',
+  'audit_log', 'settings', 'directives', 'directive_recipients',
 ];
 
 export async function runScheduled(event, env) {

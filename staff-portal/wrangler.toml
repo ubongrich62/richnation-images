@@ -38,6 +38,8 @@ crons = ["0 1 * * *", "0 17 * * *"]
 FIREBASE_PROJECT_ID = "richnationai"
 # Public web key (same as in public/js/config.js) — used to create staff logins with a temporary password.
 FIREBASE_API_KEY = "AIzaSyDcDfDfnEGtnLhSDTd0Dwb-2h8JY3Se-NA"
+# Public half of the phone-notification key (safe to share). The private half is the secret VAPID_PRIVATE_KEY.
+VAPID_PUBLIC_KEY = "BEx1bmPL0cpzB3utsCbrhXkSoq8vH_I1eknY_fpCEI17qetdBDdzAIXbAhp46OvjD5FJedIj1S9Ct8QAeziM6Qo"
 # Extra website addresses allowed to call the API (comma separated), e.g. if the
 # website is uploaded to Cloudflare Pages separately: "https://staff.example.com"
 ALLOWED_ORIGINS = ""

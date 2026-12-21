@@ -1,4 +1,5 @@
 // Shared helpers for the Staff Portal API.
+import { sendPush } from './push.js';
 
 export class HttpError extends Error {
   constructor(status, message, code) {
@@ -169,15 +170,25 @@ export async function audit(env, ctx, action, entity, entityId, details) {
   await auditStmt(env, ctx, action, entity, entityId, details).run();
 }
 
-export async function notify(env, staffIds, title, body = '', link = '') {
+export async function notify(env, staffIds, title, body = '', link = '', { tag = '' } = {}) {
   const ids = [...new Set([].concat(staffIds).filter(Boolean))];
   if (!ids.length) return;
-  await env.DB.batch(
-    ids.map((id) =>
-      env.DB.prepare('INSERT INTO notifications (staff_id, title, body, link) VALUES (?,?,?,?)').bind(id, title, body, link)
-    )
-  );
+  for (let i = 0; i < ids.length; i += 50) {
+    await env.DB.batch(
+      ids.slice(i, i + 50).map((id) =>
+        env.DB.prepare('INSERT INTO notifications (staff_id, title, body, link) VALUES (?,?,?,?)').bind(id, title, body, link)
+      )
+    );
+  }
   await pushLive(env, ids, { type: 'notification', title, body, link });
+  phonePush(env, ids, { title, body, link, tag });
+}
+
+// Notification to phones / computers, even when the app is closed. Runs after the reply is sent.
+export function phonePush(env, staffIds, message) {
+  const p = sendPush(env, staffIds, message).catch((e) => console.log('phone push failed', e?.message));
+  if (env.waitUntil) env.waitUntil(p);
+  return p;
 }
 
 // Real-time push through the chat hub Durable Object (best effort).
@@ -221,6 +232,7 @@ export const DEFAULT_SETTINGS = {
   weekly_report_due_day: 'Sunday',
   monthly_report_due_day: '3',
   ai_daily_limit: '40',
+  require_app: '1', // 1 = everyone must install the app and turn on notifications
 };
 
 export async function getSettings(env) {

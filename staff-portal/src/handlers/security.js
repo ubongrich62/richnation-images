@@ -137,6 +137,42 @@ export async function resetStaffMfa(request, env, ctx) {
   return json({ ok: true });
 }
 
+// ---------- company copy of the portal password ----------
+// Company policy (owner's decision): Super Admin and Management can view a staff member's current portal
+// password. Staff are told this on the password screens. The copy is encrypted, every view is logged,
+// and nobody can view the Super Admin's password.
+export const canViewPasswords = (u) => u.role === 'super_admin' || u.role === 'admin';
+
+// The browser sends the password it just logged in with (or the new one after a change).
+// It is checked with Firebase before it is stored, so only the real current password is kept.
+export async function passwordSync(request, env, ctx) {
+  const u = ctx.user;
+  const b = await readJson(request);
+  const pw = str(b.password, { min: 6, max: 128, name: 'Password', trim: false });
+  if (u.password_enc) {
+    const old = await decryptText(env, u.password_enc).catch(() => null);
+    if (old === pw) return json({ ok: true, changed: false });
+  }
+  if (!isDev(env)) {
+    const r = await firebase(env, 'signInWithPassword', { email: u.email, password: pw, returnSecureToken: false }).catch(() => null);
+    if (!r || r.localId !== u.uid) throw bad('Password could not be confirmed.');
+  }
+  await env.DB.prepare("UPDATE staff SET password_enc = ?, password_updated_at = datetime('now') WHERE id = ?")
+    .bind(await encryptText(env, pw), u.id).run();
+  return json({ ok: true, changed: true });
+}
+
+export async function viewPassword(request, env, ctx) {
+  if (!canViewPasswords(ctx.user)) throw forbidden('Only the Super Admin and Management can view passwords.');
+  const id = int(ctx.params.id, { min: 1 });
+  const s = await env.DB.prepare('SELECT id, role, password_enc, password_updated_at FROM staff WHERE id = ?').bind(id).first();
+  if (!s) throw notFound();
+  if (s.role === 'super_admin' && s.id !== ctx.user.id) throw forbidden('Nobody can view the Super Admin’s password.');
+  const password = s.password_enc ? await decryptText(env, s.password_enc).catch(() => null) : null;
+  await audit(env, ctx, 'staff.password_viewed', 'staff', id, '');
+  return json({ password, updated_at: s.password_updated_at });
+}
+
 export async function tempPasswordFor(env, s) {
   return s.must_change_password && s.temp_password ? decryptText(env, s.temp_password).catch(() => null) : null;
 }

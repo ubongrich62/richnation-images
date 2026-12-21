@@ -91,6 +91,26 @@ Then in the Paystack dashboard:
 
 Without Paystack, Finance pays by normal bank transfer and clicks **Mark paid** with the bank reference.
 
+**Phone notifications (required for the app).** The public key is already in `wrangler.toml` (`VAPID_PUBLIC_KEY`). Add the matching private key as a secret. To make a new pair (for example if the private key was ever exposed), run `node scripts/vapid-keys.mjs --env`, put the public key in `wrangler.toml` and the private key here. Everyone then turns notifications on again automatically at their next login.
+
+```bash
+npx wrangler secret put VAPID_PRIVATE_KEY
+```
+
+**Email to staff (optional, free up to 100 emails a day).** Management messages, instructions and announcements can also go to each person's registered email, in a branded RichNation template.
+
+1. Create a free account at resend.com.
+2. **Domains → Add domain** (for example `richnationglobal.com`) and add the DNS records it shows at your domain provider. Wait until it says "Verified".
+3. **API Keys → Create API key** (permission: "Sending access").
+4. Add it here, and set who the email comes from (it must use the verified domain):
+
+```bash
+npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put EMAIL_FROM
+```
+
+For `EMAIL_FROM`, type for example: `RichNation Global <hr@richnationglobal.com>`. Optional: `EMAIL_REPLY_TO` (where replies go). Until email is set up, the "email" choices are greyed out and messages go to the portal and phones only.
+
 ## 5. Publish
 
 ```bash
@@ -119,10 +139,23 @@ The Worker already serves the website. If you would rather upload the `public/` 
 ## How login works
 
 - **One login page with a switch:** "Staff" or "Management". A staff account is refused on the Management login, and a Management account (Super Admin, Management, HR, Finance, Supervisor) is refused on the Staff login.
-- **HR creates the login.** When HR adds a staff member, they set a temporary password (the portal suggests one). HR can see it until the staff member logs in and is made to choose their own password. After that the password is private: nobody, including HR and the Super Admin, can see it. If someone forgets it, HR presses "Send password reset link".
+- **HR creates the login.** When HR adds a staff member, they set a temporary password (the portal suggests one). At the first login the staff member must choose their own password. If someone forgets it, HR presses "Send password reset link".
+- **Management can view staff passwords (company policy).** The Super Admin and Management can press "View password" on a staff page to see that person's current portal password, also after it has been changed. Safeguards:
+  - The copy is stored encrypted, and the portal checks it with Firebase before saving it, so it is always the real current password.
+  - Every view is written to the Audit log with the viewer's name.
+  - Nobody can view the Super Admin's password. HR, Finance and Supervisors cannot view passwords.
+  - Staff are told on every password screen not to use a password they use anywhere else.
 - **Authenticator code for Management.** Management accounts also type a 6-digit code from Google Authenticator or Microsoft Authenticator (asked about every 12 hours). The first login shows a QR code to scan. If a manager loses their phone, the Super Admin or Management presses "Reset authenticator" on that person's staff page.
 - **Managers' own pages.** Managers see the Management menu, and a "Switch to my staff view" button opens their own reports, wallet and leave.
 - Every password box has an eye button to show or hide what was typed.
+
+## Messages, instructions and the staff app
+
+- **Install the app + notifications (required).** After logging in, staff must install the portal as an app (Android: "Install app"; iPhone: Safari › Share › "Add to Home Screen"; computer: Chrome or Edge install button) and allow notifications. Notifications arrive even when the app is closed. iPhones need iOS 16.4 or newer. The Super Admin can switch this rule off in **System settings**.
+- **Send message** (Management, HR): send a message or an instruction to everyone, one department or chosen staff, by portal + phone, email, or both. Instructions can have a due date; staff press "Mark as done" (with a note) and you see who has read and finished it.
+- **Inbox** (everyone): messages from management pop up when the portal opens and stay in the Inbox. The assistant also knows the latest ones.
+- **Writing help**: ideas for messages, instructions and announcements are always shown beside the form, plus "Write it for me". Typing a job title suggests a job description.
+- **Assistant**: answers questions about work, the business and the portal, politely declines personal and relationship topics, and always asks if there is another question.
 
 ## Security built in
 

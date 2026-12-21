@@ -23,8 +23,10 @@ export const FAQ = [
   { q: 'How do I upload a file?', k: ['upload', 'attach', 'file', 'document'], a: 'Use the Attach button in a report, chat, leave request or ticket. Allowed: PDF, Word, Excel, PowerPoint, JPG, PNG, WebP, up to 10 MB.' },
   { q: 'I forgot my password', k: ['password', 'forgot', 'reset'], a: 'On the login page press "Forgot password?" and follow the email link, or ask HR to send you a reset link. Tap the eye button in the password box to see what you typed. Never share your password with anyone.' },
   { q: 'How do I log in?', k: ['login', 'log in', 'sign in', 'staff button', 'management button', 'switch'], a: 'Open the portal and choose your login with the switch at the top: "Staff" for staff, "Management" for Management, HR, Finance and Supervisors. A staff account only works on the Staff login, and a Management account only works on the Management login. Then type your work email and password.' },
-  { q: 'What is the temporary password?', k: ['temporary', 'first login', 'first time', 'new password', 'change password', 'activate'], a: 'When HR registers you, they give you a temporary password. The first time you log in, the portal asks you to choose your own private password. After that, nobody (not even HR) can see your password. To change it later, go to Settings & security.' },
+  { q: 'What is the temporary password?', k: ['temporary', 'first login', 'first time', 'new password', 'change password', 'activate'], a: 'When HR registers you, they give you a temporary password. The first time you log in, the portal asks you to choose your own password. Company policy: Management can view your portal password, so never use a password you use anywhere else (email, bank, social media). To change it later, go to Settings & security.' },
   { q: 'What is the authenticator code?', k: ['authenticator', 'code', '6-digit', 'two-step', '2fa', 'google authenticator', 'lost phone'], a: 'Management accounts need a second step: a 6-digit code from Google Authenticator or Microsoft Authenticator on your phone. The first time, the portal shows a QR code to scan. After that, type the newest code when asked (about once every 12 hours). If you lose your phone, ask the Super Admin to reset your authenticator.' },
+  { q: 'Where are messages from management?', k: ['inbox', 'instruction', 'message from management', 'email from management'], a: 'Open Inbox in the menu. Messages and instructions from management appear there, pop up when you open the portal, and come as a phone notification. Management may also send a copy to your email. For an instruction, press "Mark as done" when you finish it.' },
+  { q: 'How do I get the app and notifications?', k: ['app', 'install', 'download', 'notification', 'notifications', 'phone'], a: 'The portal is an app you install from the browser. Android (Chrome): tap "Install app". iPhone (Safari): tap Share, then "Add to Home Screen", then open RichNation from your home screen. Then tap "Turn on notifications" and allow them. Both are required so you never miss a message.' },
   { q: 'How do managers see their own staff pages?', k: ['staff view', 'my reports manager', 'switch view', 'management view'], a: 'Managers use the "Switch to my staff view" button at the top of the menu to see their own reports, wallet, leave and so on. Press "Back to Management view" to return.' },
   { q: 'Where are my tasks?', k: ['task', 'to do', 'assignment', 'assigned'], a: 'Open Tasks. Move a task to "In progress" when you start and "Done" when you finish. Your manager then approves it. Tasks finished on time raise your performance score.' },
   { q: 'How do appraisals work?', k: ['appraisal', 'review my work', 'quarter', 'self review'], a: 'Each quarter open Appraisals, write your self review (what you achieved, challenges, goals) and rate yourself. Your manager then adds their review and rating.' },
@@ -44,6 +46,12 @@ function faqAnswer(message) {
   return best ? best.a : 'I am not sure about that. You can open a Support ticket and HR or management will help you. Try asking about reports, wallet, withdrawals, leave, strikes, rules or chat.';
 }
 
+// The assistant only talks about work and business. Personal relationship topics are politely declined.
+const OFF_TOPIC = /\b(girlfriend|boyfriend|dating|date me|romance|romantic|crush|love life|love letter|in love|my lover|sex|sexy|flirt|marry me|marriage advice|break ?up|my ex)\b/i;
+const FOLLOW_UP = 'Do you have any other question about your work or the business?';
+const OFF_TOPIC_REPLY = 'I am here to help with work and business only, so I cannot help with personal relationship topics. I can help you plan your day, write a report, improve your sales or customer service, set goals, or explain company policy. ' + FOLLOW_UP;
+const withFollowUp = (t) => (/\?\s*$/.test(t.trim()) ? t.trim() : `${t.trim()}\n\n${FOLLOW_UP}`);
+
 async function userSnapshot(env, u) {
   const [bal, strikes, pendingReports] = await Promise.all([
     balanceOf(env, u.id),
@@ -52,7 +60,17 @@ async function userSnapshot(env, u) {
   ]);
   const today = lagosToday();
   const daily = await env.DB.prepare("SELECT status FROM reports WHERE staff_id = ? AND type = 'daily' AND period = ? AND status != 'rejected'").bind(u.id, today).first();
-  return `Staff member: ${u.full_name}, position: ${u.position_title || 'not set'}, role: ${u.role}. Today: ${today}. Wallet balance: ${koboToNaira(bal)}. Active strikes: ${strikes.n}. Reports waiting for review: ${pendingReports.n}. Today's daily report: ${daily?.status || 'not started'}.`;
+  const { results: inbox } = await env.DB.prepare(
+    `SELECT d.kind, d.title, d.body, d.due_date, s.full_name AS author, r.read_at, r.done_at FROM directive_recipients r
+     JOIN directives d ON d.id = r.directive_id JOIN staff s ON s.id = d.created_by WHERE r.staff_id = ? ORDER BY d.id DESC LIMIT 5`
+  ).bind(u.id).all();
+  const inboxText = inbox.length
+    ? inbox.map((m) => `- ${m.kind === 'instruction' ? 'Instruction' : 'Message'} from ${m.author}: "${m.title}" — ${m.body.slice(0, 300)}${m.due_date ? ` (due ${m.due_date})` : ''}${m.kind === 'instruction' ? (m.done_at ? ' [done]' : ' [not done yet]') : ''}`).join('\n')
+    : 'None.';
+  return `Staff member: ${u.full_name}, position: ${u.position_title || 'not set'}, role: ${u.role}. Today: ${today}. Wallet balance: ${koboToNaira(bal)}. Active strikes: ${strikes.n}. Reports waiting for review: ${pendingReports.n}. Today's daily report: ${daily?.status || 'not started'}.
+Job description: ${(u.job_description || 'not set').slice(0, 800)}
+Latest messages from management (also sent by email when management chose email):
+${inboxText}`;
 }
 
 export async function assistant(request, env, ctx) {
@@ -69,16 +87,38 @@ export async function assistant(request, env, ctx) {
   ).bind(ctx.user.id, day).first();
   if (use.count > limit) throw new HttpError(429, `You have used the assistant ${limit} times today. Please try again tomorrow.`, 'rate_limited');
 
+  if (mode === 'chat' && OFF_TOPIC.test(message)) return json({ reply: OFF_TOPIC_REPLY, source: 'rule' });
+  if (/\b(message|instruction|email|inbox)\b.*\b(management|admin|boss|hr)\b|\b(management|admin)\b.*\b(sent|send|message|email)\b/i.test(message) && mode === 'chat' && !env.AI) {
+    const r = await env.DB.prepare(
+      `SELECT d.kind, d.title, d.body, s.full_name AS author FROM directive_recipients r JOIN directives d ON d.id = r.directive_id
+       JOIN staff s ON s.id = d.created_by WHERE r.staff_id = ? ORDER BY d.id DESC LIMIT 1`
+    ).bind(ctx.user.id).first();
+    return json({ reply: withFollowUp(r ? `Your latest ${r.kind} is from ${r.author}: "${r.title}". ${r.body.slice(0, 400)} You can see all of them under Inbox.` : 'You have no messages from management yet. They will appear under Inbox, and as a notification.'), source: 'inbox' });
+  }
   if (!env.AI) {
     if (mode === 'draft') throw bad('The AI writing helper is not switched on yet. Use the report template instead.');
-    return json({ reply: faqAnswer(message), source: 'faq' });
+    return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
   }
 
   const faqText = FAQ.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n');
   const snapshot = await userSnapshot(env, ctx.user);
   const system = mode === 'draft'
     ? `You help a staff member of ${settings.company_name} turn rough notes into a clear, professional report. Use these sections with short headings: Tasks completed, Results achieved, Challenges, Plan for next period, Support needed. Use simple English and bullet points. Do NOT invent facts, numbers or tasks that are not in the notes; if a section has no information write "None". Output plain text only.`
-    : `You are the RichNation Staff Assistant inside the staff portal of ${settings.company_name}. Be friendly, brief and clear, in simple English. Only answer using the portal FAQ and the staff member's own information below. Never reveal other staff members' information, never make promises about money, strikes or decisions (those belong to management), and never ask for passwords. If you do not know, suggest opening a Support ticket.\n\nPORTAL FAQ:\n${faqText}\n\nTHIS STAFF MEMBER:\n${snapshot}`;
+    : `You are the RichNation Assistant inside the staff portal of ${settings.company_name}: a friendly, practical business and work coach.
+You help with: the staff member's job and daily work, how to improve their work and results, productivity and planning, writing reports and emails, customer service, sales and marketing, business ideas, leadership and teamwork, and how to use the portal and company policy.
+Rules:
+- Only talk about work, business and the company. If asked about romance, dating or personal relationships, politely say you only help with work and business, and offer a work topic instead.
+- Be brief, clear and practical, in simple English. Prefer short steps or bullet points.
+- For portal questions, use the FAQ below. Use the staff member's information and messages from management below when relevant (for example "what did management ask me to do?").
+- Never reveal other staff members' information, never make promises about money, strikes or decisions (those belong to management), and never ask for passwords.
+- If you are not sure about a company decision, suggest a Support ticket or asking their line manager.
+- Always end your reply by asking if they have any other question.
+
+PORTAL FAQ:
+${faqText}
+
+THIS STAFF MEMBER:
+${snapshot}`;
 
   const messages = [{ role: 'system', content: system }];
   if (mode === 'chat') {
@@ -92,10 +132,10 @@ export async function assistant(request, env, ctx) {
     const out = await env.AI.run(env.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct', { messages, max_tokens: mode === 'draft' ? 700 : 400 });
     const reply = (out?.response || '').trim();
     if (!reply) throw new Error('empty');
-    return json({ reply, source: 'ai' });
+    return json({ reply: mode === 'chat' ? withFollowUp(reply) : reply, source: 'ai' });
   } catch (e) {
     console.log('AI error', e?.message);
     if (mode === 'draft') throw new HttpError(503, 'The writing helper is busy. Please try again in a minute.', 'ai_unavailable');
-    return json({ reply: faqAnswer(message), source: 'faq' });
+    return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
   }
 }

@@ -8,6 +8,10 @@ sed -e '/^\[ai\]$/,/^binding = "AI"$/d' -e '/^FIREBASE_API_KEY/d' wrangler.toml 
 node scripts/build-static.mjs
 [ -f .dev.vars ] || cp .dev.vars.example .dev.vars
 grep -q '^SUPER_ADMIN_EMAIL=owner@test.local' .dev.vars || echo 'SUPER_ADMIN_EMAIL=owner@test.local' >> .dev.vars
+# Local-only notification keys (made once, kept in the git-ignored .dev.vars).
+grep -q '^VAPID_PRIVATE_KEY=' .dev.vars || node scripts/vapid-keys.mjs --env >> .dev.vars
+# Local-only fake email service (the test starts it on port 8790).
+grep -q '^EMAIL_API_URL=' .dev.vars || printf 'EMAIL_API_URL=http://127.0.0.1:8790\nRESEND_API_KEY=local-test\nEMAIL_FROM="RichNation Global <test@example.com>"\n' >> .dev.vars
 rm -rf .wrangler/state
 export WRANGLER_SEND_METRICS=false
 npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --file=schema.sql > /dev/null

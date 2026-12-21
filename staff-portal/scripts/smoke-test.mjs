@@ -4,6 +4,23 @@ const B = 'http://127.0.0.1:8787';
 let pass = 0, fail = 0;
 const ok = (c, m, extra = '') => { if (c) { pass++; console.log('  ✔', m); } else { fail++; console.log('  ✘', m, extra); } };
 import { createHmac } from 'node:crypto';
+import { createServer } from 'node:http';
+import { newBrowser, decrypt, checkVapid } from './push-decrypt.mjs';
+
+// Fake push service and fake email service (port 8790): record what the portal sends.
+const inbox = { push: [], email: [] };
+const fake = createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    if (req.url.startsWith('/push/')) inbox.push.push({ path: req.url, headers: req.headers, body });
+    else if (req.url === '/emails/batch') inbox.email.push(...JSON.parse(body.toString()));
+    res.writeHead(req.url === '/push/gone' ? 410 : 201, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+}).listen(8790, '127.0.0.1');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Which login each test person uses, and their 12-hour Management pass (after the authenticator code).
 const PORTAL = {}, MFA = {}, SECRET = {};
 async function call(who, method, path, body, headers = {}) {
@@ -181,6 +198,68 @@ r = await call(A, 'GET', '/api/me'); ok(r.s === 403 || r.s === 401, 'suspended s
 r = await call(O, 'PUT', '/api/admin/staff/' + a.id, { status: 'active' }); ok(r.s === 200, 'reactivate');
 const page = await fetch(B + '/'); ok(page.status === 200 && page.headers.get('content-security-policy'), 'index served with CSP header');
 const js = await fetch(B + '/js/pages-admin.js'); ok(js.status === 200, 'admin page script served');
+
+console.log('Phone notifications');
+r = await call(A, 'GET', '/api/push/config'); ok(r.j.enabled && r.j.public_key?.length > 80, 'notification keys configured', JSON.stringify(r.j));
+const VAPID_PUB = r.j.public_key;
+const phone = newBrowser();
+r = await call(A, 'POST', '/api/push/subscribe', { endpoint: 'https://evil.example/collect', keys: phone.keys }); ok(r.s === 400, 'unknown notification service refused', r.s);
+r = await call(A, 'POST', '/api/push/subscribe', { endpoint: 'http://127.0.0.1:8790/push/ada', keys: phone.keys, device: 'Test phone' }); ok(r.s === 200, 'phone registered', JSON.stringify(r.j));
+inbox.push.length = 0;
+r = await call(A, 'POST', '/api/push/test'); await wait(800);
+let got = inbox.push.find((x) => x.path === '/push/ada');
+ok(got && got.headers['content-encoding'] === 'aes128gcm', 'push delivered encrypted');
+ok(got && checkVapid(got.headers.authorization, VAPID_PUB), 'push signed with the portal key');
+let msg = got && decrypt(phone, got.body); ok(msg?.title === 'Notifications are on', 'phone can decrypt the push', JSON.stringify(msg));
+const oldPhone = newBrowser();
+r = await call(F, 'POST', '/api/push/subscribe', { endpoint: 'http://127.0.0.1:8790/push/gone', keys: oldPhone.keys });
+await call(F, 'POST', '/api/push/test'); await wait(800);
+r = await call(F, 'POST', '/api/push/test'); await wait(500);
+ok(inbox.push.filter((x) => x.path === '/push/gone').length === 1, 'dead device removed after first failure');
+
+console.log('Messages from management');
+inbox.push.length = 0; inbox.email.length = 0;
+r = await call(A, 'POST', '/api/admin/messages', { kind: 'message', title: 'Hello', body: 'Hi', audience: 'all' }); ok(r.s === 403, 'staff cannot send management messages', r.s);
+r = await call(O, 'POST', '/api/admin/messages', { kind: 'instruction', title: 'Update your profile', body: 'Please fill every section of your profile.', audience: 'staff', staff_ids: [a.id], due_date: '2099-01-31', delivery: 'both' });
+ok(r.s === 200 && r.j.recipients === 1, 'instruction sent to one staff member', JSON.stringify(r.j)); const d1 = r.j.id;
+await wait(1000);
+msg = inbox.push.find((x) => x.path === '/push/ada'); msg = msg && decrypt(phone, msg.body);
+ok(msg?.title?.startsWith('Instruction from') && msg.link === '#/inbox/' + d1, 'instruction arrives on the phone', JSON.stringify(msg));
+const mail = inbox.email.find((e) => e.to[0] === A);
+ok(mail && mail.subject === '[Action needed] Update your profile' && mail.html.includes('logo-email.png') && mail.html.includes('2099-01-31'), 'branded email sent to the staff email', JSON.stringify(mail?.subject));
+ok(!inbox.email.some((e) => e.to[0] === F), 'email only to the chosen staff');
+ok(mail && !mail.html.includes('<script'), 'email text is escaped');
+r = await call(A, 'GET', '/api/inbox?unread=1'); ok(r.j.items.length === 1 && r.j.items[0].title === 'Update your profile', 'staff sees it as a pop-up');
+r = await call(F, 'GET', '/api/inbox'); ok(!r.j.items.some((x) => x.id === d1), 'other staff do not see it');
+r = await call(A, 'POST', `/api/inbox/${d1}/done`, { note: 'Profile completed.' }); ok(r.s === 200, 'staff marks instruction done');
+r = await call(A, 'GET', '/api/inbox?unread=1'); ok(r.j.items.length === 0, 'no pop-up after it is done');
+r = await call(O, 'GET', '/api/admin/messages/' + d1); ok(r.j.recipients[0].done_at && r.j.recipients[0].note === 'Profile completed.', 'management sees who completed it');
+r = await call(O, 'POST', '/api/admin/messages', { kind: 'message', title: 'Team update', body: 'Great work this week.', audience: 'all', delivery: 'portal' });
+ok(r.s === 200 && r.j.recipients >= 3 && !r.j.emailing, 'message to everyone (portal only)', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/messages'); ok(r.j.items.length === 2 && r.j.items.some((x) => x.done_count === 1), 'message list with read / done counts');
+r = await call(A, 'POST', '/api/assistant', { message: 'Do I have any message from management?' }); ok(r.s === 200 && /Team update|Update your profile/.test(r.j.reply), 'assistant knows the latest message', r.j.reply);
+r = await call(A, 'POST', '/api/assistant', { message: 'Can you help me with my girlfriend?' }); ok(/work and business only/.test(r.j.reply) && /\?\s*$/.test(r.j.reply), 'assistant declines relationship topics');
+r = await call(A, 'POST', '/api/assistant', { message: 'How do I withdraw?' }); ok(/other question/.test(r.j.reply), 'assistant always offers another question');
+inbox.email.length = 0;
+r = await call(O, 'POST', '/api/admin/announcements', { title: 'Office closed Friday', body: 'The office will be closed on Friday for the holiday.', send_email: true });
+await wait(800); ok(r.s === 200 && inbox.email.length >= 2 && inbox.email[0].subject.startsWith('Announcement:'), 'announcement also emailed', inbox.email.length);
+
+console.log('Writing suggestions');
+r = await call(O, 'POST', '/api/admin/suggest', { kind: 'job_description', title: 'Sales Executive' }); ok(r.j.text?.includes('Main duties') && /customers/i.test(r.j.text), 'job description suggested from title');
+r = await call(O, 'POST', '/api/admin/suggest', { kind: 'instruction' }); ok(r.j.ideas?.length >= 3, 'ideas always available');
+r = await call(A, 'POST', '/api/admin/suggest', { kind: 'message' }); ok(r.s === 403, 'staff cannot use management suggestions', r.s);
+r = await call(O, 'GET', '/api/admin/job-titles'); ok(r.j.items.length >= 1, 'saved job titles listed');
+
+console.log('Password copy (company policy)');
+r = await call(O, 'GET', `/api/admin/staff/${a.id}/password`); ok(r.j.password === 'Welcome2026x', 'Super Admin sees current password (temporary one)', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/me/password-sync', { password: 'AdaNewPass2027' }); ok(r.j.changed === true, 'new password saved after change');
+r = await call(M, 'GET', `/api/admin/staff/${a.id}/password`); ok(r.j.password === 'AdaNewPass2027', 'Management sees the changed password');
+r = await call(F, 'GET', `/api/admin/staff/${a.id}/password`); ok(r.s === 403, 'Finance cannot view passwords', r.s);
+r = await call(M, 'GET', `/api/admin/staff/1/password`); ok(r.s === 403, 'nobody can view the Super Admin password', r.s);
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'staff.password_viewed'), 'every password view is logged');
+await call(A, 'POST', '/api/push/unsubscribe', { endpoint: 'http://127.0.0.1:8790/push/ada' });
+inbox.push.length = 0; await call(A, 'POST', '/api/push/test'); await wait(500); ok(inbox.push.length === 0, 'logged-out device gets no more notifications');
+fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

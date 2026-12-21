@@ -4,9 +4,10 @@ import {
   toast, modal, confirmBox, form, table, tabs, starInput, spinner, pageHead,
 } from './ui.js';
 import { icon } from './icons.js';
-import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout } from './api.js';
+import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
-import { state, setCounts, rerender } from './app.js';
+import { state, setCounts, rerender, passwordNotice } from './app.js';
+import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
 const go = (hash) => (location.hash = hash);
 const user = () => state.me.user;
@@ -585,11 +586,31 @@ async function appraisalsPage() {
 }
 
 // ---------------- settings & security ----------------
+async function notificationsCard() {
+  const key = state.me.push_public_key;
+  const status = await notificationStatus(key);
+  const label = { on: ['approved', 'On for this device'], off: ['pending', 'Off'], blocked: ['rejected', 'Blocked'], unsupported: ['rejected', 'Not supported'] }[status];
+  const turnOn = async () => {
+    const p = await Notification.requestPermission();
+    if (p !== 'granted') return toast('Notifications are not allowed. Allow them in your phone or browser settings.', 'error', 7000);
+    if (await act(() => subscribePush(key), 'Notifications are on for this device.')) rerender();
+  };
+  return h('div', { class: 'card' }, h('h3', null, icon('bell'), 'App & notifications'),
+    h('p', null, 'Status: ', pill(label[0], label[1]), isStandalone() ? h('span', { class: 'small muted' }, ' · using the installed app') : null),
+    !key ? h('p', { class: 'small muted' }, 'Phone notifications are not set up on the server yet.') : null,
+    status === 'blocked' ? h('p', { class: 'small muted' }, 'Notifications are blocked on this device. Allow them in your phone or browser settings, then reopen the app.') : null,
+    status === 'unsupported' ? h('p', { class: 'small muted' }, 'This browser cannot show notifications. On iPhone, add the portal to your Home Screen (iOS 16.4 or newer).') : null,
+    h('div', { class: 'actions' },
+      key && status === 'off' ? h('button', { class: 'btn', onclick: turnOn }, icon('bell'), 'Turn on notifications') : null,
+      key && status === 'on' ? h('button', { class: 'btn secondary', onclick: () => act(sendTestPush, 'Test sent. It should appear in a few seconds.') }, 'Send me a test notification') : null));
+}
+
 async function settingsPage() {
-  const logins = await get('/api/me/logins');
+  const [logins, notif] = await Promise.all([get('/api/me/logins'), notificationsCard()]);
   return h('div', null, pageHead('Settings & security'),
     h('div', { class: 'grid grid-2' },
       h('div', { class: 'card' }, h('h3', null, 'Change password'),
+        passwordNotice(),
         form([
           { name: 'current', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' },
           { name: 'next', label: 'New password', type: 'password', required: true, autocomplete: 'new-password', help: 'At least 10 characters, with letters and numbers.' },
@@ -597,8 +618,9 @@ async function settingsPage() {
         ], { submitText: 'Change password', onSubmit: async (v, f) => {
           if (!strongPassword(v.next)) return toast('Use at least 10 characters with letters and numbers.', 'error');
           if (v.next !== v.again) return toast('The new passwords do not match.', 'error');
-          try { await changePassword(v.current, v.next); toast('Password changed.', 'success'); f.reset(); } catch (e) { toast(authError(e), 'error'); }
+          try { await changePassword(v.current, v.next); await syncPassword(); toast('Password changed.', 'success'); f.reset(); } catch (e) { toast(authError(e), 'error'); }
         } })),
+      notif,
       h('div', { class: 'card' }, h('h3', null, 'Devices'),
         h('p', { class: 'muted' }, 'If you think someone else has used your account, sign out everywhere and change your password.'),
         h('button', { class: 'btn danger', onclick: async () => { if (await confirmBox('Sign out everywhere?', 'All devices (including this one) will be logged out.', { danger: true, okText: 'Sign out everywhere' }) && (await act(() => post('/api/me/signout-all')))) logout(); } }, 'Sign out from all devices'),

@@ -12,6 +12,8 @@ import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
 import * as files from './handlers/files.js';
 import { assistant } from './handlers/assistant.js';
+import * as dir from './handlers/directives.js';
+import * as suggestions from './handlers/suggest.js';
 
 export { ChatHub } from './hub.js';
 
@@ -27,6 +29,20 @@ const R = [
   ['POST', '/api/mfa/setup', security.mfaSetup],
   ['POST', '/api/mfa/verify', security.mfaVerify],
   ['POST', '/api/me/password-changed', security.passwordChanged],
+  ['POST', '/api/me/password-sync', security.passwordSync],
+  ['GET', '/api/push/config', dir.pushConfig],
+  ['POST', '/api/push/subscribe', dir.pushSubscribe],
+  ['POST', '/api/push/unsubscribe', dir.pushUnsubscribe],
+  ['POST', '/api/push/test', dir.pushTest],
+  ['GET', '/api/inbox', dir.myDirectives],
+  ['POST', '/api/inbox/:id/read', dir.readDirective],
+  ['POST', '/api/inbox/:id/done', dir.doneDirective],
+  ['GET', '/api/admin/messages', dir.listDirectivesAdmin],
+  ['POST', '/api/admin/messages', dir.createDirective],
+  ['GET', '/api/admin/messages/:id', dir.getDirectiveAdmin],
+  ['GET', '/api/admin/staff/:id/password', security.viewPassword],
+  ['POST', '/api/admin/suggest', suggestions.suggest],
+  ['GET', '/api/admin/job-titles', suggestions.jobTitles],
   ['GET', '/api/dashboard', core.dashboard],
   ['GET', '/api/directory', core.directory],
   ['GET', '/api/departments', core.listDepartments],
@@ -230,14 +246,22 @@ async function handleApi(request, env, ctx, url) {
   }
 }
 
+// Lets helpers finish background work (like phone notifications) after the reply is sent.
+function withWait(env, ctx) {
+  const e = Object.create(env);
+  e.waitUntil = (p) => ctx.waitUntil(p);
+  return e;
+}
+
 export default {
   async fetch(request, env, ctx) {
+    env = withWait(env, ctx);
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) return handleApi(request, env, ctx, url);
     // Everything else is the website (static files).
     return serveStatic(request, url);
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runScheduled(event, env));
+    ctx.waitUntil(runScheduled(event, withWait(env, ctx)));
   },
 };

@@ -101,7 +101,10 @@ export async function me(request, env, ctx) {
       company_name: settings.company_name,
       min_withdrawal_kobo: Number(settings.min_withdrawal_kobo),
       work_start_time: settings.work_start_time,
+      require_app: settings.require_app === '1',
     },
+    push_public_key: env.VAPID_PUBLIC_KEY || '',
+    can_view_passwords: u.role === 'super_admin' || u.role === 'admin',
     leave_types: LEAVE_TYPES.map(([key, label, sk]) => ({ key, label, days: Number(settings[sk]) })),
     must_change_password: !!u.must_change_password,
     mfa_enabled: !!u.totp_secret,
@@ -347,14 +350,14 @@ export async function createStaff(request, env, ctx) {
   const uid = await createLogin(env, email, tempPassword);
   const r = await env.DB.prepare(
     `INSERT INTO staff (email, full_name, role, status, staff_no, department_id, position_id, position_title, job_description, line_manager_id, phone, date_joined,
-       uid, must_change_password, temp_password)
-     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+       uid, must_change_password, temp_password, password_enc, password_updated_at)
+     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, datetime('now'))`
   ).bind(
     email, fullName, role, staffNo,
     int(b.department_id, { min: 1, optional: true }), positionId, positionTitle, jd,
     int(b.line_manager_id, { min: 1, optional: true }), str(b.phone, { max: 30 }),
     dateStr(b.date_joined, 'Date joined', true) || new Date().toISOString().slice(0, 10),
-    uid, await encryptText(env, tempPassword)
+    uid, await encryptText(env, tempPassword), await encryptText(env, tempPassword)
   ).run();
   const id = r.meta.last_row_id;
   await syncMemberships(env, id);

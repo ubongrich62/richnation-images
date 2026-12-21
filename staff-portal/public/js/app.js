@@ -6,7 +6,10 @@ import qrcode from './vendor/qrcode.js';
 import {
   initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword, changePassword,
   api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, setPortal, setMfaToken,
+  syncPassword, setBeforeLogout,
 } from './api.js';
+import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals } from './pwa.js';
+import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 
@@ -20,8 +23,8 @@ const getView = () => (isMgmt() && localStorage.getItem('rng-view') !== 'staff' 
 
 // ---------------- login screens ----------------
 function authShell(title, ...content) {
-  return h('div', { class: 'auth-wrap' },
-    h('div', { class: 'auth-card' },
+  return h('div', { class: 'auth-wrap' }, crystals(),
+    h('div', { class: 'auth-card glass' },
       h('div', { class: 'auth-logo' }, h('img', { src: '/img/logo-full.webp', alt: 'RichNation Global Ltd', width: 300, height: 166 }), h('div', null, getPortal() === 'admin' ? 'Management Portal' : 'Staff Portal')),
       h('h1', null, title),
       content,
@@ -190,7 +193,11 @@ async function mfaPage(setupNeeded) {
       setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask the Super Admin to reset it.')));
 }
 
-// First login: replace the temporary password from HR with a private one.
+// Company policy, shown wherever a password is chosen.
+export const passwordNotice = () => h('div', { class: 'alert warn small' }, icon('shield'),
+  ' Company policy: Management can view your portal password. Do not use a password you use anywhere else (email, bank, social media).');
+
+// First login: replace the temporary password from HR with your own.
 function passwordChangePage() {
   const err = h('div', { class: 'alert danger hidden' });
   const cur = passwordField({ autocomplete: 'current-password', required: true });
@@ -208,7 +215,7 @@ function passwordChangePage() {
         btn.disabled = true;
         await changePassword(cur.input.value, next.input.value);
         await api('POST', '/api/me/password-changed', {}, { gate: false });
-        toast('Password changed. Only you know it now.', 'success');
+        toast('Password changed.', 'success');
         restart();
       } catch (ex) { err.textContent = authError(ex); err.classList.remove('hidden'); btn.disabled = false; }
     },
@@ -219,7 +226,8 @@ function passwordChangePage() {
     h('label', { class: 'field' }, h('span', null, 'Repeat new password'), next2),
     btn);
   return authShell('Change your password',
-    h('div', { class: 'alert info' }, icon('key'), ' HR gave you a temporary password. Please choose your own private password now. After this, HR will no longer see it.'),
+    h('div', { class: 'alert info' }, icon('key'), ' HR gave you a temporary password. Please choose your own password now.'),
+    passwordNotice(),
     f,
     h('div', { class: 'actions small', style: { marginTop: '14px' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out')));
 }
@@ -245,6 +253,7 @@ function staffNav() {
     navLink('#/leave', 'leave', 'Leave & permission'),
     navLink('#/attendance', 'clock', 'Attendance'),
     sec('Communication'),
+    navLink('#/inbox', 'envelope', 'Inbox from management', 'inbox'),
     navLink('#/messages', 'message', 'Messages', 'messages'),
     navLink('#/announcements', 'megaphone', 'Announcements'),
     navLink('#/support', 'support', 'Support'),
@@ -278,6 +287,7 @@ function adminNav(r) {
     navLink('#/admin/performance', 'trophy', 'Performance'),
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/appraisals', 'target', 'Appraisals') : null,
     any('super_admin', 'admin', 'hr') ? [
+      navLink('#/admin/messages', 'send', 'Send message'),
       navLink('#/admin/announce', 'megaphone', 'Announce'),
       navLink('#/admin/policy', 'book', 'Policy & acceptance'),
       navLink('#/admin/departments', 'building', 'Departments & jobs'),
@@ -287,6 +297,7 @@ function adminNav(r) {
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
     r === 'super_admin' ? navLink('#/admin/settings', 'tools', 'System settings') : null,
     sec('Communication'),
+    navLink('#/inbox', 'envelope', 'My inbox', 'inbox'),
     navLink('#/messages', 'message', 'Messages', 'messages'),
     navLink('#/announcements', 'megaphone', 'Announcements'),
     sec('My account'),
@@ -329,7 +340,8 @@ function layout() {
     h('span', { class: 'small role-label' }, ROLE_LABEL[u.role]),
     themeBtn, notifBtn, avatar,
     h('button', { class: 'icon-btn', 'aria-label': 'Log out', title: 'Log out', onclick: logout }, icon('logout')));
-  mount(app, top, h('div', { class: 'layout' }, sidebar, mainEl), assistantWidget());
+  mount(app, h('div', { class: 'route-progress', 'aria-hidden': 'true' }), top, h('div', { class: 'layout' }, sidebar, mainEl), assistantWidget());
+  refreshInboxCount();
   sidebar.addEventListener('click', (e) => e.target.closest('a') && sidebar.classList.remove('open'));
 }
 
@@ -370,7 +382,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...staffRoutes, ...adminRoutes].map(([path, fn]) => {
+const routes = [...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -395,13 +407,15 @@ async function route() {
     const target = mainEl;
     const stale = () => target !== mainEl || !target.isConnected || (location.hash.slice(1) || '/').split('?')[0] !== raw.split('?')[0];
     mount(target, spinner());
+    document.body.classList.add('loading');
     try {
       const node = await r.fn({ params, query, state });
-      if (node && !stale()) mount(target, node);
+      if (node && !stale()) { node.classList?.add('page-enter'); mount(target, node); }
     } catch (e) {
       if (stale()) return;
       mount(target, h('div', { class: 'card' }, h('h2', null, 'Could not load this page'), h('p', { class: 'muted' }, e.message || String(e)), h('button', { class: 'btn secondary', onclick: route }, 'Try again')));
     }
+    finally { if (!stale()) document.body.classList.remove('loading'); }
     window.scrollTo(0, 0);
     return;
   }
@@ -423,32 +437,72 @@ function idleWatch() {
 }
 
 // ---------------- assistant widget ----------------
+const logoMark = (cls = '') => h('img', { src: '/img/icon-192.png', alt: '', class: 'logo-mark ' + cls, width: 32, height: 32 });
+
 function assistantWidget() {
   const history = [];
   const body = h('div', { class: 'body' });
-  const input = h('textarea', { placeholder: 'Ask me anything about the portal…', rows: 1, style: { minHeight: '42px', height: '42px', resize: 'none' } });
-  const addMsg = (role, text) => { body.append(h('div', { class: 'msg' + (role === 'user' ? ' me' : '') }, text)); body.scrollTop = body.scrollHeight; };
+  const input = h('textarea', { placeholder: 'Ask about your work, the business or the portal…', rows: 1, 'aria-label': 'Your question' });
+  const addMsg = (role, text) => {
+    const bubble = h('div', { class: 'msg' + (role === 'user' ? ' me' : '') }, text);
+    body.append(role === 'user' ? bubble : h('div', { class: 'bot-row' }, logoMark('sm'), bubble));
+    body.scrollTop = body.scrollHeight;
+  };
   const ask = async (text) => {
     if (!text.trim()) return;
     addMsg('user', text);
     input.value = '';
-    const typing = h('div', { class: 'msg muted' }, 'Typing…');
+    const typing = h('div', { class: 'bot-row' }, logoMark('sm'), h('div', { class: 'msg typing' }, h('i'), h('i'), h('i')));
     body.append(typing);
+    body.scrollTop = body.scrollHeight;
     const r = await api('POST', '/api/assistant', { message: text, history }).catch((e) => ({ reply: e.message }));
     typing.remove();
     addMsg('assistant', r.reply);
     history.push({ role: 'user', content: text }, { role: 'assistant', content: r.reply });
     if (history.length > 12) history.splice(0, 2);
   };
-  const box = h('div', { class: 'assistant hidden', role: 'dialog', 'aria-label': 'RichNation assistant' },
-    h('header', null, h('strong', null, icon('bot'), ' RichNation Assistant'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => box.classList.add('hidden') }, icon('x'))),
+  const close = () => { box.classList.remove('open'); fab.classList.remove('active'); };
+  const box = h('div', { class: 'assistant', role: 'dialog', 'aria-label': 'RichNation assistant' },
+    h('header', null,
+      h('div', { class: 'who' }, h('span', { class: 'avatar-ring' }, logoMark()),
+        h('div', null, h('strong', null, 'RichNation Assistant'), h('div', { class: 'online' }, h('i'), 'Online · work & business help'))),
+      h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('x'))),
     body,
-    h('form', { class: 'chat-input', onsubmit: (e) => { e.preventDefault(); ask(input.value); } }, input, h('button', { class: 'btn', type: 'submit' }, 'Send')));
+    h('form', { class: 'chat-input', onsubmit: (e) => { e.preventDefault(); ask(input.value); } }, input, h('button', { class: 'btn', type: 'submit', 'aria-label': 'Send' }, icon('send'))));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input.value); } });
-  addMsg('assistant', `Hello ${state.me.user.full_name.split(' ')[0]}! I can help with reports, your wallet, leave, rules and how to use the portal. I can also help you write a report.`);
-  body.append(h('div', { class: 'chips' }, ['How do I submit my daily report?', 'How do I withdraw?', 'How many leave days do I have?', 'What is a strike?'].map((q) => h('button', { type: 'button', onclick: () => ask(q) }, q))));
-  const fab = h('button', { class: 'fab', 'aria-label': 'Open assistant', title: 'Need help? Ask the assistant', onclick: () => { box.classList.toggle('hidden'); input.focus(); } }, icon('bot', 'lg'));
+  addMsg('assistant', `Hello ${state.me.user.full_name.split(' ')[0]}! I am the RichNation assistant. Ask me about your work, how to improve it, the business, or how to use the portal.`);
+  body.append(h('div', { class: 'chips' }, ['How can I improve my work?', 'Help me plan my day', 'Any messages from management?', 'How do I submit my daily report?', 'How do I withdraw?'].map((q) => h('button', { type: 'button', onclick: () => ask(q) }, q))));
+  const fab = h('button', { class: 'fab', 'aria-label': 'Open assistant', title: 'Need help? Ask the RichNation assistant', onclick: () => {
+    const open = !box.classList.contains('open');
+    box.classList.toggle('open', open); fab.classList.toggle('active', open);
+    if (open) setTimeout(() => input.focus(), 150);
+  } }, h('span', { class: 'pulse' }), logoMark('fab-logo'));
   return [box, fab];
+}
+
+// ---------------- welcome animation (after logging in) ----------------
+function welcomeBurst(name) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = h('div', { class: 'welcome-burst', 'aria-hidden': 'true' },
+    h('div', { class: 'ring r1' }), h('div', { class: 'ring r2' }),
+    Array.from({ length: 14 }, (_, i) => h('i', { class: 'spark', style: { '--a': `${(360 / 14) * i}deg`, '--d': `${120 + (i % 3) * 50}px` } })),
+    h('div', { class: 'welcome-core' }, h('img', { src: '/img/logo-full.webp', alt: '', width: 240, height: 133 }), h('div', { class: 'welcome-text' }, `Welcome, ${name}`)));
+  document.body.append(el);
+  setTimeout(() => el.classList.add('out'), 1500);
+  setTimeout(() => el.remove(), 2200);
+}
+
+// Small "ripple" when a button is pressed.
+function ripples() {
+  addEventListener('pointerdown', (e) => {
+    const b = e.target.closest?.('.btn, .icon-btn, .nav a, .portal-switch button');
+    if (!b || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = b.getBoundingClientRect();
+    const size = Math.max(r.width, r.height) * 1.6;
+    const dot = h('span', { class: 'ripple', style: { width: size + 'px', height: size + 'px', left: e.clientX - r.left - size / 2 + 'px', top: e.clientY - r.top - size / 2 + 'px' } });
+    b.append(dot);
+    setTimeout(() => dot.remove(), 650);
+  }, { passive: true });
 }
 
 // ---------------- start ----------------
@@ -470,14 +524,30 @@ async function start(user) {
     mount(app, blockedPage(e.message));
     return;
   }
+  // Required: the installed app with notifications switched on.
+  await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });
+  syncPassword();
   mainEl = null;
   layout();
+  const welcome = !!sessionStorage.getItem('rng-welcome');
+  if (welcome) { sessionStorage.removeItem('rng-welcome'); welcomeBurst(state.me.user.full_name.split(' ')[0]); }
+  setTimeout(inboxPopup, welcome ? 2400 : 900);
   if (!started) {
     started = true;
     addEventListener('hashchange', route);
     idleWatch();
+    ripples();
+    const fromManagement = (link) => typeof link === 'string' && link.startsWith('#/inbox/');
+    // The same alert can arrive twice (live connection and phone push): show it once.
+    const seen = new Map();
+    const once = (title) => { const t = Date.now(); if (t - (seen.get(title) || 0) < 8000) return false; seen.set(title, t); return true; };
+    setSwHandler((d) => { if (!once(d.title)) return; if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info'); });
     onLive((d) => {
-      if (d.type === 'notification') { toast(d.title, 'info'); setCounts({ notifications: state.unread.notifications + 1 }); }
+      if (d.type === 'notification') {
+        setCounts({ notifications: state.unread.notifications + 1 });
+        if (!once(d.title)) return;
+        if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info');
+      }
       if (d.type === 'message' && d.message.sender_id !== state.me.user.id && !location.hash.startsWith('#/messages')) setCounts({ messages: state.unread.messages + 1 });
     });
     setInterval(refreshCounts, 120000);
@@ -512,4 +582,6 @@ async function showGate(code) {
 }
 
 setGateHandler((code) => showGate(code));
+setBeforeLogout(unsubscribePush);
+registerServiceWorker();
 initAuth((user) => start(user)).catch((e) => mount(app, blockedPage('Could not start the login service: ' + e.message)));

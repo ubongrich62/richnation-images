@@ -1,8 +1,9 @@
 // Chat (direct, department groups, company channel), announcements, tickets, suggestions, feedback.
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, MANAGEMENT, auditStmt, audit,
-  notify, pushLive, sign, signingSecret, staffIdsWithRoles,
+  notify, pushLive, phonePush, sign, signingSecret, staffIdsWithRoles,
 } from '../lib.js';
+import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 
 // ---------- chat ----------
 async function membership(env, convId, staffId) {
@@ -89,6 +90,8 @@ export async function sendMessage(request, env, ctx) {
   const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
   const msg = { id: msgId, conversation_id: id, sender_id: ctx.user.id, sender_name: ctx.user.full_name, body, file_id: fileId, created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
   await pushLive(env, results.map((x) => x.staff_id), { type: 'message', message: msg });
+  const title = conv.kind === 'direct' ? ctx.user.full_name : `${ctx.user.full_name} · ${conv.name || 'Group'}`;
+  phonePush(env, results.map((x) => x.staff_id).filter((x) => x !== ctx.user.id), { title, body: body || 'Sent an attachment', link: '#/messages/' + id, tag: 'chat-' + id });
   return json({ ok: true, message: msg });
 }
 
@@ -131,7 +134,22 @@ export async function createAnnouncement(request, env, ctx) {
   await audit(env, ctx, 'announcement.create', 'announcement', r.meta.last_row_id, title);
   const q = dept ? "SELECT id FROM staff WHERE status IN ('active','restricted') AND department_id = ?" : "SELECT id FROM staff WHERE status IN ('active','restricted')";
   const { results } = await (dept ? env.DB.prepare(q).bind(dept) : env.DB.prepare(q)).all();
-  await notify(env, results.map((x) => x.id).filter((x) => x !== ctx.user.id), 'New announcement', title, '#/announcements');
+  const ids = results.map((x) => x.id).filter((x) => x !== ctx.user.id);
+  await notify(env, ids, 'New announcement', title, '#/announcements', { tag: 'announcement' });
+  if (b.send_email) {
+    if (!emailEnabled(env)) throw bad('The announcement was posted, but email is not set up yet, so no emails were sent.');
+    const sender = ctx.user;
+    const job = (async () => {
+      const { results: people } = await env.DB.prepare(
+        `SELECT email, full_name FROM staff WHERE status IN ('active','restricted') ${dept ? 'AND department_id = ?' : ''} AND id != ?`
+      ).bind(...(dept ? [dept, sender.id] : [sender.id])).all();
+      await sendEmails(env, people, (p) => ({
+        subject: `Announcement: ${title}`,
+        ...brandedEmail(env, { kicker: 'Company announcement', title, body, sender: sender.full_name, senderTitle: sender.position_title, link: '#/announcements', recipientName: p.full_name.split(' ')[0] }),
+      }));
+    })();
+    if (env.waitUntil) env.waitUntil(job); else await job;
+  }
   return json({ ok: true });
 }
 

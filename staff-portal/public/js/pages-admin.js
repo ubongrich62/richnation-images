@@ -7,6 +7,7 @@ import { get, post, put, act, uploadFile, pickFile, openFile } from './api.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
+import { suggestPanel, attachJobHelper } from './pages-comms.js';
 
 const go = (hash) => (location.hash = hash);
 const me = () => state.me.user;
@@ -72,7 +73,7 @@ async function staffList({ query }) {
       { type: 'row', fields: [{ name: 'role', label: 'Portal role', type: 'select', options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin')), value: 'staff' }, { name: 'phone', label: 'Phone' }] },
       { type: 'row', fields: [
         { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
-        { name: 'temp_password', label: 'Temporary password', value: suggestTempPassword(), required: true, help: 'They must change it on first login. You can see it until they do.' }] },
+        { name: 'temp_password', label: 'Temporary password', value: suggestTempPassword(), required: true, help: 'They must change it on first login. Super Admin and Management can still view their current password later (company policy).' }] },
     ], { submitText: 'Create staff account', onSubmit: async (v) => {
       if (!/^(?=.*[A-Za-z])(?=.*\d).{10,}$/.test(v.temp_password)) { toast('Temporary password: at least 10 characters, with letters and numbers.', 'error'); return; }
       const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: v.position_id || null }));
@@ -120,6 +121,7 @@ async function staffDetail({ params }) {
     { type: 'row', fields: [{ name: 'position_title', label: 'Position title', value: s.position_title }, { name: 'date_joined', label: 'Date joined', type: 'date', value: s.date_joined || '' }] },
     { name: 'job_description', label: 'Job description', type: 'textarea', rows: 6, value: s.job_description },
   ], { submitText: 'Save changes', onSubmit: async (v) => { if (await act(() => put('/api/admin/staff/' + s.id, { ...v, department_id: v.department_id || null, line_manager_id: v.line_manager_id || null, date_joined: v.date_joined || null }), 'Staff updated.')) { cache.staff = null; rerender(); } } }) : null;
+  if (edit) attachJobHelper(edit.querySelector('[name=position_title]'), edit.querySelector('[name=job_description]'));
 
   const docs = h('div', null,
     r.documents.length ? h('ul', { class: 'list' }, r.documents.map((f) => h('li', null, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openFile(f.id); } }, icon('file'), f.filename), h('span', { class: 'small muted' }, fmtDate(f.created_at))))) : h('p', { class: 'muted' }, 'No documents uploaded.'),
@@ -130,10 +132,11 @@ async function staffDetail({ params }) {
     s.must_change_password && s.temp_password
       ? h('div', null,
         h('p', null, 'Temporary password: ', h('span', { class: 'temp-pass' }, s.temp_password)),
-        h('p', { class: 'small muted' }, 'They have not changed it yet. Once they choose their own password, it is private and nobody (not even HR) can see it.'),
+        h('p', { class: 'small muted' }, 'They have not changed it yet. They will be asked to choose their own password at their first login.'),
         h('button', { class: 'btn sm secondary', onclick: () => modal('Login message', h('textarea', { rows: 11, readonly: true }, loginMessage(s.full_name, s.email, s.staff_no, s.temp_password, s.role))) }, icon('mail'), 'Show login message'))
-      : h('p', { class: 'small muted' }, 'They have set their own private password. If they forget it, send a reset link to their email.'),
+      : h('p', { class: 'small muted' }, 'They have set their own password. If they forget it, send a reset link to their email.'),
     h('div', { class: 'actions', style: { marginTop: '10px' } },
+      state.me.can_view_passwords && s.role !== 'super_admin' ? h('button', { class: 'btn sm secondary', onclick: () => viewPassword(s) }, icon('eye'), 'View password') : null,
       h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Send password reset?', `A link to set a new password will be emailed to ${s.email}.`, { okText: 'Send link' })) act(() => post(`/api/admin/staff/${s.id}/reset-password`), 'Reset link sent.'); } }, icon('key'), 'Send password reset link'),
       isMgmtAcct && hasRole('super_admin', 'admin') && s.id !== state.me.user.id ? h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox('Reset authenticator?', `Use this only if ${s.full_name} lost or changed their phone. They will be logged out and must scan a new code at their next login.`, { danger: true, okText: 'Reset authenticator' }) && (await act(() => post(`/api/admin/staff/${s.id}/reset-mfa`), 'Authenticator reset.'))) rerender(); } }, icon('phone'), 'Reset authenticator') : null),
     isMgmtAcct ? h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Authenticator app: ', s.mfa_enabled ? pill('active', 'Set up') : pill('pending', 'Not set up yet')) : null) : null;
@@ -162,6 +165,20 @@ async function staffDetail({ params }) {
         h('div', { class: 'card' }, h('h3', null, 'Strike history'),
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
       canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null));
+}
+
+// Company policy: Super Admin and Management can view a staff member's current portal password.
+// Every view is written to the audit log. Nobody can view the Super Admin's password.
+async function viewPassword(s) {
+  if (!(await confirmBox('View password?', `You are about to view ${s.full_name}’s current portal password. This view is recorded in the audit log with your name.`, { okText: 'View password' }))) return;
+  const r = await act(() => get(`/api/admin/staff/${s.id}/password`));
+  if (!r) return;
+  const box = h('span', { class: 'temp-pass' }, r.password || '—');
+  modal('Current password', h('div', null,
+    r.password ? h('p', null, `${s.full_name}: `, box) : h('p', { class: 'muted' }, 'No password has been saved yet. It is saved the next time they log in.'),
+    r.updated_at ? h('p', { class: 'small muted' }, `Last changed ${fmtDate(r.updated_at, true)}.`) : null,
+    r.password ? h('button', { class: 'btn sm secondary', onclick: async () => { await navigator.clipboard?.writeText(r.password).catch(() => {}); toast('Copied.', 'success'); } }, 'Copy') : null,
+    h('div', { class: 'alert info small', style: { marginTop: '12px' } }, 'Keep it private. Never send it in a group chat. If you think it has been seen by someone else, press “Send password reset link”.')));
 }
 
 async function ledgerModal(s) {
@@ -497,14 +514,22 @@ async function appraisalsAdmin() {
 
 // ---------------- announcements, policy, departments ----------------
 async function announceAdmin() {
-  const [r, d] = await Promise.all([get('/api/announcements'), depts()]);
-  return h('div', null, pageHead('Announcements'),
-    h('div', { class: 'card' }, h('h3', null, 'New announcement'),
-      form([
-        { name: 'title', label: 'Title', required: true },
-        { name: 'department_id', label: 'Send to', type: 'select', options: [['', 'Everyone'], ...d.departments.map((x) => [x.id, x.name + ' only'])] },
-        { name: 'body', label: 'Message', type: 'textarea', rows: 6, required: true },
-      ], { submitText: 'Publish announcement', onSubmit: async (v, f) => { if (await act(() => post('/api/admin/announcements', { ...v, department_id: v.department_id || null }), 'Announcement published.')) { f.reset(); rerender(); } } })),
+  const [r, d, cfg] = await Promise.all([get('/api/announcements'), depts(), get('/api/push/config')]);
+  const f = form([
+    { name: 'title', label: 'Title', required: true },
+    { name: 'department_id', label: 'Send to', type: 'select', options: [['', 'Everyone'], ...d.departments.map((x) => [x.id, x.name + ' only'])] },
+    { name: 'body', label: 'Message', type: 'textarea', rows: 7, required: true },
+    { name: 'send_email', label: cfg.email_enabled ? 'Also send it by email (branded email to each person’s registered address)' : 'Also send by email (email is not set up yet)', type: 'checkbox', value: cfg.email_enabled },
+  ], { submitText: 'Publish announcement', onSubmit: async (v, form2) => {
+    if (await act(() => post('/api/admin/announcements', { ...v, send_email: cfg.email_enabled && v.send_email, department_id: v.department_id || null }), v.send_email && cfg.email_enabled ? 'Announcement published and emailed.' : 'Announcement published.')) { form2.reset(); rerender(); }
+  } });
+  if (!cfg.email_enabled) f.querySelector('[name=send_email]').disabled = true;
+  const panel = suggestPanel('announcement', {
+    getDraft: () => ({ title: f.querySelector('[name=title]').value, body: f.querySelector('[name=body]').value }),
+    apply: (i) => { if (i.title) f.querySelector('[name=title]').value = i.title; if (i.body) f.querySelector('[name=body]').value = i.body; },
+  });
+  return h('div', null, pageHead('Announcements', h('a', { class: 'btn secondary', href: '#/admin/messages/new' }, icon('send'), 'Send a message or instruction')),
+    h('div', { class: 'compose-grid' }, h('div', { class: 'card' }, h('h3', null, 'New announcement'), h('p', { class: 'small muted' }, 'Everyone gets a phone notification. Announcements appear on the Announcements page.'), f), panel),
     table([{ label: 'Title', key: 'title' }, { label: 'To', render: (a) => a.department_name || 'Everyone' }, { label: 'Posted', render: (a) => fmtDate(a.created_at, true) }, { label: 'Read by', render: (a) => `${a.read_count ?? 0} staff` }], r.items));
 }
 
@@ -538,7 +563,8 @@ async function departmentsAdmin() {
     { name: 'title', label: 'Position title', value: x.title, required: true },
     { name: 'department_id', label: 'Department', type: 'select', value: x.department_id, options: d.departments.map((y) => [y.id, y.name]) },
     { name: 'job_description', label: 'Job description (duties, targets, reporting line)', type: 'textarea', rows: 8, value: x.job_description },
-  ], { onSubmit: async (v) => { if (await act(() => post('/api/admin/positions', { ...v, id: x.id }), 'Saved.')) { m.close(); rerender(); } } }), { wide: true }); };
+  ], { onSubmit: async (v) => { if (await act(() => post('/api/admin/positions', { ...v, id: x.id }), 'Saved.')) { m.close(); rerender(); } } }), { wide: true });
+    attachJobHelper(m.box.querySelector('[name=title]'), m.box.querySelector('[name=job_description]')); };
   return h('div', null, pageHead('Departments & job descriptions', h('button', { class: 'btn secondary', onclick: () => editDept() }, '+ Department'), h('button', { class: 'btn', onclick: () => editPos() }, '+ Position')),
     d.departments.map((dep) => h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h3', null, `${dep.name} `, h('span', { class: 'muted small' }, `(${dep.staff_count} staff)`)), h('button', { class: 'btn sm ghost', onclick: () => editDept(dep) }, 'Rename')),
@@ -609,9 +635,10 @@ async function settingsAdmin() {
         { name: 'leave_maternity_days', label: 'Maternity leave days', type: 'number', value: s.leave_maternity_days },
         { name: 'leave_paternity_days', label: 'Paternity leave days', type: 'number', value: s.leave_paternity_days }] },
       { name: 'leave_study_days', label: 'Study leave days', type: 'number', value: s.leave_study_days },
+      { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0' };
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0' };
       delete body.min_withdrawal; delete body.dual_approval;
       if (await act(() => put('/api/admin/settings', body), 'Settings saved.')) rerender();
     } })));

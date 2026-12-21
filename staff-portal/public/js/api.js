@@ -45,7 +45,18 @@ const AUTH_ERRORS = {
 };
 export const authError = (e) => AUTH_ERRORS[e?.code] || e?.message || 'Something went wrong.';
 
+// The password just typed is kept in memory only until the portal has saved its protected copy
+// (company policy: Management can view staff portal passwords). It is never written to the browser's storage.
+let pendingPassword = null;
+export const takePendingPassword = () => { const p = pendingPassword; pendingPassword = null; return p; };
+export async function syncPassword() {
+  const p = takePendingPassword();
+  if (p) await api('POST', '/api/me/password-sync', { password: p }, { gate: false }).catch(() => {});
+}
+
 export async function login(email, password) {
+  pendingPassword = password;
+  sessionStorage.setItem('rng-welcome', '1');
   if (DEV_MODE) { sessionStorage.setItem('rng-dev-email', email.toLowerCase()); location.reload(); return; }
   await fb.signInWithEmailAndPassword(fbAuth, email, password);
 }
@@ -65,7 +76,12 @@ export const resendVerification = () => fbAuth?.currentUser && fb.sendEmailVerif
 export const resetPassword = (email) => (DEV_MODE ? Promise.resolve() : fb.sendPasswordResetEmail(fbAuth, email));
 export const reloadUser = async () => { await fbAuth?.currentUser?.reload(); return fbAuth?.currentUser; };
 
+let beforeLogout = async () => {};
+export const setBeforeLogout = (fn) => (beforeLogout = fn);
+
 export async function logout(reload = true) {
+  pendingPassword = null;
+  await beforeLogout().catch(() => {});
   stopLive();
   setMfaToken(null);
   if (!reload) { if (DEV_MODE) sessionStorage.removeItem('rng-dev-email'); else await fb?.signOut(fbAuth); return; }
@@ -75,11 +91,12 @@ export async function logout(reload = true) {
 }
 
 export async function changePassword(current, next) {
-  if (DEV_MODE) return;
+  if (DEV_MODE) { pendingPassword = next; return; }
   const u = fbAuth.currentUser;
   await fb.reauthenticateWithCredential(u, fb.EmailAuthProvider.credential(u.email, current));
   await fb.updatePassword(u, next);
   await u.getIdToken(true);
+  pendingPassword = next;
 }
 
 // Asks for the password again (step-up security) before money actions and similar.
