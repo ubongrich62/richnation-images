@@ -16,6 +16,16 @@ export class ChatHub extends DurableObject {
       }
       return new Response(JSON.stringify({ sent }));
     }
+    if (url.pathname === '/online' && request.method === 'POST') {
+      // Which of these staff have the portal open right now (null = everyone).
+      const { ids } = await request.json();
+      const online = new Set();
+      for (const ws of this.ctx.getWebSockets()) {
+        for (const tag of this.ctx.getTags(ws)) if (tag.startsWith('staff:')) online.add(Number(tag.slice(6)));
+      }
+      const list = ids ? ids.filter((id) => online.has(id)) : [...online];
+      return new Response(JSON.stringify({ online: list }));
+    }
     if (url.pathname === '/connect') {
       const staffId = url.searchParams.get('staff');
       if (request.headers.get('upgrade') !== 'websocket' || !staffId) return new Response('Expected WebSocket', { status: 426 });

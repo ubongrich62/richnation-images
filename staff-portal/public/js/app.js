@@ -10,6 +10,7 @@ import {
 } from './api.js';
 import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals } from './pwa.js';
 import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
+import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 
@@ -398,7 +399,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [...chatRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -559,6 +560,7 @@ async function start(user) {
     return;
   }
   hideSplash();
+  applyChatLook();
   // Required: the installed app with notifications switched on.
   await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });
   syncPassword();

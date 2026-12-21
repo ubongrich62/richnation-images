@@ -16,12 +16,14 @@ export async function listConversations(request, env, ctx) {
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.kind, c.name, c.admin_only_post, c.last_message_at, m.last_read_id,
        (SELECT COUNT(*) FROM messages x WHERE x.conversation_id = c.id AND x.id > m.last_read_id AND x.sender_id != ?) AS unread,
-       (SELECT body FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_body,
+       (SELECT CASE WHEN x.deleted_at IS NOT NULL THEN 'Message deleted' WHEN x.body = '' AND x.file_id IS NOT NULL THEN 'Photo or file' ELSE x.body END FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_body,
+       (SELECT x.sender_id FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_sender_id,
+       (SELECT s.photo_file_id FROM conversation_members o JOIN staff s ON s.id = o.staff_id WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_photo,
        (SELECT s.full_name FROM conversation_members o JOIN staff s ON s.id = o.staff_id WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_name,
        (SELECT o.staff_id FROM conversation_members o WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_id
      FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id
      WHERE m.staff_id = ? ORDER BY c.kind = 'company' DESC, c.last_message_at DESC NULLS LAST LIMIT 200`
-  ).bind(ctx.user.id, ctx.user.id, ctx.user.id, ctx.user.id).all();
+  ).bind(ctx.user.id, ctx.user.id, ctx.user.id, ctx.user.id, ctx.user.id).all();
   return json({ items: results.map((c) => ({ ...c, title: c.kind === 'direct' ? c.other_name || 'Direct chat' : c.name, last_body: (c.last_body || '').slice(0, 80) })) });
 }
 
@@ -44,28 +46,140 @@ export async function openDirect(request, env, ctx) {
   return json({ id: c.id });
 }
 
+const MSG_COLUMNS = `m.id, m.sender_id, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
+    CASE WHEN m.deleted_at IS NULL THEN m.file_id END AS file_id, m.reply_to_id, m.deleted_at, m.created_at,
+    s.full_name AS sender_name, s.photo_file_id AS sender_photo, f.filename, f.mime,
+    r.sender_id AS reply_sender_id, rs.full_name AS reply_sender_name,
+    CASE WHEN r.deleted_at IS NOT NULL THEN 'Message deleted' WHEN r.body = '' THEN 'Photo or file' ELSE substr(r.body, 1, 160) END AS reply_body`;
+const MSG_FROM = `FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id AND m.deleted_at IS NULL
+    LEFT JOIN messages r ON r.id = m.reply_to_id LEFT JOIN staff rs ON rs.id = r.sender_id`;
+
+async function withReactions(env, items) {
+  if (!items.length) return items;
+  const ids = items.map((m) => m.id);
+  const { results } = await env.DB.prepare(
+    `SELECT message_id, reaction, staff_id FROM message_reactions WHERE message_id IN (${ids.map(() => '?').join(',')})`
+  ).bind(...ids).all();
+  const by = new Map();
+  for (const r of results) {
+    if (!by.has(r.message_id)) by.set(r.message_id, []);
+    by.get(r.message_id).push({ reaction: r.reaction, staff_id: r.staff_id });
+  }
+  return items.map((m) => ({ ...m, reactions: by.get(m.id) || [] }));
+}
+
+async function markRead(env, conv, staffId, maxId) {
+  if (maxId <= (conv.last_read_id || 0)) return;
+  await env.DB.prepare('UPDATE conversation_members SET last_read_id = ? WHERE conversation_id = ? AND staff_id = ? AND last_read_id < ?').bind(maxId, conv.id, staffId, maxId).run();
+  const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ? AND staff_id != ?').bind(conv.id, staffId).all();
+  await pushLive(env, results.map((x) => x.staff_id), { type: 'read', conversation_id: conv.id, staff_id: staffId, last_read_id: maxId });
+}
+
 export async function listMessages(request, env, ctx) {
   const id = int(ctx.params.id, { min: 1 });
   const conv = await membership(env, id, ctx.user.id);
   if (!conv) throw notFound();
   const before = int(ctx.query.get('before'), { min: 1, optional: true });
   const after = int(ctx.query.get('after'), { min: 0, optional: true });
-  let sql = `SELECT m.id, m.sender_id, m.body, m.file_id, m.created_at, s.full_name AS sender_name, f.filename, f.mime
-    FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id WHERE m.conversation_id = ?`;
+  let sql = `SELECT ${MSG_COLUMNS} ${MSG_FROM} WHERE m.conversation_id = ?`;
   const binds = [id];
   if (before) { sql += ' AND m.id < ?'; binds.push(before); }
   if (after !== null) { sql += ' AND m.id > ?'; binds.push(after); }
-  sql += after !== null ? ' ORDER BY m.id ASC LIMIT 100' : ' ORDER BY m.id DESC LIMIT 50';
+  sql += after !== null ? ' ORDER BY m.id ASC LIMIT 100' : ' ORDER BY m.id DESC LIMIT 60';
   const { results } = await env.DB.prepare(sql).bind(...binds).all();
-  const items = after !== null ? results : results.reverse();
+  const items = await withReactions(env, after !== null ? results : results.reverse());
   const maxId = items.length ? items[items.length - 1].id : 0;
-  if (maxId > (conv.last_read_id || 0)) {
-    await env.DB.prepare('UPDATE conversation_members SET last_read_id = ? WHERE conversation_id = ? AND staff_id = ? AND last_read_id < ?').bind(maxId, id, ctx.user.id, maxId).run();
-  }
+  if (!before) await markRead(env, conv, ctx.user.id, maxId);
   const { results: members } = await env.DB.prepare(
-    'SELECT s.id, s.full_name, s.position_title FROM conversation_members m JOIN staff s ON s.id = m.staff_id WHERE m.conversation_id = ? LIMIT 300'
+    `SELECT s.id, s.full_name, s.position_title, s.photo_file_id, s.last_seen_at, m.last_read_id
+     FROM conversation_members m JOIN staff s ON s.id = m.staff_id WHERE m.conversation_id = ? LIMIT 300`
   ).bind(id).all();
-  return json({ conversation: { id: conv.id, kind: conv.kind, name: conv.name, admin_only_post: conv.admin_only_post }, items, members });
+  return json({ conversation: { id: conv.id, kind: conv.kind, name: conv.name, admin_only_post: conv.admin_only_post }, items, members, has_more: after === null && results.length === 60 });
+}
+
+export async function readConversation(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const conv = await membership(env, id, ctx.user.id);
+  if (!conv) throw notFound();
+  const b = await readJson(request);
+  const last = int(b.last_id, { min: 1, name: 'Message' });
+  const ok = await env.DB.prepare('SELECT id FROM messages WHERE id = ? AND conversation_id = ?').bind(last, id).first();
+  if (!ok) throw notFound();
+  await markRead(env, conv, ctx.user.id, last);
+  return json({ ok: true });
+}
+
+// "Ada is typing…": nothing is stored, the others just get a short live signal.
+export async function typing(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const conv = await membership(env, id, ctx.user.id);
+  if (!conv) throw notFound();
+  const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ? AND staff_id != ?').bind(id, ctx.user.id).all();
+  await pushLive(env, results.map((x) => x.staff_id), { type: 'typing', conversation_id: id, staff_id: ctx.user.id, name: ctx.user.full_name.split(' ')[0] });
+  return json({ ok: true });
+}
+
+export const REACTIONS = ['like', 'love', 'laugh', 'wow', 'fire', 'clap', 'done', 'star'];
+
+export async function react(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const mid = int(ctx.params.mid, { min: 1 });
+  const conv = await membership(env, id, ctx.user.id);
+  if (!conv) throw notFound();
+  const msg = await env.DB.prepare('SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL').bind(mid, id).first();
+  if (!msg) throw notFound();
+  const b = await readJson(request);
+  const reaction = b.reaction ? oneOf(b.reaction, REACTIONS, 'Reaction') : null;
+  if (reaction) {
+    await env.DB.prepare('INSERT INTO message_reactions (message_id, staff_id, reaction) VALUES (?,?,?) ON CONFLICT(message_id, staff_id) DO UPDATE SET reaction = excluded.reaction, created_at = datetime(\'now\')').bind(mid, ctx.user.id, reaction).run();
+  } else {
+    await env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ? AND staff_id = ?').bind(mid, ctx.user.id).run();
+  }
+  const [withR] = await withReactions(env, [{ id: mid }]);
+  const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
+  await pushLive(env, results.map((x) => x.staff_id), { type: 'reaction', conversation_id: id, message_id: mid, reactions: withR.reactions });
+  return json({ ok: true, reactions: withR.reactions });
+}
+
+// "Delete for everyone": your own messages, within 24 hours. Management can remove any message.
+export async function deleteMessage(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const mid = int(ctx.params.mid, { min: 1 });
+  const conv = await membership(env, id, ctx.user.id);
+  if (!conv) throw notFound();
+  const msg = await env.DB.prepare("SELECT id, sender_id, created_at > datetime('now', '-1 day') AS recent FROM messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL").bind(mid, id).first();
+  if (!msg) throw notFound();
+  const mgmt = ['super_admin', 'admin', 'hr'].includes(ctx.user.role);
+  if (!mgmt && (msg.sender_id !== ctx.user.id || !msg.recent)) throw forbidden('You can only delete your own messages, within 24 hours.');
+  await env.DB.batch([
+    env.DB.prepare("UPDATE messages SET deleted_at = datetime('now') WHERE id = ?").bind(mid),
+    env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(mid),
+    auditStmt(env, ctx, 'chat.delete', 'message', mid, msg.sender_id === ctx.user.id ? 'own message' : 'removed by management'),
+  ]);
+  const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
+  await pushLive(env, results.map((x) => x.staff_id), { type: 'deleted', conversation_id: id, message_id: mid });
+  return json({ ok: true });
+}
+
+// Who is online right now (has the portal open) and when the others were last seen.
+export async function presence(request, env, ctx) {
+  const ids = String(ctx.query.get('ids') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300);
+  if (!ids.length) return json({ items: [] });
+  const online = await onlineIds(env, ids);
+  const { results } = await env.DB.prepare(`SELECT id, last_seen_at FROM staff WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+  return json({ items: results.map((r) => ({ id: r.id, online: online.has(r.id), last_seen_at: r.last_seen_at })) });
+}
+
+export async function onlineIds(env, ids = null) {
+  if (!env.HUB) return new Set();
+  try {
+    const stub = env.HUB.get(env.HUB.idFromName('hub'));
+    const r = await stub.fetch('https://hub/online', { method: 'POST', body: JSON.stringify({ ids }) });
+    const d = await r.json();
+    return new Set(d.online || []);
+  } catch {
+    return new Set();
+  }
 }
 
 export async function sendMessage(request, env, ctx) {
@@ -76,22 +190,28 @@ export async function sendMessage(request, env, ctx) {
   const b = await readJson(request, 20_000);
   const body = str(b.body, { max: 4000, name: 'Message', trim: false }).trim();
   const fileId = int(b.file_id, { min: 1, optional: true });
+  const replyTo = int(b.reply_to_id, { min: 1, optional: true });
   if (!body && !fileId) throw bad('Message is empty.');
+  if (replyTo) {
+    const r0 = await env.DB.prepare('SELECT id FROM messages WHERE id = ? AND conversation_id = ?').bind(replyTo, id).first();
+    if (!r0) throw bad('The message you are replying to was not found.');
+  }
   if (fileId) {
     const f = await env.DB.prepare("SELECT id FROM files WHERE id = ? AND owner_id = ? AND purpose = 'chat'").bind(fileId, ctx.user.id).first();
     if (!f) throw bad('Attachment not found.');
   }
-  const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body, file_id) VALUES (?,?,?,?)').bind(id, ctx.user.id, body, fileId).run();
+  const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body, file_id, reply_to_id) VALUES (?,?,?,?,?)').bind(id, ctx.user.id, body, fileId, replyTo).run();
   const msgId = r.meta.last_row_id;
   await env.DB.batch([
     env.DB.prepare("UPDATE conversations SET last_message_at = datetime('now') WHERE id = ?").bind(id),
     env.DB.prepare('UPDATE conversation_members SET last_read_id = ? WHERE conversation_id = ? AND staff_id = ?').bind(msgId, id, ctx.user.id),
   ]);
   const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
-  const msg = { id: msgId, conversation_id: id, sender_id: ctx.user.id, sender_name: ctx.user.full_name, body, file_id: fileId, created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') };
+  const row = await env.DB.prepare(`SELECT ${MSG_COLUMNS} ${MSG_FROM} WHERE m.id = ?`).bind(msgId).first();
+  const msg = { ...row, conversation_id: id, reactions: [] };
   await pushLive(env, results.map((x) => x.staff_id), { type: 'message', message: msg });
   const title = conv.kind === 'direct' ? ctx.user.full_name : `${ctx.user.full_name} · ${conv.name || 'Group'}`;
-  phonePush(env, results.map((x) => x.staff_id).filter((x) => x !== ctx.user.id), { title, body: body || 'Sent an attachment', link: '#/messages/' + id, tag: 'chat-' + id });
+  phonePush(env, results.map((x) => x.staff_id).filter((x) => x !== ctx.user.id), { title, body: body || 'Sent a photo or file', link: '#/messages/' + id, tag: 'chat-' + id });
   return json({ ok: true, message: msg });
 }
 

@@ -149,6 +149,15 @@ The Worker already serves the website. If you would rather upload the `public/` 
 - **Managers' own pages.** Managers see the Management menu, and a "Switch to my staff view" button opens their own reports, wallet and leave.
 - Every password box has an eye button to show or hide what was typed.
 
+## Chat
+
+Messages works like a modern phone chat app:
+
+- Bubbles grouped by person, day labels, ticks (one = sent, two coloured = read), "typing…", "online" and "last seen".
+- Reactions (like, love, laugh, wow, fire, clap, done, star), replies with a quote, copy, and delete for everyone (your own message within 24 hours; Management can remove any message, and it is recorded in the audit log).
+- Press and hold, swipe right to reply, or right-click on a computer. Photos open full screen.
+- **Customise** (palette button): any colour, eight wallpapers or your own picture, round / sharp / glass bubbles, pop / drop / slide / bounce animations, text size and sound, with a live preview. Management sets the company look under "Everyone" and can stop staff from using their own.
+
 ## Messages, instructions and the staff app
 
 - **Install the app + notifications (required).** After logging in, staff must install the portal as an app (Android: "Install app"; iPhone: Safari › Share › "Add to Home Screen"; computer: Chrome or Edge install button) and allow notifications. Notifications arrive even when the app is closed. iPhones need iOS 16.4 or newer. The Super Admin can switch this rule off in **System settings**.

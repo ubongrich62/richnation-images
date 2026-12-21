@@ -322,86 +322,6 @@ async function attendancePage({ query }) {
     table([{ label: 'Day', render: (a) => fmtDate(a.day) }, { label: 'Clock in', key: 'clock_in' }, { label: 'Clock out', render: (a) => a.clock_out || '—' }, { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month. Clock in from your dashboard.' }));
 }
 
-// ---------------- messages ----------------
-let liveOff = null;
-async function messagesPage({ params }) {
-  const [convs, dir] = await Promise.all([get('/api/chat'), get('/api/directory')]);
-  const activeId = params.id ? Number(params.id) : null;
-  const listEl = h('div', { class: 'chat-list' });
-  const mainEl = h('div', { class: 'chat-main' });
-  const wrap = h('div', { class: 'chat' + (activeId ? ' has-active' : '') }, listEl, mainEl);
-  const drawList = (items) => mount(listEl,
-    h('div', { style: { padding: '10px' } }, h('button', { class: 'btn block', onclick: newChat }, '+ New chat')),
-    items.map((c) => h('div', { class: 'item' + (c.id === activeId ? ' active' : ''), onclick: () => go('#/messages/' + c.id) },
-      h('span', { class: 'avatar' }, c.kind === 'direct' ? initials(c.title) : c.kind === 'company' ? icon('megaphone') : icon('users')),
-      h('div', { class: 'meta' }, h('div', { style: { fontWeight: 600 } }, c.title), h('div', { class: 'small muted' }, c.last_body || 'No messages yet')),
-      c.unread ? h('span', { class: 'pill orange' }, c.unread) : null)));
-  drawList(convs.items);
-
-  function newChat() {
-    const search = h('input', { placeholder: 'Search staff by name…' });
-    const results = h('ul', { class: 'list' });
-    const draw = () => mount(results, dir.items.filter((s) => s.id !== user().id && s.full_name.toLowerCase().includes(search.value.toLowerCase())).slice(0, 30).map((s) =>
-      h('li', { style: { cursor: 'pointer' }, onclick: async () => { const r = await act(() => post('/api/chat/direct', { staff_id: s.id })); if (r) { m.close(); go('#/messages/' + r.id); } } },
-        h('span', null, h('strong', null, s.full_name), h('div', { class: 'small muted' }, `${s.position_title || ROLE_LABEL[s.role]} · ${s.department_name || ''}`)), '›')));
-    search.addEventListener('input', draw);
-    draw();
-    const m = modal('Start a chat', h('div', null, search, results));
-  }
-
-  if (!activeId) {
-    mount(mainEl, h('div', { class: 'empty', style: { margin: 'auto' } }, 'Choose a conversation or start a new chat.'));
-    return h('div', null, pageHead('Messages'), wrap);
-  }
-
-  const data = await get(`/api/chat/${activeId}/messages`);
-  const conv = convs.items.find((c) => c.id === activeId) || { title: data.conversation.name };
-  const msgsEl = h('div', { class: 'chat-msgs' });
-  let lastId = 0;
-  const addMsg = (m) => {
-    if (m.id <= lastId) return;
-    lastId = m.id;
-    const me = m.sender_id === user().id;
-    msgsEl.append(h('div', { class: 'msg' + (me ? ' me' : '') },
-      data.conversation.kind !== 'direct' ? h('div', { class: 'who' }, m.sender_name) : null,
-      m.body,
-      m.file_id ? h('div', null, h('a', { href: '#', style: { color: 'inherit', textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); openFile(m.file_id); } }, icon('clip'), (m.filename || 'Attachment'))) : null,
-      h('div', { class: 'time' }, timeAgo(m.created_at))));
-    msgsEl.scrollTop = msgsEl.scrollHeight;
-  };
-  data.items.forEach(addMsg);
-  setCounts({ messages: Math.max(0, state.unread.messages - (conv.unread || 0)) });
-
-  const canPost = !data.conversation.admin_only_post || ['super_admin', 'admin', 'hr'].includes(user().role);
-  const input = h('textarea', { placeholder: canPost ? 'Type a message…' : 'Only management can post here.', disabled: !canPost, maxlength: 4000 });
-  const send = async (fileId = null) => {
-    const body = input.value.trim();
-    if (!body && !fileId) return;
-    input.value = '';
-    const r = await act(() => post(`/api/chat/${activeId}/messages`, { body, file_id: fileId }));
-    if (r) addMsg({ ...r.message, filename: r.message.file_id ? 'Attachment' : null });
-    else input.value = body;
-  };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-
-  liveOff?.();
-  liveOff = onLive((d) => {
-    if (d.type !== 'message') return;
-    if (!document.body.contains(msgsEl)) { liveOff?.(); return; }
-    if (d.message.conversation_id === activeId) { addMsg(d.message); get(`/api/chat/${activeId}/messages?after=${lastId - 1}`).catch(() => {}); }
-  });
-
-  mount(mainEl,
-    h('div', { class: 'chat-head' }, h('a', { href: '#/messages', class: 'btn sm ghost', 'aria-label': 'Back' }, icon('back')), conv.title,
-      h('span', { class: 'small muted', style: { marginLeft: 'auto', fontWeight: 400 } }, `${data.members.length} member(s)`)),
-    msgsEl,
-    canPost ? h('div', { class: 'chat-input' },
-      h('button', { class: 'btn secondary', title: 'Attach file', 'aria-label': 'Attach file', onclick: async () => { const f = await pickFile(); if (!f) return; const up = await act(() => uploadFile(f, 'chat')); if (up) { input.value = input.value || up.filename; send(up.id); } } }, icon('clip')),
-      input, h('button', { class: 'btn', onclick: () => send() }, 'Send')) : h('div', { class: 'chat-input muted small' }, 'Company channel: announcements from management only.'));
-  setTimeout(() => (msgsEl.scrollTop = msgsEl.scrollHeight), 0);
-  return h('div', null, pageHead('Messages'), wrap);
-}
-
 // ---------------- announcements ----------------
 async function announcementsPage() {
   const r = await get('/api/announcements');
@@ -638,8 +558,6 @@ export const staffRoutes = [
   ['/performance', performancePage],
   ['/leave', leavePage],
   ['/attendance', attendancePage],
-  ['/messages', messagesPage],
-  ['/messages/:id', messagesPage],
   ['/announcements', announcementsPage],
   ['/support', supportPage],
   ['/support/:id', supportPage],

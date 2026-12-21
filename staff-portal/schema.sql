@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS staff (
   temp_password TEXT,                    -- encrypted; shown to HR only until the staff member changes it
   password_enc TEXT,                     -- encrypted copy of the current portal password (company policy; Super Admin / Management view, logged)
   password_updated_at TEXT,
+  chat_prefs TEXT,                       -- JSON: the person's own chat colour, wallpaper and sounds
+  last_seen_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
@@ -219,6 +221,10 @@ CREATE TABLE IF NOT EXISTS attendance (
   clock_in TEXT,
   clock_out TEXT,
   late INTEGER NOT NULL DEFAULT 0,
+  clock_in_place TEXT,
+  clock_in_lat REAL,
+  clock_in_lng REAL,
+  clock_in_accuracy REAL,
   UNIQUE(staff_id, day)
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_day ON attendance(day);
@@ -262,6 +268,8 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id INTEGER NOT NULL REFERENCES staff(id),
   body TEXT NOT NULL DEFAULT '',
   file_id INTEGER,
+  reply_to_id INTEGER,
+  deleted_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
@@ -437,3 +445,42 @@ CREATE TABLE IF NOT EXISTS directive_recipients (
   PRIMARY KEY (directive_id, staff_id)
 );
 CREATE INDEX IF NOT EXISTS idx_directive_rcpt_staff ON directive_recipients(staff_id, read_at);
+
+-- One reaction per person per message.
+CREATE TABLE IF NOT EXISTS message_reactions (
+  message_id INTEGER NOT NULL REFERENCES messages(id),
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  reaction TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (message_id, staff_id)
+);
+
+-- Time spent in the portal: a session runs while the portal is open and in use (a gap of 15 minutes starts a new one).
+CREATE TABLE IF NOT EXISTS staff_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_active_at TEXT NOT NULL DEFAULT (datetime('now')),
+  seconds INTEGER NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  ip TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
+  device TEXT NOT NULL DEFAULT '',
+  is_app INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_staff ON staff_sessions(staff_id, last_active_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_start ON staff_sessions(started_at);
+
+-- Pages opened in the portal (what each person spends time on).
+CREATE TABLE IF NOT EXISTS staff_activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  session_id INTEGER,
+  kind TEXT NOT NULL,          -- page | login | clock_in | message
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_activity_staff ON staff_activity(staff_id, id);
+CREATE INDEX IF NOT EXISTS idx_activity_time ON staff_activity(created_at);

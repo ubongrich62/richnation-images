@@ -165,6 +165,42 @@ r = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'Hello manager' }
 r = await call(F, 'GET', `/api/chat/${cid}/messages`); ok(r.s === 403 || r.s === 404, 'outsider cannot read chat', r.s);
 r = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(r.j?.items?.some((x) => x.body === 'Hello manager'), 'recipient reads message');
 r = await call(A, 'POST', '/api/chat/ticket'); ok(r.s === 200 && r.j.ticket, 'websocket ticket issued');
+{
+  const first = (await call(M, 'GET', `/api/chat/${cid}/messages`)).j.items.find((x) => x.body === 'Hello manager');
+  r = await call(M, 'POST', `/api/chat/${cid}/messages`, { body: 'Hello Ada', reply_to_id: first.id });
+  ok(r.s === 200 && r.j.message.reply_to_id === first.id && r.j.message.reply_body === 'Hello manager' && r.j.message.reply_sender_name, 'reply quotes the earlier message', JSON.stringify(r.j));
+  const reply = r.j.message;
+  r = await call(A, 'GET', `/api/chat/${cid}/messages`); ok(r.j.members.find((x) => x.id === m.id).last_read_id >= first.id, 'read receipt: manager has read Ada’s message');
+  r = await call(A, 'POST', `/api/chat/${cid}/messages/${reply.id}/react`, { reaction: 'love' }); ok(r.s === 200 && r.j.reactions[0].reaction === 'love', 'react to a message');
+  r = await call(A, 'POST', `/api/chat/${cid}/messages/${reply.id}/react`, { reaction: 'banana' }); ok(r.s === 400, 'unknown reaction refused', r.s);
+  r = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(r.j.items.find((x) => x.id === reply.id).reactions.length === 1, 'reaction shows for everyone');
+  r = await call(A, 'POST', `/api/chat/${cid}/typing`); ok(r.s === 200, '“typing…” signal');
+  r = await call(F, 'POST', `/api/chat/${cid}/typing`); ok(r.s === 404, 'outsider cannot send typing signal', r.s);
+  r = await call(A, 'DELETE', `/api/chat/${cid}/messages/${reply.id}`); ok(r.s === 403, 'cannot delete someone else’s message', r.s);
+  r = await call(A, 'DELETE', `/api/chat/${cid}/messages/${first.id}`); ok(r.s === 200, 'delete own message for everyone');
+  r = await call(M, 'GET', `/api/chat/${cid}/messages`); const gone = r.j.items.find((x) => x.id === first.id);
+  ok(gone.deleted_at && gone.body === '' && r.j.items.find((x) => x.id === reply.id).reply_body === 'Message deleted', 'deleted message hidden, reply shows “Message deleted”');
+  r = await call(A, 'POST', `/api/chat/${cid}/read`, { last_id: reply.id }); ok(r.s === 200, 'mark conversation read');
+  r = await call(A, 'GET', `/api/chat/presence?ids=${m.id}`); ok(r.s === 200 && r.j.items[0].id === m.id && 'online' in r.j.items[0] && r.j.items[0].last_seen_at, 'online / last seen', JSON.stringify(r.j));
+  r = await call(A, 'GET', '/api/chat'); ok(r.j.items.find((x) => x.id === cid).last_body === 'Hello Ada', 'chat list shows latest message');
+}
+console.log('Chat look');
+r = await call(A, 'GET', '/api/me'); ok(r.j.chat_look?.company?.accent === '#FD5A02' && r.j.chat_look.mine === null, 'default chat look is RichNation orange');
+r = await call(A, 'PUT', '/api/chat/look', { accent: '#2563eb', wallpaper: 'ocean', bubble: 'glass', anim: 'drop', text: 'lg', sound: false }); ok(r.s === 200 && r.j.mine.accent === '#2563EB', 'staff choose their own chat colour and wallpaper', JSON.stringify(r.j));
+r = await call(A, 'PUT', '/api/chat/look', { accent: 'red; background:url(x)' }); ok(r.s === 400, 'bad colour refused', r.s);
+r = await call(A, 'PUT', '/api/chat/look', { wallpaper: 'file:999999' }); ok(r.s === 400, 'unknown wallpaper picture refused', r.s);
+{
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'wall.png'); fd.append('purpose', 'wallpaper');
+  r = await call(A, 'POST', '/api/files', fd); const wid = r.j?.file?.id; ok(r.s === 200 && wid, 'upload a wallpaper picture', JSON.stringify(r.j));
+  r = await call(A, 'PUT', '/api/chat/look', { wallpaper: 'file:' + wid }); ok(r.s === 200 && r.j.mine.wallpaper === 'file:' + wid, 'own picture as chat wallpaper'); ok(r.j?.mine?.accent === '#2563EB', 'saving one choice keeps the others', JSON.stringify(r.j));
+  r = await call(M, 'PUT', '/api/chat/look', { wallpaper: 'file:' + wid }); ok(r.s === 400, 'cannot use someone else’s uploaded picture', r.s);
+}
+r = await call(A, 'PUT', '/api/admin/chat-look', { accent: '#000000' }); ok(r.s === 403, 'staff cannot change the company chat look', r.s);
+r = await call(O, 'PUT', '/api/admin/chat-look', { accent: '#16a34a', wallpaper: 'doodle', allow_personal: false }); ok(r.s === 200 && r.j.company.accent === '#16A34A', 'management sets the company chat look');
+r = await call(A, 'PUT', '/api/chat/look', { accent: '#2563eb' }); ok(r.s === 403, 'personal look locked when management says so', r.s);
+r = await call(A, 'GET', '/api/me'); ok(r.j.chat_look.company.wallpaper === 'doodle' && r.j.chat_look.company.allow_personal === false, 'everyone gets the company look');
+await call(O, 'PUT', '/api/admin/chat-look', { accent: '#FD5A02', wallpaper: 'richnation', allow_personal: true });
 r = await call(O, 'POST', '/api/admin/announcements', { title: 'Year-end party', body: 'Join us on Friday at 5pm.' }); ok(r.s === 200, 'announcement');
 r = await call(A, 'POST', '/api/tickets', { category: 'Salary / Wallet', subject: 'Question', body: 'When is salary paid?' }); ok(r.s === 200, 'ticket created', JSON.stringify(r.j));
 r = await call(F, 'GET', '/api/tickets?all=1'); ok(r.j.items.length >= 1, 'finance sees wallet ticket');

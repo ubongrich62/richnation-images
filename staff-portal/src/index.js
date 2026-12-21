@@ -5,6 +5,7 @@ import * as security from './handlers/security.js';
 import { authenticate } from './auth.js';
 import { runScheduled } from './cron.js';
 import * as core from './handlers/core.js';
+import * as chatlook from './handlers/chatlook.js';
 import * as reports from './handlers/reports.js';
 import * as wallet from './handlers/wallet.js';
 import * as disc from './handlers/discipline.js';
@@ -90,6 +91,14 @@ const R = [
   ['POST', '/api/chat/ticket', comms.chatTicket],
   ['GET', '/api/chat/:id/messages', comms.listMessages],
   ['POST', '/api/chat/:id/messages', comms.sendMessage],
+  ['POST', '/api/chat/:id/read', comms.readConversation],
+  ['POST', '/api/chat/:id/typing', comms.typing],
+  ['POST', '/api/chat/:id/messages/:mid/react', comms.react],
+  ['DELETE', '/api/chat/:id/messages/:mid', comms.deleteMessage],
+  ['GET', '/api/chat/presence', comms.presence],
+  ['GET', '/api/chat/look', chatlook.getChatLook],
+  ['PUT', '/api/chat/look', chatlook.saveMyChatLook],
+  ['PUT', '/api/admin/chat-look', chatlook.saveCompanyChatLook],
   ['GET', '/api/announcements', comms.listAnnouncements],
   ['POST', '/api/announcements/:id/read', comms.readAnnouncement],
   ['GET', '/api/tickets', comms.listTickets],
@@ -235,7 +244,12 @@ async function handleApi(request, env, ctx, url) {
     waitUntil: (p) => ctx.waitUntil(p),
   };
   try {
-    if (!route.public) await authenticate(request, env, c, `${route.method} ${route.path}`);
+    if (!route.public) {
+      await authenticate(request, env, c, `${route.method} ${route.path}`);
+      // "Last seen": updated at most once a minute per person.
+      const seen = c.user.last_seen_at ? Date.parse(c.user.last_seen_at.replace(' ', 'T') + 'Z') : 0;
+      if (Date.now() - seen > 60_000) ctx.waitUntil(env.DB.prepare("UPDATE staff SET last_seen_at = datetime('now') WHERE id = ?").bind(c.user.id).run().catch(() => {}));
+    }
     const res = await route.handler(request, env, c);
     for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
     return res;

@@ -1,4 +1,5 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
+import { companyLook, personalLook } from './chatlook.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope,
@@ -110,6 +111,7 @@ export async function me(request, env, ctx) {
     mfa_enabled: !!u.totp_secret,
     paystack_enabled: !!env.PAYSTACK_SECRET_KEY,
     ai_enabled: !!env.AI,
+    chat_look: { company: await companyLook(env), mine: personalLook(u) },
   });
 }
 
