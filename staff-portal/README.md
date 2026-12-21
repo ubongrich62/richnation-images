@@ -140,7 +140,7 @@ The Worker already serves the website. If you would rather upload the `public/` 
 npm test
 ```
 
-This starts a **fresh local copy** (nothing touches the live site), then runs 91 checks covering logins, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
+This starts a **fresh local copy** (nothing touches the live site), then runs 91 checks covering logins, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787/?dev=1` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
 
 ## Changing things later
 

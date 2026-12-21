@@ -4,7 +4,8 @@ import { h, modal, toast } from './ui.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
-export const DEV_MODE = isLocal && CONFIG.FIREBASE.apiKey.startsWith('REPLACE');
+// Local test mode (own computer only): Firebase not set up yet, or address ends with ?dev=1.
+export const DEV_MODE = isLocal && (CONFIG.FIREBASE.apiKey.startsWith('REPLACE') || new URLSearchParams(location.search).has('dev'));
 
 let fbAuth = null;
 let fb = null;

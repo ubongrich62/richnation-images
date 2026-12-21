@@ -7,10 +7,10 @@ export const CONFIG = {
   API_BASE: '',
 
   FIREBASE: {
-    apiKey: 'REPLACE_WITH_FIREBASE_API_KEY',
-    authDomain: 'REPLACE_WITH_PROJECT_ID.firebaseapp.com',
-    projectId: 'REPLACE_WITH_PROJECT_ID',
-    appId: 'REPLACE_WITH_FIREBASE_APP_ID',
+    apiKey: 'AIzaSyDcDfDfnEGtnLhSDTd0Dwb-2h8JY3Se-NA',
+    authDomain: 'richnationai.firebaseapp.com',
+    projectId: 'richnationai',
+    appId: '1:917492729097:web:6f1217702874c18204bfd8',
   },
 
   COMPANY: 'RichNation Global Limited',
