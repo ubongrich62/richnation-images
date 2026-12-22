@@ -10,6 +10,7 @@ import {
   api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, otherSite, setMfaToken,
   syncPassword, setBeforeLogout,
 } from './api.js';
+import { watchForUpdates } from './update.js';
 import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals } from './pwa.js';
 import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { chatRoutes, applyChatLook } from './pages-chat.js';
@@ -665,4 +666,5 @@ loadLook();
 setGateHandler((code, message) => showGate(code, message));
 setBeforeLogout(unsubscribePush);
 registerServiceWorker();
+watchForUpdates();
 initAuth((user) => start(user)).catch((e) => { hideSplash(); mount(app, blockedPage('Could not start the login service: ' + e.message)); });

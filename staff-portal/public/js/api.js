@@ -1,6 +1,7 @@
 // Login (Firebase Authentication — email + password only) and calls to the portal API.
 import { CONFIG } from './config.js';
 import { h, modal, toast } from './ui.js';
+import { seenVersion } from './update.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -199,6 +200,7 @@ export async function api(method, path, body, { retry = true, raw = false, gate 
   } catch {
     throw new ApiError('No internet connection. Please try again.', 0, 'network');
   }
+  seenVersion(res.headers.get('x-app-version'));
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;

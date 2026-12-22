@@ -676,5 +676,13 @@ console.log('Silent performance pay');
   const items = (await call(A, 'GET', '/api/notifications')).j.items || [];
   ok(items[0]?.id === topBefore, 'staff get no message about it', items.slice(0, 2).map((n) => n.title).join(', '));
 }
+console.log('App updates');
+{
+  const res = await fetch(B + '/api/version'); const j = await res.json();
+  ok(res.status === 200 && /^[0-9a-f]{12}$/.test(j.version) && Array.isArray(j.notes), 'the app version can be read without signing in', JSON.stringify(j));
+  const r2 = await fetch(B + '/api/health'); ok(r2.headers.get('x-app-version') === j.version, 'every answer carries the app version');
+  const page = await (await fetch(B + '/')).text(); ok(page.includes(`<meta name="app-version" content="${j.version}">`), 'the staff page carries the same version');
+  const mpage = await (await fetch(B + '/manage/')).text(); ok(mpage.includes(j.version), 'the Management page carries the same version');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

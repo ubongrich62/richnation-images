@@ -1144,3 +1144,19 @@ main#main { padding-bottom: 96px; }
 .accounts .account-card .value { font-size: 1.9rem; }
 .perf-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; font-size: .8rem; opacity: .85; line-height: 1.35; }
 .perf-note svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--accent, #FD5A02); }
+/* "Update available" pop-up */
+.update-back { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: rgba(11, 11, 11, .72); backdrop-filter: blur(6px); animation: upd-fade .25s ease; }
+.update-card { width: min(420px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; border-radius: 22px; padding: 26px 22px 18px; text-align: center; background: var(--surface); color: var(--text); border: 1px solid rgba(253, 90, 2, .35); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); animation: upd-rise .35s cubic-bezier(.2, .9, .3, 1.2); }
+.update-card h2 { margin: 8px 0 6px; font-size: 1.3rem; }
+.update-card p { margin: 0 0 14px; line-height: 1.45; }
+.update-logo { display: flex; justify-content: center; margin-bottom: 8px; }
+.update-logo img, .update-logo svg, .update-logo > * { max-height: 54px; width: auto !important; max-width: 70%; }
+.update-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 99px; background: rgba(253, 90, 2, .14); color: #FD5A02; font-size: .78rem; font-weight: 600; }
+.update-badge svg { width: 14px; height: 14px; }
+.update-notes { text-align: left; margin: 0 0 16px; padding: 12px 14px; border-radius: 14px; background: rgba(253, 90, 2, .07); font-size: .9rem; }
+.update-notes ul { margin: 6px 0 0; padding-left: 18px; }
+.update-notes li { margin: 3px 0; }
+.update-card .btn + .btn { margin-top: 8px; }
+.update-foot { margin: 12px 0 0 !important; }
+@keyframes upd-fade { from { opacity: 0; } }
+@keyframes upd-rise { from { opacity: 0; transform: translateY(18px) scale(.97); } }

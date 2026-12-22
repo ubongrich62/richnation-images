@@ -19,6 +19,7 @@ import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
 import * as guarantors from './handlers/guarantors.js';
 import { noteForbidden } from './guard.js';
+import * as release from './release.js';
 import { assistant } from './handlers/assistant.js';
 import * as dir from './handlers/directives.js';
 import * as suggestions from './handlers/suggest.js';
@@ -226,6 +227,7 @@ const R = [
   ['GET', '/api/admin/guarantor-form', guarantors.getGuarantorForm],
   ['PUT', '/api/admin/guarantor-form', guarantors.saveGuarantorForm],
   ['GET', '/api/health', () => json({ ok: true }), { public: true }],
+  ['GET', '/api/version', release.version, { public: true }],
   ['POST', '/api/auth/failed', security.loginFailed, { public: true }],
   ['GET', '/api/look', look.getLook, { public: true }],
 ].map(([method, path, handler, opts = {}]) => {
@@ -329,7 +331,13 @@ export default {
   async fetch(request, env, ctx) {
     env = withWait(env, ctx);
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/api/')) return handleApi(request, env, ctx, url);
+    if (url.pathname.startsWith('/api/')) {
+      const res = await handleApi(request, env, ctx, url);
+      // The app compares this with its own version and offers "Update now" when they differ.
+      try { res.headers.set('x-app-version', release.APP_VERSION); } catch { /* headers that cannot change */ }
+      if (url.pathname === '/api/session' && res.status === 200) ctx.waitUntil(release.announceRelease(env).catch((e) => console.log('release', e?.message)));
+      return res;
+    }
     // Everything else is the website (static files).
     return serveStatic(request, url);
   },
