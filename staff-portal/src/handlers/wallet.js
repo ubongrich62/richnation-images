@@ -411,7 +411,7 @@ async function sendByPaystack(env, ctx, w) {
   if (lock.meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
   try {
     const t = await paystack(env, '/transfer', 'POST', {
-      source: 'balance', amount: w.amount_kobo, recipient, reference, reason: `RichNation Global Ltd - Staff payment #${id}`,
+      source: 'balance', amount: w.amount_kobo, recipient, reference, reason: `RichNation Global Ltd - Staff Wallet withdrawal #${id}`,
     });
     await audit(env, ctx, 'withdrawal.paystack_started', 'withdrawal', id, { reference, status: t.status });
     // Paystack asks for an OTP when "Confirm transfers with OTP" is on: an approver types it in the Management app.
