@@ -180,6 +180,8 @@ const R = [
   ['POST', '/api/admin/withdrawals/:id/reject', wallet.rejectWithdrawal],
   ['POST', '/api/admin/withdrawals/:id/paid', wallet.markPaid],
   ['POST', '/api/admin/withdrawals/:id/paystack', wallet.payWithPaystack],
+  ['POST', '/api/admin/withdrawals/:id/paystack-otp', wallet.paystackOtp],
+  ['POST', '/api/admin/withdrawals/:id/paystack-otp/resend', wallet.paystackResendOtp],
   ['GET', '/api/admin/wallets', wallet.walletOverview],
 
   ['POST', '/api/admin/rules', disc.saveRule],

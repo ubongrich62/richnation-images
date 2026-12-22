@@ -19,7 +19,15 @@ const fake = createServer((req, res) => {
     else if (req.url.startsWith('/paystack/')) {
       const path = req.url.slice(9).split('?')[0];
       inbox.paystack = [...(inbox.paystack || []), { path, body: body.length ? JSON.parse(body.toString()) : null }];
-      const send = (data) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ status: true, data })); };
+      const send = (data) => { res.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: true, data })); };
+      if (path.startsWith('/transfer/verify/')) { send({ transfer_code: 'TRF_test', status: inbox.otpDone ? 'success' : 'otp' }); return; }
+      if (path === '/transfer/resend_otp') { send({}); return; }
+      if (path === '/transfer/finalize_transfer') {
+        const f = JSON.parse(body.toString());
+        if (f.otp !== '123456') { res.writeHead(400, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: false, message: 'Invalid OTP' })); return; }
+        inbox.otpDone = true; send({ status: 'success' }); return;
+      }
+      if (path === '/transfer' && inbox.otpMode) { send({ status: 'otp', reference: JSON.parse(body.toString()).reference }); return; } // "Confirm transfers with OTP" is on
       if (path === '/transfer') { // like real Paystack: ask the portal's Approval URL first
         const tr = JSON.parse(body.toString());
         fetch(B + '/api/webhooks/paystack-approval', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tr) })
@@ -641,7 +649,6 @@ ok(probe.s === 401 && probe.j.code === 'mfa_required' && /not allowed to use/.te
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'security.auto_lock'), 'automatic locks are in the audit log');
 r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); await call(A, 'POST', '/api/me/password-changed');
 r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'unlocked again', r.s);
-fake.close();
 
 
 console.log('Salary account and Wallet');
@@ -684,5 +691,26 @@ console.log('App updates');
   const page = await (await fetch(B + '/')).text(); ok(page.includes(`<meta name="app-version" content="${j.version}">`), 'the staff page carries the same version');
   const mpage = await (await fetch(B + '/manage/')).text(); ok(mpage.includes(j.version), 'the Management page carries the same version');
 }
+console.log('Paystack OTP');
+{
+  await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '1000', message: 'Lower minimum for a short time.' });
+  let x = await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'OTP test', items: [{ staff_id: a.id, amount: '200' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  inbox.otpMode = true;
+  x = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); ok(x.s === 200, 'Ada withdraws her balance', JSON.stringify(x.j)); const wid = x.j.id;
+  for (const who of [O, F]) { const s2 = (await call(O, 'GET', '/api/admin/withdrawals?status=open')).j.items.find((w) => w.id === wid)?.status; if (s2 === 'pending') await call(who, 'POST', `/api/admin/withdrawals/${wid}/approve`); }
+  x = await call(O, 'POST', `/api/admin/withdrawals/${wid}/paystack`); ok(x.s === 200 && x.j.paystack_status === 'otp', 'Paystack holds it for an OTP', JSON.stringify(x.j));
+  let w = (await call(O, 'GET', '/api/admin/withdrawals?status=open')).j.items.find((y) => y.id === wid);
+  ok(w?.status === 'processing' && /Paystack OTP/.test(w.note), 'it waits for the OTP', JSON.stringify(w && [w.status, w.note]));
+  ok(((await call(O, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Enter the Paystack OTP'), 'approvers are told to enter the OTP');
+  x = await call(O, 'POST', `/api/admin/withdrawals/${wid}/paystack-otp/resend`); ok(x.s === 200, 'the OTP can be sent again', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/withdrawals/${wid}/paystack-otp`, { otp: '999999' }); ok(x.s === 502 && /Invalid OTP/.test(x.j.error), 'a wrong OTP is refused', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/withdrawals/${wid}/paystack-otp`, { otp: '123456' }); ok(x.s === 200 && x.j.status === 'success', 'the right OTP sends the money', JSON.stringify(x.j));
+  w = (await call(O, 'GET', '/api/admin/withdrawals?status=paid')).j.items.find((y) => y.id === wid); ok(w?.status === 'paid', 'shown as paid');
+  ok(((await call(A, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Withdrawal paid'), 'Ada is told it was paid');
+  inbox.otpMode = false;
+  await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '8000000', message: 'Minimum back to normal.' });
+}
+fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

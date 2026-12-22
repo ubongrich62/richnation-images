@@ -414,6 +414,10 @@ async function sendByPaystack(env, ctx, w) {
       source: 'balance', amount: w.amount_kobo, recipient, reference, reason: `RichNation staff wallet withdrawal #${id}`,
     });
     await audit(env, ctx, 'withdrawal.paystack_started', 'withdrawal', id, { reference, status: t.status });
+    // Paystack asks for an OTP when "Confirm transfers with OTP" is on: an approver types it in the Management app.
+    await env.DB.prepare('UPDATE withdrawals SET note = ? WHERE id = ?').bind(t.status === 'otp' ? OTP_NOTE : '', id).run();
+    if (t.status === 'otp') await notify(env, (await approverIds(env)).filter((x) => x !== w.staff_id), 'Enter the Paystack OTP',
+      `Paystack sent a code to confirm withdrawal #${id} (${koboToNaira(w.amount_kobo)}). Open Withdrawals and tap Enter Paystack OTP.`, '#/admin/withdrawals?open=' + id);
     if (t.status === 'success') {
       await env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ?").bind(id).run();
       await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
@@ -428,6 +432,47 @@ async function sendByPaystack(env, ctx, w) {
     await audit(env, ctx, 'withdrawal.paystack_failed', 'withdrawal', id, e.message);
     throw e;
   }
+}
+
+const OTP_NOTE = 'Waiting for the Paystack OTP. Enter the code Paystack sent you.';
+
+// The transfer Paystack is holding for this withdrawal (found by our reference).
+async function heldTransfer(env, ctx) {
+  await needMoneyApprover(env, ctx.user);
+  const w = await loadWd(env, ctx, int(ctx.params.id, { min: 1 }));
+  if (w.status !== 'processing' || w.method !== 'paystack' || !w.paid_ref) throw bad('This withdrawal is not waiting for a Paystack OTP.');
+  const t = await paystack(env, '/transfer/verify/' + encodeURIComponent(w.paid_ref));
+  if (!t?.transfer_code) throw bad('Paystack could not find this payment. Please check the Paystack dashboard.');
+  return { w, t };
+}
+
+export async function paystackOtp(request, env, ctx) {
+  await requirePin(env, ctx, request);
+  const b = await readJson(request);
+  const otp = String(b.otp || '').replace(/\s/g, '');
+  if (!/^\d{4,8}$/.test(otp)) throw bad('Enter the code Paystack sent you (numbers only).');
+  const { w, t } = await heldTransfer(env, ctx);
+  if (t.status === 'success') return settledPaid(env, ctx, w);
+  if (t.status !== 'otp') throw bad(`Paystack says this payment is ${t.status}. It does not need an OTP now.`);
+  const r = await paystack(env, '/transfer/finalize_transfer', 'POST', { transfer_code: t.transfer_code, otp });
+  await audit(env, ctx, 'withdrawal.paystack_otp', 'withdrawal', w.id, { status: r?.status });
+  if (r?.status === 'success') return settledPaid(env, ctx, w);
+  await env.DB.prepare("UPDATE withdrawals SET note = '' WHERE id = ?").bind(w.id).run();
+  return json({ ok: true, status: r?.status || 'pending' });
+}
+
+export async function paystackResendOtp(request, env, ctx) {
+  const { w, t } = await heldTransfer(env, ctx);
+  if (t.status !== 'otp') throw bad(`Paystack says this payment is ${t.status}. It does not need an OTP now.`);
+  await paystack(env, '/transfer/resend_otp', 'POST', { transfer_code: t.transfer_code, reason: 'transfer' });
+  await audit(env, ctx, 'withdrawal.paystack_otp_resent', 'withdrawal', w.id, null);
+  return json({ ok: true });
+}
+
+async function settledPaid(env, ctx, w) {
+  const r = await env.DB.prepare("UPDATE withdrawals SET status = 'paid', note = '', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id).run();
+  if (r.meta.changes === 1) await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+  return json({ ok: true, status: 'success' });
 }
 
 export async function payWithPaystack(request, env, ctx) {

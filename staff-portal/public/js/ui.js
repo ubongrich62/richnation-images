@@ -160,7 +160,7 @@ function field(fd, inputs) {
     inputs[fd.name] = input;
     return h('label', { class: 'check field' }, input, h('span', null, fd.label));
   } else {
-    input = h('input', { type: fd.type || 'text', name: fd.name, required: fd.required, value: fd.value ?? '', placeholder: fd.placeholder || '', min: fd.min ?? null, max: fd.maxv ?? null, step: fd.step ?? null, autocomplete: fd.autocomplete || null, maxlength: fd.max || null });
+    input = h('input', { type: fd.type || 'text', name: fd.name, required: fd.required, value: fd.value ?? '', placeholder: fd.placeholder || '', min: fd.min ?? null, max: fd.maxv ?? null, step: fd.step ?? null, autocomplete: fd.autocomplete || null, inputmode: fd.inputmode || null, maxlength: fd.max || null });
   }
   inputs[fd.name] = input;
   return h('label', { class: 'field' }, h('span', null, fd.label), input, fd.help ? h('small', null, fd.help) : null);

@@ -469,6 +469,17 @@ async function withdrawalsPage({ query }) {
       if (paystack) list.push(h('button', { class: 'btn sm', onclick: async () => { if (!(await confirmBox('Pay with Paystack', `Send ${naira(w.amount_kobo)} to ${w.bank.account_name} (${w.bank.bank_name} ${w.bank.account_no}) from your Paystack balance?`, { okText: 'Send money' }))) return; const x = await act(() => post(`/api/admin/withdrawals/${w.id}/paystack`)); if (x) { toast(`Paystack transfer ${x.paystack_status}. Ref ${x.reference}`, 'success', 7000); rerender(); } } }, 'Pay with Paystack'));
       list.push(h('button', { class: 'btn sm secondary', onclick: () => { const m = modal('Mark as paid (manual bank transfer)', form([{ name: 'reference', label: 'Bank transfer reference / session ID', required: true }], { submitText: 'Mark as paid', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/paid`, v), 'Marked as paid.')) { m.close(); rerender(); } } })); } }, 'Mark paid (manual)'));
     }
+    if (w.status === 'processing' && w.method === 'paystack') {
+      list.push(h('button', { class: 'btn sm', onclick: () => {
+        const m = modal('Enter Paystack OTP', h('div', null,
+          h('p', { class: 'small muted' }, `Paystack sent a code (by SMS or email) to confirm sending ${naira(w.amount_kobo)} to ${w.bank.account_name}. Type it below.`),
+          form([{ name: 'otp', label: 'Paystack OTP', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: 'e.g. 123456' }], { submitText: 'Confirm payment', onSubmit: async (v) => {
+            const x = await act(() => post(`/api/admin/withdrawals/${w.id}/paystack-otp`, v));
+            if (x) { m.close(); toast(x.status === 'success' ? 'Paid. The money has been sent.' : 'Code accepted. Paystack is sending the money.', 'success'); rerender(); }
+          } })));
+      } }, icon('key'), 'Enter Paystack OTP'));
+      list.push(h('button', { class: 'btn sm ghost', onclick: async () => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/paystack-otp/resend`), 'A new code is on its way from Paystack.')) {} } }, 'Resend OTP'));
+    }
     if (['pending', 'approved'].includes(w.status)) list.push(h('button', { class: 'btn sm ghost', onclick: () => { const m = modal('Reject withdrawal', form([{ name: 'note', label: 'Reason (shown to staff)', type: 'textarea', required: true }], { submitText: 'Reject and return money', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/reject`, v), 'Rejected. Money returned to wallet.')) { m.close(); rerender(); } } })); } }, 'Reject'));
     return h('div', { class: 'actions' }, list);
   };
@@ -485,7 +496,7 @@ async function withdrawalsPage({ query }) {
       { label: 'Amount', right: true, render: (w) => h('strong', null, money(w.amount_kobo)) },
       { label: 'Bank', render: (w) => h('div', { class: 'small' }, w.bank.bank_name, h('br'), `${w.bank.account_no} · ${w.bank.account_name}`) },
       { label: 'Requested', render: (w) => fmtDate(w.created_at, true), nowrap: true },
-      { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.note ? h('div', { class: 'small muted' }, w.note) : null) },
+      { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.status === 'processing' && w.method === 'paystack' ? h('div', { class: 'small', style: { color: 'var(--orange)' } }, 'Waiting for the Paystack OTP') : w.note ? h('div', { class: 'small muted' }, w.note) : null) },
       tab === 'open' ? { label: '', render: (w) => h('div', { onclick: (e) => e.stopPropagation() }, actions(w)) } : { label: 'By', render: (w) => w.decided_by_name || '—' },
     ], r.items, { empty: 'Nothing here.', onRow: (w) => withdrawalDetails(w, actions) }));
 }
