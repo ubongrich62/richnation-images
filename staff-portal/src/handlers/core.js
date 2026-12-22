@@ -290,6 +290,23 @@ export async function saveDepartment(request, env, ctx) {
   return listDepartments(request, env);
 }
 
+// Delete a department. Staff must be moved out first; its saved positions are deleted with it.
+export async function deleteDepartment(request, env, ctx) {
+  need(ctx.user, 'manageStaff');
+  const id = int(ctx.params.id, { min: 1 });
+  const d = await env.DB.prepare('SELECT name, (SELECT COUNT(*) FROM staff WHERE department_id = departments.id AND status != \'exited\') AS n FROM departments WHERE id = ?').bind(id).first();
+  if (!d) throw notFound();
+  if (d.n > 0) throw bad(`${d.name} still has ${d.n} staff. Move them to another department first.`);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET department_id = NULL WHERE department_id = ?').bind(id),
+    env.DB.prepare('UPDATE staff SET position_id = NULL WHERE position_id IN (SELECT id FROM positions WHERE department_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM positions WHERE department_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM departments WHERE id = ?').bind(id),
+    auditStmt(env, ctx, 'department.delete', 'department', id, d.name),
+  ]);
+  return listDepartments(request, env);
+}
+
 export async function savePosition(request, env, ctx) {
   need(ctx.user, 'manageStaff');
   const b = await readJson(request);
@@ -410,6 +427,20 @@ export async function createStaff(request, env, ctx) {
     if (p) { positionTitle = positionTitle || p.title; jd = jd || p.job_description; }
   }
   const fullName = str(b.full_name, { min: 3, max: 120, name: 'Full name' });
+  if (positionTitle.length < 2) throw bad('Type the position (job title).');
+  const deptId = int(b.department_id, { min: 1, optional: true });
+  // A new position typed here can be saved to the department's list for next time.
+  let newPositionId = positionId;
+  if (b.save_position && !positionId) {
+    if (!deptId) throw bad('Choose a department to save the position to.');
+    const same = await env.DB.prepare('SELECT id FROM positions WHERE lower(title) = lower(?) AND department_id = ?').bind(positionTitle, deptId).first();
+    if (same) newPositionId = same.id;
+    else {
+      const pr = await env.DB.prepare('INSERT INTO positions (title, department_id, job_description) VALUES (?,?,?)').bind(positionTitle, deptId, jd).run();
+      newPositionId = pr.meta.last_row_id;
+      await audit(env, ctx, 'position.create', 'position', newPositionId, positionTitle);
+    }
+  }
   const tempPassword = checkTempPassword(b.temp_password);
   const staffNo = await nextStaffNo(env);
   // Create the login first (Firebase), so HR can hand over the temporary password straight away.
@@ -420,7 +451,7 @@ export async function createStaff(request, env, ctx) {
      VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, datetime('now'))`
   ).bind(
     email, fullName, role, staffNo,
-    int(b.department_id, { min: 1, optional: true }), positionId, positionTitle, jd,
+    deptId, newPositionId, positionTitle, jd,
     int(b.line_manager_id, { min: 1, optional: true }), str(b.phone, { max: 30 }),
     dateStr(b.date_joined, 'Date joined', true) || new Date().toISOString().slice(0, 10),
     uid, await encryptText(env, tempPassword), await encryptText(env, tempPassword)

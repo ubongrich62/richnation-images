@@ -17,6 +17,7 @@ import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
 import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
+import { noteForbidden } from './guard.js';
 import { assistant } from './handlers/assistant.js';
 import * as dir from './handlers/directives.js';
 import * as suggestions from './handlers/suggest.js';
@@ -138,6 +139,7 @@ const R = [
   ['POST', '/api/admin/staff/:id/reset-mfa', security.resetStaffMfa],
   ['POST', '/api/admin/staff/:id/reset-pin', security.resetStaffPin],
   ['POST', '/api/admin/departments', core.saveDepartment],
+  ['DELETE', '/api/admin/departments/:id', core.deleteDepartment],
   ['POST', '/api/admin/positions', core.savePosition],
   ['DELETE', '/api/admin/positions/:id', core.deletePosition],
   ['POST', '/api/presence/ping', activity.ping],
@@ -287,6 +289,10 @@ async function handleApi(request, env, ctx, url) {
     for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
     return res;
   } catch (e) {
+    // A staff account trying Management-only actions again and again looks like a stolen account.
+    if (e instanceof HttpError && e.status === 403 && c.user?.role === 'staff' && route.path.startsWith('/api/admin/')) {
+      await noteForbidden(withWait(env, ctx), c, route.path).catch((x) => console.log('guard', x?.message));
+    }
     if (e instanceof HttpError) return json({ error: e.message, code: e.code }, e.status, cors);
     console.log('Unhandled error', route.path, e?.stack || e);
     return json({ error: 'Something went wrong. Please try again.', code: 'server_error' }, 500, cors);

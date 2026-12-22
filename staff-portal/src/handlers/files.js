@@ -1,5 +1,6 @@
 // Private file storage in R2. Files are only reachable through short-lived signed links,
 // issued after checking that the person is allowed to see the file.
+import { looksDangerous, dangerousUpload, rejectedUpload } from '../guard.js';
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -37,8 +38,11 @@ export async function uploadFile(request, env, ctx) {
   if (file.size > MAX_BYTES) throw bad('File is too large (max 10 MB).');
   if (purpose === 'document' && !can(ctx.user, 'manageStaff')) throw forbidden();
   const buf = new Uint8Array(await file.arrayBuffer());
+  const danger = looksDangerous(buf, file.name || '');
+  if (danger) await dangerousUpload(env, ctx, danger, file.name || '');
   let type = sniff(buf);
   if (type?.mime === 'zip') type = officeMime(file.name || '');
+  if (!type) await rejectedUpload(env, ctx, file.name || '');
   if (!type) throw bad('Only PDF, Word (.doc/.docx), Excel (.xlsx), PowerPoint (.pptx), JPG, PNG and WebP files are allowed.');
   if (purpose === 'profile' && !type.mime.startsWith('image/')) throw bad('Profile photo must be an image.');
   if (purpose === 'wallpaper' && !type.mime.startsWith('image/')) throw bad('Chat wallpaper must be a picture (JPG, PNG or WebP).');

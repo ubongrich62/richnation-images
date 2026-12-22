@@ -270,7 +270,16 @@ const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA
 let fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'x.png'); fd.append('purpose', 'report');
 r = await call(A, 'POST', '/api/files', fd); ok(r.s === 200 && r.j.file?.id, 'upload PNG', JSON.stringify(r.j)); const fid = r.j.file?.id;
 fd = new FormData(); fd.append('file', new Blob(['<html><script>alert(1)</script>'], { type: 'image/png' }), 'evil.png'); fd.append('purpose', 'report');
-r = await call(A, 'POST', '/api/files', fd); ok(r.s === 400, 'fake image (HTML) refused', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/files', fd); ok(r.s === 401 && r.j.code === 'mfa_required' && /virus|program/.test(r.j.error), 'a file hiding a script is blocked and locks the account', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 401 && /dangerous|program|virus/.test(r.j.error) && /new password/.test(r.j.error), 'locked on every page, with the reason and what to do', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Account locked automatically'), 'management are alerted');
+r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); ok(r.s === 200, 'the authenticator code unlocks', r.s);
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'password_change_required', 'then a new password is required', r.j.code);
+await call(A, 'POST', '/api/me/password-changed');
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'back in after the new password', r.s);
+fd = new FormData(); fd.append('file', new Blob([Uint8Array.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0])], { type: 'image/png' }), 'photo.png'); fd.append('purpose', 'report');
+r = await call(O, 'POST', '/api/files', fd); ok(r.s === 400 || r.s === 401, 'a program file is blocked for the Super Admin too', r.s);
+r = await call(O, 'GET', '/api/dashboard'); ok(r.s === 200, 'the Super Admin is alerted, not locked', r.s);
 r = await call(A, 'GET', `/api/files/${fid}/link`); ok(r.j?.url?.includes('sig='), 'signed link');
 let raw = await fetch(B + r.j.url); ok(raw.status === 200 && raw.headers.get('content-type') === 'image/png', 'signed link serves file');
 raw = await fetch(B + r.j.url.replace(/sig=[^&]+/, 'sig=AAAA')); ok(raw.status === 403, 'tampered signature refused', raw.status);
@@ -536,6 +545,19 @@ r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); ok(r.s ==
 r = await call(O, 'GET', '/api/admin/audit'); ok(['pin.failed', 'security.step_up', 'pin.reset', 'mfa.ok'].every((k) => r.j.items.some((x) => x.action === k)), 'security events are in the audit log');
 r = await call(M, 'POST', `/api/admin/staff/${a.id}/reset-pin`); ok(r.s === 200, 'admin can clear a forgotten PIN', r.s); PIN[A] = null;
 r = await setPin(A, '730215'); ok(r.s === 200, 'Ada sets her PIN again');
+
+console.log('Automatic locks: spam and unusual activity');
+r = await call(F, 'GET', '/api/chat'); const spamConv = r.j.items.find((c) => c.kind === 'group' && !c.admin_only_post)?.id;
+ok(spamConv, 'Femi has a team chat', JSON.stringify(r.j).slice(0, 200));
+for (let i = 0; i < 20; i++) await call(F, 'POST', `/api/chat/${spamConv}/messages`, { body: 'Buy now ' + i });
+r = await call(F, 'POST', `/api/chat/${spamConv}/messages`, { body: 'one more' }); ok(r.s === 401 && /messages/.test(r.j.error), '20 messages in a minute locks the account', JSON.stringify(r.j));
+r = await call(F, 'POST', '/api/mfa/verify', { code: await code(F) }); ok(r.s === 200, 'spam lock: the authenticator code unlocks', r.s);
+r = await call(F, 'GET', '/api/dashboard'); ok(r.s === 200, 'no new password needed for a spam lock', r.s);
+let probe; for (let i = 0; i < 16; i++) { probe = await call(A, 'GET', '/api/admin/settings'); if (probe.s === 401) break; }
+ok(probe.s === 401 && probe.j.code === 'mfa_required' && /not allowed to use/.test(probe.j.error), 'a staff account trying management pages again and again is locked', JSON.stringify(probe.j));
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'security.auto_lock'), 'automatic locks are in the audit log');
+r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); await call(A, 'POST', '/api/me/password-changed');
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'unlocked again', r.s);
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

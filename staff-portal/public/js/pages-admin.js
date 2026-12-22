@@ -57,7 +57,8 @@ You have been registered on the RichNation Global ${mgmt ? 'Management' : 'Staff
 2. On the login page, choose "${mgmt ? 'Management' : 'Staff'}".
 3. Email: ${email}
 4. Temporary password: ${tempPassword}
-5. You will be asked to choose your own private password straight away.${mgmt ? '\n6. Install Google Authenticator or Microsoft Authenticator on your phone. The portal will show you a code to scan.' : ''}
+5. You will be asked to choose your own private password straight away.
+6. Install Google Authenticator or Microsoft Authenticator on your phone. The portal will show you a code to scan (only once).${mgmt ? '' : '\n7. Complete your staff profile: a clear photo of yourself, your personal details, next of kin and your bank account.'}
 
 Do not share your password with anyone. Welcome to the team!`;
 }
@@ -68,17 +69,20 @@ async function staffList({ query }) {
   const [r, d] = await Promise.all([get(`/api/admin/staff?q=${encodeURIComponent(q)}&status=${status}`), depts()]);
   const search = h('input', { placeholder: 'Search name, email or staff ID…', value: q, style: { maxWidth: '320px' }, onkeydown: (e) => e.key === 'Enter' && go(`#/admin/staff?q=${encodeURIComponent(e.target.value)}&status=${status}`) });
   const add = () => {
-    const posSel = { name: 'position_id', label: 'Position (fills the job description)', type: 'select', options: [['', '— Choose —'], ...d.positions.map((p) => [p.id, `${p.title} (${d.departments.find((x) => x.id === p.department_id)?.name || ''})`])] };
     const m = modal('Invite new staff', form([
       { type: 'row', fields: [{ name: 'full_name', label: 'Full name', required: true }, { name: 'email', label: 'Work email', type: 'email', required: true }] },
-      { type: 'row', fields: [{ name: 'department_id', label: 'Department', type: 'select', options: [['', '— Choose —'], ...d.departments.map((x) => [x.id, x.name])] }, posSel] },
+      { type: 'row', fields: [{ name: 'department_id', label: 'Department', type: 'select', options: [['', '— Choose —'], ...d.departments.map((x) => [x.id, x.name])] },
+        { name: 'position_title', label: 'Position (type it, or pick a suggestion)', required: true, max: 100 }] },
+      { name: 'job_description', label: 'Job description (duties, targets, who they report to)', type: 'textarea', rows: 7, help: 'Pick a saved position to fill this in, then edit it for this person. The staff member sees it when they first sign in.' },
+      { name: 'save_position', label: 'Also save this position and job description to the department list, for next time', type: 'checkbox', value: false },
       { type: 'row', fields: [{ name: 'role', label: 'Portal role', type: 'select', options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin')), value: 'staff' }, { name: 'phone', label: 'Phone' }] },
       { type: 'row', fields: [
         { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
         { name: 'temp_password', label: 'Temporary password', value: suggestTempPassword(), required: true, help: 'They must change it on first login. Super Admin and Management can still view their current password later (company policy).' }] },
     ], { submitText: 'Create staff account', onSubmit: async (v) => {
       if (!/^(?=.*[A-Za-z])(?=.*\d).{10,}$/.test(v.temp_password)) { toast('Temporary password: at least 10 characters, with letters and numbers.', 'error'); return; }
-      const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: v.position_id || null }));
+      const known = d.positions.find((p) => p.title.toLowerCase() === String(v.position_title).trim().toLowerCase());
+      const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: known?.id || null }));
       if (r2) {
         m.close(); cache.staff = null;
         modal('Staff account created', h('div', null,
@@ -89,6 +93,22 @@ async function staffList({ query }) {
         rerender();
       }
     } }), { wide: true });
+    // Suggestions: saved positions (those of the chosen department first). Picking one fills the job description.
+    const f = m.box.querySelector('form');
+    const title = f.querySelector('[name=position_title]'), jd = f.querySelector('[name=job_description]'), dep = f.querySelector('[name=department_id]');
+    const list = h('datalist', { id: 'pos-suggest' });
+    title.setAttribute('list', 'pos-suggest'); title.setAttribute('autocomplete', 'off'); title.after(list);
+    const fill = () => {
+      const mine = d.positions.filter((p) => !dep.value || String(p.department_id) === dep.value);
+      list.replaceChildren(...[...mine, ...d.positions.filter((p) => !mine.includes(p))].map((p) => h('option', { value: p.title })));
+    };
+    let autoJd = '';
+    title.addEventListener('change', () => {
+      const p = d.positions.find((x) => x.title.toLowerCase() === title.value.trim().toLowerCase());
+      if (p && (!jd.value.trim() || jd.value === autoJd)) { jd.value = autoJd = p.job_description || ''; if (p.department_id && !dep.value) dep.value = p.department_id; }
+    });
+    dep.addEventListener('change', fill); fill();
+    attachJobHelper(title, jd);
   };
   return h('div', null,
     pageHead('Staff', hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn', onclick: add }, icon('plus'), 'Invite staff') : null),
@@ -666,7 +686,11 @@ async function departmentsAdmin() {
     } }, icon('trash'), 'Delete position')); };
   return h('div', null, pageHead('Departments & job descriptions', h('button', { class: 'btn secondary', onclick: () => editDept() }, '+ Department'), h('button', { class: 'btn', onclick: () => editPos() }, '+ Position')),
     d.departments.map((dep) => h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h3', null, `${dep.name} `, h('span', { class: 'muted small' }, `(${dep.staff_count} staff)`)), h('button', { class: 'btn sm ghost', onclick: () => editDept(dep) }, 'Rename')),
+      h('div', { class: 'card-head' }, h('h3', null, `${dep.name} `, h('span', { class: 'muted small' }, `(${dep.staff_count} staff)`)), h('div', { class: 'actions' }, h('button', { class: 'btn sm ghost', onclick: () => editDept(dep) }, icon('pencil'), 'Rename'),
+        h('button', { class: 'btn sm ghost danger', onclick: async () => {
+          if (!(await confirmBox(`Delete ${dep.name}?`, dep.staff_count ? `${dep.name} has ${dep.staff_count} staff. Move them to another department first (open each person and change their department).` : `The department and its saved positions will be deleted. Past reports and messages are kept.`, { okText: 'Delete', danger: true }))) return;
+          if (await act(() => del('/api/admin/departments/' + dep.id), 'Department deleted.')) { cache.depts = null; rerender(); }
+        } }, icon('trash'), 'Delete'))),
       h('ul', { class: 'list' }, d.positions.filter((p) => p.department_id === dep.id).map((p) => h('li', { style: { cursor: 'pointer' }, onclick: () => editPos(p) },
         h('span', null, h('strong', null, p.title), h('div', { class: 'small muted' }, (p.job_description || '').slice(0, 140))), icon('pencil'))))
     )));

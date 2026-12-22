@@ -1,4 +1,5 @@
 // Chat (direct, department groups, company channel), announcements, tickets, suggestions, feedback.
+import { checkSpam } from '../guard.js';
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, MANAGEMENT, auditStmt, audit,
   notify, pushLive, phonePush, sign, signingSecret, staffIdsWithRoles,
@@ -192,6 +193,7 @@ export async function sendMessage(request, env, ctx) {
   const fileId = int(b.file_id, { min: 1, optional: true });
   const replyTo = int(b.reply_to_id, { min: 1, optional: true });
   if (!body && !fileId) throw bad('Message is empty.');
+  await checkSpam(env, ctx, body);
   if (replyTo) {
     const r0 = await env.DB.prepare('SELECT id FROM messages WHERE id = ? AND conversation_id = ?').bind(replyTo, id).first();
     if (!r0) throw bad('The message you are replying to was not found.');

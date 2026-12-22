@@ -1,6 +1,7 @@
 // Verifies Firebase ID tokens inside the Worker (no Firebase Admin SDK needed),
 // then loads the staff member from D1. The role always comes from OUR database.
 import { profileIncomplete } from './handlers/profile.js';
+import { LOCK_TEXT } from './guard.js';
 import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -200,7 +201,7 @@ const STEP_UP_TEXT = {
   wrong_password: 'Someone entered a wrong password 3 times on your account. Enter the 6-digit code from your authenticator app.',
   wrong_pin: 'A wrong PIN was entered 3 times. Enter the 6-digit code from your authenticator app to unlock your account.',
 };
-export const stepUpText = (reason) => STEP_UP_TEXT[reason] || 'Enter the 6-digit code from your authenticator app.';
+export const stepUpText = (reason) => STEP_UP_TEXT[reason] || (LOCK_TEXT[reason] ? `${LOCK_TEXT[reason].why} ${LOCK_TEXT[reason].todo}` : null) || 'Enter the 6-digit code from your authenticator app.';
 const parse = (t) => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
 // A device is the random id the app keeps on that phone or computer, tied to this person (stored only as a signature).
