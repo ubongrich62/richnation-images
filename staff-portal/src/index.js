@@ -207,6 +207,7 @@ const R = [
   // public (no login) — protected by their own checks
   ['GET', '/api/f/:id', files.serveFile, { public: true }],
   ['POST', '/api/webhooks/paystack', wallet.paystackWebhook, { public: true }],
+  ['POST', '/api/webhooks/paystack-approval', wallet.paystackApproval, { public: true }],
   // guarantors: staff, the guarantor's private link (no login), and management
   ['GET', '/api/me/guarantors', guarantors.myGuarantors],
   ['POST', '/api/me/guarantors/:slot', guarantors.inviteGuarantor],

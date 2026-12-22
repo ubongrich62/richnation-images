@@ -415,6 +415,10 @@ async function sendByPaystack(env, ctx, w) {
       await env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ?").bind(id).run();
       await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
     }
+    if (['rejected', 'blocked', 'failed'].includes(t.status)) {
+      await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind(`Paystack ${t.status} this payment. Pay by hand or try again.`, id).run();
+      throw bad(`Paystack ${t.status} this payment. Pay by hand or try again.`);
+    }
     return { paystack_status: t.status, reference };
   } catch (e) {
     await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind('Paystack error: ' + e.message, id).run();
@@ -448,6 +452,25 @@ async function autoPay(env, ctx, id) {
     await notify(env, await approverIds(env), 'Automatic payment failed', `Withdrawal #${id} could not be sent by Paystack: ${e.message}. Retry or pay by hand.`, '#/admin/withdrawals?open=' + id);
     return { auto: 'failed' };
   }
+}
+
+// Paystack "Approval URL": before any transfer leaves the Paystack balance, Paystack asks us to confirm it.
+// We say yes only to a withdrawal the portal itself is sending right now: same reference, same amount, same
+// recipient. A transfer started anywhere else (for example with a stolen key) is refused.
+export async function paystackApproval(request, env) {
+  const no = (why) => { console.log('paystack approval refused:', why); return new Response(JSON.stringify({ ok: false }), { status: 400, headers: { 'content-type': 'application/json' } }); };
+  const raw = await request.text();
+  let body;
+  try { body = JSON.parse(raw); } catch { return no('unreadable'); }
+  const t = body?.data && body.data.reference ? body.data : body;
+  const ref = String(t?.reference || '');
+  if (!/^rngwd\d+[a-z0-9]*$/.test(ref)) return no('unknown reference');
+  const w = await env.DB.prepare("SELECT w.amount_kobo, w.status, s.paystack_recipient FROM withdrawals w JOIN staff s ON s.id = w.staff_id WHERE w.paid_ref = ? AND w.method = 'paystack'").bind(ref).first();
+  if (!w || w.status !== 'processing') return no('no matching withdrawal');
+  if (Number(t.amount) !== w.amount_kobo) return no('amount differs');
+  const rc = typeof t.recipient === 'object' ? t.recipient?.recipient_code : t.recipient;
+  if (rc && w.paystack_recipient && rc !== w.paystack_recipient) return no('recipient differs');
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
 }
 
 // Paystack webhook: confirms final transfer status. Verified with HMAC SHA-512.

@@ -19,8 +19,16 @@ const fake = createServer((req, res) => {
     else if (req.url.startsWith('/paystack/')) {
       const path = req.url.slice(9).split('?')[0];
       inbox.paystack = [...(inbox.paystack || []), { path, body: body.length ? JSON.parse(body.toString()) : null }];
-      const data = path === '/transferrecipient' ? { recipient_code: 'RCP_test' } : path === '/transfer' ? { status: 'success', reference: 'x' } : path === '/bank' ? [{ name: 'Test Bank', code: '999' }] : {};
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ status: true, data })); return;
+      const send = (data) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ status: true, data })); };
+      if (path === '/transfer') { // like real Paystack: ask the portal's Approval URL first
+        const tr = JSON.parse(body.toString());
+        fetch(B + '/api/webhooks/paystack-approval', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tr) })
+          .then((a) => { inbox.approval = [...(inbox.approval || []), a.status]; send({ status: a.status === 200 ? 'success' : 'rejected', reference: tr.reference }); })
+          .catch(() => send({ status: 'blocked' }));
+        return;
+      }
+      send(path === '/transferrecipient' ? { recipient_code: 'RCP_test' } : path === '/bank' ? [{ name: 'Test Bank', code: '999' }] : {});
+      return;
     }
     res.writeHead(req.url === '/push/gone' ? 410 : 201, { 'content-type': 'application/json' });
     res.end('{}');
@@ -604,7 +612,13 @@ r = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); ok(r.s === 200
 r = await call(F, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Withdrawal request' && /0123456789/.test(x.body)), 'approvers see the account number in the notice');
 r = await call(F, 'POST', `/api/admin/withdrawals/${autoWd}/approve`); ok(r.s === 200 && r.j.auto?.auto === 'sent', 'paid by Paystack as soon as it is approved', JSON.stringify(r.j));
 ok((inbox.paystack || []).some((x) => x.path === '/transfer' && x.body.amount > 0 && x.body.recipient === 'RCP_test'), 'Paystack was asked to send the money');
+ok((inbox.approval || []).includes(200), 'the portal approved its own payment when Paystack asked', JSON.stringify(inbox.approval));
 r = await call(F, 'GET', '/api/admin/withdrawals?status=paid'); ok(r.j.items.some((w) => w.id === autoWd && w.method === 'paystack'), 'shown as paid by Paystack');
+{ const tr = (inbox.paystack || []).find((x) => x.path === '/transfer').body;
+  const ap = async (b) => (await fetch(B + '/api/webhooks/paystack-approval', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).status;
+  ok(await ap(tr) === 400, 'Paystack approval: a payment already finished is not approved again');
+  ok(await ap({ ...tr, reference: 'stolen123' }) === 400, 'Paystack approval: a payment the portal did not start is refused');
+  ok(await ap({ reference: 'rngwd99999abc', amount: 5000, recipient: 'RCP_x' }) === 400, 'Paystack approval: an unknown withdrawal is refused'); }
 r = await call(O, 'PUT', '/api/admin/settings', { auto_pay: '0' }); ok(r.s === 200, 'automatic payments turned off again', r.s);
 await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '8000000', message: 'Minimum back to normal.' });
 console.log('Automatic locks: spam and unusual activity');
