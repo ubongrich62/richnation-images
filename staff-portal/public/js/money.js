@@ -156,10 +156,8 @@ export function askCurrencyIfNeeded() {
       h('strong', null, c === 'NGN' ? '₦' : symbol(c).trim()), h('span', null, currencyName(c)), h('small', null, c === 'NGN' ? 'Naira' : `1 ${c} = ${naira(st.rates[c] * 100)}`));
     return b;
   }));
-  const m = modal('Choose your currency', h('div', { class: 'cur-ask' },
-    h('p', null, 'Which currency would you like to see your earnings in? You are always paid in Naira into your bank account; this only changes how amounts are shown.'),
+  const m = modal('Display currency', h('div', { class: 'cur-ask' },
     opts,
-    h('p', { class: 'small muted' }, 'You can change it later on My wallet.'),
     h('div', { class: 'actions', style: { justifyContent: 'flex-end' } },
       h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; if (await chooseCurrency(picked)) { m.close(); toast(`Amounts now show in ${currencyName(picked)}.`, 'success'); } e.target.disabled = false; } }, 'Use this currency'))),
   { onClose: () => { if (st.mustChoose) chooseCurrency(picked); } });

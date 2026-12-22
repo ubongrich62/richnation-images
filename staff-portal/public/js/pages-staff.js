@@ -6,7 +6,7 @@ import {
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, askPin, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
 import { profileForm } from './pages-profileform.js';
-import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo } from './money.js';
+import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
@@ -308,14 +308,26 @@ async function walletPage({ query } = {}) {
     // Amounts are typed in the currency the person sees; the server converts to Naira at today's rate.
     const cur = canSeeNaira() ? 'NGN' : myCurrency();
     const toCur = (k) => Math.floor(fromKobo(k, cur) * 100) / 100;
-    const m = modal('Withdraw money', form([
+    const recv = h('div', { class: 'wd-receive' });
+    const f = form([
       { name: 'amount', label: `Amount (${cur === 'NGN' ? '₦' : cur})`, type: 'number', required: true, min: toCur(w.min_withdrawal_kobo), maxv: toCur(w.balance_kobo), step: '0.01', value: toCur(w.balance_kobo),
-        help: `Available: ${moneyText(w.balance_kobo, cur)}. Minimum ${moneyText(w.min_withdrawal_kobo, cur)}. Paid to your bank account ending ${String(state.me.user.bank_account_no || '').slice(-4)}.` },
+        help: `Available: ${moneyText(w.balance_kobo, cur)}. Minimum ${moneyText(w.min_withdrawal_kobo, cur)}.` },
       { name: 'all', label: 'Withdraw my whole balance', type: 'checkbox', value: true },
-    ], { submitText: 'Request withdrawal', onSubmit: async (v) => {
+    ], { submitText: 'Confirm withdrawal', extra: recv, onSubmit: async (v) => {
       const body = v.all ? { all: true } : { amount: v.amount, currency: cur };
       if (await act(() => post('/api/wallet/withdraw', body), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); }
-    } }));
+    } });
+    // What lands in the bank: always shown in Naira, converted at today's rate.
+    const amtIn = f.querySelector('[name=amount]'), allIn = f.querySelector('[name=all]');
+    const draw = () => {
+      const kobo = allIn?.checked ? w.balance_kobo : toNairaKobo(amtIn.value, cur);
+      recv.replaceChildren(
+        h('div', { class: 'wd-receive-label' }, 'You will receive'),
+        h('div', { class: 'wd-receive-amount' }, kobo > 0 ? naira(kobo) : '—'),
+        h('div', { class: 'small muted' }, `${state.me.user.bank_name || 'Your bank'} · account ending ${String(state.me.user.bank_account_no || '').slice(-4)}${cur === 'NGN' ? '' : ' · converted at today’s rate'}`));
+    };
+    amtIn?.addEventListener('input', draw); allIn?.addEventListener('change', draw); draw();
+    const m = modal('Withdraw money', f);
   };
   if (query?.get('withdraw') === '1' && can) setTimeout(withdraw, 300);
   const payday = p.enabled ? (p.reaches_min
