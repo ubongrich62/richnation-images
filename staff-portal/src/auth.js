@@ -1,6 +1,6 @@
 // Verifies Firebase ID tokens inside the Worker (no Firebase Admin SDK needed),
 // then loads the staff member from D1. The role always comes from OUR database.
-import { HttpError, b64urlDecode, audit, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
+import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 let jwksCache = { keys: null, exp: 0 };
@@ -68,7 +68,7 @@ const PRE_MFA = new Set(['GET /api/me', 'POST /api/mfa/setup', 'POST /api/mfa/ve
 const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'POST /api/me/signout-all', 'POST /api/mfa/setup', 'POST /api/mfa/verify']);
 const PRE_POLICY = new Set([...PRE_PASSWORD, 'GET /api/policy', 'POST /api/policy/accept']);
 
-// Proof that a manager entered their authenticator code: "<staffId>.<expiry>.<signature>", valid 12 hours.
+// Proof that the authenticator code was entered (kept for older app versions): "<staffId>.<expiry>.<signature>".
 const MFA_HOURS = 12;
 function mfaData(user, payload, exp) {
   return `mfa|${user.id}|${exp}|${payload.sub}|${user.sessions_valid_after || 0}`;
@@ -77,13 +77,6 @@ export async function issueMfaToken(env, user, payload) {
   const exp = Math.floor(Date.now() / 1000) + MFA_HOURS * 3600;
   return `${user.id}.${exp}.${await sign(signingSecret(env), mfaData(user, payload, exp))}`;
 }
-async function validMfaToken(env, user, payload, t) {
-  if (!t || !user.totp_secret) return false;
-  const [id, exp, sig] = t.split('.');
-  if (Number(id) !== user.id || !(Number(exp) > Date.now() / 1000)) return false;
-  return verifySig(signingSecret(env), mfaData(user, payload, Number(exp)), sig);
-}
-
 export async function authenticate(request, env, ctx, routeKey) {
   const header = request.headers.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -151,10 +144,9 @@ export async function authenticate(request, env, ctx, routeKey) {
     throw new HttpError(403, 'This is a staff account. Please log in on the Staff site.', 'wrong_portal');
   }
 
-  // 2. Management must also enter the 6-digit code from their authenticator app.
-  if (isMgmt && !PRE_MFA.has(routeKey) && !(await validMfaToken(env, user, payload, request.headers.get('x-mfa')))) {
-    throw new HttpError(401, 'Enter the 6-digit code from your authenticator app.', user.totp_secret ? 'mfa_required' : 'mfa_setup_required');
-  }
+  // 2. The authenticator code is asked for only when something looks risky: a new phone or computer,
+  //    a sign-in from another country, 3 wrong passwords or 3 wrong PINs. Everyone sets it up once.
+  if (!PRE_MFA.has(routeKey)) await checkTrust(request, env, ctx, user);
 
   // 3. A temporary password from HR must be changed before anything else.
   if (user.must_change_password && !PRE_PASSWORD.has(routeKey)) {
@@ -168,6 +160,52 @@ export async function authenticate(request, env, ctx, routeKey) {
     }
   }
   return user;
+}
+
+const STEP_UP_TEXT = {
+  new_device: 'This is a new phone or computer. Enter the 6-digit code from your authenticator app to trust it.',
+  new_country: 'We noticed a sign-in from a different country. Enter the 6-digit code from your authenticator app.',
+  wrong_password: 'Someone entered a wrong password 3 times on your account. Enter the 6-digit code from your authenticator app.',
+  wrong_pin: 'A wrong PIN was entered 3 times. Enter the 6-digit code from your authenticator app to unlock your account.',
+};
+export const stepUpText = (reason) => STEP_UP_TEXT[reason] || 'Enter the 6-digit code from your authenticator app.';
+const parse = (t) => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+
+// A device is the random id the app keeps on that phone or computer, tied to this person (stored only as a signature).
+export async function deviceKey(env, user, request) {
+  const raw = String(request.headers.get('x-device') || '');
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(raw)) return null;
+  return (await sign(signingSecret(env), `device|${user.id}|${raw}`)).slice(0, 22);
+}
+export function countryOf(request, env) {
+  const host = new URL(request.url).hostname;
+  if (env.DEV_AUTH_BYPASS === 'true' && ['localhost', '127.0.0.1'].includes(host) && request.headers.get('x-test-country')) return request.headers.get('x-test-country');
+  const c = request.cf?.country;
+  return c && c !== 'XX' && c !== 'T1' ? c : null;
+}
+
+export async function requireStepUp(env, user, reason) {
+  if (!user.step_up) {
+    await env.DB.prepare('UPDATE staff SET step_up = 1, step_up_reason = ? WHERE id = ?').bind(reason, user.id).run();
+    user.step_up = 1; user.step_up_reason = reason;
+    await env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, entity_id, details) VALUES (?, 'security.step_up', 'staff', ?, ?)").bind(user.id, user.id, reason).run();
+  }
+  return new HttpError(401, stepUpText(user.step_up_reason || reason), 'mfa_required');
+}
+
+async function checkTrust(request, env, ctx, user) {
+  if (!user.totp_secret) throw new HttpError(401, 'Set up your authenticator app once. After that it is only asked for on a new device or if something looks unusual.', 'mfa_setup_required');
+  if (user.step_up) throw new HttpError(401, stepUpText(user.step_up_reason), 'mfa_required');
+  const dev = await deviceKey(env, user, request);
+  const country = countryOf(request, env);
+  const devices = parse(user.known_devices), countries = parse(user.known_countries);
+  let reason = '';
+  if (!dev || !devices.includes(dev)) reason = 'new_device';
+  else if (country && countries.length && !countries.includes(country)) reason = 'new_country';
+  if (!reason) return;
+  const err = await requireStepUp(env, user, reason);
+  await notify(env, [user.id], 'Sign-in check', reason === 'new_country' ? `A sign-in from ${country} was stopped until your authenticator code is entered. If this was not you, contact management now.` : 'A sign-in on a new device was stopped until your authenticator code is entered. If this was not you, contact management now.', '#/profile').catch(() => {});
+  throw err;
 }
 
 // Step-up check: sensitive actions need a password re-entry in the last 5 minutes.

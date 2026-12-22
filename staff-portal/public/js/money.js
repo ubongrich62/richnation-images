@@ -4,11 +4,13 @@ import { h, naira, toast, modal } from './ui.js';
 import { icon } from './icons.js';
 import { get, put } from './api.js';
 
-const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN', canChoose: true, mustChoose: false,
+const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN', canChoose: true, mustChoose: false, canSeeNaira: true,
   // Two view switches kept on this device only: hide every amount, and peek at everything in Naira.
   hidden: localStorage.getItem('rng-hide-money') === '1', peekNaira: sessionStorage.getItem('rng-peek-ngn') === '1' };
 // The currency amounts are shown in right now (the person's choice, unless they are peeking at Naira).
-const shown = () => (st.peekNaira || !st.rates[st.mine] ? 'NGN' : st.mine);
+const shown = () => (!st.rates[st.mine] || (st.peekNaira && st.canSeeNaira) ? 'NGN' : st.mine);
+// Staff see only their own currency unless Management lets them see Naira.
+export const canSeeNaira = () => st.canSeeNaira || !st.rates[st.mine];
 export const amountsHidden = () => st.hidden;
 
 export function setFx(fx) {
@@ -19,13 +21,17 @@ export function setFx(fx) {
   if (fx.mine) st.mine = fx.mine;
   if ('can_choose' in fx) st.canChoose = !!fx.can_choose;
   if ('must_choose' in fx) st.mustChoose = !!fx.must_choose;
+  if ('can_see_naira' in fx) st.canSeeNaira = !!fx.can_see_naira;
   if (st.mine !== 'NGN' && !st.rates[st.mine]) st.mine = 'NGN';
 }
 export const fxState = () => st;
 export const myCurrency = () => st.mine;
 export const currencyName = (c) => (c === 'NGN' ? 'Nigerian naira' : st.currencies[c]?.name || c);
 // Currencies that can be used now: Naira plus every currency Management has given a rate.
-export const availableCurrencies = () => ['NGN', ...Object.keys(st.currencies).filter((c) => st.rates[c])];
+export const availableCurrencies = () => {
+  const others = Object.keys(st.currencies).filter((c) => st.rates[c]);
+  return st.canSeeNaira || !others.length ? ['NGN', ...others] : others;
+};
 export const symbol = (c) => (c === 'NGN' ? '₦' : st.currencies[c]?.symbol || c + ' ');
 
 export function fmt(amount, c) {
@@ -43,7 +49,7 @@ function paint(el) {
   el.classList.toggle('masked', st.hidden);
   if (st.hidden) { el.textContent = (c === 'NGN' ? '₦' : symbol(c).trim()) + ' ' + MASK; return; }
   el.textContent = moneyText(kobo, c);
-  if (c !== 'NGN' && el.dataset.naira !== 'no') el.append(h('small', { class: 'money-ngn' }, naira(kobo)));
+  if (c !== 'NGN' && el.dataset.naira !== 'no' && st.canSeeNaira) el.append(h('small', { class: 'money-ngn' }, naira(kobo)));
 }
 
 // An amount that follows the person's chosen currency, with the Naira amount underneath.
@@ -79,7 +85,7 @@ export function hideMoneyButton() {
 // One tap between the chosen currency and Naira, everywhere. It does not change the saved choice.
 function drawPeek(el) {
   const c = st.mine;
-  el.style.display = c === 'NGN' || !st.rates[c] ? 'none' : '';
+  el.style.display = c === 'NGN' || !st.rates[c] || !st.canSeeNaira ? 'none' : '';
   el.replaceChildren(...[c, 'NGN'].map((x) => h('button', { type: 'button', class: shown() === x ? 'on' : '', 'aria-pressed': String(shown() === x), onclick: () => {
     st.peekNaira = x === 'NGN'; sessionStorage.setItem('rng-peek-ngn', st.peekNaira ? '1' : '0'); repaintMoney();
   } }, x === 'NGN' ? '₦ Naira' : `${symbol(x).trim()} ${x}`)));
@@ -91,6 +97,7 @@ export function nairaPeek() {
 }
 
 export function rateNote(c = st.mine) {
+  if (!st.canSeeNaira && c !== 'NGN' && st.rates[c]) return `Your earnings are shown in ${currencyName(c)} (${c}).`;
   if (c === 'NGN' || !st.rates[c]) return st.canChoose ? 'Showing Naira, the currency you are paid in.' : 'Management shows amounts in Naira, the currency you are paid in.';
   const i = st.info[c];
   return `1 ${c} = ${naira(st.rates[c] * 100)}${i ? `, rate set by Management on ${new Date(i.at.replace(' ', 'T') + 'Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}. You are always paid in Naira.`;
@@ -120,6 +127,7 @@ export function currencyPicker() {
 
 // Converter: type an amount in any currency and see it in Naira and in the others.
 export function converterCard({ title = 'Currency converter' } = {}) {
+  if (!st.canSeeNaira) return null;
   const list = availableCurrencies();
   const amt = h('input', { type: 'number', min: '0', step: '0.01', value: '100', inputmode: 'decimal', 'aria-label': 'Amount' });
   const from = h('select', { 'aria-label': 'Currency' }, list.map((c) => h('option', { value: c, selected: c === (st.mine === 'NGN' ? (list[1] || 'NGN') : st.mine) }, c)));
@@ -156,3 +164,6 @@ export function askCurrencyIfNeeded() {
       h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; if (await chooseCurrency(picked)) { m.close(); toast(`Amounts now show in ${currencyName(picked)}.`, 'success'); } e.target.disabled = false; } }, 'Use this currency'))),
   { onClose: () => { if (st.mustChoose) chooseCurrency(picked); } });
 }
+
+// Payment descriptions may carry the Naira conversion, e.g. "Bonus [USD 50 at ₦1,600]". Hide it from staff who see only their currency.
+export const cleanDesc = (t) => (st.canSeeNaira ? t : String(t || '').replace(/\s*\[[A-Z]{3}[^\]]*₦[^\]]*\]/g, ''));

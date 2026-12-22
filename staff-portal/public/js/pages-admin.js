@@ -1,6 +1,6 @@
 // Management (admin) pages. The server checks every permission again; hiding buttons here is only for convenience.
 import {
-  h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner,
+  h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner, askPayMessage,
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
@@ -150,8 +150,9 @@ async function staffDetail({ params }) {
     h('div', { class: 'actions', style: { marginTop: '10px' } },
       state.me.can_view_passwords && s.role !== 'super_admin' ? h('button', { class: 'btn sm secondary', onclick: () => viewPassword(s) }, icon('eye'), 'View password') : null,
       h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Send password reset?', `A link to set a new password will be emailed to ${s.email}.`, { okText: 'Send link' })) act(() => post(`/api/admin/staff/${s.id}/reset-password`), 'Reset link sent.'); } }, icon('key'), 'Send password reset link'),
-      isMgmtAcct && hasRole('super_admin', 'admin') && s.id !== state.me.user.id ? h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox('Reset authenticator?', `Use this only if ${s.full_name} lost or changed their phone. They will be logged out and must scan a new code at their next login.`, { danger: true, okText: 'Reset authenticator' }) && (await act(() => post(`/api/admin/staff/${s.id}/reset-mfa`), 'Authenticator reset.'))) rerender(); } }, icon('phone'), 'Reset authenticator') : null),
-    isMgmtAcct ? h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Authenticator app: ', s.mfa_enabled ? pill('active', 'Set up') : pill('pending', 'Not set up yet')) : null) : null;
+      hasRole('super_admin', 'admin') && s.id !== state.me.user.id && s.pin_set ? h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Clear PIN?', `Use this only if ${s.full_name} forgot their PIN and cannot use their authenticator app. They will choose a new PIN the next time money moves.`, { okText: 'Clear PIN' }) && (await act(() => post(`/api/admin/staff/${s.id}/reset-pin`), 'PIN cleared.'))) rerender(); } }, icon('lock'), 'Clear PIN') : null,
+      hasRole('super_admin', 'admin') && s.id !== state.me.user.id ? h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox('Reset authenticator?', `Use this only if ${s.full_name} lost or changed their phone. They will be logged out and must scan a new code at their next login.`, { danger: true, okText: 'Reset authenticator' }) && (await act(() => post(`/api/admin/staff/${s.id}/reset-mfa`), 'Authenticator reset.'))) rerender(); } }, icon('phone'), 'Reset authenticator') : null),
+    h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Authenticator app: ', s.mfa_enabled ? pill('active', 'Set up') : pill('pending', 'Not set up yet'), ' · Money PIN: ', s.pin_set ? pill('active', 'Set') : pill('pending', 'Not set'))) : null;
 
   return h('div', null,
     pageHead(`${s.full_name} · ${s.staff_no}`, h('a', { class: 'btn ghost', href: '#/admin/staff' }, icon('back'), 'All staff'),
@@ -204,14 +205,17 @@ function salaryCard(s) {
   payType.addEventListener('change', drawPay); drawPay();
   const canAccess = hasRole('super_admin', 'admin') && s.role === 'staff';
   const access = h('input', { type: 'checkbox', checked: !!s.can_pick_currency });
-  access.addEventListener('change', async () => { if (!(await act(() => put(`/api/admin/staff/${s.id}/currency-access`, { allowed: access.checked }), access.checked ? 'They can now choose their own currency.' : 'They now see the currency Management chose.'))) access.checked = !access.checked; });
+  access.addEventListener('change', async () => { const message = await askPayMessage('Currency choice', s.full_name); if (!message || !(await act(() => put(`/api/admin/staff/${s.id}/currency-access`, { allowed: access.checked, message }), access.checked ? 'They can now choose their own currency.' : 'They now see the currency Management chose.'))) access.checked = !access.checked; });
+  const nairaBox = h('input', { type: 'checkbox', checked: !!s.can_see_naira });
+  nairaBox.addEventListener('change', async () => { const message = await askPayMessage('Naira view', s.full_name); if (!message || !(await act(() => put(`/api/admin/staff/${s.id}/naira-access`, { allowed: nairaBox.checked, message }), nairaBox.checked ? 'They can now see Naira too.' : 'They now see only their own currency.'))) nairaBox.checked = !nairaBox.checked; });
   return h('div', { class: 'card' }, h('h3', null, 'Pay'),
     h('label', { class: 'field' }, h('span', null, 'How they are paid'), payType), payHelp,
     h('div', { class: 'field-label' }, 'Monthly salary'),
     h('div', { class: 'salary-edit' }, amt, cur,
-      s.can_edit_salary ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => put(`/api/admin/staff/${s.id}/salary`, { amount: amt.value || null, currency: cur.value, pay_type: payType.value }), 'Pay details saved.')) rerender(); } }, 'Save') : null),
+      s.can_edit_salary ? h('button', { class: 'btn sm', onclick: async () => { const message = await askPayMessage('Pay change', s.full_name); if (message && (await act(() => put(`/api/admin/staff/${s.id}/salary`, { amount: amt.value || null, currency: cur.value, pay_type: payType.value, message }), `Pay details saved. ${s.full_name} has been notified.`))) rerender(); } }, 'Save') : null),
     out,
-    canAccess ? h('label', { class: 'check', style: { marginTop: '12px' } }, access, h('span', null, 'Let them choose their own currency, even when Management has set one currency for everyone')) : null);
+    canAccess ? h('label', { class: 'check', style: { marginTop: '12px' } }, access, h('span', null, 'Let them choose their own currency, even when Management has set one currency for everyone')) : null,
+    canAccess ? h('label', { class: 'check', style: { marginTop: '8px' } }, nairaBox, h('span', null, 'Let them see Naira too (by default staff see only their own currency)')) : null);
 }
 
 // Company policy: Super Admin and Management can view a staff member's current portal password.
@@ -783,7 +787,10 @@ async function settingsAdmin() {
     ], { submitText: 'Save settings', onSubmit: async (v) => {
       const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
       delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval;
-      if (await act(() => put('/api/admin/settings', body), 'Settings saved.')) rerender();
+      const payChanged = String(body.payout_day) !== String(s.payout_day) || (body.withdraw_anytime ? '1' : '0') !== String(s.withdraw_anytime)
+        || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo);
+      if (payChanged) { body.message = await askPayMessage('You changed pay rules', 'all staff'); if (!body.message) return; }
+      if (await act(() => put('/api/admin/settings', body), payChanged ? 'Settings saved. Staff have been notified.' : 'Settings saved.')) rerender();
     } })));
 }
 

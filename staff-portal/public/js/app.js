@@ -54,6 +54,13 @@ export function passwordField(attrs = {}) {
   return wrap;
 }
 
+// Shown only until the owner has set up their account.
+function ownerSetupLink(onclick) {
+  const a = h('a', { href: '#', onclick, style: { display: 'none' } }, 'Owner first-time setup');
+  fetch('/api/look', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (j && j.owner_set === false) a.style.display = ''; }).catch(() => {});
+  return a;
+}
+
 function loginPage(mode = 'login', message = '') {
   const err = h('div', { class: 'alert danger' + (message ? '' : ' hidden') }, message);
   const info = h('div', { class: 'alert success hidden' });
@@ -95,7 +102,7 @@ function loginPage(mode = 'login', message = '') {
     mode !== 'login'
       ? h('a', { href: '#', onclick: go('login') }, icon('back'), 'Back to log in')
       : h('a', { href: '#', onclick: go('reset') }, 'Forgot password?'),
-    mode === 'login' && admin ? h('a', { href: '#', onclick: go('activate') }, 'Owner first-time setup') : null);
+    mode === 'login' && admin ? ownerSetupLink(go('activate')) : null);
 
   const sub = {
     login: admin ? 'For Management, HR, Finance and Supervisors. You will also need your authenticator app.' : 'Use the work email and password HR gave you.',
@@ -156,7 +163,7 @@ function codeInput() {
 }
 
 // Management: enter (or set up) the 6-digit authenticator code.
-async function mfaPage(setupNeeded) {
+async function mfaPage(setupNeeded, reason = '') {
   const err = h('div', { class: 'alert danger hidden' });
   const code = codeInput();
   const btn = h('button', { class: 'btn block', type: 'submit' }, setupNeeded ? 'Finish setup' : 'Continue');
@@ -191,12 +198,12 @@ async function mfaPage(setupNeeded) {
   }, err, setupBox, h('label', { class: 'field' }, h('span', null, '6-digit code'), code), btn);
   return authShell(setupNeeded ? 'Set up your authenticator app' : 'Enter your code',
     h('p', { class: 'muted', style: { textAlign: 'center' } }, setupNeeded
-      ? 'Management accounts need a second step: a code from an app on your phone. This keeps the company safe even if a password is stolen.'
-      : 'Open your authenticator app and type the 6-digit code for RichNation Global.'),
+      ? 'Set this up once. After that you sign in with your password, and the code is only asked for on a new phone or computer, after 3 wrong passwords or PINs, or if a sign-in looks unusual.'
+      : (reason || 'Open your authenticator app and type the 6-digit code for RichNation Global.')),
     f,
     h('div', { class: 'actions small', style: { justifyContent: 'space-between', marginTop: '14px' } },
       h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out'),
-      setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask the Super Admin to reset it.')));
+      setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask management to reset it.')));
 }
 
 // Security advice, shown wherever a password is chosen.
@@ -546,7 +553,7 @@ async function start(user) {
     if (e.code === 'wrong_portal') { await logout(false); hideSplash(); mount(app, wrongSitePage(e.message)); return; }
     if (e.code === 'email_unverified') { mount(app, verifyPage(user.email)); return; }
     hideSplash();
-    if (await showGate(e.code)) return;
+    if (await showGate(e.code, e.message)) return;
     mount(app, blockedPage(e.message));
     return;
   }
@@ -608,12 +615,12 @@ function heartbeat() {
 
 // Screens that must be completed before the portal opens. Returns true when one was shown.
 let gateShowing = false;
-async function showGate(code) {
+async function showGate(code, message = '') {
   if (gateShowing && code !== 'policy_required') return true;
   try {
     gateShowing = true;
     mainEl = null;
-    if (code === 'mfa_required' || code === 'mfa_setup_required') { mount(app, await mfaPage(code === 'mfa_setup_required')); return true; }
+    if (code === 'mfa_required' || code === 'mfa_setup_required') { mount(app, await mfaPage(code === 'mfa_setup_required', message)); return true; }
     if (code === 'password_change_required') { mount(app, passwordChangePage()); return true; }
     if (code === 'policy_required') {
       const me = await api('GET', '/api/me', undefined, { gate: false });
@@ -631,7 +638,7 @@ async function showGate(code) {
 }
 
 loadLook();
-setGateHandler((code) => showGate(code));
+setGateHandler((code, message) => showGate(code, message));
 setBeforeLogout(unsubscribePush);
 registerServiceWorker();
 initAuth((user) => start(user)).catch((e) => { hideSplash(); mount(app, blockedPage('Could not start the login service: ' + e.message)); });

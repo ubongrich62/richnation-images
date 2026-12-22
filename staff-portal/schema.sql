@@ -57,7 +57,15 @@ CREATE TABLE IF NOT EXISTS staff (
   pay_type TEXT NOT NULL DEFAULT 'fixed',   -- fixed (salary) | performance (paid per approved report/task)
   can_pick_currency INTEGER NOT NULL DEFAULT 0, -- may choose their own currency even when Management set one for everyone
   currency_chosen INTEGER NOT NULL DEFAULT 0,   -- has answered the 'choose your currency' pop-up
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  pin_hash TEXT,
+  pin_fails INTEGER NOT NULL DEFAULT 0,
+  login_fails INTEGER NOT NULL DEFAULT 0,
+  step_up INTEGER NOT NULL DEFAULT 0,
+  step_up_reason TEXT NOT NULL DEFAULT '',
+  known_devices TEXT NOT NULL DEFAULT '[]',
+  known_countries TEXT NOT NULL DEFAULT '[]',
+  can_see_naira INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);

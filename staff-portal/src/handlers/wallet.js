@@ -3,9 +3,9 @@ import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, audit, notify,
   getSettings, minWithdrawalFor, lagosToday, addDays, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
 } from '../lib.js';
-import { requireRecentLogin } from '../auth.js';
+import { requirePin } from './security.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
-import { currencyCode, currentRates, toKobo } from './fx.js';
+import { currencyCode, currentRates, toKobo, moneyFor, canSeeNairaFor, fxForUser } from './fx.js';
 
 const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
@@ -64,7 +64,7 @@ export async function runPayday(env, { force = false, by = null } = {}) {
     if (amount <= 0) continue;
     if (amount < min) {
       out.carried.push(u.id);
-      await notify(env, [u.id], 'Your earnings carry over', `You have ${koboToNaira(amount)} from earlier months. Payouts start at ${koboToNaira(min)}, so it carries over to next month.`, '#/wallet');
+      await notify(env, [u.id], 'Your earnings carry over', `You have ${await moneyFor(env, u.id, amount)} from earlier months. Payouts start at ${await moneyFor(env, u.id, min)}, so it carries over to next month.`, '#/wallet');
       continue;
     }
     const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
@@ -81,7 +81,7 @@ export async function runPayday(env, { force = false, by = null } = {}) {
     ]);
     if (res[0].meta.changes !== 1) continue; // a withdrawal is already open for them
     out.paid.push({ staff_id: u.id, amount_kobo: amount, withdrawal_id: res[0].meta.last_row_id });
-    await notify(env, [u.id], 'A payment is headed your way', `Your payout of ${koboToNaira(amount)} is being sent to your ${u.bank_name} account.`, '#/wallet');
+    await notify(env, [u.id], 'A payment is headed your way', `Your payout of ${await moneyFor(env, u.id, amount)} is being sent to your ${u.bank_name} account.`, '#/wallet');
   }
   await env.DB.batch([
     env.DB.prepare("INSERT INTO settings (key, value) VALUES ('payout_last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(month),
@@ -94,6 +94,7 @@ export async function runPayday(env, { force = false, by = null } = {}) {
 // Management can run the payday by hand (for example after fixing a missed day).
 export async function runPaydayRoute(request, env, ctx) {
   need(ctx.user, 'approvePayments');
+  await requirePin(env, ctx, request);
   return json(await runPayday(env, { force: true, by: ctx.user.id }));
 }
 
@@ -123,15 +124,28 @@ export async function requestWithdrawal(request, env, ctx) {
   const u = ctx.user;
   if (u.status === 'restricted') throw forbidden('Your wallet is frozen while management reviews your case.');
   if (!u.bank_account_no || !u.bank_name) throw bad('Please add your bank details in your profile first (HR must approve them).');
-  requireRecentLogin(ctx);
+  await requirePin(env, ctx, request);
   const b = await readJson(request);
-  const amount = nairaToKobo(b.amount);
+  const bal = await balanceOf(env, u.id);
+  // Staff may type the amount in their own currency; it is converted to Naira at today's rate.
+  // "all" withdraws the whole balance (no rounding left over).
+  const cur = b.currency ? currencyCode(b.currency) : 'NGN';
+  let amount;
+  if (b.all) amount = bal;
+  else if (cur === 'NGN') {
+    if (!canSeeNairaFor(u) && (await fxForUser(env, u)).mine !== 'NGN') throw bad('Enter the amount in your own currency.');
+    amount = nairaToKobo(b.amount);
+  } else {
+    const { rates } = await currentRates(env);
+    const n = Number(String(b.amount ?? '').replace(/[,\s]/g, ''));
+    if (!rates[cur] || !isFinite(n) || n <= 0) throw bad('Enter a valid amount.');
+    amount = Math.round(n * rates[cur] * 100);
+  }
   const settings = await getSettings(env);
   if (settings.withdraw_anytime === '0') throw bad(`Withdrawals are paid automatically on the ${ordinal(Number(settings.payout_day))} of each month.`);
   const min = minWithdrawalFor(settings, u);
-  if (amount < min) throw bad(`The minimum withdrawal is ${koboToNaira(min)}.`);
-  const bal = await balanceOf(env, u.id);
-  if (amount > bal) throw bad(`You can withdraw up to ${koboToNaira(bal)}.`);
+  if (amount < min) throw bad(`The minimum withdrawal is ${await moneyFor(env, u.id, min)}.`);
+  if (amount > bal) throw bad(`You can withdraw up to ${await moneyFor(env, u.id, bal)}.`);
   const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
   // Atomic: the withdrawal is only created if the balance is enough and no other one is open,
   // and the money is held (debited) in the same transaction.
@@ -164,7 +178,7 @@ export async function enterWorkPayment(env, ctx, staffId, kobo, category, period
   await audit(env, ctx, 'payment.create', 'payment', id, { category, source, amount: kobo });
   const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id && x !== staffId);
   await notify(env, approvers, 'Payment waiting for approval', `${koboToNaira(kobo)} for ${s.full_name} (${note.slice(0, 80)}), entered by ${ctx.user.full_name}.`, '#/admin/payments');
-  await notify(env, staffId, 'Payment on the way', `${koboToNaira(kobo)} for ${note.slice(0, 80)} is waiting for approval.`, '#/wallet');
+  await notify(env, staffId, 'Payment on the way', `${await moneyFor(env, staffId, kobo)} for ${note.slice(0, 80)} is waiting for approval.`, '#/wallet');
   return id;
 }
 
@@ -218,7 +232,7 @@ export async function listPayments(request, env, ctx) {
 
 export async function decidePayment(request, env, ctx) {
   const rules = await needMoneyApprover(env, ctx.user);
-  requireRecentLogin(ctx);
+  await requirePin(env, ctx, request);
   const id = int(ctx.params.id, { min: 1 });
   const b = await readJson(request);
   const approve = b.approve === true;
@@ -259,7 +273,7 @@ export async function decidePayment(request, env, ctx) {
   const res = await env.DB.batch(stmts);
   if (res[approve ? 1 : 0].meta.changes !== 1) throw bad('This payment has already been decided.');
   await notify(env, p.staff_id, approve ? 'Money added to your wallet' : 'Payment not approved',
-    approve ? `${koboToNaira(p.amount_kobo)} (${p.category}) is now in your wallet.` : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
+    approve ? `${await moneyFor(env, p.staff_id, p.amount_kobo)} (${p.category}) is now in your wallet.` : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
   return json({ ok: true, status: approve ? 'approved' : 'rejected', approvals: approvals.length, needed });
 }
 
@@ -289,7 +303,7 @@ async function loadWd(env, ctx, id) {
 
 export async function approveWithdrawal(request, env, ctx) {
   const rules = await needMoneyApprover(env, ctx.user);
-  requireRecentLogin(ctx);
+  await requirePin(env, ctx, request);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
   if (w.status !== 'pending') throw bad('This withdrawal is not waiting for approval.');
@@ -304,7 +318,7 @@ export async function approveWithdrawal(request, env, ctx) {
     auditStmt(env, ctx, 'withdrawal.approve', 'withdrawal', id, { approvals: approvals.length, needed }),
   ]);
   if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
-  if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${koboToNaira(w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
+  if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
   else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals');
   return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed });
 }
@@ -325,13 +339,13 @@ export async function rejectWithdrawal(request, env, ctx) {
     auditStmt(env, ctx, 'withdrawal.reject', 'withdrawal', id, note),
   ]);
   if (res[1].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
-  await notify(env, w.staff_id, 'Withdrawal rejected', `Your withdrawal of ${koboToNaira(w.amount_kobo)} was rejected: ${note}. The money is back in your wallet.`, '#/wallet');
+  await notify(env, w.staff_id, 'Withdrawal rejected', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} was rejected: ${note}. The money is back in your wallet.`, '#/wallet');
   return json({ ok: true });
 }
 
 export async function markPaid(request, env, ctx) {
   await needMoneyApprover(env, ctx.user);
-  requireRecentLogin(ctx);
+  await requirePin(env, ctx, request);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
   const b = await readJson(request);
@@ -341,7 +355,7 @@ export async function markPaid(request, env, ctx) {
     env.DB.prepare("UPDATE withdrawals SET status = 'paid', method = 'manual', paid_ref = ?, paid_at = datetime('now') WHERE id = ? AND status = 'approved'").bind(ref, id),
     auditStmt(env, ctx, 'withdrawal.paid_manual', 'withdrawal', id, ref),
   ]);
-  await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account. Reference: ${ref}`, '#/wallet');
+  await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account. Reference: ${ref}`, '#/wallet');
   return json({ ok: true });
 }
 
@@ -374,7 +388,7 @@ export async function listBanks(request, env) {
 
 export async function payWithPaystack(request, env, ctx) {
   await needMoneyApprover(env, ctx.user);
-  requireRecentLogin(ctx);
+  await requirePin(env, ctx, request);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
   if (w.status !== 'approved') throw bad('Only approved withdrawals can be paid.');
@@ -400,7 +414,7 @@ export async function payWithPaystack(request, env, ctx) {
     await audit(env, ctx, 'withdrawal.paystack_started', 'withdrawal', id, { reference, status: t.status });
     if (t.status === 'success') {
       await env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ?").bind(id).run();
-      await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+      await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
     }
     return json({ ok: true, paystack_status: t.status, reference });
   } catch (e) {
@@ -429,7 +443,7 @@ export async function paystackWebhook(request, env) {
       env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id),
       auditStmt(env, sys, 'withdrawal.paystack_success', 'withdrawal', w.id, ref),
     ]);
-    await notify(env, w.staff_id, 'Withdrawal paid', `${koboToNaira(w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+    await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
   } else if ((evt.event === 'transfer.failed' || evt.event === 'transfer.reversed') && ['processing', 'paid'].includes(w.status)) {
     await env.DB.batch([
       env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ?").bind(`Paystack ${evt.event.split('.')[1]} — retry or pay manually`, w.id),

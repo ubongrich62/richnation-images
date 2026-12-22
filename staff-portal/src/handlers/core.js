@@ -2,7 +2,8 @@
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
 import { payoutPlan } from './wallet.js';
-import { fxForUser, SALARY_EDITORS } from './fx.js';
+import { requirePin } from './security.js';
+import { fxForUser, SALARY_EDITORS, payNotice } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
@@ -86,7 +87,7 @@ export async function syncMemberships(env, staffId = null) {
 export async function session(request, env, ctx) {
   if (ctx.user.role === 'super_admin') await bootstrapIfEmpty(env, ctx);
   await env.DB.batch([
-    env.DB.prepare("UPDATE staff SET last_login_at = datetime('now') WHERE id = ?").bind(ctx.user.id),
+    env.DB.prepare("UPDATE staff SET last_login_at = datetime('now'), login_fails = 0 WHERE id = ?").bind(ctx.user.id),
     auditStmt(env, ctx, 'auth.login', 'staff', ctx.user.id, ''),
   ]);
   return me(request, env, ctx);
@@ -112,6 +113,8 @@ export async function me(request, env, ctx) {
     leave_types: LEAVE_TYPES.map(([key, label, sk]) => ({ key, label, days: Number(settings[sk]) })),
     must_change_password: !!u.must_change_password,
     mfa_enabled: !!u.totp_secret,
+    pin_set: !!u.pin_hash,
+    trusted_devices: (() => { try { return JSON.parse(u.known_devices || '[]').length; } catch { return 0; } })(),
     paystack_enabled: !!env.PAYSTACK_SECRET_KEY,
     ai_enabled: !!env.AI,
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
@@ -142,6 +145,7 @@ export async function updateMe(request, env, ctx) {
 
 // Bank change: requested by staff, approved by HR (prevents payout fraud).
 export async function requestBankChange(request, env, ctx) {
+  await requirePin(env, ctx, request);
   const b = await readJson(request);
   const data = {
     bank_name: str(b.bank_name, { max: 100, min: 2, name: 'Bank name' }),
@@ -362,6 +366,8 @@ export async function getStaff(request, env, ctx) {
     out.must_change_password = !!s.must_change_password;
     out.temp_password = await tempPasswordFor(env, s);
     out.mfa_enabled = !!s.totp_secret;
+    out.pin_set = !!s.pin_hash;
+    out.can_see_naira = !!s.can_see_naira;
   }
   const [bal, strikes, files] = await Promise.all([
     (await canApproveMoney(env, ctx.user)) || can(ctx.user, 'createPayments') ? balanceOf(env, id) : null,
@@ -521,6 +527,7 @@ export async function saveSettings(request, env, ctx) {
   const b = await readJson(request);
   const stmts = [];
   const changed = {};
+  const current = await getSettings(env);
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (!(key in b)) continue;
     let v = String(b[key]).trim().slice(0, 200);
@@ -532,8 +539,26 @@ export async function saveSettings(request, env, ctx) {
     changed[key] = v;
   }
   if (!stmts.length) throw bad('Nothing to save.');
+  // Pay rules changed: staff are told what changed, with Management's message.
+  const naira = (k) => '₦' + (Number(k) / 100).toLocaleString('en-NG');
+  const PAY = {
+    payout_day: (v) => (v === '0' ? 'There is no monthly payday now.' : `Payday is now the ${v}${['th', 'st', 'nd', 'rd'][(v % 100 > 10 && v % 100 < 14) || v % 10 > 3 ? 0 : v % 10]} of each month.`),
+    withdraw_anytime: (v) => (v === '1' ? 'You can withdraw money in your wallet on any day.' : 'Withdrawals are now paid only on payday.'),
+    min_withdrawal_kobo: (v) => `The minimum payout for performance-based pay is now ${naira(v)}.`,
+    min_withdrawal_fixed_kobo: (v) => `The minimum withdrawal for fixed salary is now ${naira(v)}.`,
+  };
+  const payParts = Object.keys(PAY).filter((k) => k in changed && String(current[k]) !== changed[k]).map((k) => PAY[k](changed[k]));
+  let payNote = null;
+  if (payParts.length) {
+    payNote = String(b.message || '').trim().slice(0, 1000);
+    if (payNote.length < 5) throw bad('You changed pay rules. Write a short message to staff explaining what changed and why.');
+  }
   stmts.push(auditStmt(env, ctx, 'settings.update', 'settings', null, changed));
   await env.DB.batch(stmts);
+  if (payNote) {
+    const { results: everyone } = await env.DB.prepare("SELECT id FROM staff WHERE status != 'exited' AND id != ?").bind(ctx.user.id).all();
+    await payNotice(env, ctx, everyone.map((r) => r.id), payParts.join(' '), payNote);
+  }
   return getSettingsRoute(request, env, ctx);
 }
 

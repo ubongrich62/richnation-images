@@ -26,6 +26,9 @@ export { ChatHub } from './hub.js';
 const R = [
   // session & profile
   ['POST', '/api/session', core.session],
+  ['PUT', '/api/me/pin', security.setPin],
+  ['POST', '/api/me/pin/reset', security.resetPin],
+  ['POST', '/api/me/devices/forget', security.forgetDevices],
   ['GET', '/api/me', core.me],
   ['PUT', '/api/me', core.updateMe],
   ['POST', '/api/me/bank', core.requestBankChange],
@@ -127,6 +130,7 @@ const R = [
   ['GET', '/api/admin/staff/:id/ledger', wallet.staffLedger],
   ['POST', '/api/admin/staff/:id/reset-password', security.resetStaffPassword],
   ['POST', '/api/admin/staff/:id/reset-mfa', security.resetStaffMfa],
+  ['POST', '/api/admin/staff/:id/reset-pin', security.resetStaffPin],
   ['POST', '/api/admin/departments', core.saveDepartment],
   ['POST', '/api/admin/positions', core.savePosition],
   ['DELETE', '/api/admin/positions/:id', core.deletePosition],
@@ -142,6 +146,7 @@ const R = [
   ['GET', '/api/admin/salaries', fx.listSalaries],
   ['PUT', '/api/admin/currency-policy', fx.savePolicy],
   ['PUT', '/api/admin/staff/:id/currency-access', fx.setCurrencyAccess],
+  ['PUT', '/api/admin/staff/:id/naira-access', fx.setNairaAccess],
   ['GET', '/api/admin/approval-rules', approvals.getApprovalRules],
   ['PUT', '/api/admin/approval-rules', approvals.saveApprovalRules],
   ['POST', '/api/admin/policy', core.publishPolicy],
@@ -194,6 +199,7 @@ const R = [
   ['GET', '/api/f/:id', files.serveFile, { public: true }],
   ['POST', '/api/webhooks/paystack', wallet.paystackWebhook, { public: true }],
   ['GET', '/api/health', () => json({ ok: true }), { public: true }],
+  ['POST', '/api/auth/failed', security.loginFailed, { public: true }],
   ['GET', '/api/look', look.getLook, { public: true }],
 ].map(([method, path, handler, opts = {}]) => {
   const keys = [];
@@ -221,7 +227,7 @@ function corsHeaders(request, env) {
   if (origin && allowed.includes(origin)) {
     return {
       'access-control-allow-origin': origin,
-      'access-control-allow-headers': 'authorization, content-type, x-portal, x-mfa',
+      'access-control-allow-headers': 'authorization, content-type, x-portal, x-mfa, x-device, x-pin',
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'access-control-max-age': '86400',
       vary: 'origin',

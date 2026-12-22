@@ -29,7 +29,9 @@ export async function readLook(env) {
 }
 
 export async function getLook(request, env) {
-  const res = json({ look: await readLook(env), options: LOOK_OPTIONS, switches: LOOK_SWITCHES });
+  // owner_set: the owner's account exists, so the login page hides "Owner first-time setup".
+  const owner = await env.DB.prepare("SELECT 1 AS x FROM staff WHERE role = 'super_admin' AND uid IS NOT NULL LIMIT 1").first();
+  const res = json({ look: await readLook(env), options: LOOK_OPTIONS, switches: LOOK_SWITCHES, owner_set: !!owner });
   res.headers.set('cache-control', 'no-store');
   return res;
 }

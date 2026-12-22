@@ -1,6 +1,6 @@
 // Currencies. All pay goes into staff wallets and bank accounts in Naira. Other currencies are used to
 // show amounts, to state salaries and to enter payments, converted at the parallel-market rate Management enters.
-import { json, readJson, bad, forbidden, notFound, int, auditStmt } from '../lib.js';
+import { json, readJson, bad, forbidden, notFound, int, auditStmt, notify } from '../lib.js';
 
 export const CURRENCIES = {
   USD: { name: 'US dollar', symbol: '$' },
@@ -50,6 +50,17 @@ export async function fxForClient(env) {
   return { currencies: CURRENCIES, rates, info };
 }
 
+// An amount written for one staff member: in Naira if they may see Naira, otherwise in their own currency.
+export async function moneyFor(env, staffId, kobo) {
+  const naira = '₦' + (kobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const u = await env.DB.prepare('SELECT id, role, can_see_naira, can_pick_currency, view_currency FROM staff WHERE id = ?').bind(staffId).first();
+  if (!u || canSeeNairaFor(u)) return naira;
+  const [{ rates }, policy] = await Promise.all([currentRates(env), getPolicy(env)]);
+  const c = effectiveCurrency(u, policy, rates);
+  if (c === 'NGN') return naira;
+  return `${c} ${(kobo / 100 / rates[c]).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 // ---------- currency rules ----------
 // mode 'choose': each person picks their own currency (a pop-up asks the first time the app opens).
 // mode 'fixed': Management picks one currency everyone sees; only people given permission may change it.
@@ -61,6 +72,8 @@ export async function getPolicy(env) {
   try { const p = JSON.parse(row?.value || 'null'); if (p && ['choose', 'fixed'].includes(p.mode) && CODES.includes(p.currency)) return p; } catch { /* use default */ }
   return { ...DEFAULT_POLICY };
 }
+// Staff see only their own currency unless Management lets them see Naira. Management always can.
+export const canSeeNairaFor = (u) => u.role !== 'staff' || !!u.can_see_naira;
 export const canChoose = (u, policy) => policy.mode === 'choose' || u.role !== 'staff' || !!u.can_pick_currency;
 export function effectiveCurrency(u, policy, rates) {
   let c = canChoose(u, policy) ? u.view_currency || 'NGN' : policy.currency;
@@ -71,9 +84,11 @@ export async function fxForUser(env, u) {
   const [fx, policy] = await Promise.all([fxForClient(env), getPolicy(env)]);
   const can = canChoose(u, policy);
   const anyRate = Object.values(fx.rates).some(Boolean);
+  const mine = effectiveCurrency(u, policy, fx.rates);
+  const canSeeNaira = canSeeNairaFor(u);
   return {
-    ...fx, mine: effectiveCurrency(u, policy, fx.rates), can_choose: can,
-    must_choose: can && u.role === 'staff' && !u.currency_chosen && anyRate,
+    ...fx, mine, can_choose: can, can_see_naira: canSeeNaira,
+    must_choose: can && u.role === 'staff' && anyRate && (!u.currency_chosen || (mine === 'NGN' && !canSeeNaira)),
     set_by_management: !can,
   };
 }
@@ -94,10 +109,14 @@ export async function savePolicy(request, env, ctx) {
   }
   const before = await getPolicy(env);
   const policy = { mode, currency };
+  if (before.mode === mode && before.currency === currency) throw bad('Nothing changed.');
+  const message = payMessage(b);
   await env.DB.batch([
     env.DB.prepare("INSERT INTO settings (key, value) VALUES ('currency_policy', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(policy)),
     auditStmt(env, ctx, 'fx.policy', 'settings', null, { before, after: policy }),
   ]);
+  const { results: everyone } = await env.DB.prepare("SELECT id FROM staff WHERE status != 'exited' AND id != ?").bind(ctx.user.id).all();
+  await payNotice(env, ctx, everyone.map((r) => r.id), mode === 'fixed' ? `Earnings are now shown to everyone in ${currency}.` : `You can now choose the currency your earnings are shown in (default ${currency}).`, message);
   return json({ ok: true, policy });
 }
 
@@ -109,11 +128,30 @@ export async function setCurrencyAccess(request, env, ctx) {
   if (!s) throw notFound();
   const b = await readJson(request);
   const allowed = b.allowed ? 1 : 0;
+  const message = payMessage(b);
   await env.DB.batch([
     env.DB.prepare('UPDATE staff SET can_pick_currency = ? WHERE id = ?').bind(allowed, id),
     auditStmt(env, ctx, 'staff.currency_access', 'staff', id, { allowed: !!allowed }),
   ]);
+  await payNotice(env, ctx, [id], allowed ? 'You can now choose your own currency in your profile.' : 'Your currency is now set by management.', message);
   return json({ ok: true, can_pick_currency: !!allowed });
+}
+
+// Naira is hidden from staff unless Management ticks this for them.
+export async function setNairaAccess(request, env, ctx) {
+  if (!POLICY_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const id = int(ctx.params.id, { min: 1 });
+  const s = await env.DB.prepare('SELECT id, can_see_naira FROM staff WHERE id = ?').bind(id).first();
+  if (!s) throw notFound();
+  const b = await readJson(request);
+  const allowed = b.allowed ? 1 : 0;
+  const message = payMessage(b);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET can_see_naira = ? WHERE id = ?').bind(allowed, id),
+    auditStmt(env, ctx, 'staff.naira_access', 'staff', id, { allowed: !!allowed }),
+  ]);
+  await payNotice(env, ctx, [id], allowed ? 'You can now see your earnings in Naira too. Switch it on in your profile or wallet.' : 'Your earnings are now shown only in your chosen currency.', message);
+  return json({ ok: true, can_see_naira: !!allowed });
 }
 
 export async function saveRates(request, env, ctx) {
@@ -152,13 +190,23 @@ export async function setMyCurrency(request, env, ctx) {
   if (!canChoose(ctx.user, await getPolicy(env))) throw forbidden('Management has set the currency for everyone.');
   const b = await readJson(request);
   const c = currencyCode(b.currency);
-  if (c !== 'NGN') {
-    const { rates } = await currentRates(env);
-    if (!rates[c]) throw bad(`${c} is not available yet: Management has not entered its rate.`);
-  }
+  const { rates } = await currentRates(env);
+  if (c !== 'NGN' && !rates[c]) throw bad(`${c} is not available yet: Management has not entered its rate.`);
+  if (c === 'NGN' && !canSeeNairaFor(ctx.user) && Object.values(rates).some(Boolean)) throw bad('Choose one of the currencies offered.');
   await env.DB.prepare('UPDATE staff SET view_currency = ?, currency_chosen = 1 WHERE id = ?').bind(c, ctx.user.id).run();
   return json({ ok: true, currency: c });
 }
+
+// Every change Management makes to someone's pay is sent to them, with Management's own message.
+export function payMessage(b) {
+  const m = String(b.message || '').trim().slice(0, 1000);
+  if (m.length < 5) throw bad('Write a short message to the staff explaining what changed and why. They will receive it with the notification.');
+  return m;
+}
+export async function payNotice(env, ctx, staffIds, summary, message) {
+  await notify(env, staffIds, 'Your pay details changed', `${summary}\n\nMessage from ${ctx.user.full_name} (Management): ${message}`, '#/wallet');
+}
+const nairaText = (n) => Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 
 // Monthly salary of a staff member, in any currency (paid in Naira).
 export async function setSalary(request, env, ctx) {
@@ -176,10 +224,16 @@ export async function setSalary(request, env, ctx) {
   }
   const payType = b.pay_type === undefined ? s.pay_type || 'fixed' : b.pay_type;
   if (!['fixed', 'performance'].includes(payType)) throw bad('Pay type must be fixed salary or performance-based.');
+  const message = payMessage(b);
+  const parts = [];
+  if (payType !== (s.pay_type || 'fixed')) parts.push(`Your pay type is now ${payType === 'fixed' ? 'fixed salary' : 'performance-based'}.`);
+  if (amount !== s.salary_amount || currency !== s.salary_currency) parts.push(amount === null ? 'Your monthly salary was removed.' : `Your monthly salary is now ${currency} ${nairaText(amount)}.`);
+  if (!parts.length) throw bad('Nothing changed.');
   await env.DB.batch([
     env.DB.prepare('UPDATE staff SET salary_amount = ?, salary_currency = ?, pay_type = ? WHERE id = ?').bind(amount, currency, payType, id),
     auditStmt(env, ctx, 'staff.salary', 'staff', id, { from: { amount: s.salary_amount, currency: s.salary_currency, pay_type: s.pay_type }, to: { amount, currency, pay_type: payType } }),
   ]);
+  await payNotice(env, ctx, [id], parts.join(' '), message);
   return json({ ok: true, salary_amount: amount, salary_currency: currency, pay_type: payType });
 }
 

@@ -1,5 +1,5 @@
 // Management: Currencies & rates (Super Admin, Admin, Finance) and Salaries (also HR).
-import { h, naira, fmtDate, tabs, table, pageHead, toast, confirmBox, ROLE_LABEL } from './ui.js';
+import { h, naira, fmtDate, tabs, table, pageHead, toast, confirmBox, ROLE_LABEL, askPayMessage } from './ui.js';
 import { get, put, act } from './api.js';
 import { state, rerender } from './app.js';
 import { setFx, repaintMoney, fmt, converterCard } from './money.js';
@@ -76,7 +76,8 @@ function policyCard(r) {
     h('p', { class: 'small muted' }, 'Management accounts can always choose their own currency. Everyone is paid in Naira whatever is shown.'),
     edit ? h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async () => {
       const mode = box.querySelector('input:checked')?.value;
-      if (await act(() => put('/api/admin/currency-policy', { mode, currency: cur.value }), mode === 'fixed' ? `Everyone now sees ${cur.value === 'NGN' ? 'Naira' : cur.value}.` : 'Staff can now choose their own currency.')) rerender();
+      const message = await askPayMessage('Currency rule change', 'all staff'); if (!message) return;
+      if (await act(() => put('/api/admin/currency-policy', { mode, currency: cur.value, message }), mode === 'fixed' ? `Everyone now sees ${cur.value === 'NGN' ? 'Naira' : cur.value}.` : 'Staff can now choose their own currency.')) rerender();
     } }, 'Save currency rule')) : h('p', { class: 'small muted' }, 'Only the Super Admin and Admin can change this.'));
 }
 

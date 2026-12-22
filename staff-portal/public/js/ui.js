@@ -204,3 +204,16 @@ export function brandLogo({ on = 'auto', cls = '', alt = 'RichNation Global Ltd'
 export function pageHead(title, ...actions) {
   return h('div', { class: 'page-head' }, h('h1', null, title), actions.length ? h('div', { class: 'actions' }, actions) : null);
 }
+
+// Pay changes: Management writes what changed and why; staff receive it with the notification.
+export function askPayMessage(title = 'Tell staff what changed', who = 'the staff member') {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal(title, form([
+      { name: 'message', label: `Message to ${who}`, type: 'textarea', rows: 4, required: true, help: 'They get a notification saying exactly what changed, together with this message from you.' },
+    ], { submitText: 'Save and notify', onSubmit: (v) => {
+      if (String(v.message).trim().length < 5) { toast('Write a short message explaining the change.', 'error'); return; }
+      done = true; m.close(); resolve(v.message.trim());
+    } }), { onClose: () => { if (!done) { done = true; resolve(null); } } });
+  });
+}

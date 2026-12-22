@@ -4,8 +4,8 @@ import {
   toast, modal, confirmBox, form, table, tabs, starInput, spinner, pageHead,
 } from './ui.js';
 import { icon } from './icons.js';
-import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
-import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency } from './money.js';
+import { get, post, put, del, api, act, askPin, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
+import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
@@ -113,7 +113,7 @@ function earningsPanel(d) {
       h('div', null, h('div', { class: 'card-head' }, h('h3', null, 'Recent activity'), h('a', { href: '#/wallet' }, 'All')),
         e.activity.length || e.pending.length ? h('ul', { class: 'activity-list' },
           e.pending.map((x) => h('li', null, h('span', { class: 'act-dot wait' }), h('div', null, h('div', null, `${cap(x.category)} waiting for approval`), h('small', null, [x.period, x.note].filter(Boolean).join(' · ') || timeAgo(x.created_at))), h('span', { class: 'act-amt' }, money(x.amount_kobo, { naira: false })))),
-          e.activity.map((x) => h('li', null, h('span', { class: 'act-dot ' + (x.amount_kobo < 0 ? 'out' : 'in') }), h('div', null, h('div', null, KIND[x.kind] || cap(x.kind)), h('small', null, `${x.description} · ${timeAgo(x.created_at)}`)), h('span', { class: 'act-amt ' + (x.amount_kobo < 0 ? 'out' : 'in') }, x.amount_kobo < 0 ? '−' : '+', money(Math.abs(x.amount_kobo), { naira: false }))))) : h('p', { class: 'muted' }, 'No payments yet. Approved reports, tasks and salary will show here.'))));
+          e.activity.map((x) => h('li', null, h('span', { class: 'act-dot ' + (x.amount_kobo < 0 ? 'out' : 'in') }), h('div', null, h('div', null, KIND[x.kind] || cap(x.kind)), h('small', null, `${cleanDesc(x.description)} · ${timeAgo(x.created_at)}`)), h('span', { class: 'act-amt ' + (x.amount_kobo < 0 ? 'out' : 'in') }, x.amount_kobo < 0 ? '−' : '+', money(Math.abs(x.amount_kobo), { naira: false }))))) : h('p', { class: 'muted' }, 'No payments yet. Approved reports, tasks and salary will show here.'))));
 }
 const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
@@ -301,9 +301,17 @@ async function walletPage({ query } = {}) {
   const openWd = w.withdrawals.some((x) => ['pending', 'approved', 'processing'].includes(x.status));
   const can = !w.frozen && w.has_bank && w.balance_kobo >= w.min_withdrawal_kobo && p.withdraw_anytime && !openWd;
   const withdraw = () => {
+    // Amounts are typed in the currency the person sees; the server converts to Naira at today's rate.
+    const cur = canSeeNaira() ? 'NGN' : myCurrency();
+    const toCur = (k) => Math.floor(fromKobo(k, cur) * 100) / 100;
     const m = modal('Withdraw money', form([
-      { name: 'amount', label: 'Amount (₦)', type: 'number', required: true, min: w.min_withdrawal_kobo / 100, maxv: w.balance_kobo / 100, step: '0.01', value: Math.floor(w.balance_kobo / 100), help: `Available: ${moneyText(w.balance_kobo)}${myCurrency() !== 'NGN' ? ` (${naira(w.balance_kobo)})` : ''}. Minimum: ${naira(w.min_withdrawal_kobo)}. You are paid in Naira to the bank account on your profile after Finance approves.` },
-    ], { submitText: 'Request withdrawal', onSubmit: async (v) => { if (await act(() => post('/api/wallet/withdraw', { amount: v.amount }), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); } } }));
+      { name: 'amount', label: `Amount (${cur === 'NGN' ? '₦' : cur})`, type: 'number', required: true, min: toCur(w.min_withdrawal_kobo), maxv: toCur(w.balance_kobo), step: '0.01', value: toCur(w.balance_kobo),
+        help: `Available: ${moneyText(w.balance_kobo, cur)}. Minimum ${moneyText(w.min_withdrawal_kobo, cur)}. Paid to your bank account ending ${String(state.me.user.bank_account_no || '').slice(-4)}.` },
+      { name: 'all', label: 'Withdraw my whole balance', type: 'checkbox', value: true },
+    ], { submitText: 'Request withdrawal', onSubmit: async (v) => {
+      const body = v.all ? { all: true } : { amount: v.amount, currency: cur };
+      if (await act(() => post('/api/wallet/withdraw', body), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); }
+    } }));
   };
   if (query?.get('withdraw') === '1' && can) setTimeout(withdraw, 300);
   const payday = p.enabled ? (p.reaches_min
@@ -341,7 +349,7 @@ async function walletPage({ query } = {}) {
     h('div', { class: 'card-head', style: { marginTop: '20px' } }, h('h3', null, 'Statement'), h('button', { class: 'btn sm secondary', onclick: () => print() }, icon('print'), 'Print statement')),
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
-      { label: 'Description', key: 'description' },
+      { label: 'Description', render: (x) => cleanDesc(x.description) },
       { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, money(x.amount_kobo)) : '') },
       { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, money(-x.amount_kobo)) : '') },
     ], w.ledger, { empty: 'No money movements yet.' }));
@@ -473,8 +481,36 @@ function feedbackPage() {
 }
 
 // ---------------- profile ----------------
+// Security: PIN for money, authenticator for unusual sign-ins, trusted devices.
+export function securityCard(info) {
+  const changePin = async () => {
+    let current = null;
+    if (info.pin_set) { current = await askPin('Change PIN', 'Enter your current PIN.'); if (!current) return; }
+    const pin = await askPin(info.pin_set ? 'New PIN' : 'Set your PIN', 'Choose a 6-digit PIN. Avoid repeated or running numbers like 111111 or 123456. Never share it with anyone, including management.', { confirm: true });
+    if (!pin) return;
+    if (await act(() => put('/api/me/pin', { pin, current_pin: current }), 'PIN saved.')) rerender();
+  };
+  const forgotPin = () => {
+    const m = modal('Forgot your PIN?', form([{ name: 'code', label: 'Code from your authenticator app', required: true, max: 6, help: 'The code clears your old PIN. Then you choose a new one.' }],
+      { submitText: 'Clear my PIN', onSubmit: async (v) => { if (await act(() => post('/api/me/pin/reset', { code: v.code }), 'Old PIN cleared. Choose a new one.')) { m.close(); info.pin_set = false; changePin(); } } }));
+  };
+  const forget = async () => {
+    if (!(await confirmBox('Sign out other devices', 'Every phone and computer, including this one, will need your authenticator code the next time it is used. Do this if you lost a phone or think someone else used your account.'))) return;
+    if (await act(() => post('/api/me/devices/forget'), 'Done. Each device will ask for your authenticator code.')) rerender();
+  };
+  return h('div', { class: 'card' }, h('h3', null, icon('lock'), ' Security'),
+    h('ul', { class: 'list sec-list' },
+      h('li', null, h('div', null, h('strong', null, 'Money PIN'), h('div', { class: 'small muted' }, 'Asked for before withdrawals, bank changes and money approvals. 3 wrong PINs lock your account until your authenticator code is entered.')),
+        h('div', { class: 'actions' }, info.pin_set ? pill('active', 'Set') : pill('pending', 'Not set'), h('button', { class: 'btn sm secondary', onclick: changePin }, info.pin_set ? 'Change PIN' : 'Set PIN'), info.pin_set && info.mfa_enabled ? h('button', { class: 'btn sm ghost', onclick: forgotPin }, 'Forgot PIN') : null)),
+      h('li', null, h('div', null, h('strong', null, 'Authenticator app'), h('div', { class: 'small muted' }, 'Only asked for on a new phone or computer, after 3 wrong passwords or PINs, or if a sign-in looks unusual (for example from another country).')),
+        info.mfa_enabled ? pill('active', 'Set up') : pill('pending', 'Not set up')),
+      h('li', null, h('div', null, h('strong', null, 'Trusted devices'), h('div', { class: 'small muted' }, `${info.trusted_devices || 0} phone(s) or computer(s) can sign in with just your password.`)),
+        h('button', { class: 'btn sm secondary', onclick: forget }, 'Sign out other devices'))));
+}
+
 async function profilePage() {
-  const me = (await get('/api/me')).user;
+  const meAll = await get('/api/me');
+  const me = meAll.user;
   const banks = state.me.paystack_enabled ? (await get('/api/banks')).items : [];
   const avatar = h('div', { class: 'avatar lg' }, initials(me.full_name));
   if (me.photo_file_id) fileUrl(me.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
@@ -510,7 +546,11 @@ async function profilePage() {
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Bank details (for withdrawals)'), h('button', { class: 'btn sm secondary', onclick: bankForm, disabled: me.bank_change_pending }, me.bank_account_no ? 'Request change' : 'Add bank details')),
         me.bank_change_pending ? h('div', { class: 'alert info' }, 'Your bank change request is waiting for HR approval.') : null,
         h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } }, row('Bank', me.bank_name), row('Account number', me.bank_account_no), row('Account name', me.bank_account_name)),
-        h('p', { class: 'small muted' }, 'For your safety, bank changes must be approved by HR, and withdrawals only go to this account.'))));
+        h('p', { class: 'small muted' }, 'For your safety, bank changes need your PIN and HR approval, and withdrawals only go to this account.')),
+      h('div', { class: 'card' }, h('h3', null, 'How my money is shown'),
+        h('div', { class: 'actions' }, currencyPicker(), nairaPeek()),
+        h('p', { class: 'small muted', 'data-fx-note': '' }, rateNote())),
+      securityCard(meAll)));
 }
 
 async function jobPage() {

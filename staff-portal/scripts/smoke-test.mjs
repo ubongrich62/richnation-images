@@ -22,10 +22,12 @@ const fake = createServer((req, res) => {
 }).listen(8790, '127.0.0.1');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Which login each test person uses, and their 12-hour Management pass (after the authenticator code).
-const PORTAL = {}, MFA = {}, SECRET = {};
+const PORTAL = {}, MFA = {}, SECRET = {}, DEVICE = {}, PIN = {}, USED = {};
+const dev = (who) => (DEVICE[who] ||= 'testdevice_' + who.replace(/\W/g, '_').padEnd(12, 'x'));
 async function call(who, method, path, body, headers = {}) {
-  const base = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff' };
+  const base = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff', 'x-device': dev(who) };
   if (MFA[who]) base['x-mfa'] = MFA[who];
+  if (PIN[who]) base['x-pin'] = PIN[who];
   const init = { method, headers: { ...base, ...headers } };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) { init.body = JSON.stringify(body); init.headers['content-type'] = 'application/json'; }
@@ -43,16 +45,31 @@ function totp(secret, offset = 0) {
   const h = createHmac('sha1', key).update(msg).digest(); const o = h[19] & 15;
   return String(((h.readUInt32BE(o) & 0x7fffffff) % 1e6)).padStart(6, '0');
 }
-async function mgmtLogin(who) {
-  PORTAL[who] = 'admin';
+// A fresh authenticator code (each code works once, so wait for the next 30-second window if needed).
+async function code(who) {
+  while (Math.floor(Date.now() / 30000) <= (USED[who] || 0)) await wait(1000);
+  USED[who] = Math.floor(Date.now() / 30000);
+  return totp(SECRET[who]);
+}
+// Sign in: set up the authenticator the first time (everyone does this once), then the 6-digit PIN.
+async function secureLogin(who, portal) {
+  if (portal) PORTAL[who] = portal;
   let r = await call(who, 'POST', '/api/session');
   if (r.j?.code === 'mfa_setup_required') {
     const st = await call(who, 'POST', '/api/mfa/setup');
     SECRET[who] = new URL(st.j.uri).searchParams.get('secret');
-    r = await call(who, 'POST', '/api/mfa/verify', { code: totp(SECRET[who]), setup: st.j.setup });
+    r = await call(who, 'POST', '/api/mfa/verify', { code: await code(who), setup: st.j.setup });
     MFA[who] = r.j?.mfa_token;
+  } else if (r.j?.code === 'mfa_required') {
+    await call(who, 'POST', '/api/mfa/verify', { code: await code(who) });
   }
   return call(who, 'POST', '/api/session');
+}
+const mgmtLogin = (who) => secureLogin(who, 'admin');
+async function setPin(who, pin) {
+  const r = await call(who, 'PUT', '/api/me/pin', { pin }, { 'x-pin': '' });
+  if (r.s === 200) PIN[who] = pin;
+  return r;
 }
 PORTAL['ada@test.local'] = 'staff';
 
@@ -66,10 +83,15 @@ r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 401, 'no management dat
 { const st = await call(O, 'POST', '/api/mfa/setup'); ok(st.j?.uri?.startsWith('otpauth://totp/'), 'authenticator QR link made');
   SECRET[O] = new URL(st.j.uri).searchParams.get('secret');
   r = await call(O, 'POST', '/api/mfa/verify', { code: '000000', setup: st.j.setup }); ok(r.s === 400, 'wrong code refused');
-  r = await call(O, 'POST', '/api/mfa/verify', { code: totp(SECRET[O]), setup: st.j.setup }); ok(r.s === 200 && r.j.mfa_token, 'right code accepted', JSON.stringify(r.j));
+  r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O), setup: st.j.setup }); ok(r.s === 200 && r.j.mfa_token, 'right code accepted', JSON.stringify(r.j));
   MFA[O] = r.j.mfa_token;
   r = await call(O, 'POST', '/api/mfa/verify', { code: totp(SECRET[O]) }); ok(r.s === 400, 'same code cannot be used twice'); }
-r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-mfa': MFA[O].replace(/\.(\d+)\./, (_, e) => '.' + (Number(e) + 999) + '.') }); ok(r.s === 401, 'tampered management pass refused', r.s);
+r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-device': 'another_phone_000000000000' }); ok(r.s === 401 && r.j.code === 'mfa_required' && /new phone or computer/.test(r.j.error), 'a new device needs the authenticator code', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 401 && r.j.code === 'mfa_required', 'until the code is entered, every device is locked', r.s);
+r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O) }); ok(r.s === 200, 'code entered on this device', r.s);
+r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 200, 'trusted device needs only the password afterwards', r.s);
+r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-test-country': 'GB' }); ok(r.s === 401 && /different country/.test(r.j.error), 'sign-in from another country needs the code', JSON.stringify(r.j));
+r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O) }, { 'x-test-country': 'GB' }); ok(r.s === 200, 'code accepted from the new country');
 r = await call(O, 'POST', '/api/session'); ok(r.s === 200 && r.j.user.role === 'super_admin', 'owner becomes super admin', JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/dashboard'); ok(r.s === 428, 'policy gate blocks until accepted', r.s);
 const pol = await call(O, 'GET', '/api/policy'); ok(pol.j.policy?.version >= 1, 'default handbook seeded');
@@ -88,10 +110,18 @@ r = await call(O, 'POST', '/api/admin/staff', { email: A, full_name: 'Dup', role
 ok(a.temp_password === 'Welcome2026x', 'HR sees the temporary password once created');
 r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === 'Welcome2026x' && r.j.staff.must_change_password, 'temporary password visible to HR until changed');
 PORTAL[A] = 'admin'; r = await call(A, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'staff refused on Management login'); PORTAL[A] = 'staff';
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 401 && r.j.code === 'mfa_setup_required', 'staff set up the authenticator once too', JSON.stringify(r.j));
+await secureLogin(A, 'staff');
 r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'password_change_required', 'staff must change temporary password first', JSON.stringify(r.j));
 await mgmtLogin(F); await mgmtLogin(M);
 for (const e of [A, F, M]) { await call(e, 'POST', '/api/me/password-changed'); await call(e, 'POST', '/api/session'); await call(e, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); }
 r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === null && !r.j.staff.must_change_password, 'temporary password hidden after change');
+console.log('Money PIN');
+r = await call(A, 'PUT', '/api/me/pin', { pin: '111111' }); ok(r.s === 400, 'an easy PIN (111111) is refused', r.s);
+r = await call(A, 'PUT', '/api/me/pin', { pin: '123456' }); ok(r.s === 400, 'a running PIN (123456) is refused', r.s);
+r = await call(A, 'PUT', '/api/me/pin', { pin: '12345' }); ok(r.s === 400, 'a PIN must be 6 digits', r.s);
+for (const [who, pin] of [[O, '402918'], [A, '730215'], [F, '518274'], [M, '864203']]) { r = await setPin(who, pin); ok(r.s === 200, 'PIN set for ' + who.split('@')[0], JSON.stringify(r.j)); }
+r = await call(A, 'PUT', '/api/me/pin', { pin: '730216' }, { 'x-pin': '' }); ok(r.s === 403 && r.j.code === 'pin_wrong', 'changing the PIN needs the current PIN', JSON.stringify(r.j));
 r = await call(O, 'POST', `/api/admin/staff/${m.id}/reset-mfa`); ok(r.s === 200, 'management can reset a lost authenticator');
 r = await call(M, 'GET', '/api/admin/overview'); ok(r.s === 401, 'reset authenticator ends that manager’s pass', r.s);
 MFA[M] = null; await mgmtLogin(M); r = await call(M, 'GET', '/api/admin/overview'); ok(r.s === 200, 'manager sets authenticator up again', r.s);
@@ -222,7 +252,7 @@ r = await call(F, 'GET', `/api/files/${fid}/link`); ok(r.s === 403 || r.s === 40
 
 console.log('Admin & security');
 r = await call(O, 'GET', '/api/admin/overview'); ok(r.s === 200 && r.j.staff >= 3, 'overview: ' + JSON.stringify(r.j));
-r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '9000000' }); ok(r.j?.settings?.min_withdrawal_kobo === '9000000', 'settings saved');
+r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '9000000', message: 'Changed for testing.' }); ok(r.j?.settings?.min_withdrawal_kobo === '9000000', 'settings saved');
 r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '1; DROP TABLE x' }); ok(r.s === 400, 'bad setting refused');
 r = await call(M, 'GET', '/api/admin/settings'); ok(r.s === 403, 'only super admin edits settings', r.s);
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.length > 10, 'audit log entries: ' + r.j.items.length);
@@ -374,10 +404,21 @@ r = await call(O, 'POST', '/api/admin/payments', { category: 'salary', period: '
 r = await call(O, 'GET', '/api/admin/payments'); const fxRow = r.j.items.find((x) => x.id === fxp);
 ok(fxRow && fxRow.amount_kobo === 40080000 && fxRow.fx_currency === 'USD' && fxRow.fx_amount === 250.5 && fxRow.fx_rate === 1600, 'it is converted to Naira at today’s rate and the rate is kept', JSON.stringify(fxRow));
 r = await call(A, 'GET', '/api/wallet'); ok(r.j.pending_payments.some((x) => x.id === fxp && x.fx_currency === 'USD'), 'staff see the dollar amount on the waiting payment');
-r = await call(A, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD' }); ok(r.s === 403, 'staff cannot set salaries', r.s);
-r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'ABC' }); ok(r.s === 400, 'salary currency must be known', r.s);
-r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD' }); ok(r.s === 200 && r.j.salary_currency === 'USD', 'finance sets a salary in dollars', JSON.stringify(r.j));
-r = await call(M, 'PUT', '/api/admin/staff/1/salary', { amount: 9000, currency: 'GBP' }); ok(r.s === 403, 'only the Super Admin can set the Super Admin’s salary', r.s);
+r = await call(A, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', message: 'Changed for testing.' }); ok(r.s === 403, 'staff cannot set salaries', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'ABC', message: 'Changed for testing.' }); ok(r.s === 400, 'salary currency must be known', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD' }); ok(r.s === 400 && /message/.test(r.j.error), 'a pay change needs a message to the staff', JSON.stringify(r.j));
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', message: 'Changed for testing.' }); ok(r.s === 200 && r.j.salary_currency === 'USD', 'finance sets a salary in dollars', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/notifications'); { const n = (r.j.items || r.j).find((x) => x.title === 'Your pay details changed'); ok(n && /USD 500/.test(n.body) && /Changed for testing/.test(n.body), 'staff are told what changed, with Management’s message', JSON.stringify(n)); }
+console.log('Naira hidden unless allowed');
+r = await call(A, 'GET', '/api/me'); ok(r.j.fx.can_see_naira === false && r.j.fx.mine === 'USD', 'staff do not see Naira by default', JSON.stringify(r.j.fx));
+r = await call(A, 'PUT', '/api/me/currency', { currency: 'NGN' }); ok(r.s === 400, 'staff cannot switch to Naira without permission', r.s);
+r = await call(M, 'GET', '/api/me'); ok(r.j.fx.can_see_naira === true, 'management always see Naira');
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/naira-access`, { allowed: true, message: 'x' }); ok(r.s === 403, 'finance cannot give Naira access', r.s);
+r = await call(M, 'PUT', `/api/admin/staff/${a.id}/naira-access`, { allowed: true }); ok(r.s === 400, 'Naira access change needs a message', r.s);
+r = await call(M, 'PUT', `/api/admin/staff/${a.id}/naira-access`, { allowed: true, message: 'You may now view Naira.' }); ok(r.s === 200, 'admin lets Ada see Naira', r.s);
+r = await call(A, 'GET', '/api/me'); ok(r.j.fx.can_see_naira === true, 'Ada now sees Naira');
+r = await call(M, 'PUT', `/api/admin/staff/${a.id}/naira-access`, { allowed: false, message: 'Back to dollars only.' }); ok(r.s === 200, 'admin hides Naira again', r.s);
+r = await call(M, 'PUT', '/api/admin/staff/1/salary', { amount: 9000, currency: 'GBP', message: 'Changed for testing.' }); ok(r.s === 403, 'only the Super Admin can set the Super Admin’s salary', r.s);
 r = await call(M, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.salary_amount === 500 && r.j.staff.salary_currency === 'USD' && r.j.staff.can_edit_salary, 'management sees the salary on the staff page', JSON.stringify(r.j.staff.salary_amount));
 r = await call(M, 'GET', '/api/admin/salaries'); ok(r.s === 200 && r.j.items.some((x) => x.id === a.id && x.salary_amount === 500) && !r.j.items.some((x) => x.role === 'super_admin'), 'salaries list for management, without the Super Admin', r.s);
 r = await call(A, 'GET', '/api/admin/salaries'); ok(r.s === 403, 'staff cannot see the salaries list', r.s);
@@ -386,12 +427,13 @@ r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action 
 
 console.log('Pay type, minimum withdrawals and pay for approved work');
 r = await call(A, 'GET', '/api/wallet'); ok(r.j.pay_type === 'fixed' && r.j.min_withdrawal_kobo === 10000, 'fixed-salary staff can withdraw from ₦100', JSON.stringify([r.j.pay_type, r.j.min_withdrawal_kobo]));
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50' }); ok(r.s === 400 && /100/.test(r.j.error || r.j.message || JSON.stringify(r.j)), 'below ₦100 refused for fixed salary', JSON.stringify(r.j));
-r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'bonus' }); ok(r.s === 400, 'unknown pay type refused', r.s);
-r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'performance' }); ok(r.s === 200 && r.j.pay_type === 'performance', 'finance makes Ada performance-based', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50' }); ok(r.s === 400 && /own currency/.test(r.j.error), 'staff who cannot see Naira withdraw in their own currency', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '0.03', currency: 'USD' }); ok(r.s === 400 && /USD 0\.06/.test(r.j.error || r.j.message || JSON.stringify(r.j)), 'below ₦100 refused for fixed salary', JSON.stringify(r.j));
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'bonus', message: 'Changed for testing.' }); ok(r.s === 400, 'unknown pay type refused', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'performance', message: 'Changed for testing.' }); ok(r.s === 200 && r.j.pay_type === 'performance', 'finance makes Ada performance-based', JSON.stringify(r.j));
 r = await call(A, 'GET', '/api/wallet'); ok(r.j.min_withdrawal_kobo === 9000000, 'performance-based staff need the performance minimum (₦90,000 after the earlier change)', r.j.min_withdrawal_kobo);
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '1000' }); ok(r.s === 400 && /90,000/.test(JSON.stringify(r.j)), 'performance pay below the minimum cannot be withdrawn', JSON.stringify(r.j));
-r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_fixed_kobo: '50000' }); ok(r.s === 200, 'management changes the fixed-salary minimum', r.s);
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '1', currency: 'USD' }); ok(r.s === 400 && /USD 56\.25/.test(JSON.stringify(r.j)), 'performance pay below the minimum cannot be withdrawn', JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_fixed_kobo: '50000', message: 'Changed for testing.' }); ok(r.s === 200, 'management changes the fixed-salary minimum', r.s);
 r = await call(M, 'POST', '/api/admin/tasks', { assigned_to: a.id, title: 'Visit three new shops', reward: '7500' }); ok(r.s === 200, 'task with pay attached', JSON.stringify(r.j)); const tk = r.j.id;
 r = await call(A, 'GET', '/api/tasks'); ok(r.j.items?.some((t) => t.id === tk && t.reward_kobo === 750000), 'staff see the pay on their task');
 r = await call(A, 'POST', `/api/tasks/${tk}/status`, { status: 'approved' }); ok(r.s === 403, 'staff cannot approve their own task', r.s);
@@ -410,18 +452,18 @@ r = await call(A, 'GET', '/api/wallet'); ok(r.j.pending_payments.some((x) => x.a
 
 console.log('Currency rules');
 r = await call(A, 'GET', '/api/fx'); ok(r.j.can_choose === true && r.j.must_choose === false && r.j.mine === 'USD', 'Ada already chose dollars, so no pop-up', JSON.stringify([r.j.can_choose, r.j.must_choose, r.j.mine]));
-r = await call(F, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP' }); ok(r.s === 403, 'finance cannot set the currency rule', r.s);
-r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'CNY' }); ok(r.s === 400, 'a currency with no rate cannot be set for everyone', r.s);
-r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP' }); ok(r.s === 200 && r.j.policy.currency === 'GBP', 'admin sets pounds for everyone', JSON.stringify(r.j));
+r = await call(F, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP', message: 'Changed for testing.' }); ok(r.s === 403, 'finance cannot set the currency rule', r.s);
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'CNY', message: 'Changed for testing.' }); ok(r.s === 400, 'a currency with no rate cannot be set for everyone', r.s);
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP', message: 'Changed for testing.' }); ok(r.s === 200 && r.j.policy.currency === 'GBP', 'admin sets pounds for everyone', JSON.stringify(r.j));
 r = await call(A, 'GET', '/api/me'); ok(r.j.fx.mine === 'GBP' && r.j.fx.can_choose === false && r.j.fx.must_choose === false, 'staff now see pounds and cannot change it', JSON.stringify(r.j.fx.mine));
 r = await call(A, 'PUT', '/api/me/currency', { currency: 'USD' }); ok(r.s === 403, 'staff cannot switch away from the currency Management set', r.s);
 r = await call(F, 'GET', '/api/fx'); ok(r.j.can_choose === true, 'management accounts can still choose', JSON.stringify(r.j.can_choose));
-r = await call(F, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true }); ok(r.s === 403, 'finance cannot give currency permission', r.s);
-r = await call(M, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true }); ok(r.s === 200, 'admin lets Ada choose her own currency', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true, message: 'Changed for testing.' }); ok(r.s === 403, 'finance cannot give currency permission', r.s);
+r = await call(M, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true, message: 'Changed for testing.' }); ok(r.s === 200, 'admin lets Ada choose her own currency', r.s);
 r = await call(A, 'GET', '/api/me'); ok(r.j.fx.can_choose === true && r.j.fx.mine === 'USD', 'Ada sees her own choice again', JSON.stringify(r.j.fx.mine));
 r = await call(A, 'PUT', '/api/me/currency', { currency: 'GBP' }); ok(r.s === 200, 'Ada can switch currency', r.s);
 r = await call(M, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.can_pick_currency === true && r.j.staff.pay_type === 'performance', 'staff page shows the permission and pay type');
-r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'choose', currency: 'NGN' }); ok(r.s === 200, 'back to staff choosing', r.s);
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'choose', currency: 'NGN', message: 'Changed for testing.' }); ok(r.s === 200, 'back to staff choosing', r.s);
 r = await call(O, 'GET', '/api/admin/audit'); ok(['fx.policy', 'staff.currency_access'].every((k) => r.j.items.some((x) => x.action === k)), 'currency rule changes are in the audit log');
 
 console.log('Earnings panel and monthly payday');
@@ -429,14 +471,35 @@ r = await call(A, 'GET', '/api/dashboard'); const E = r.j.earnings;
 ok(E && E.by_month.length === 6 && E.month_kobo > 0 && E.activity.length > 0, 'dashboard has earnings, six months and activity', JSON.stringify(E && [E.by_month.length, E.month_kobo, E.activity.length]));
 ok(E.payout.enabled && E.payout.day === 20 && /^\d{4}-\d{2}-20$/.test(E.payout.date), 'next payday is the 20th', JSON.stringify(E.payout));
 ok(E.bank && E.bank.last4 === '6789' && !JSON.stringify(E).includes('0123456789'), 'only the last 4 digits of the bank account are shown', JSON.stringify(E.bank));
-r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '31' }); ok(r.s === 400, 'a payday after the 28th is refused', r.s);
-r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '15', withdraw_anytime: '0' }); ok(r.s === 200, 'management sets payday to the 15th and turns off withdrawals between paydays', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '31', message: 'Changed for testing.' }); ok(r.s === 400, 'a payday after the 28th is refused', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '15', withdraw_anytime: '0', message: 'Changed for testing.' }); ok(r.s === 200, 'management sets payday to the 15th and turns off withdrawals between paydays', r.s);
 r = await call(A, 'GET', '/api/wallet'); ok(r.j.payout.day === 15 && r.j.payout.withdraw_anytime === false, 'staff see the new payday', JSON.stringify(r.j.payout));
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100000' }); ok(r.s === 400 && /15th/.test(JSON.stringify(r.j)), 'withdrawing between paydays is refused when turned off', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); ok(r.s === 400 && /15th/.test(JSON.stringify(r.j)), 'withdrawing between paydays is refused when turned off', JSON.stringify(r.j));
 r = await call(M, 'POST', '/api/admin/payday/run'); ok(r.s === 403, 'admin cannot run payday (Super Admin and Finance only)', r.s);
 r = await call(F, 'POST', '/api/admin/payday/run'); ok(r.s === 200 && r.j.ran && !r.j.paid.some((x) => x.staff_id === a.id), "payday does not pay this month's earnings yet (they wait for next payday)", JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'payout.run'), 'payday run is in the audit log');
-r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '20', withdraw_anytime: '1' }); ok(r.s === 200, 'settings restored', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '20', withdraw_anytime: '1', message: 'Changed for testing.' }); ok(r.s === 200, 'settings restored', r.s);
+
+console.log('PIN and sign-in locks');
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '' }); ok(r.s === 428 && r.j.code === 'pin_required', 'withdrawing asks for the PIN', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '000001' }); ok(r.s === 403 && /2 tries left/.test(r.j.error), 'wrong PIN: 2 tries left', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '000002' }); ok(r.s === 403 && /1 try left/.test(r.j.error), 'wrong PIN: 1 try left', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '000003' }); ok(r.s === 401 && r.j.code === 'mfa_required', '3 wrong PINs lock the account', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 401 && /wrong PIN was entered 3 times/.test(r.j.error), 'locked until the authenticator code is entered', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/mfa/verify', { code: '000000' }); ok(r.s === 400, 'a wrong authenticator code does not unlock');
+r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); ok(r.s === 200, 'authenticator code unlocks', r.s);
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'back in after the code', r.s);
+r = await call(A, 'POST', '/api/me/pin/reset', { code: await code(A) }); ok(r.s === 200, 'forgot PIN: authenticator code clears it', r.s);
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }); ok(r.s === 428 && r.j.code === 'pin_setup_required', 'a new PIN is needed after clearing it', JSON.stringify(r.j));
+r = await setPin(A, '730215'); ok(r.s === 200, 'new PIN set');
+r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Other Bank', bank_account_no: '9999999999', bank_account_name: 'Ada Obi' }, { 'x-pin': '' }); ok(r.s === 428, 'bank change asks for the PIN', r.s);
+for (let i = 0; i < 3; i++) await fetch(B + '/api/auth/failed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: A }) });
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 401 && /wrong password 3 times/.test(r.j.error), '3 wrong passwords: the next sign-in needs the code', JSON.stringify(r.j));
+r = await fetch(B + '/api/auth/failed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nobody@nowhere.test' }) }); ok(r.status === 200, 'unknown email gets the same answer (does not reveal who is staff)');
+r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); ok(r.s === 200, 'code clears the wrong-password lock', r.s);
+r = await call(O, 'GET', '/api/admin/audit'); ok(['pin.failed', 'security.step_up', 'pin.reset', 'mfa.ok'].every((k) => r.j.items.some((x) => x.action === k)), 'security events are in the audit log');
+r = await call(M, 'POST', `/api/admin/staff/${a.id}/reset-pin`); ok(r.s === 200, 'admin can clear a forgotten PIN', r.s); PIN[A] = null;
+r = await setPin(A, '730215'); ok(r.s === 200, 'Ada sets her PIN again');
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

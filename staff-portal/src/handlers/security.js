@@ -1,11 +1,12 @@
 // Login security: authenticator codes for Management, temporary passwords, resets.
 import {
   json, readJson, bad, forbidden, notFound, HttpError, str, int, need, audit, auditStmt, notify,
-  encryptText, decryptText, newTotpSecret, checkTotp, MANAGEMENT,
+  encryptText, decryptText, newTotpSecret, checkTotp, MANAGEMENT, randomId,
 } from '../lib.js';
-import { issueMfaToken } from '../auth.js';
+import { issueMfaToken, deviceKey, countryOf, requireStepUp } from '../auth.js';
 
 const ISSUER = 'RichNation Global';
+const parseList = (t) => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
 async function tooManyFailures(env, staffId) {
   const r = await env.DB.prepare(
@@ -17,7 +18,6 @@ async function tooManyFailures(env, staffId) {
 // Step 1 of first-time setup: make a new authenticator key for this manager.
 export async function mfaSetup(request, env, ctx) {
   const u = ctx.user;
-  if (!MANAGEMENT.includes(u.role)) throw forbidden();
   if (u.totp_secret) throw bad('Your authenticator app is already set up. Ask the Super Admin to reset it if you lost your phone.');
   const secret = newTotpSecret();
   const exp = Math.floor(Date.now() / 1000) + 900;
@@ -33,7 +33,6 @@ export async function mfaSetup(request, env, ctx) {
 // Checks the 6-digit code (and finishes setup the first time). Returns the 12-hour management pass.
 export async function mfaVerify(request, env, ctx) {
   const u = ctx.user;
-  if (!MANAGEMENT.includes(u.role)) throw forbidden();
   if (await tooManyFailures(env, u.id)) throw new HttpError(429, 'Too many wrong codes. Wait 15 minutes and try again.', 'rate_limited');
   const b = await readJson(request);
   const code = String(b.code || '').replace(/\s/g, '');
@@ -54,9 +53,14 @@ export async function mfaVerify(request, env, ctx) {
     throw bad('That code is not correct. Check the time on your phone is automatic, then try the newest code.');
   }
   const stored = firstTime ? await encryptText(env, secret) : u.totp_secret;
+  // The right code also trusts this device and country, and clears any lock from wrong passwords or PINs.
+  const dev = await deviceKey(env, u, request);
+  const country = countryOf(request, env);
+  const addTo = (list, v) => (v ? [v, ...parseList(list).filter((x) => x !== v)].slice(0, 10) : parseList(list));
   await env.DB.batch([
-    env.DB.prepare('UPDATE staff SET totp_secret = ?, totp_last_step = ? WHERE id = ?').bind(stored, step, u.id),
-    auditStmt(env, ctx, firstTime ? 'mfa.enabled' : 'mfa.ok', 'staff', u.id, ''),
+    env.DB.prepare("UPDATE staff SET totp_secret = ?, totp_last_step = ?, step_up = 0, step_up_reason = '', login_fails = 0, pin_fails = 0, known_devices = ?, known_countries = ? WHERE id = ?")
+      .bind(stored, step, JSON.stringify(addTo(u.known_devices, dev)), JSON.stringify(addTo(u.known_countries, country)), u.id),
+    auditStmt(env, ctx, firstTime ? 'mfa.enabled' : 'mfa.ok', 'staff', u.id, u.step_up_reason || ''),
   ]);
   u.totp_secret = stored;
   return json({ ok: true, mfa_token: await issueMfaToken(env, u, ctx.token) });
@@ -122,7 +126,7 @@ export async function resetStaffPassword(request, env, ctx) {
   return json({ ok: true });
 }
 
-// Super Admin / Management: clear a manager's authenticator (lost phone). They set it up again at next login.
+// Management: clear someone's authenticator (lost phone). They set it up again at next login.
 export async function resetStaffMfa(request, env, ctx) {
   need(ctx.user, 'decideCases');
   const id = int(ctx.params.id, { min: 1 });
@@ -131,7 +135,7 @@ export async function resetStaffMfa(request, env, ctx) {
   if (!s) throw notFound();
   if (s.role === 'super_admin' && ctx.user.role !== 'super_admin') throw forbidden();
   await env.DB.batch([
-    env.DB.prepare('UPDATE staff SET totp_secret = NULL, totp_last_step = 0, sessions_valid_after = ? WHERE id = ?').bind(Math.floor(Date.now() / 1000), id),
+    env.DB.prepare("UPDATE staff SET totp_secret = NULL, totp_last_step = 0, known_devices = '[]', known_countries = '[]', step_up = 0, step_up_reason = '', pin_fails = 0, login_fails = 0, sessions_valid_after = ? WHERE id = ?").bind(Math.floor(Date.now() / 1000), id),
     auditStmt(env, ctx, 'staff.mfa_reset', 'staff', id, ''),
   ]);
   return json({ ok: true });
@@ -175,4 +179,131 @@ export async function viewPassword(request, env, ctx) {
 
 export async function tempPasswordFor(env, s) {
   return s.must_change_password && s.temp_password ? decryptText(env, s.temp_password).catch(() => null) : null;
+}
+
+// ---------- wrong passwords ----------
+// The app reports a wrong password typed on the login screen. After 3 in a row the account needs the
+// authenticator code at the next sign-in. (Firebase also blocks fast password guessing on its side.)
+export async function loginFailed(request, env) {
+  const b = await readJson(request).catch(() => ({}));
+  const email = String(b.email || '').trim().toLowerCase().slice(0, 200);
+  const ip = request.headers.get('cf-connecting-ip') || '';
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'login.failed' AND ip = ? AND created_at > datetime('now', '-1 hour')").bind(ip).first();
+  if (recent.n >= 50 || !/^[^@\s]+@[^@\s]+$/.test(email)) return json({ ok: true });
+  const u = await env.DB.prepare("SELECT * FROM staff WHERE email = ? AND status IN ('active','restricted','invited')").bind(email).first();
+  await env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, entity_id, details, ip, user_agent) VALUES (NULL, 'login.failed', 'staff', ?, '', ?, ?)")
+    .bind(u?.id ?? null, ip, (request.headers.get('user-agent') || '').slice(0, 200)).run();
+  if (!u) return json({ ok: true }); // same answer either way: it does not reveal who is staff
+  const fails = (u.login_fails || 0) + 1;
+  await env.DB.prepare('UPDATE staff SET login_fails = ? WHERE id = ?').bind(fails, u.id).run();
+  if (fails >= 3 && !u.step_up) {
+    await requireStepUp(env, u, 'wrong_password');
+    await notify(env, [u.id], 'Wrong password 3 times', 'Someone entered a wrong password 3 times on your account. Your authenticator code will be needed to sign in. If this was not you, change your password.', '#/profile');
+  }
+  return json({ ok: true });
+}
+
+// ---------- transaction PIN ----------
+// A 6-digit PIN is asked for before money moves: withdrawals, bank changes and money approvals.
+// Stored only as a salted PBKDF2 hash. 3 wrong PINs lock the account until the authenticator code is entered.
+const enc = new TextEncoder();
+async function pinHash(pin, salt) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 100000 }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function pinMatches(u, pin) {
+  if (!u.pin_hash || !/^\d{6}$/.test(pin)) return false;
+  const [salt, hash] = u.pin_hash.split(':');
+  return same(await pinHash(pin, salt), hash);
+}
+function checkNewPin(pin) {
+  if (!/^\d{6}$/.test(pin)) throw bad('Your PIN must be exactly 6 digits.');
+  if (/^(\d)\1{5}$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) throw bad('That PIN is too easy to guess. Avoid repeated or running numbers.');
+}
+
+async function wrongPin(env, ctx, u) {
+  const fails = (u.pin_fails || 0) + 1;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET pin_fails = ? WHERE id = ?').bind(fails >= 3 ? 0 : fails, u.id),
+    auditStmt(env, ctx, 'pin.failed', 'staff', u.id, String(fails)),
+  ]);
+  if (fails >= 3) {
+    const err = await requireStepUp(env, u, 'wrong_pin');
+    await notify(env, [u.id], 'Wrong PIN 3 times', 'A wrong PIN was entered 3 times. Your account is locked until your authenticator code is entered. If this was not you, contact management now.', '#/profile');
+    throw err;
+  }
+  throw new HttpError(403, `That PIN is not correct. ${3 - fails} ${3 - fails === 1 ? 'try' : 'tries'} left before your account is locked.`, 'pin_wrong');
+}
+
+// Call before any action that moves money. The PIN comes in the x-pin header.
+export async function requirePin(env, ctx, request) {
+  const u = ctx.user;
+  if (!u.pin_hash) throw new HttpError(428, 'Set your 6-digit PIN first. It protects withdrawals and money approvals.', 'pin_setup_required');
+  const pin = String(request.headers.get('x-pin') || '');
+  if (!pin) throw new HttpError(428, 'Enter your 6-digit PIN to continue.', 'pin_required');
+  if (!(await pinMatches(u, pin))) await wrongPin(env, ctx, u);
+  if (u.pin_fails) await env.DB.prepare('UPDATE staff SET pin_fails = 0 WHERE id = ?').bind(u.id).run();
+}
+
+// Set the PIN the first time, or change it (needs the current PIN).
+export async function setPin(request, env, ctx) {
+  const u = ctx.user;
+  const b = await readJson(request);
+  const pin = String(b.pin || '');
+  if (u.pin_hash && !(await pinMatches(u, String(b.current_pin || '')))) await wrongPin(env, ctx, u);
+  checkNewPin(pin);
+  const salt = randomId(16);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET pin_hash = ?, pin_fails = 0 WHERE id = ?').bind(`${salt}:${await pinHash(pin, salt)}`, u.id),
+    auditStmt(env, ctx, u.pin_hash ? 'pin.changed' : 'pin.set', 'staff', u.id, ''),
+  ]);
+  await notify(env, [u.id], u.pin_hash ? 'PIN changed' : 'PIN set', u.pin_hash ? 'Your PIN was changed. If this was not you, contact management now.' : 'Your PIN is set. You will be asked for it before money moves.', '#/profile');
+  return json({ ok: true });
+}
+
+// Forgot PIN: the authenticator code clears it so a new one can be set.
+export async function resetPin(request, env, ctx) {
+  const u = ctx.user;
+  if (!u.totp_secret) throw bad('Set up your authenticator app first.');
+  if (await tooManyFailures(env, u.id)) throw new HttpError(429, 'Too many wrong codes. Wait 15 minutes and try again.', 'rate_limited');
+  const b = await readJson(request);
+  const step = await checkTotp(await decryptText(env, u.totp_secret), String(b.code || '').replace(/\s/g, ''), u.totp_last_step || 0);
+  if (!step) { await audit(env, ctx, 'mfa.failed', 'staff', u.id, 'pin reset'); throw bad('That code is not correct. Try the newest code.'); }
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET pin_hash = NULL, pin_fails = 0, totp_last_step = ? WHERE id = ?').bind(step, u.id),
+    auditStmt(env, ctx, 'pin.reset', 'staff', u.id, ''),
+  ]);
+  return json({ ok: true });
+}
+
+// Management: clear a person's PIN (they set a new one next time money moves).
+export async function resetStaffPin(request, env, ctx) {
+  need(ctx.user, 'decideCases');
+  const id = int(ctx.params.id, { min: 1 });
+  if (id === ctx.user.id) throw forbidden('Use "Forgot PIN" on your own profile.');
+  const s = await env.DB.prepare('SELECT id, role FROM staff WHERE id = ?').bind(id).first();
+  if (!s) throw notFound();
+  if (s.role === 'super_admin' && ctx.user.role !== 'super_admin') throw forbidden();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET pin_hash = NULL, pin_fails = 0 WHERE id = ?').bind(id),
+    auditStmt(env, ctx, 'staff.pin_reset', 'staff', id, ''),
+  ]);
+  await notify(env, [id], 'PIN cleared by management', 'Management cleared your PIN. Set a new one the next time you withdraw.', '#/profile');
+  return json({ ok: true });
+}
+
+// Sign out every trusted device: each needs the authenticator code again.
+export async function forgetDevices(request, env, ctx) {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE staff SET known_devices = '[]' WHERE id = ?").bind(ctx.user.id),
+    auditStmt(env, ctx, 'security.devices_cleared', 'staff', ctx.user.id, ''),
+  ]);
+  return json({ ok: true });
 }

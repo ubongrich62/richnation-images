@@ -59,8 +59,51 @@ export async function login(email, password) {
   pendingPassword = password;
   sessionStorage.setItem('rng-welcome', '1');
   if (DEV_MODE) { sessionStorage.setItem('rng-dev-email', email.toLowerCase()); location.reload(); return; }
-  await fb.signInWithEmailAndPassword(fbAuth, email, password);
+  try { await fb.signInWithEmailAndPassword(fbAuth, email, password); }
+  catch (e) {
+    // Tell the portal about a wrong password: after 3, the authenticator code is needed to sign in.
+    if (['auth/wrong-password', 'auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/too-many-requests'].includes(e?.code)) {
+      fetch(CONFIG.API_BASE + '/api/auth/failed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }), credentials: 'omit' }).catch(() => {});
+    }
+    throw e;
+  }
 }
+
+// A random id for this phone or computer. A new device needs the authenticator code once.
+export function deviceId() {
+  let d = localStorage.getItem('rng-device');
+  if (!d || !/^[A-Za-z0-9_-]{20,64}$/.test(d)) {
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    d = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    localStorage.setItem('rng-device', d);
+  }
+  return d;
+}
+
+// Ask for the 6-digit PIN (or to set one). Resolves to the PIN, or null if cancelled.
+function pinBox(title, message, { confirm = false } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const field = (label) => h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', pattern: '[0-9]*', class: 'pin-input', 'aria-label': label, placeholder: '••••••' });
+    const a = field('PIN'), b = confirm ? field('Type the PIN again') : null;
+    const err = h('p', { class: 'small', style: { color: 'var(--red)', minHeight: '1.2em' } });
+    const finish = (v) => { if (!done) { done = true; m.close(); resolve(v); } };
+    const submit = (e) => {
+      e?.preventDefault();
+      if (!/^\d{6}$/.test(a.value)) { err.textContent = 'Enter 6 digits.'; return; }
+      if (b && a.value !== b.value) { err.textContent = 'The two PINs are different.'; return; }
+      finish(a.value);
+    };
+    const m = modal(title, h('form', { class: 'pin-form', onsubmit: submit },
+      h('p', null, message), a, b ? h('label', { class: 'small muted' }, 'Type it again') : null, b, err,
+      h('div', { class: 'actions', style: { justifyContent: 'flex-end' } },
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => finish(null) }, 'Cancel'),
+        h('button', { type: 'submit', class: 'btn' }, confirm ? 'Save PIN' : 'Continue'))),
+    { onClose: () => { if (!done) { done = true; resolve(null); } } });
+    setTimeout(() => a.focus(), 50);
+  });
+}
+export const askPin = pinBox;
 
 export function strongPassword(p) {
   return typeof p === 'string' && p.length >= 10 && /[a-zA-Z]/.test(p) && /\d/.test(p);
@@ -142,10 +185,11 @@ let onGate = () => {};
 export const setGateHandler = (fn) => (onGate = fn);
 const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required'];
 
-export async function api(method, path, body, { retry = true, raw = false, gate = true } = {}) {
-  const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal() };
+export async function api(method, path, body, { retry = true, raw = false, gate = true, pin = null, pinTries = 0 } = {}) {
+  const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal(), 'x-device': deviceId() };
   const mfa = localStorage.getItem('rng-mfa');
   if (mfa) headers['x-mfa'] = mfa;
+  if (pin) headers['x-pin'] = pin;
   let payload;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -158,18 +202,31 @@ export async function api(method, path, body, { retry = true, raw = false, gate 
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
+  // Money actions need the 6-digit PIN: ask, then send the same request again with it.
+  if (data.code === 'pin_setup_required' && pinTries < 4) {
+    const p = await pinBox('Set your PIN', 'Choose a 6-digit PIN. You will enter it before withdrawals and other money actions. Do not share it with anyone, including management.', { confirm: true });
+    if (!p) throw new ApiError('Cancelled.', 428, 'cancelled');
+    try { await api('PUT', '/api/me/pin', { pin: p }, { gate }); } catch (e) { toast(e.message, 'error', 6000); return api(method, path, body, { retry, gate, pinTries: pinTries + 1 }); }
+    toast('PIN saved.', 'success');
+    return api(method, path, body, { retry, gate, pin: p, pinTries: pinTries + 1 });
+  }
+  if ((data.code === 'pin_required' || data.code === 'pin_wrong') && pinTries < 4) {
+    const p = await pinBox('Enter your PIN', data.code === 'pin_wrong' ? data.error : 'Enter your 6-digit PIN to continue.');
+    if (!p) throw new ApiError('Cancelled.', 428, 'cancelled');
+    return api(method, path, body, { retry, gate, pin: p, pinTries: pinTries + 1 });
+  }
   if (res.status === 401 && data.code === 'reauth_required' && retry) {
-    if (await reauthPrompt()) return api(method, path, body, { retry: false, gate });
+    if (await reauthPrompt()) return api(method, path, body, { retry: false, gate, pin });
     throw new ApiError('Cancelled.', 401, 'cancelled');
   }
   if (GATES.includes(data.code)) {
     if (data.code === 'mfa_required' || data.code === 'mfa_setup_required') setMfaToken(null);
-    if (gate) onGate(data.code);
+    if (gate) onGate(data.code, data.error);
     throw new ApiError(data.error || 'Please continue.', res.status, data.code);
   }
   if (res.status === 401 && retry) {
     await token(true).catch(() => {});
-    return api(method, path, body, { retry: false, gate });
+    return api(method, path, body, { retry: false, gate, pin });
   }
   throw new ApiError(data.error || 'Something went wrong.', res.status, data.code);
 }
