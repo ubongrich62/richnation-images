@@ -211,10 +211,15 @@ export async function staffIdsWithRoles(env, roles) {
   return results.map((r) => r.id);
 }
 
+// Minimum withdrawal depends on how the person is paid.
+export const minWithdrawalFor = (settings, user) =>
+  Number(user?.pay_type === 'performance' ? settings.min_withdrawal_kobo : settings.min_withdrawal_fixed_kobo ?? 10000);
+
 // ---------- settings ----------
 export const DEFAULT_SETTINGS = {
   company_name: 'RichNation Global Limited',
-  min_withdrawal_kobo: '8000000', // ₦80,000
+  min_withdrawal_kobo: '8000000', // ₦80,000 — performance-based staff
+  min_withdrawal_fixed_kobo: '10000', // ₦100 — staff on a fixed salary
   dual_approval_kobo: '50000000', // ₦500,000 needs two approvals
   single_approver_mode: '0', // 1 = Super Admin may approve their own maker entries (small team start)
   strike_expiry_days: '90',

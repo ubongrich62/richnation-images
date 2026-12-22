@@ -50,9 +50,70 @@ export async function fxForClient(env) {
   return { currencies: CURRENCIES, rates, info };
 }
 
+// ---------- currency rules ----------
+// mode 'choose': each person picks their own currency (a pop-up asks the first time the app opens).
+// mode 'fixed': Management picks one currency everyone sees; only people given permission may change it.
+// Management accounts can always choose. Money is always paid in Naira whatever is shown.
+const POLICY_EDITORS = ['super_admin', 'admin'];
+const DEFAULT_POLICY = { mode: 'choose', currency: 'NGN' };
+export async function getPolicy(env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'currency_policy'").first();
+  try { const p = JSON.parse(row?.value || 'null'); if (p && ['choose', 'fixed'].includes(p.mode) && CODES.includes(p.currency)) return p; } catch { /* use default */ }
+  return { ...DEFAULT_POLICY };
+}
+export const canChoose = (u, policy) => policy.mode === 'choose' || u.role !== 'staff' || !!u.can_pick_currency;
+export function effectiveCurrency(u, policy, rates) {
+  let c = canChoose(u, policy) ? u.view_currency || 'NGN' : policy.currency;
+  if (c !== 'NGN' && !rates[c]) c = 'NGN';
+  return c;
+}
+export async function fxForUser(env, u) {
+  const [fx, policy] = await Promise.all([fxForClient(env), getPolicy(env)]);
+  const can = canChoose(u, policy);
+  const anyRate = Object.values(fx.rates).some(Boolean);
+  return {
+    ...fx, mine: effectiveCurrency(u, policy, fx.rates), can_choose: can,
+    must_choose: can && u.role === 'staff' && !u.currency_chosen && anyRate,
+    set_by_management: !can,
+  };
+}
+
 export async function getFx(request, env, ctx) {
-  const out = await fxForClient(env);
-  return json({ ...out, mine: ctx.user.view_currency || 'NGN', can_edit: RATE_EDITORS.includes(ctx.user.role) });
+  return json({ ...(await fxForUser(env, ctx.user)), can_edit: RATE_EDITORS.includes(ctx.user.role) });
+}
+
+export async function savePolicy(request, env, ctx) {
+  if (!POLICY_EDITORS.includes(ctx.user.role)) throw forbidden('Only the Super Admin and Admin can set the currency rules.');
+  const b = await readJson(request);
+  const mode = ['choose', 'fixed'].includes(b.mode) ? b.mode : null;
+  if (!mode) throw bad('Choose whether staff pick their own currency or everyone uses one currency.');
+  const currency = currencyCode(b.currency);
+  if (currency !== 'NGN') {
+    const { rates } = await currentRates(env);
+    if (!rates[currency]) throw bad(`Add a rate for ${currency} first.`);
+  }
+  const before = await getPolicy(env);
+  const policy = { mode, currency };
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO settings (key, value) VALUES ('currency_policy', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(policy)),
+    auditStmt(env, ctx, 'fx.policy', 'settings', null, { before, after: policy }),
+  ]);
+  return json({ ok: true, policy });
+}
+
+// Let one staff member choose their own currency even when everyone else uses Management's currency.
+export async function setCurrencyAccess(request, env, ctx) {
+  if (!POLICY_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const id = int(ctx.params.id, { min: 1 });
+  const s = await env.DB.prepare('SELECT id, can_pick_currency FROM staff WHERE id = ?').bind(id).first();
+  if (!s) throw notFound();
+  const b = await readJson(request);
+  const allowed = b.allowed ? 1 : 0;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET can_pick_currency = ? WHERE id = ?').bind(allowed, id),
+    auditStmt(env, ctx, 'staff.currency_access', 'staff', id, { allowed: !!allowed }),
+  ]);
+  return json({ ok: true, can_pick_currency: !!allowed });
 }
 
 export async function saveRates(request, env, ctx) {
@@ -83,18 +144,19 @@ export async function listRates(request, env, ctx) {
   const { results } = await env.DB.prepare(
     'SELECT f.currency, f.naira_per_unit, f.created_at, s.full_name AS set_by_name FROM fx_rates f JOIN staff s ON s.id = f.set_by ORDER BY f.id DESC LIMIT 60'
   ).all();
-  return json({ ...out, history: results });
+  return json({ ...out, history: results, policy: await getPolicy(env), can_set_policy: POLICY_EDITORS.includes(ctx.user.role) });
 }
 
 // The person's own choice of currency for showing their earnings.
 export async function setMyCurrency(request, env, ctx) {
+  if (!canChoose(ctx.user, await getPolicy(env))) throw forbidden('Management has set the currency for everyone.');
   const b = await readJson(request);
   const c = currencyCode(b.currency);
   if (c !== 'NGN') {
     const { rates } = await currentRates(env);
     if (!rates[c]) throw bad(`${c} is not available yet: Management has not entered its rate.`);
   }
-  await env.DB.prepare('UPDATE staff SET view_currency = ? WHERE id = ?').bind(c, ctx.user.id).run();
+  await env.DB.prepare('UPDATE staff SET view_currency = ?, currency_chosen = 1 WHERE id = ?').bind(c, ctx.user.id).run();
   return json({ ok: true, currency: c });
 }
 
@@ -102,7 +164,7 @@ export async function setMyCurrency(request, env, ctx) {
 export async function setSalary(request, env, ctx) {
   if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
   const id = int(ctx.params.id, { min: 1 });
-  const s = await env.DB.prepare('SELECT id, role, salary_amount, salary_currency FROM staff WHERE id = ?').bind(id).first();
+  const s = await env.DB.prepare('SELECT id, role, salary_amount, salary_currency, pay_type FROM staff WHERE id = ?').bind(id).first();
   if (!s) throw notFound();
   if (s.role === 'super_admin' && ctx.user.role !== 'super_admin') throw forbidden('Only the Super Admin can set this salary.');
   const b = await readJson(request);
@@ -112,20 +174,22 @@ export async function setSalary(request, env, ctx) {
     amount = Math.round(Number(String(b.amount).replace(/[,\s]/g, '')) * 100) / 100;
     if (!isFinite(amount) || amount <= 0 || amount > 1_000_000_000) throw bad('Salary is invalid.');
   }
+  const payType = b.pay_type === undefined ? s.pay_type || 'fixed' : b.pay_type;
+  if (!['fixed', 'performance'].includes(payType)) throw bad('Pay type must be fixed salary or performance-based.');
   await env.DB.batch([
-    env.DB.prepare('UPDATE staff SET salary_amount = ?, salary_currency = ? WHERE id = ?').bind(amount, currency, id),
-    auditStmt(env, ctx, 'staff.salary', 'staff', id, { from: { amount: s.salary_amount, currency: s.salary_currency }, to: { amount, currency } }),
+    env.DB.prepare('UPDATE staff SET salary_amount = ?, salary_currency = ?, pay_type = ? WHERE id = ?').bind(amount, currency, payType, id),
+    auditStmt(env, ctx, 'staff.salary', 'staff', id, { from: { amount: s.salary_amount, currency: s.salary_currency, pay_type: s.pay_type }, to: { amount, currency, pay_type: payType } }),
   ]);
-  return json({ ok: true, salary_amount: amount, salary_currency: currency });
+  return json({ ok: true, salary_amount: amount, salary_currency: currency, pay_type: payType });
 }
 
 // Everyone's salary with today's Naira value (the Super Admin's own salary is shown only to the Super Admin).
 export async function listSalaries(request, env, ctx) {
   if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
   const { results } = await env.DB.prepare(
-    `SELECT s.id, s.staff_no, s.full_name, s.role, s.position_title, s.salary_amount, s.salary_currency, d.name AS department_name
+    `SELECT s.id, s.staff_no, s.full_name, s.role, s.position_title, s.salary_amount, s.salary_currency, s.pay_type, s.can_pick_currency, d.name AS department_name
      FROM staff s LEFT JOIN departments d ON d.id = s.department_id
      WHERE s.status != 'exited' ${ctx.user.role === 'super_admin' ? '' : "AND s.role != 'super_admin'"} ORDER BY s.full_name LIMIT 1000`
   ).all();
-  return json({ items: results, ...(await fxForClient(env)), can_edit_rates: RATE_EDITORS.includes(ctx.user.role) });
+  return json({ items: results, ...(await fxForClient(env)), policy: await getPolicy(env), can_edit_rates: RATE_EDITORS.includes(ctx.user.role), can_set_policy: POLICY_EDITORS.includes(ctx.user.role) });
 }

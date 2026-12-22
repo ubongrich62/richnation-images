@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS staff (
   view_currency TEXT NOT NULL DEFAULT 'NGN',  -- currency the person chose to see their earnings in (pay is always in Naira)
   salary_amount REAL,                    -- monthly salary, in salary_currency (set by Management)
   salary_currency TEXT NOT NULL DEFAULT 'NGN',
+  pay_type TEXT NOT NULL DEFAULT 'fixed',   -- fixed (salary) | performance (paid per approved report/task)
+  can_pick_currency INTEGER NOT NULL DEFAULT 0, -- may choose their own currency even when Management set one for everyone
+  currency_chosen INTEGER NOT NULL DEFAULT 0,   -- has answered the 'choose your currency' pop-up
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
@@ -122,6 +125,7 @@ CREATE TABLE IF NOT EXISTS payments (
   fx_currency TEXT,                      -- when entered in another currency: that currency, amount and the rate used
   fx_amount REAL,
   fx_rate REAL,
+  source TEXT NOT NULL DEFAULT '',       -- e.g. report:12 or task:5 when paid for approved work
   decision_note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT
@@ -245,6 +249,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   due_date TEXT,
   priority TEXT NOT NULL DEFAULT 'normal',
   status TEXT NOT NULL DEFAULT 'todo',   -- todo | in_progress | done | approved
+  reward_kobo INTEGER,                   -- money paid into the wallet when the task is approved
   done_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

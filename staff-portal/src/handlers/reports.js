@@ -1,9 +1,11 @@
 // Reports: draft -> pending -> approved / rejected / returned (for correction).
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, notify,
-  getSettings, lagosToday, isoWeek, addDays, parseJsonArray, staffIdsWithRoles,
+  getSettings, lagosToday, isoWeek, addDays, parseJsonArray, staffIdsWithRoles, nairaToKobo,
 } from '../lib.js';
 import { sanitizeHtml } from '../sanitize.js';
+import { enterWorkPayment } from './wallet.js';
+
 
 const TYPES = ['daily', 'weekly', 'monthly', 'yearly'];
 
@@ -184,6 +186,10 @@ export async function reviewReport(request, env, ctx) {
   const rating = decision === 'approve' ? int(b.rating, { min: 1, max: 5, name: 'Rating (1–5 stars)' }) : null;
   if (decision !== 'approve' && note.length < 5) throw bad('Please write a reason for the staff member.');
   const status = { approve: 'approved', reject: 'rejected', return: 'returned' }[decision];
+  // Optional: pay the staff member for this work (performance pay). It still needs payment approval.
+  const hasPay = decision === 'approve' && b.pay_amount !== undefined && b.pay_amount !== null && String(b.pay_amount).trim() !== '' && Number(b.pay_amount) !== 0;
+  const payKobo = hasPay ? nairaToKobo(b.pay_amount, 'Amount to pay') : 0;
+  if (hasPay && !can(ctx.user, 'createPayments')) throw forbidden('Only Super Admin, Admin and Finance can add money for a report.');
   await env.DB.batch([
     env.DB.prepare("UPDATE reports SET status = ?, rating = ?, review_note = ?, reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ? AND status = 'pending'")
       .bind(status, rating, note, ctx.user.id, id),
@@ -191,7 +197,9 @@ export async function reviewReport(request, env, ctx) {
   ]);
   const msg = { approved: `Your ${r.type} report (${r.period}) was approved${rating ? ` — rated ${rating}/5` : ''}.`, rejected: `Your ${r.type} report (${r.period}) was rejected: ${note}`, returned: `Your ${r.type} report (${r.period}) was returned for correction: ${note}` }[status];
   await notify(env, r.staff_id, 'Report ' + status, msg, '#/reports/' + id);
-  return json({ ok: true });
+  let payment_id = null;
+  if (payKobo) payment_id = await enterWorkPayment(env, ctx, r.staff_id, payKobo, 'performance', r.period, `${r.type[0].toUpperCase() + r.type.slice(1)} report ${r.period}`, 'report:' + id);
+  return json({ ok: true, payment_id });
 }
 
 // Staff with no daily report for a day (excluding those on approved leave).

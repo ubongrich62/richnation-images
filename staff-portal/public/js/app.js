@@ -16,7 +16,7 @@ import { adminRoutes } from './pages-admin.js';
 import { activityRoutes } from './pages-activity.js';
 import { lookRoutes } from './pages-look.js';
 import { fxRoutes } from './pages-fx.js';
-import { setFx } from './money.js';
+import { setFx, askCurrencyIfNeeded, fxState } from './money.js';
 import { welcomeBurst, splashMs, keepSplashCopy, loadLook, getLook, motionOff } from './look.js';
 
 export const state = { me: null, unread: { messages: 0, notifications: 0 } };
@@ -379,9 +379,9 @@ async function toggleNotifications() {
   if (!r || !panel) return;
   panel.replaceChildren(
     h('div', { class: 'card-head', style: { padding: '10px 14px', margin: 0, borderBottom: '1px solid var(--border)' } }, h('strong', null, 'Notifications')),
-    r.items.length ? r.items.map((n) => h('div', { class: 'n' + (n.is_read ? '' : ' unread'), onclick: () => { if (n.link) location.hash = n.link; panel?.remove(); panel = null; } },
-      h('div', { style: { fontWeight: 600 } }, n.title), n.body ? h('div', { class: 'small muted' }, n.body) : null, h('div', { class: 'small muted' }, timeAgo(n.created_at))))
-      : h('div', { class: 'empty' }, 'No notifications yet.'));
+    h('div', { class: 'notif-list' }, r.items.length ? r.items.map((n) => h('button', { type: 'button', class: 'n' + (n.is_read ? '' : ' unread'), onclick: () => { if (n.link) location.hash = n.link; closePanel(); } },
+      h('div', { class: 'n-title' }, n.title), n.body ? h('div', { class: 'n-body' }, n.body) : null, h('div', { class: 'n-time' }, timeAgo(n.created_at))))
+      : h('div', { class: 'empty' }, 'No notifications yet.')));
   await post('/api/notifications/read').catch(() => {});
   setCounts({ notifications: 0 });
 }
@@ -560,7 +560,12 @@ async function start(user) {
   layout();
   const welcome = !!sessionStorage.getItem('rng-welcome');
   if (welcome) { sessionStorage.removeItem('rng-welcome'); welcomeBurst(state.me.user.full_name.split(' ')[0]); }
-  setTimeout(inboxPopup, welcome ? 2400 : 900);
+  if (fxState().mustChoose && state.me.user.role === 'staff') {
+    // Ask for the currency first; show any new messages once it is answered.
+    setTimeout(askCurrencyIfNeeded, welcome ? 2200 : 700);
+    const later = () => (document.querySelector('.cur-ask') || fxState().mustChoose ? setTimeout(later, 1000) : inboxPopup());
+    setTimeout(later, welcome ? 3400 : 1900);
+  } else setTimeout(inboxPopup, welcome ? 2400 : 900);
   if (!started) {
     started = true;
     addEventListener('hashchange', route);

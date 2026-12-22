@@ -1,11 +1,11 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
-import { fxForClient, SALARY_EDITORS } from './fx.js';
+import { fxForUser, SALARY_EDITORS } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
-  audit, auditStmt, notify, getSettings, balanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
+  audit, auditStmt, notify, getSettings, minWithdrawalFor, balanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
   encryptText,
 } from '../lib.js';
 import { sanitizeHtml } from '../sanitize.js';
@@ -102,7 +102,7 @@ export async function me(request, env, ctx) {
     policy_version: policy?.v || 0,
     settings: {
       company_name: settings.company_name,
-      min_withdrawal_kobo: Number(settings.min_withdrawal_kobo),
+      min_withdrawal_kobo: minWithdrawalFor(settings, u),
       work_start_time: settings.work_start_time,
       require_app: settings.require_app === '1',
     },
@@ -115,8 +115,9 @@ export async function me(request, env, ctx) {
     ai_enabled: !!env.AI,
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
     can_approve_money: MANAGEMENT.includes(u.role) ? await canApproveMoney(env, u) : false,
-    fx: { ...(await fxForClient(env)), mine: u.view_currency || 'NGN' },
+    fx: await fxForUser(env, u),
     salary: u.salary_amount ? { amount: u.salary_amount, currency: u.salary_currency } : null,
+    pay_type: u.pay_type || 'fixed',
   });
 }
 
@@ -215,7 +216,7 @@ export async function dashboard(request, env, ctx) {
     pending_payments_kobo: pendingPay.s,
     pending_payments_count: pendingPay.n,
     withdrawals_in_progress_kobo: pendingWd.s,
-    min_withdrawal_kobo: Number(settings.min_withdrawal_kobo),
+    min_withdrawal_kobo: minWithdrawalFor(settings, ctx.user),
     strikes: strikes.n,
     strike_limit: Number(settings.strike_limit),
     daily_report_status: reportToday?.status || 'missing',
@@ -323,6 +324,8 @@ export async function getStaff(request, env, ctx) {
   if (SALARY_EDITORS.includes(ctx.user.role)) {
     out.salary_amount = s.salary_amount;
     out.salary_currency = s.salary_currency || 'NGN';
+    out.pay_type = s.pay_type || 'fixed';
+    out.can_pick_currency = !!s.can_pick_currency;
     out.can_edit_salary = s.role !== 'super_admin' || ctx.user.role === 'super_admin';
   }
   if (can(ctx.user, 'manageStaff')) {

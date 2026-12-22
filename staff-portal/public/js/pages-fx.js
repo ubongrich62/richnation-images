@@ -41,6 +41,7 @@ async function ratesTab() {
   };
   return h('div', null,
     pageHead('Currencies & salaries'), fxTabs('rates'),
+    policyCard(r),
     h('div', { class: 'alert info' },
       'Enter how many Naira buy 1 unit of each currency on the parallel (black) market. There is no reliable free source that publishes parallel-market rates automatically, so Management types them here. ',
       'Staff can then see their earnings in these currencies, and payments and salaries can be set in them. Money is always paid into staff Naira bank accounts.'),
@@ -55,6 +56,28 @@ async function ratesTab() {
       { label: 'Rate', right: true, render: (x) => `1 ${x.currency} = ${naira(x.naira_per_unit * 100)}` },
       { label: 'Set by', key: 'set_by_name' },
     ], r.history, { empty: 'No rates entered yet.' }));
+}
+
+// Which currency staff see: their own choice, or one currency Management sets for everyone.
+function policyCard(r) {
+  const p = r.policy || { mode: 'choose', currency: 'NGN' };
+  const edit = r.can_set_policy;
+  const codes = ['NGN', ...Object.keys(r.currencies).filter((c) => r.rates[c])];
+  const cur = h('select', { disabled: !edit, 'aria-label': 'Currency for everyone' }, codes.map((c) => h('option', { value: c, selected: c === p.currency }, c === 'NGN' ? 'NGN · Naira' : `${c} · ${r.currencies[c].name}`)));
+  const radio = (v, title, text) => h('label', { class: 'policy-opt' }, h('input', { type: 'radio', name: 'cur-mode', value: v, checked: p.mode === v, disabled: !edit }), h('span', null, h('strong', null, title), h('small', null, text)));
+  const box = h('div', { class: 'policy-opts' },
+    radio('choose', 'Staff choose their own', 'Each person picks a currency the first time they open the app, and can change it on My wallet.'),
+    radio('fixed', 'One currency for everyone', 'Everyone sees the currency you choose and cannot change it, unless you allow a person on their staff page.'));
+  const curRow = h('label', { class: 'field policy-cur' }, h('span', null, 'Currency everyone sees'), cur);
+  const sync = () => { curRow.style.display = box.querySelector('input:checked')?.value === 'fixed' ? '' : 'none'; };
+  box.addEventListener('change', sync); sync();
+  return h('div', { class: 'card' }, h('h3', null, 'Currency staff see'),
+    box, curRow,
+    h('p', { class: 'small muted' }, 'Management accounts can always choose their own currency. Everyone is paid in Naira whatever is shown.'),
+    edit ? h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async () => {
+      const mode = box.querySelector('input:checked')?.value;
+      if (await act(() => put('/api/admin/currency-policy', { mode, currency: cur.value }), mode === 'fixed' ? `Everyone now sees ${cur.value === 'NGN' ? 'Naira' : cur.value}.` : 'Staff can now choose their own currency.')) rerender();
+    } }, 'Save currency rule')) : h('p', { class: 'small muted' }, 'Only the Super Admin and Admin can change this.'));
 }
 
 async function salariesTab() {
@@ -79,6 +102,7 @@ async function salariesTab() {
     table([
       { label: 'Staff', render: (s) => h('div', null, h('strong', null, s.full_name), h('div', { class: 'small muted' }, `${s.staff_no} · ${s.position_title || ROLE_LABEL[s.role]}`)) },
       { label: 'Department', render: (s) => s.department_name || '—' },
+      { label: 'Paid by', render: (s) => (s.pay_type === 'performance' ? 'Performance' : 'Fixed salary') },
       { label: 'Salary as set', right: true, render: (s) => (s.salary_amount ? fmt(s.salary_amount, s.salary_currency) : h('span', { class: 'muted' }, 'Not set')) },
       { label: 'In Naira', right: true, render: (s) => (s.salary_amount ? naira(toKobo(s)) : '—') },
       view !== 'NGN' ? { label: `In ${view}`, right: true, render: (s) => (s.salary_amount ? inView(toKobo(s)) : '—') } : null,

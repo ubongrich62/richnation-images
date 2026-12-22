@@ -1,9 +1,9 @@
 // Currencies in the browser. Money is always held and paid in Naira; another currency is only a way of
 // showing it, at the rate Management entered. Changing the currency repaints every amount on screen at once.
-import { h, naira, toast } from './ui.js';
+import { h, naira, toast, modal } from './ui.js';
 import { get, put } from './api.js';
 
-const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN' };
+const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN', canChoose: true, mustChoose: false };
 
 export function setFx(fx) {
   if (!fx) return;
@@ -11,6 +11,8 @@ export function setFx(fx) {
   st.rates = fx.rates || st.rates;
   st.info = fx.info || st.info;
   if (fx.mine) st.mine = fx.mine;
+  if ('can_choose' in fx) st.canChoose = !!fx.can_choose;
+  if ('must_choose' in fx) st.mustChoose = !!fx.must_choose;
   if (st.mine !== 'NGN' && !st.rates[st.mine]) st.mine = 'NGN';
 }
 export const fxState = () => st;
@@ -49,7 +51,7 @@ export function repaintMoney() {
 }
 
 export function rateNote(c = st.mine) {
-  if (c === 'NGN' || !st.rates[c]) return 'Showing Naira, the currency you are paid in.';
+  if (c === 'NGN' || !st.rates[c]) return st.canChoose ? 'Showing Naira, the currency you are paid in.' : 'Management shows amounts in Naira, the currency you are paid in.';
   const i = st.info[c];
   return `1 ${c} = ${naira(st.rates[c] * 100)}${i ? `, rate set by Management on ${new Date(i.at.replace(' ', 'T') + 'Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}. You are always paid in Naira.`;
 }
@@ -58,8 +60,8 @@ export async function chooseCurrency(c) {
   const prev = st.mine;
   st.mine = c;
   repaintMoney();
-  try { await put('/api/me/currency', { currency: c }); }
-  catch (e) { st.mine = prev; repaintMoney(); toast(e.message, 'error'); }
+  try { await put('/api/me/currency', { currency: c }); st.mustChoose = false; return true; }
+  catch (e) { st.mine = prev; repaintMoney(); toast(e.message, 'error'); return false; }
 }
 
 // Get the latest rates in the background and repaint, without reloading the page.
@@ -68,6 +70,7 @@ export async function refreshFx() {
 }
 
 export function currencyPicker() {
+  if (!st.canChoose) return h('span', { class: 'cur-fixed', title: 'Management chose this currency for everyone' }, `Shown in ${st.mine === 'NGN' ? 'Naira' : st.mine}`);
   const s = h('select', { class: 'cur-pick', 'aria-label': 'Show amounts in' },
     availableCurrencies().map((c) => h('option', { value: c, selected: c === st.mine }, `${c} · ${currencyName(c)}`)));
   s.addEventListener('change', () => chooseCurrency(s.value));
@@ -91,4 +94,24 @@ export function converterCard({ title = 'Currency converter' } = {}) {
     list.length < 2 ? h('p', { class: 'muted' }, 'Management has not entered any exchange rates yet.') : [
       h('div', { class: 'conv-in' }, amt, from), out,
       h('p', { class: 'small muted' }, 'Rates are the parallel-market rates Management enters. Your money is always paid into your Naira bank account.')]);
+}
+
+// First time the app opens: ask which currency the person wants to see their earnings in.
+export function askCurrencyIfNeeded() {
+  if (!st.mustChoose || document.querySelector('.cur-ask')) return;
+  const list = availableCurrencies();
+  if (list.length < 2) return;
+  let picked = st.mine;
+  const opts = h('div', { class: 'cur-options' }, list.map((c) => {
+    const b = h('button', { type: 'button', class: 'cur-opt' + (c === picked ? ' on' : ''), onclick: () => { picked = c; opts.querySelectorAll('.cur-opt').forEach((x) => x.classList.toggle('on', x === b)); } },
+      h('strong', null, c === 'NGN' ? '₦' : symbol(c).trim()), h('span', null, currencyName(c)), h('small', null, c === 'NGN' ? 'Naira' : `1 ${c} = ${naira(st.rates[c] * 100)}`));
+    return b;
+  }));
+  const m = modal('Choose your currency', h('div', { class: 'cur-ask' },
+    h('p', null, 'Which currency would you like to see your earnings in? You are always paid in Naira into your bank account; this only changes how amounts are shown.'),
+    opts,
+    h('p', { class: 'small muted' }, 'You can change it later on My wallet.'),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } },
+      h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; if (await chooseCurrency(picked)) { m.close(); toast(`Amounts now show in ${currencyName(picked)}.`, 'success'); } e.target.disabled = false; } }, 'Use this currency'))),
+  { onClose: () => { if (st.mustChoose) chooseCurrency(picked); } });
 }

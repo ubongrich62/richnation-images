@@ -383,6 +383,46 @@ r = await call(M, 'GET', '/api/admin/salaries'); ok(r.s === 200 && r.j.items.som
 r = await call(A, 'GET', '/api/admin/salaries'); ok(r.s === 403, 'staff cannot see the salaries list', r.s);
 r = await call(A, 'GET', '/api/me'); ok(r.j.salary?.amount === 500 && r.j.salary?.currency === 'USD', 'staff see their own salary', JSON.stringify(r.j.salary));
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'fx.rates') && r.j.items.some((x) => x.action === 'staff.salary'), 'rate and salary changes are in the audit log');
+
+console.log('Pay type, minimum withdrawals and pay for approved work');
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.pay_type === 'fixed' && r.j.min_withdrawal_kobo === 10000, 'fixed-salary staff can withdraw from ₦100', JSON.stringify([r.j.pay_type, r.j.min_withdrawal_kobo]));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50' }); ok(r.s === 400 && /100/.test(r.j.error || r.j.message || JSON.stringify(r.j)), 'below ₦100 refused for fixed salary', JSON.stringify(r.j));
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'bonus' }); ok(r.s === 400, 'unknown pay type refused', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'performance' }); ok(r.s === 200 && r.j.pay_type === 'performance', 'finance makes Ada performance-based', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.min_withdrawal_kobo === 9000000, 'performance-based staff need the performance minimum (₦90,000 after the earlier change)', r.j.min_withdrawal_kobo);
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '1000' }); ok(r.s === 400 && /90,000/.test(JSON.stringify(r.j)), 'performance pay below the minimum cannot be withdrawn', JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_fixed_kobo: '50000' }); ok(r.s === 200, 'management changes the fixed-salary minimum', r.s);
+r = await call(M, 'POST', '/api/admin/tasks', { assigned_to: a.id, title: 'Visit three new shops', reward: '7500' }); ok(r.s === 200, 'task with pay attached', JSON.stringify(r.j)); const tk = r.j.id;
+r = await call(A, 'GET', '/api/tasks'); ok(r.j.items?.some((t) => t.id === tk && t.reward_kobo === 750000), 'staff see the pay on their task');
+r = await call(A, 'POST', `/api/tasks/${tk}/status`, { status: 'approved' }); ok(r.s === 403, 'staff cannot approve their own task', r.s);
+r = await call(A, 'POST', `/api/tasks/${tk}/status`, { status: 'done' }); ok(r.s === 200, 'staff mark the task done', r.s);
+r = await call(M, 'POST', `/api/tasks/${tk}/status`, { status: 'approved' }); ok(r.s === 200 && r.j.payment_id, 'approving the task enters the payment', JSON.stringify(r.j)); const tpay = r.j.payment_id;
+r = await call(M, 'POST', `/api/tasks/${tk}/status`, { status: 'approved' }); ok(r.s === 400, 'a task cannot be approved (and paid) twice', r.s);
+r = await call(O, 'GET', '/api/admin/payments'); let wp = r.j.items.find((x) => x.id === tpay);
+ok(wp && wp.amount_kobo === 750000 && wp.category === 'task' && wp.source === 'task:' + tk && wp.status === 'pending', 'task pay waits for the usual approval', JSON.stringify(wp));
+r = await call(A, 'POST', '/api/reports', { type: 'monthly', period: today.slice(0, 7), title: 'Month', content_html: '<p>Closed fourteen sales this month and opened two new distributor accounts in Abuja.</p>' }); const mrid = r.j.id || r.j.report?.id;
+r = await call(A, 'POST', `/api/reports/${mrid}/submit`); ok(r.s === 200, 'performance report submitted', JSON.stringify(r.j));
+r = await call(M, 'POST', `/api/admin/reports/${mrid}/review`, { decision: 'approve', rating: 5, note: 'Great month', pay_amount: '-5' }); ok(r.s === 400, 'a negative pay amount is refused', r.s);
+r = await call(M, 'POST', `/api/admin/reports/${mrid}/review`, { decision: 'approve', rating: 5, note: 'Great month', pay_amount: '25000' }); ok(r.s === 200 && r.j.payment_id, 'approving a report can top up the wallet', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/payments'); wp = r.j.items.find((x) => x.id === r.j.items.find((y) => y.source === 'report:' + mrid)?.id);
+ok(wp && wp.amount_kobo === 2500000 && wp.category === 'performance', 'report pay entered as performance pay', JSON.stringify(wp));
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.pending_payments.some((x) => x.amount_kobo === 2500000), 'staff see the report pay waiting on their dashboard');
+
+console.log('Currency rules');
+r = await call(A, 'GET', '/api/fx'); ok(r.j.can_choose === true && r.j.must_choose === false && r.j.mine === 'USD', 'Ada already chose dollars, so no pop-up', JSON.stringify([r.j.can_choose, r.j.must_choose, r.j.mine]));
+r = await call(F, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP' }); ok(r.s === 403, 'finance cannot set the currency rule', r.s);
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'CNY' }); ok(r.s === 400, 'a currency with no rate cannot be set for everyone', r.s);
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'fixed', currency: 'GBP' }); ok(r.s === 200 && r.j.policy.currency === 'GBP', 'admin sets pounds for everyone', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me'); ok(r.j.fx.mine === 'GBP' && r.j.fx.can_choose === false && r.j.fx.must_choose === false, 'staff now see pounds and cannot change it', JSON.stringify(r.j.fx.mine));
+r = await call(A, 'PUT', '/api/me/currency', { currency: 'USD' }); ok(r.s === 403, 'staff cannot switch away from the currency Management set', r.s);
+r = await call(F, 'GET', '/api/fx'); ok(r.j.can_choose === true, 'management accounts can still choose', JSON.stringify(r.j.can_choose));
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true }); ok(r.s === 403, 'finance cannot give currency permission', r.s);
+r = await call(M, 'PUT', `/api/admin/staff/${a.id}/currency-access`, { allowed: true }); ok(r.s === 200, 'admin lets Ada choose her own currency', r.s);
+r = await call(A, 'GET', '/api/me'); ok(r.j.fx.can_choose === true && r.j.fx.mine === 'USD', 'Ada sees her own choice again', JSON.stringify(r.j.fx.mine));
+r = await call(A, 'PUT', '/api/me/currency', { currency: 'GBP' }); ok(r.s === 200, 'Ada can switch currency', r.s);
+r = await call(M, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.can_pick_currency === true && r.j.staff.pay_type === 'performance', 'staff page shows the permission and pay type');
+r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'choose', currency: 'NGN' }); ok(r.s === 200, 'back to staff choosing', r.s);
+r = await call(O, 'GET', '/api/admin/audit'); ok(['fx.policy', 'staff.currency_access'].every((k) => r.j.items.some((x) => x.action === k)), 'currency rule changes are in the audit log');
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

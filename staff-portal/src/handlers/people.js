@@ -1,8 +1,10 @@
 // Leave & permission, attendance, tasks, performance score, appraisals.
 import { placeOf } from './activity.js';
+import { enterWorkPayment } from './wallet.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, auditStmt, audit,
   notify, getSettings, lagosToday, lagosNow, weekdaysBetween, staffIdsWithRoles,
+  nairaToKobo,
 } from '../lib.js';
 import { LEAVE_TYPES } from '../seed.js';
 
@@ -187,13 +189,21 @@ export async function createTask(request, env, ctx) {
   const to = int(b.assigned_to, { min: 1, name: 'Staff' });
   const target = await env.DB.prepare('SELECT id, department_id FROM staff WHERE id = ?').bind(to).first();
   if (!target || !inScope(ctx.user, target)) throw bad('Choose a staff member in your team.');
-  const r = await env.DB.prepare('INSERT INTO tasks (title, description, assigned_to, assigned_by, due_date, priority) VALUES (?,?,?,?,?,?)').bind(
+  const reward = taskReward(b.reward, ctx);
+  const r = await env.DB.prepare('INSERT INTO tasks (title, description, assigned_to, assigned_by, due_date, priority, reward_kobo) VALUES (?,?,?,?,?,?,?)').bind(
     str(b.title, { min: 3, max: 200, name: 'Title' }), str(b.description, { max: 3000 }), to, ctx.user.id,
-    dateStr(b.due_date, 'Due date', true), oneOf(b.priority || 'normal', ['low', 'normal', 'high', 'urgent'], 'Priority')
+    dateStr(b.due_date, 'Due date', true), oneOf(b.priority || 'normal', ['low', 'normal', 'high', 'urgent'], 'Priority'), reward
   ).run();
   await audit(env, ctx, 'task.create', 'task', r.meta.last_row_id, { to });
   await notify(env, to, 'New task assigned', str(b.title, { max: 200 }), '#/tasks');
   return json({ ok: true, id: r.meta.last_row_id });
+}
+
+// Money paid into the wallet when a task is approved (only people who can enter payments set it).
+function taskReward(v, ctx) {
+  if (v === undefined || v === null || String(v).trim() === '' || Number(v) === 0) return null;
+  if (!can(ctx.user, 'createPayments')) throw forbidden('Only Super Admin, Admin and Finance can attach money to a task.');
+  return nairaToKobo(v, 'Task payment');
 }
 
 export async function updateTaskStatus(request, env, ctx) {
@@ -206,9 +216,16 @@ export async function updateTaskStatus(request, env, ctx) {
   const isManager = can(ctx.user, 'assignTasks') && inScope(ctx.user, t) && t.assigned_to !== ctx.user.id;
   if (status === 'approved' ? !isManager : !(isAssignee || isManager)) throw forbidden();
   if (t.status === 'approved') throw bad('This task is already approved.');
-  await env.DB.prepare("UPDATE tasks SET status = ?, done_at = CASE WHEN ? IN ('done','approved') THEN COALESCE(done_at, datetime('now')) ELSE NULL END WHERE id = ?").bind(status, status, id).run();
+  const reward = status === 'approved' && b.reward !== undefined ? taskReward(b.reward, ctx) : t.reward_kobo;
+  const res = await env.DB.prepare("UPDATE tasks SET status = ?, reward_kobo = ?, done_at = CASE WHEN ? IN ('done','approved') THEN COALESCE(done_at, datetime('now')) ELSE NULL END WHERE id = ? AND status != 'approved'").bind(status, reward, status, id).run();
+  if (res.meta.changes !== 1) throw bad('This task is already approved.');
   if (status === 'done' && isAssignee) await notify(env, t.assigned_by, 'Task completed', `${ctx.user.full_name} finished: ${t.title}`, '#/admin/tasks');
-  return json({ ok: true });
+  let payment_id = null;
+  if (status === 'approved') {
+    await notify(env, t.assigned_to, 'Task approved', t.title, '#/tasks');
+    if (reward) payment_id = await enterWorkPayment(env, ctx, t.assigned_to, reward, 'task', new Date().toISOString().slice(0, 7), `Task: ${t.title}`, 'task:' + id);
+  }
+  return json({ ok: true, payment_id });
 }
 
 export async function teamTasks(request, env, ctx) {

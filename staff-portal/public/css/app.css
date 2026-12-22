@@ -992,3 +992,43 @@ td .money-ngn { font-size: 0.78em; }
   .salary-edit .btn { grid-column: 1 / -1; }
   .page-head .actions .cur-pick-wrap span { display: none; }
 }
+
+/* Notifications panel */
+.notif-panel { display: flex; flex-direction: column; overflow: hidden; }
+.notif-list { overflow-y: auto; overscroll-behavior: contain; }
+.notif-panel .n { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); color: inherit; font: inherit; }
+.notif-panel .n:last-child { border-bottom: 0; }
+.notif-panel .n.unread { background: var(--orange-soft); box-shadow: inset 3px 0 0 var(--orange); }
+.notif-panel .n:hover { background: var(--surface-2); }
+.notif-panel .n-title { font-weight: 600; }
+.notif-panel .n-body { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+.notif-panel .n-time { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+.notif-panel .empty { padding: 24px 14px; text-align: center; color: var(--muted); }
+
+/* Chat: keep each column inside its frame so the messages scroll instead of being cut off */
+.chat.tg { grid-template-rows: minmax(0, 1fr); }
+.chat > .chat-list, .chat > .chat-main { min-height: 0; height: 100%; }
+.chat-wall { overflow: hidden; }
+.chat-wall > .chat-msgs { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; position: relative; z-index: 1; }
+.tg .chat-main > .composer, .tg .chat-main > .chat-head { flex: none; }
+
+/* Currency rule and first-time currency choice */
+.policy-opts { display: grid; gap: 10px; margin: 6px 0 12px; }
+.policy-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.policy-opt:has(input:checked) { border-color: var(--orange); background: var(--orange-soft); }
+.policy-opt input { margin-top: 4px; accent-color: var(--orange); }
+.policy-opt span { display: flex; flex-direction: column; gap: 2px; }
+.policy-opt small { color: var(--muted); }
+.policy-cur select { max-width: 280px; }
+.cur-fixed { font-size: 0.85rem; color: var(--muted); padding: 6px 10px; border: 1px dashed var(--border); border-radius: 10px; }
+.cur-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 14px 0; }
+.cur-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border: 1.5px solid var(--border); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; text-align: left; transition: border-color 0.15s, transform 0.15s; }
+.cur-opt strong { font-size: 1.4rem; color: var(--orange); }
+.cur-opt small { color: var(--muted); font-size: 0.75rem; }
+.cur-opt:hover { transform: translateY(-2px); }
+.cur-opt.on { border-color: var(--orange); background: var(--orange-soft); }
+.field-label { font-weight: 600; font-size: 0.9rem; margin: 10px 0 6px; }
+.pay-for-work { margin-top: 12px; max-width: 360px; }
+/* Room at the bottom of every page so the floating Ask button never covers a button */
+main#main { padding-bottom: 96px; }
+.chat-page ~ *, main#main:has(.chat-page) { padding-bottom: 24px; }

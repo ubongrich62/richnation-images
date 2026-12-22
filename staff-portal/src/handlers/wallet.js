@@ -1,13 +1,13 @@
 // Wallet: payments (maker -> checker) land in an append-only ledger; withdrawals need Finance approval.
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, audit, notify,
-  getSettings, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
+  getSettings, minWithdrawalFor, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
 } from '../lib.js';
 import { requireRecentLogin } from '../auth.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
 import { currencyCode, currentRates, toKobo } from './fx.js';
 
-const CATEGORIES = ['salary', 'bonus', 'commission', 'allowance', 'refund', 'other'];
+const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
 // ---------- staff side ----------
 export async function myWallet(request, env, ctx) {
@@ -24,7 +24,8 @@ export async function myWallet(request, env, ctx) {
     pending_payments: pending.results,
     ledger: ledger.results,
     withdrawals: wds.results,
-    min_withdrawal_kobo: Number(settings.min_withdrawal_kobo),
+    min_withdrawal_kobo: minWithdrawalFor(settings, ctx.user),
+    pay_type: ctx.user.pay_type || 'fixed',
     frozen: ctx.user.status === 'restricted',
     has_bank: !!(ctx.user.bank_account_no && ctx.user.bank_name),
   });
@@ -38,7 +39,7 @@ export async function requestWithdrawal(request, env, ctx) {
   const b = await readJson(request);
   const amount = nairaToKobo(b.amount);
   const settings = await getSettings(env);
-  const min = Number(settings.min_withdrawal_kobo);
+  const min = minWithdrawalFor(settings, u);
   if (amount < min) throw bad(`The minimum withdrawal is ${koboToNaira(min)}.`);
   const bal = await balanceOf(env, u.id);
   if (amount > bal) throw bad(`You can withdraw up to ${koboToNaira(bal)}.`);
@@ -64,6 +65,20 @@ export async function requestWithdrawal(request, env, ctx) {
 }
 
 // ---------- management: payments ----------
+// Money for approved work (a performance report or a task). It waits for approval like any other payment.
+export async function enterWorkPayment(env, ctx, staffId, kobo, category, period, note, source) {
+  const s = await env.DB.prepare('SELECT id, full_name, status FROM staff WHERE id = ?').bind(staffId).first();
+  if (!s || s.status === 'exited') throw bad('This staff member has exited.');
+  const r = await env.DB.prepare('INSERT INTO payments (staff_id, amount_kobo, category, period, note, created_by, source) VALUES (?,?,?,?,?,?,?)')
+    .bind(staffId, kobo, category, period.slice(0, 20), note.slice(0, 500), ctx.user.id, source).run();
+  const id = r.meta.last_row_id;
+  await audit(env, ctx, 'payment.create', 'payment', id, { category, source, amount: kobo });
+  const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id && x !== staffId);
+  await notify(env, approvers, 'Payment waiting for approval', `${koboToNaira(kobo)} for ${s.full_name} (${note.slice(0, 80)}), entered by ${ctx.user.full_name}.`, '#/admin/payments');
+  await notify(env, staffId, 'Payment on the way', `${koboToNaira(kobo)} for ${note.slice(0, 80)} is waiting for approval.`, '#/wallet');
+  return id;
+}
+
 async function insertPayment(env, ctx, staffId, amount, category, period, note, fx = null) {
   const s = await env.DB.prepare('SELECT id, full_name, status FROM staff WHERE id = ?').bind(staffId).first();
   if (!s || s.status === 'exited') throw bad(`Staff #${staffId} not found or has exited.`);

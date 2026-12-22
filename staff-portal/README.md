@@ -154,7 +154,17 @@ Staff are always paid in Naira, but anyone can view their wallet in **USD, GBP, 
 
 Super Admin, Admin and Finance enter the **parallel-market (black-market) rate** for each currency under **Currencies & salaries** on the Management site. There is no reliable free source that publishes parallel-market rates automatically, so they are typed in by hand; every change is kept in a rate history and the audit log. A currency can only be used once it has a rate.
 
+**Currency rule** (Super Admin and Admin): either **staff choose their own** — each person picks a currency in a pop-up the first time they open the app and can change it on My wallet — or **one currency for everyone**, which staff cannot change. In that mode Management can still tick "Let them choose their own currency" on a person's staff page. Management accounts can always choose.
+
 Payments can be entered in any of these currencies: they are converted to Naira at that day's rate, and the original amount and rate are kept on the payment. Salaries can be set in any currency on each staff page (Super Admin, Admin, HR, Finance), and the **Salaries** tab shows everyone's salary in Naira and in any other currency. The Super Admin's own salary is visible only to the Super Admin.
+
+## Pay types and withdrawals
+
+Each staff member is either on a **fixed salary** or **performance-based** (set in the Pay box on their staff page).
+
+- Fixed salary: they can withdraw any amount from **₦100**.
+- Performance-based: Management adds money when approving their report (a "Pay for this report" box) or a finished task (a task can carry a "Pay when approved" amount). The money shows on their dashboard as waiting for approval, then lands in the wallet. They can withdraw once it reaches **₦80,000**.
+- Both minimums are in **System settings**. Every payment, including pay for reports and tasks, still goes through the normal payment approval.
 
 ## Look & animations
 

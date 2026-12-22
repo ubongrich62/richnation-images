@@ -140,6 +140,8 @@ const R = [
   ['PUT', '/api/admin/fx', fx.saveRates],
   ['PUT', '/api/admin/staff/:id/salary', fx.setSalary],
   ['GET', '/api/admin/salaries', fx.listSalaries],
+  ['PUT', '/api/admin/currency-policy', fx.savePolicy],
+  ['PUT', '/api/admin/staff/:id/currency-access', fx.setCurrencyAccess],
   ['GET', '/api/admin/approval-rules', approvals.getApprovalRules],
   ['PUT', '/api/admin/approval-rules', approvals.saveApprovalRules],
   ['POST', '/api/admin/policy', core.publishPolicy],

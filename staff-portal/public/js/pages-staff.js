@@ -251,7 +251,9 @@ async function walletPage() {
     h('div', { class: 'grid grid-3' },
       h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, money(w.balance_kobo)),
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: Math.min(100, (w.balance_kobo / w.min_withdrawal_kobo) * 100) + '%' } })),
-        h('div', { class: 'sub' }, `Minimum withdrawal ${naira(w.min_withdrawal_kobo)}`)),
+        h('div', { class: 'sub' }, w.pay_type === 'performance'
+          ? (w.balance_kobo >= w.min_withdrawal_kobo ? 'You can withdraw now' : `Performance pay builds up here. You can withdraw once it reaches ${naira(w.min_withdrawal_kobo)}.`)
+          : `You can withdraw any amount from ${naira(w.min_withdrawal_kobo)}.`)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(w.pending_payments.reduce((a, p) => a + p.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, money(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
     w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),

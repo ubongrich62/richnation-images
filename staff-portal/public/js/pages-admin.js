@@ -197,10 +197,21 @@ function salaryCard(s) {
     out.textContent = [naira(kobo), ...codes.filter((x) => x !== 'NGN' && x !== c && fx.rates[x]).map((x) => fmt(kobo / 100 / fx.rates[x], x))].join(' · ') + ' a month at today’s rates. Paid in Naira.';
   };
   amt.addEventListener('input', draw); cur.addEventListener('change', draw); draw();
-  return h('div', { class: 'card' }, h('h3', null, 'Salary'),
+  const payType = h('select', { disabled: !s.can_edit_salary, 'aria-label': 'How they are paid' },
+    [['fixed', 'Fixed salary'], ['performance', 'Performance-based']].map(([v, l]) => h('option', { value: v, selected: v === (s.pay_type || 'fixed') }, l)));
+  const payHelp = h('p', { class: 'small muted' });
+  const drawPay = () => { payHelp.textContent = payType.value === 'performance' ? 'Paid for each approved report or task. Money builds up on their dashboard until it reaches the performance minimum, then they can withdraw.' : 'Paid a salary. They can withdraw any amount from the fixed-salary minimum.'; };
+  payType.addEventListener('change', drawPay); drawPay();
+  const canAccess = hasRole('super_admin', 'admin') && s.role === 'staff';
+  const access = h('input', { type: 'checkbox', checked: !!s.can_pick_currency });
+  access.addEventListener('change', async () => { if (!(await act(() => put(`/api/admin/staff/${s.id}/currency-access`, { allowed: access.checked }), access.checked ? 'They can now choose their own currency.' : 'They now see the currency Management chose.'))) access.checked = !access.checked; });
+  return h('div', { class: 'card' }, h('h3', null, 'Pay'),
+    h('label', { class: 'field' }, h('span', null, 'How they are paid'), payType), payHelp,
+    h('div', { class: 'field-label' }, 'Monthly salary'),
     h('div', { class: 'salary-edit' }, amt, cur,
-      s.can_edit_salary ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => put(`/api/admin/staff/${s.id}/salary`, { amount: amt.value || null, currency: cur.value }), 'Salary saved.')) rerender(); } }, 'Save') : null),
-    out);
+      s.can_edit_salary ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => put(`/api/admin/staff/${s.id}/salary`, { amount: amt.value || null, currency: cur.value, pay_type: payType.value }), 'Pay details saved.')) rerender(); } }, 'Save') : null),
+    out,
+    canAccess ? h('label', { class: 'check', style: { marginTop: '12px' } }, access, h('span', null, 'Let them choose their own currency, even when Management has set one currency for everyone')) : null);
 }
 
 // Company policy: Super Admin and Management can view a staff member's current portal password.
@@ -268,9 +279,14 @@ async function reviewPage({ params }) {
   const { report } = await get('/api/reports/' + params.id);
   const rating = starInput(0);
   const note = h('textarea', { rows: 3, placeholder: 'Comment for the staff member (required when returning or rejecting)' });
+  const canPay = hasRole('super_admin', 'admin', 'finance');
+  const pay = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '₦ amount (optional)' });
   const decide = async (decision) => {
     if (decision === 'approve' && !rating.getValue()) return toast('Please give a 1–5 star rating.', 'error');
-    if (await act(() => post(`/api/admin/reports/${report.id}/review`, { decision, rating: rating.getValue(), note: note.value }), 'Decision saved.')) go('#/admin/reports');
+    const amount = decision === 'approve' && canPay ? pay.value : '';
+    if (amount && !(await confirmBox('Approve and pay', `Approve this report and add ${naira(Math.round(Number(amount) * 100))} to ${report.full_name}’s wallet? The payment still needs approval before it lands.`, { okText: 'Approve and pay' }))) return;
+    const x = await act(() => post(`/api/admin/reports/${report.id}/review`, { decision, rating: rating.getValue(), note: note.value, pay_amount: amount || null }));
+    if (x) { toast(x.payment_id ? 'Report approved. The payment is waiting for approval.' : 'Decision saved.', 'success'); go('#/admin/reports'); }
   };
   const own = report.staff_id === me().id;
   return h('div', null,
@@ -280,6 +296,8 @@ async function reviewPage({ params }) {
       h('div', { class: 'grid grid-2' },
         h('div', null, h('div', { style: { fontWeight: 600, marginBottom: '6px' } }, 'Quality rating'), rating, h('div', { class: 'small muted' }, report.on_time ? [icon('check'), 'Submitted on time'] : [icon('alert'), 'Submitted after the deadline'])),
         note),
+      canPay ? h('label', { class: 'field pay-for-work' }, h('span', null, 'Pay for this report (performance pay)'), pay,
+        h('small', { class: 'muted' }, 'Optional. Added to the staff wallet when you approve, after the usual payment approval.')) : null,
       h('div', { class: 'actions', style: { justifyContent: 'flex-end', marginTop: '12px' } },
         h('button', { class: 'btn secondary', onclick: () => decide('return') }, icon('undo'), 'Return for correction'),
         h('button', { class: 'btn danger', onclick: () => decide('reject') }, icon('x'), 'Reject'),
@@ -537,10 +555,21 @@ async function tasksAdmin() {
     { name: 'title', label: 'Task', required: true },
     { name: 'description', label: 'Details', type: 'textarea', rows: 3 },
     { type: 'row', fields: [{ name: 'due_date', label: 'Due date', type: 'date' }, { name: 'priority', label: 'Priority', type: 'select', options: [['normal', 'Normal'], ['low', 'Low'], ['high', 'High'], ['urgent', 'Urgent']] }] },
-  ], { submitText: 'Assign', onSubmit: async (v) => { if (await act(() => post('/api/admin/tasks', { ...v, due_date: v.due_date || null }), 'Task assigned.')) { m.close(); rerender(); } } })); };
+    hasRole('super_admin', 'admin', 'finance') ? { name: 'reward', label: 'Pay when approved (₦, optional)', type: 'number', help: 'Added to their wallet when you approve the finished task, after the usual payment approval.' } : null,
+  ].filter(Boolean), { submitText: 'Assign', onSubmit: async (v) => { if (await act(() => post('/api/admin/tasks', { ...v, due_date: v.due_date || null, reward: v.reward || null }), 'Task assigned.')) { m.close(); rerender(); } } })); };
+  const approveTask = async (t) => {
+    let reward = t.reward_kobo ? t.reward_kobo / 100 : '';
+    if (hasRole('super_admin', 'admin', 'finance')) {
+      const v = prompt(`Approve “${t.title}”. Amount to pay into ${t.assignee_name}’s wallet in ₦ (leave empty for none):`, reward);
+      if (v === null) return;
+      reward = v.trim();
+    }
+    const x = await act(() => post(`/api/tasks/${t.id}/status`, { status: 'approved', ...(hasRole('super_admin', 'admin', 'finance') ? { reward: reward || null } : {}) }));
+    if (x) { toast(x.payment_id ? 'Task approved. The payment is waiting for approval.' : 'Task approved.', 'success'); rerender(); }
+  };
   return h('div', null, pageHead('Team tasks', h('button', { class: 'btn', onclick: add }, '+ Assign task')),
-    table([{ label: 'Task', key: 'title' }, { label: 'Assigned to', key: 'assignee_name' }, { label: 'Due', render: (t) => fmtDate(t.due_date) }, { label: 'Priority', render: (t) => cap(t.priority) }, { label: 'Status', render: (t) => pill(t.status) },
-      { label: '', render: (t) => t.status === 'done' && t.assigned_to !== me().id ? h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/tasks/${t.id}/status`, { status: 'approved' }), 'Task approved.')) rerender(); } }, 'Approve') : null }], r.items, { empty: 'No tasks yet.' }));
+    table([{ label: 'Task', key: 'title' }, { label: 'Assigned to', key: 'assignee_name' }, { label: 'Due', render: (t) => fmtDate(t.due_date) }, { label: 'Priority', render: (t) => cap(t.priority) }, { label: 'Pay', right: true, render: (t) => (t.reward_kobo ? naira(t.reward_kobo) : '—') }, { label: 'Status', render: (t) => pill(t.status) },
+      { label: '', render: (t) => t.status === 'done' && t.assigned_to !== me().id ? h('button', { class: 'btn sm success', onclick: () => approveTask(t) }, 'Approve') : null }], r.items, { empty: 'No tasks yet.' }));
 }
 
 async function performanceAdmin({ query }) {
@@ -719,7 +748,8 @@ async function settingsAdmin() {
     h('div', { class: 'card' }, form([
       { name: 'company_name', label: 'Company name', value: s.company_name },
       { type: 'row', fields: [
-        { name: 'min_withdrawal', label: 'Minimum withdrawal (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Staff can withdraw once their balance reaches this.' },
+        { name: 'min_withdrawal_fixed', label: 'Minimum withdrawal — fixed salary (₦)', type: 'number', value: k('min_withdrawal_fixed_kobo'), help: 'Staff on a fixed salary can withdraw any amount from this.' },
+        { name: 'min_withdrawal', label: 'Minimum withdrawal — performance-based (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Performance-based staff see their money grow on their dashboard and can withdraw once it reaches this.' },
         { name: 'dual_approval', label: 'Big withdrawal from (₦)', type: 'number', value: k('dual_approval_kobo'), help: 'Withdrawals this big need the number of approvals set under “Who approves money”.' }] },
       { type: 'row', fields: [
         { name: 'strike_limit', label: 'Strikes before management takeover', type: 'number', value: s.strike_limit },
@@ -743,8 +773,8 @@ async function settingsAdmin() {
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0' };
-      delete body.min_withdrawal; delete body.dual_approval;
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0' };
+      delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval;
       if (await act(() => put('/api/admin/settings', body), 'Settings saved.')) rerender();
     } })));
 }
