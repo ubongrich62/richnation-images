@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS staff (
   known_countries TEXT NOT NULL DEFAULT '[]',
   can_see_naira INTEGER NOT NULL DEFAULT 0,
   profile_data TEXT NOT NULL DEFAULT '{}',
-  profile_completed_at TEXT
+  profile_completed_at TEXT,
+  staff_sign_data TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
@@ -523,3 +524,25 @@ CREATE TABLE IF NOT EXISTS device_seen (
   last_seen INTEGER NOT NULL,
   PRIMARY KEY (staff_id, device)
 );
+
+CREATE TABLE IF NOT EXISTS guarantors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  slot INTEGER NOT NULL,
+  full_name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT,
+  token_hash TEXT,
+  token_expires INTEGER,
+  status TEXT NOT NULL DEFAULT 'invited', -- invited, submitted, approved, rejected
+  data TEXT NOT NULL DEFAULT '{}',
+  fingerprint TEXT,
+  note TEXT,
+  submitted_at TEXT,
+  decided_by INTEGER,
+  decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (staff_id, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_guarantors_token ON guarantors(token_hash);
+CREATE INDEX IF NOT EXISTS idx_guarantors_status ON guarantors(status);

@@ -1,6 +1,7 @@
 // The staff profile every staff member must complete before using the portal.
 // Management (Super Admin and Admin) can add, rename, remove or make optional any field. Answers are kept
 // as JSON on the staff record, except phone and address, which stay in their own columns.
+import { guarantorMissing } from './guarantors.js';
 import { json, readJson, bad, forbidden, notFound, int, auditStmt, notify } from '../lib.js';
 
 export const FIELD_EDITORS = ['super_admin', 'admin'];
@@ -48,7 +49,7 @@ export function missingFor(u, fields) {
 // Staff (not Management) must finish their profile; the gate in auth.js calls this.
 export async function profileIncomplete(env, u) {
   if (u.role !== 'staff') return false;
-  return missingFor(u, await getFields(env)).length > 0;
+  return missingFor(u, await getFields(env)).length > 0 || (await guarantorMissing(env, u)).length > 0;
 }
 
 export async function myProfileForm(request, env, ctx) {
@@ -57,7 +58,7 @@ export async function myProfileForm(request, env, ctx) {
   const data = parseData(u);
   const values = Object.fromEntries(fields.map((f) => [f.key, valueOf(u, data, f.key)]));
   return json({ fields, values, photo_file_id: u.photo_file_id || null, bank: { bank_name: u.bank_name, last4: (u.bank_account_no || '').slice(-4), pending: !!u.bank_change_pending },
-    missing: missingFor(u, fields), full_name: u.full_name, position_title: u.position_title, job_description: u.job_description });
+    missing: missingFor(u, fields), guarantor_missing: await guarantorMissing(env, u), full_name: u.full_name, position_title: u.position_title, job_description: u.job_description });
 }
 
 function checkValue(f, v) {

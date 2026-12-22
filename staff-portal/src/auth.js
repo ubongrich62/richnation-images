@@ -73,7 +73,8 @@ const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'P
 const PRE_POLICY = new Set([...PRE_PASSWORD, 'GET /api/policy', 'POST /api/policy/accept']);
 // While the staff profile is not finished, only what is needed to finish it works.
 const PRE_PROFILE = new Set([...PRE_POLICY, 'GET /api/me/profile-form', 'PUT /api/me/profile-form', 'POST /api/files', 'GET /api/files/:id/link',
-  'GET /api/banks', 'POST /api/me/bank', 'PUT /api/me/pin', 'POST /api/me/pin/reset', 'GET /api/look', 'GET /api/notifications']);
+  'GET /api/banks', 'POST /api/me/bank', 'PUT /api/me/pin',
+  'GET /api/me/guarantors', 'POST /api/me/guarantors/:slot', 'POST /api/me/fingerprint/challenge', 'POST /api/me/undertaking', 'POST /api/me/pin/reset', 'GET /api/look', 'GET /api/notifications']);
 
 // Proof that the authenticator code was entered (kept for older app versions): "<staffId>.<expiry>.<signature>".
 const MFA_HOURS = 12;

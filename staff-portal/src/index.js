@@ -17,6 +17,7 @@ import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
 import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
+import * as guarantors from './handlers/guarantors.js';
 import { noteForbidden } from './guard.js';
 import { assistant } from './handlers/assistant.js';
 import * as dir from './handlers/directives.js';
@@ -206,6 +207,20 @@ const R = [
   // public (no login) — protected by their own checks
   ['GET', '/api/f/:id', files.serveFile, { public: true }],
   ['POST', '/api/webhooks/paystack', wallet.paystackWebhook, { public: true }],
+  // guarantors: staff, the guarantor's private link (no login), and management
+  ['GET', '/api/me/guarantors', guarantors.myGuarantors],
+  ['POST', '/api/me/guarantors/:slot', guarantors.inviteGuarantor],
+  ['POST', '/api/me/fingerprint/challenge', guarantors.staffChallenge],
+  ['POST', '/api/me/undertaking', guarantors.signMyUndertaking],
+  ['GET', '/api/g', guarantors.guarantorForm, { public: true }],
+  ['POST', '/api/g/file', guarantors.guarantorUpload, { public: true }],
+  ['POST', '/api/g/challenge', guarantors.guarantorChallenge, { public: true }],
+  ['PUT', '/api/g', guarantors.guarantorSubmit, { public: true }],
+  ['GET', '/api/admin/guarantors', guarantors.listGuarantors],
+  ['GET', '/api/admin/staff/:id/guarantors', guarantors.staffGuarantors],
+  ['POST', '/api/admin/guarantors/:id/decide', guarantors.decideGuarantor],
+  ['GET', '/api/admin/guarantor-form', guarantors.getGuarantorForm],
+  ['PUT', '/api/admin/guarantor-form', guarantors.saveGuarantorForm],
   ['GET', '/api/health', () => json({ ok: true }), { public: true }],
   ['POST', '/api/auth/failed', security.loginFailed, { public: true }],
   ['GET', '/api/look', look.getLook, { public: true }],

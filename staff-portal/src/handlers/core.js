@@ -567,6 +567,12 @@ export async function saveSettings(request, env, ctx) {
     if (key.endsWith('_kobo') && Number(v) < 0) throw bad(`Setting ${key} is invalid.`);
     if (key === 'payout_day' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 28)) throw bad('The payday must be a day from 1 to 28 (or 0 for no payday).');
     if (key === 'withdraw_anytime' && !['0', '1'].includes(v)) throw bad('Setting withdraw_anytime is invalid.');
+    if (key === 'auto_pay' && !['0', '1'].includes(v)) throw bad('Setting auto_pay is invalid.');
+    if ((key === 'auto_pay' || key === 'auto_pay_daily_limit_kobo') && String(current[key]) !== v) {
+      if (ctx.user.role !== 'super_admin') throw forbidden('Only the Super Admin can change automatic payments.');
+      if (key === 'auto_pay' && v === '1' && !env.PAYSTACK_SECRET_KEY) throw bad('Connect Paystack first (the PAYSTACK_SECRET_KEY secret), then turn on automatic payments.');
+      await requirePin(env, ctx, request);
+    }
     if (key === 'idle_logout_minutes' && !(Number(v) >= 2 && Number(v) <= 120)) throw bad('Sign-out time must be between 2 and 120 minutes.');
     stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, v));
     changed[key] = v;

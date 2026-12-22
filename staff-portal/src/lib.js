@@ -221,6 +221,8 @@ export const DEFAULT_SETTINGS = {
   min_withdrawal_kobo: '8000000', // ₦80,000 — performance-based staff
   min_withdrawal_fixed_kobo: '10000', // ₦100 — staff on a fixed salary
   dual_approval_kobo: '50000000', // ₦500,000 needs two approvals
+  auto_pay: '0', // 1 = once a withdrawal is fully approved, Paystack sends the money straight away
+  auto_pay_daily_limit_kobo: '200000000', // ₦2,000,000 a day at most is sent automatically
   single_approver_mode: '0', // 1 = Super Admin may approve their own maker entries (small team start)
   strike_expiry_days: '90',
   strike_limit: '3',

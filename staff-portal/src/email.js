@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const portalUrl = (env) => (env.PORTAL_URL || 'https://richnation-staff-portal.richnationmall-884.workers.dev').replace(/\/$/, '');
 
 // Table-based layout so it looks right in Gmail, Outlook and phone mail apps.
-export function brandedEmail(env, { kicker, title, body, sender, senderTitle, due, link, buttonText = 'Open in the portal', recipientName, recipientRole }) {
+export function brandedEmail(env, { kicker, title, body, sender, senderTitle, due, link, url: fullUrl, footer, buttonText = 'Open in the portal', recipientName, recipientRole }) {
   const url = portalUrl(env);
   // Management have their own site; staff use the main one.
   const site = url + (MANAGEMENT.includes(recipientRole) ? '/manage' : '');
@@ -29,13 +29,13 @@ ${recipientName ? `<p style="margin:0 0 14px;line-height:1.6">Dear ${esc(recipie
 ${paragraphs}
 ${due ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 18px"><tr><td style="background:#fff3ec;border-left:4px solid #fd5a02;padding:10px 14px;border-radius:6px;font-weight:600">Please complete by ${esc(due)}</td></tr></table>` : ''}
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 22px"><tr><td style="border-radius:10px;background:#fd5a02">
-<a href="${site}/${esc(link || '#/')}" style="display:inline-block;padding:12px 24px;color:#ffffff;text-decoration:none;font-weight:700;border-radius:10px">${esc(buttonText)}</a></td></tr></table>
+<a href="${esc(fullUrl || `${site}/${link || '#/'}`)}" style="display:inline-block;padding:12px 24px;color:#ffffff;text-decoration:none;font-weight:700;border-radius:10px">${esc(buttonText)}</a></td></tr></table>
 ${sender ? `<p style="margin:0 0 4px;line-height:1.5">Regards,</p><p style="margin:0 0 20px;line-height:1.5"><strong>${esc(sender)}</strong>${senderTitle ? `<br><span style="color:#666">${esc(senderTitle)}</span>` : ''}<br><span style="color:#666">RichNation Global Limited</span></p>` : ''}
 </td></tr>
 <tr><td style="background:#0b0b0b;color:#bdbdbd;padding:16px 30px;font-size:12px;line-height:1.6">
-This message was sent to you as a member of staff of RichNation Global Limited through the Staff Portal. It is private: please do not forward it outside the company.
+${esc(footer || 'This message was sent to you as a member of staff of RichNation Global Limited through the Staff Portal. It is private: please do not forward it outside the company.')}
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${kicker}\n\n${title}\n\n${recipientName ? `Dear ${recipientName},\n\n` : ''}${body}\n\n${due ? `Please complete by ${due}\n\n` : ''}Open the portal: ${site}/${link || '#/'}\n\n${sender ? `Regards,\n${sender}\n` : ''}RichNation Global Limited`;
+  const text = `${kicker}\n\n${title}\n\n${recipientName ? `Dear ${recipientName},\n\n` : ''}${body}\n\n${due ? `Please complete by ${due}\n\n` : ''}Open: ${fullUrl || `${site}/${link || '#/'}`}\n\n${sender ? `Regards,\n${sender}\n` : ''}RichNation Global Limited`;
   return { html, text };
 }
 

@@ -3,6 +3,7 @@ import {
   h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner, askPayMessage,
 } from './ui.js';
 import { profileAnswersCard, profileFieldsEditor } from './pages-profileform.js';
+import { guarantorsCard, guarantorFormEditor } from './pages-guarantors.js';
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
@@ -128,7 +129,7 @@ async function staffList({ query }) {
 }
 
 async function staffDetail({ params }) {
-  const [r, d, dir, answers] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null]);
+  const [r, d, dir, answers, gcard] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null, hasRole('super_admin', 'admin', 'hr') ? guarantorsCard(params.id) : null]);
   const s = r.staff;
   const canEdit = hasRole('super_admin', 'admin', 'hr');
   const bankReq = r.staff.bank_change_request;
@@ -195,6 +196,7 @@ async function staffDetail({ params }) {
             h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
         answers,
+        gcard,
         salaryCard(s),
         security,
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
@@ -413,9 +415,28 @@ async function newPayment() {
 }
 
 // ---------------- withdrawals ----------------
+function copyBtn(text) {
+  return h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(String(text)); toast('Copied.', 'success', 1500); } catch { toast('Could not copy on this device.'); } } }, icon('copy'), 'Copy');
+}
+
+function withdrawalDetails(w, actions) {
+  const line = (label, value, copy = true) => h('div', { class: 'wd-line' }, h('div', null, h('div', { class: 'small muted' }, label), h('strong', null, value || '—')), copy && value ? copyBtn(value) : null);
+  const m = modal(`Withdrawal #${w.id}`, h('div', null,
+    h('div', { class: 'wd-amount' }, money(w.amount_kobo, { naira: false })),
+    h('p', { class: 'small muted', style: { textAlign: 'center', marginTop: 0 } }, `${w.full_name} · ${w.staff_no} · ${fmtDate(w.created_at, true)}`),
+    h('div', { class: 'wd-lines' },
+      line('Account number', w.bank.account_no),
+      line('Account name', w.bank.account_name),
+      line('Bank', w.bank.bank_name),
+      line('Amount in Naira', (w.amount_kobo / 100).toFixed(2))),
+    h('div', { style: { margin: '10px 0' } }, pill(w.status), w.status === 'pending' ? h('span', { class: 'small muted' }, ` ${w.approvals.length} of ${w.needed} approval(s)`) : null),
+    h('div', { onclick: () => setTimeout(() => m.close(), 0) }, actions(w))));
+}
+
 async function withdrawalsPage({ query }) {
   const tab = query.get('tab') || 'open';
   const r = await get('/api/admin/withdrawals?status=' + tab);
+  setTimeout(() => { const w = r.items.find((x) => String(x.id) === query.get('open')); if (w) withdrawalDetails(w, actions); }, 0);
   const paystack = state.me.paystack_enabled;
   const actions = (w) => {
     if (w.staff_id === me().id) return h('span', { class: 'small muted' }, 'Your own request');
@@ -445,8 +466,8 @@ async function withdrawalsPage({ query }) {
       { label: 'Bank', render: (w) => h('div', { class: 'small' }, w.bank.bank_name, h('br'), `${w.bank.account_no} · ${w.bank.account_name}`) },
       { label: 'Requested', render: (w) => fmtDate(w.created_at, true), nowrap: true },
       { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.note ? h('div', { class: 'small muted' }, w.note) : null) },
-      tab === 'open' ? { label: '', render: actions } : { label: 'By', render: (w) => w.decided_by_name || '—' },
-    ], r.items, { empty: 'Nothing here.' }));
+      tab === 'open' ? { label: '', render: (w) => h('div', { onclick: (e) => e.stopPropagation() }, actions(w)) } : { label: 'By', render: (w) => w.decided_by_name || '—' },
+    ], r.items, { empty: 'Nothing here.', onRow: (w) => withdrawalDetails(w, actions) }));
 }
 
 // ---------------- discipline ----------------
@@ -780,7 +801,19 @@ async function settingsAdmin() {
   const [{ settings: s }, a] = await Promise.all([get('/api/admin/settings'), get('/api/admin/approval-rules')]);
   const k = (key) => Number(s[key]) / 100;
   const pf = hasRole('super_admin', 'admin', 'hr') ? await profileFieldsEditor() : null;
-  return h('div', null, pageHead('System settings'), approvalRulesCard(a), pf,
+  const gf = hasRole('super_admin', 'admin', 'hr') ? await guarantorFormEditor() : null;
+  const autoPayCard = hasRole('super_admin') ? h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h3', null, icon('bank'), ' Automatic payments (Paystack)')),
+    state.me.paystack_enabled
+      ? h('p', { class: 'small muted' }, 'When this is on, a withdrawal is sent to the staff member’s bank account by Paystack the moment its last approval is given. Approvals and PINs are still needed. Keep enough money in your Paystack balance.')
+      : h('div', { class: 'alert warn small' }, 'Paystack is not connected yet. Open a Paystack business account, turn on Transfers, and give the secret key to your developer to add as the PAYSTACK_SECRET_KEY secret. Until then, Finance pays by bank transfer and taps “Mark as paid”.'),
+    form([
+      { name: 'auto_pay', label: 'Pay approved withdrawals automatically', type: 'checkbox', value: s.auto_pay === '1' },
+      { name: 'limit', label: 'Most that can be sent automatically in one day (₦)', type: 'number', value: k('auto_pay_daily_limit_kobo'), help: 'Above this, approvers are told to pay by hand. This limits the damage if anything goes wrong.' },
+    ], { submitText: 'Save automatic payments', onSubmit: async (v) => {
+      if (await act(() => put('/api/admin/settings', { auto_pay: v.auto_pay ? '1' : '0', auto_pay_daily_limit_kobo: Math.round(Number(v.limit) * 100) }), 'Saved.')) rerender();
+    } })) : null;
+  return h('div', null, pageHead('System settings'), approvalRulesCard(a), autoPayCard, pf, gf,
     h('div', { class: 'card' }, form([
       { name: 'company_name', label: 'Company name', value: s.company_name },
       { type: 'row', fields: [

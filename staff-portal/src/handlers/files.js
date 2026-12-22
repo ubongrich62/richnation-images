@@ -4,7 +4,7 @@ import { looksDangerous, dangerousUpload, rejectedUpload } from '../guard.js';
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard'];
+const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint'];
 
 // Check the real file type from its first bytes (do not trust the browser).
 function sniff(bytes) {
@@ -45,6 +45,7 @@ export async function uploadFile(request, env, ctx) {
   if (!type) await rejectedUpload(env, ctx, file.name || '');
   if (!type) throw bad('Only PDF, Word (.doc/.docx), Excel (.xlsx), PowerPoint (.pptx), JPG, PNG and WebP files are allowed.');
   if (purpose === 'profile' && !type.mime.startsWith('image/')) throw bad('Profile photo must be an image.');
+  if ((purpose === 'signature' || purpose === 'thumbprint') && !type.mime.startsWith('image/')) throw bad('Signatures and thumbprints must be pictures.');
   if (purpose === 'wallpaper' && !type.mime.startsWith('image/')) throw bad('Chat wallpaper must be a picture (JPG, PNG or WebP).');
   const safeName = String(file.name || 'file').replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
   const key = `${purpose}/${ctx.user.id}/${Date.now()}-${randomId(9)}.${type.ext}`;
@@ -57,6 +58,8 @@ export async function uploadFile(request, env, ctx) {
 
 async function canView(env, ctx, f) {
   const u = ctx.user;
+  // A guarantor's photo, ID, signature and thumbprint are for HR and the owners only, not the staff member.
+  if (f.purpose === 'guarantor') return ['super_admin', 'admin', 'hr'].includes(u.role);
   if (f.owner_id === u.id) return true;
   if (['super_admin', 'admin', 'hr'].includes(u.role)) return true;
   if (f.purpose === 'profile' || f.purpose === 'wallpaper') return true; // photos and chat wallpapers are visible to colleagues

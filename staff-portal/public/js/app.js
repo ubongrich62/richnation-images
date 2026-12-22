@@ -4,6 +4,7 @@ import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo, brandLogo } fr
 import { icon } from './icons.js';
 import qrcode from './vendor/qrcode.js';
 import { profileForm } from './pages-profileform.js';
+import { guarantorsPage, adminGuarantorsPage } from './pages-guarantors.js';
 import {
   initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword, changePassword,
   api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, otherSite, setMfaToken,
@@ -275,6 +276,7 @@ function staffNav() {
     navLink('#/feedback', 'star', 'Leave a review'),
     sec('Company'),
     navLink('#/profile', 'user', 'My profile'),
+    navLink('#/guarantors', 'users', 'My guarantors'),
     navLink('#/job', 'clipboard', 'Job description'),
     navLink('#/policy', 'book', 'Company policy'),
     navLink('#/rules', 'scale', 'Rules'),
@@ -291,6 +293,7 @@ function adminNav(r) {
     sec('Management'),
     navLink('#/admin', 'overview', 'Overview'),
     navLink('#/admin/staff', 'users', 'Staff'),
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/guarantors', 'shield', 'Guarantors') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/activity', 'chart', 'Staff activity') : null,
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
     any('super_admin', 'admin', 'finance') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
@@ -407,7 +410,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -638,7 +641,10 @@ async function showGate(code, message = '') {
     if (code === 'profile_required') {
       mount(app, h('div', { class: 'auth-wrap profile-gate' }, h('div', { class: 'profile-gate-inner' },
         brandLogo({ width: 130, on: 'dark' }),
-        await profileForm({ first: true, onDone: () => { state.me = null; restart(); } }),
+        // First the profile, then the guarantors and the staff member's own signed undertaking.
+        (await api('GET', '/api/me/profile-form', undefined, { gate: false })).missing.length
+          ? await profileForm({ first: true, onDone: () => { state.me = null; restart(); } })
+          : await guarantorsPage({ gate: true, onDone: () => { state.me = null; restart(); } }),
         h('p', { class: 'small', style: { textAlign: 'center' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
       return true;
     }

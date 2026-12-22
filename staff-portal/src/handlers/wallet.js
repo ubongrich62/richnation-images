@@ -163,7 +163,7 @@ export async function requestWithdrawal(request, env, ctx) {
   if (res[0].meta.changes !== 1) throw bad('You already have a withdrawal in progress, or your balance is not enough.');
   const wid = res[0].meta.last_row_id;
   await audit(env, ctx, 'withdrawal.request', 'withdrawal', wid, { amount });
-  await notify(env, await approverIds(env), 'Withdrawal request', `${u.full_name} requested ${koboToNaira(amount)}.`, '#/admin/withdrawals');
+  await notify(env, await approverIds(env), 'Withdrawal request', `${u.full_name} requested ${koboToNaira(amount)}.\nPay to: ${u.bank_account_name}, ${u.bank_name}, account ${u.bank_account_no}.`, '#/admin/withdrawals?open=' + wid);
   return json({ ok: true, id: wid });
 }
 
@@ -319,8 +319,9 @@ export async function approveWithdrawal(request, env, ctx) {
   ]);
   if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
   if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
-  else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals');
-  return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed });
+  else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals?open=' + id);
+  const auto = done ? await autoPay(env, ctx, id) : null;
+  return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed, auto });
 }
 
 export async function rejectWithdrawal(request, env, ctx) {
@@ -362,7 +363,8 @@ export async function markPaid(request, env, ctx) {
 // ---------- Paystack ----------
 async function paystack(env, path, method = 'GET', body) {
   if (!env.PAYSTACK_SECRET_KEY) throw bad('Paystack is not connected. Add the PAYSTACK_SECRET_KEY secret first.');
-  const res = await fetch('https://api.paystack.co' + path, {
+  const api = env.DEV_AUTH_BYPASS === 'true' && env.PAYSTACK_API_URL ? env.PAYSTACK_API_URL : 'https://api.paystack.co';
+  const res = await fetch(api + path, {
     method,
     headers: { authorization: 'Bearer ' + env.PAYSTACK_SECRET_KEY, 'content-type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
@@ -386,12 +388,9 @@ export async function listBanks(request, env) {
   return resp;
 }
 
-export async function payWithPaystack(request, env, ctx) {
-  await needMoneyApprover(env, ctx.user);
-  await requirePin(env, ctx, request);
-  const id = int(ctx.params.id, { min: 1 });
-  const w = await loadWd(env, ctx, id);
-  if (w.status !== 'approved') throw bad('Only approved withdrawals can be paid.');
+// Sends an approved withdrawal through Paystack. Used by the Pay button and by automatic payments.
+async function sendByPaystack(env, ctx, w) {
+  const id = w.id;
   const bank = JSON.parse(w.bank_snapshot);
   if (!bank.bank_code) throw bad('This staff member has no bank code saved. Ask HR to update their bank details, or pay manually.');
   const staff = await env.DB.prepare('SELECT paystack_recipient FROM staff WHERE id = ?').bind(w.staff_id).first();
@@ -416,11 +415,38 @@ export async function payWithPaystack(request, env, ctx) {
       await env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ?").bind(id).run();
       await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
     }
-    return json({ ok: true, paystack_status: t.status, reference });
+    return { paystack_status: t.status, reference };
   } catch (e) {
     await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind('Paystack error: ' + e.message, id).run();
     await audit(env, ctx, 'withdrawal.paystack_failed', 'withdrawal', id, e.message);
     throw e;
+  }
+}
+
+export async function payWithPaystack(request, env, ctx) {
+  await needMoneyApprover(env, ctx.user);
+  await requirePin(env, ctx, request);
+  const id = int(ctx.params.id, { min: 1 });
+  const w = await loadWd(env, ctx, id);
+  if (w.status !== 'approved') throw bad('Only approved withdrawals can be paid.');
+  return json({ ok: true, ...(await sendByPaystack(env, ctx, w)) });
+}
+
+// Automatic payment once fully approved, within the daily limit. Failures leave it approved for a person to pay.
+async function autoPay(env, ctx, id) {
+  const settings = await getSettings(env);
+  if (settings.auto_pay !== '1' || !env.PAYSTACK_SECRET_KEY) return null;
+  const w = await env.DB.prepare('SELECT * FROM withdrawals WHERE id = ?').bind(id).first();
+  // Lagos time is UTC+1: "today" starts at midnight in Lagos.
+  const today = await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS n FROM withdrawals WHERE method = 'paystack' AND status IN ('processing','paid') AND date(COALESCE(paid_at, decided_at), '+1 hour') = date('now', '+1 hour')").first();
+  if (today.n + w.amount_kobo > Number(settings.auto_pay_daily_limit_kobo)) {
+    await notify(env, await approverIds(env), 'Pay this withdrawal by hand', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) was not sent automatically because today's automatic limit of ${koboToNaira(Number(settings.auto_pay_daily_limit_kobo))} would be passed.`, '#/admin/withdrawals?open=' + id);
+    return { auto: 'limit' };
+  }
+  try { return { auto: 'sent', ...(await sendByPaystack(env, ctx, w)) }; }
+  catch (e) {
+    await notify(env, await approverIds(env), 'Automatic payment failed', `Withdrawal #${id} could not be sent by Paystack: ${e.message}. Retry or pay by hand.`, '#/admin/withdrawals?open=' + id);
+    return { auto: 'failed' };
   }
 }
 
