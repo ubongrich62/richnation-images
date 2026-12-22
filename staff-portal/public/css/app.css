@@ -1140,3 +1140,5 @@ main#main { padding-bottom: 96px; }
 .wd-receive { margin: 10px 0 4px; padding: 14px 16px; border-radius: 14px; background: rgba(253,90,2,.08); border: 1px solid rgba(253,90,2,.35); }
 .wd-receive-label { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted, #999); }
 .wd-receive-amount { font-size: 1.7rem; font-weight: 800; color: #FD5A02; margin: 2px 0; }
+.accounts .account-card .label { display: flex; align-items: center; gap: 6px; }
+.accounts .account-card .value { font-size: 1.9rem; }

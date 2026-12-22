@@ -112,14 +112,16 @@ CREATE TABLE IF NOT EXISTS ledger (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   staff_id INTEGER NOT NULL REFERENCES staff(id),
   amount_kobo INTEGER NOT NULL,          -- positive = money in, negative = money out
-  kind TEXT NOT NULL,                    -- payment | withdrawal | withdrawal_reversal | adjustment
+  kind TEXT NOT NULL,                    -- payment | withdrawal | withdrawal_reversal | adjustment | salary_release
   description TEXT NOT NULL DEFAULT '',
   ref_type TEXT,
   ref_id INTEGER,
   created_by INTEGER REFERENCES staff(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  account TEXT NOT NULL DEFAULT 'wallet'  -- wallet (can be withdrawn) | salary (waits until Management release it)
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_staff ON ledger(staff_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ledger_account ON ledger(staff_id, account);
 
 -- Money management wants to pay a staff member. Lands in the wallet only after approval.
 CREATE TABLE IF NOT EXISTS payments (
@@ -437,11 +439,12 @@ BEGIN SELECT RAISE(ABORT, 'audit rows cannot be deleted'); END;
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   staff_id INTEGER NOT NULL REFERENCES staff(id),
-  endpoint TEXT NOT NULL UNIQUE,
+  endpoint TEXT NOT NULL,
   p256dh TEXT NOT NULL,
   auth TEXT NOT NULL,
   device TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (endpoint, staff_id)        -- one phone can serve several accounts (e.g. Staff and Management apps)
 );
 CREATE INDEX IF NOT EXISTS idx_push_staff ON push_subscriptions(staff_id);
 

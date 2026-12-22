@@ -80,6 +80,8 @@ const R = [
   ['GET', '/api/wallet', wallet.myWallet],
   ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
   ['GET', '/api/banks', wallet.listBanks],
+  ['GET', '/api/admin/salary', wallet.salaryAccounts],
+  ['POST', '/api/admin/salary/release', wallet.releaseSalary],
 
   // discipline
   ['GET', '/api/rules', disc.listRules],

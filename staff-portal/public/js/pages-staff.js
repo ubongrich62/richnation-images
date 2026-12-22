@@ -107,7 +107,7 @@ function earningsPanel(d) {
       h('a', { class: 'btn secondary block', href: '#/wallet' }, 'View payment activity'),
       canWithdraw ? h('a', { class: 'btn block', href: '#/wallet?withdraw=1' }, icon('bank'), 'Withdraw now') : null),
     h('div', { class: 'earn-stats' },
-      [['Wallet balance', d.balance_kobo], ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
+      [['Wallet', d.balance_kobo], ['Salary account', d.salary_kobo || 0], ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
         .map(([l, k]) => h('div', { class: 'earn-stat' }, h('span', null, l), h('strong', null, money(k, { naira: false }))))),
     h('div', { class: 'earn-grid' },
       h('div', null, h('h3', null, 'Last six months'), chart),
@@ -341,8 +341,13 @@ async function walletPage({ query } = {}) {
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can be paid (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'A payment to your bank is in progress. You can request another once it is finished.') : null,
     payday,
-    h('div', { class: 'grid grid-3' },
-      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, money(w.balance_kobo)),
+    h('div', { class: 'grid grid-2 accounts' },
+      h('div', { class: 'stat account-card' }, h('div', { class: 'label' }, icon('cash'), ' Salary account'), h('div', { class: 'value' }, money(w.salary_kobo || 0)),
+        h('div', { class: 'sub' }, 'Your approved salary. It moves to your Wallet when Management release salaries.')),
+      h('div', { class: 'stat accent account-card' }, h('div', { class: 'label' }, icon('wallet'), ' Wallet'), h('div', { class: 'value' }, money(w.balance_kobo)),
+        h('div', { class: 'sub' }, 'Ready to withdraw to your bank account.'))),
+    h('div', { class: 'grid grid-3', style: { marginTop: '16px' } },
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawal minimum'), h('div', { class: 'value' }, money(w.min_withdrawal_kobo)),
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: Math.min(100, (w.balance_kobo / w.min_withdrawal_kobo) * 100) + '%' } })),
         moneyLine(w.pay_type === 'performance'
           ? (w.balance_kobo >= w.min_withdrawal_kobo ? 'You have reached the minimum.' : 'Performance pay builds up here until it reaches {' + w.min_withdrawal_kobo + '}.')
@@ -366,6 +371,7 @@ async function walletPage({ query } = {}) {
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
       { label: 'Description', render: (x) => cleanDesc(x.description) },
+      { label: 'Account', render: (x) => (x.account === 'salary' ? 'Salary' : 'Wallet') },
       { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, money(x.amount_kobo)) : '') },
       { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, money(-x.amount_kobo)) : '') },
     ], w.ledger, { empty: 'No money movements yet.' }));

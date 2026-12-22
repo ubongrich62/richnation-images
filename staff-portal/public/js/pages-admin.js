@@ -433,8 +433,28 @@ function withdrawalDetails(w, actions) {
     h('div', { onclick: () => setTimeout(() => m.close(), 0) }, actions(w))));
 }
 
+// Salary accounts: approved salary waits here until an approver releases it into the person's Wallet.
+async function salaryAccountsView(tabRow, head) {
+  const r = await get('/api/admin/salary');
+  const release = async (body, what) => {
+    if (!(await confirmBox('Release salary', `Move ${what} into the Wallet? Staff can then withdraw it.`))) return;
+    const x = await act(() => post('/api/admin/salary/release', body));
+    if (x) { toast(`Salary released for ${x.released.length} staff member${x.released.length === 1 ? '' : 's'}.${x.skipped_self ? ' Your own salary must be released by another approver.' : ''}`, 'success'); rerender(); }
+  };
+  const others = r.items.filter((x) => x.id !== r.me);
+  return h('div', null, head(others.length ? h('button', { class: 'btn', onclick: () => release({ all: true }, `${naira(others.reduce((a, x) => a + x.salary_kobo, 0))} salary for ${others.length} staff member${others.length === 1 ? '' : 's'}`) }, icon('send'), 'Release all salaries') : null), tabRow,
+    h('div', { class: 'alert info' }, `Approved salary waits in each person’s Salary account. Release it to move it into their Wallet. Total waiting: ${naira(r.total_kobo)}.`),
+    table([
+      { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, x.staff_no)) },
+      { label: 'Salary account', right: true, render: (x) => h('strong', null, naira(x.salary_kobo)) },
+      { label: '', render: (x) => (x.id === r.me ? h('span', { class: 'small muted' }, 'Your own salary') : h('button', { class: 'btn sm', onclick: (e) => { e.stopPropagation(); release({ staff_ids: [x.id] }, `${naira(x.salary_kobo)} for ${x.full_name}`); } }, 'Release')) },
+    ], r.items, { empty: 'No salary is waiting to be released.' }));
+}
+
 async function withdrawalsPage({ query }) {
   const tab = query.get('tab') || 'open';
+  const tabRow = () => tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=salary', 'Salary accounts'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab);
+  if (tab === 'salary') return salaryAccountsView(tabRow(), (btn) => pageHead('Withdrawals', btn));
   const r = await get('/api/admin/withdrawals?status=' + tab);
   setTimeout(() => { const w = r.items.find((x) => String(x.id) === query.get('open')); if (w) withdrawalDetails(w, actions); }, 0);
   const paystack = state.me.paystack_enabled;
@@ -458,7 +478,7 @@ async function withdrawalsPage({ query }) {
     if (x) { toast(`${x.paid.length} payout(s) created${x.carried.length ? `, ${x.carried.length} carried over` : ''}.`, 'success'); rerender(); }
   } }, icon('bank'), 'Run payday now') : null;
   return h('div', null, pageHead('Withdrawals', runPayday),
-    tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab),
+    tabRow(),
     tab === 'open' ? h('div', { class: 'alert info' }, `${r.owner_only ? 'Only the Super Admin approves withdrawals.' : r.normal_needed === r.big_needed ? `Each withdrawal needs ${r.normal_needed === 1 ? 'one approval' : r.normal_needed + ' approvals from different people'}.` : `Withdrawals need ${r.normal_needed} approval(s); ${naira(r.dual_approval_kobo)} or more need ${r.big_needed} from different people.`} ${paystack ? 'Paystack is connected.' : 'Paystack is not connected — pay by bank transfer and mark as paid.'}`) : null,
     table([
       { label: 'Staff', render: (w) => h('div', null, h('strong', null, w.full_name), h('div', { class: 'small muted' }, w.staff_no)) },

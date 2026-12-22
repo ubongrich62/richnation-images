@@ -15,10 +15,10 @@ export async function pushSubscribe(request, env, ctx) {
   const p256dh = str(b.keys?.p256dh, { min: 80, max: 120, name: 'Key' });
   const auth = str(b.keys?.auth, { min: 16, max: 40, name: 'Key' });
   const device = str(b.device, { max: 80 });
-  // One device belongs to whoever logged in on it last.
+  // A phone gets notifications for each account signed in on it; signing out removes only that account.
   await env.DB.prepare(
     `INSERT INTO push_subscriptions (staff_id, endpoint, p256dh, auth, device) VALUES (?,?,?,?,?)
-     ON CONFLICT(endpoint) DO UPDATE SET staff_id = excluded.staff_id, p256dh = excluded.p256dh, auth = excluded.auth, device = excluded.device`
+     ON CONFLICT(endpoint, staff_id) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, device = excluded.device`
   ).bind(ctx.user.id, endpoint, p256dh, auth, device).run();
   return json({ ok: true });
 }

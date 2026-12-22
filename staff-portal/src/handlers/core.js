@@ -7,7 +7,7 @@ import { fxForUser, SALARY_EDITORS, payNotice } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
-  audit, auditStmt, notify, getSettings, minWithdrawalFor, balanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
+  audit, auditStmt, notify, getSettings, minWithdrawalFor, balanceOf, salaryBalanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
   encryptText,
 } from '../lib.js';
 import { sanitizeHtml } from '../sanitize.js';
@@ -233,6 +233,7 @@ export async function dashboard(request, env, ctx) {
   const u = ctx.user;
   return json({
     balance_kobo: bal,
+    salary_kobo: await salaryBalanceOf(env, id),
     pending_payments_kobo: pendingPay.s,
     pending_payments_count: pendingPay.n,
     withdrawals_in_progress_kobo: pendingWd.s,

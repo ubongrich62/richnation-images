@@ -252,8 +252,13 @@ export async function getSettings(env) {
   return s;
 }
 
+// The Wallet: what the person can withdraw. (Salary waits in the Salary account until it is released.)
+export async function salaryBalanceOf(env, staffId) {
+  return (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS bal FROM ledger WHERE staff_id = ? AND account = 'salary'").bind(staffId).first()).bal;
+}
+
 export async function balanceOf(env, staffId) {
-  const row = await env.DB.prepare('SELECT COALESCE(SUM(amount_kobo),0) AS bal FROM ledger WHERE staff_id = ?')
+  const row = await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS bal FROM ledger WHERE staff_id = ? AND account = 'wallet'")
     .bind(staffId)
     .first();
   return row.bal;

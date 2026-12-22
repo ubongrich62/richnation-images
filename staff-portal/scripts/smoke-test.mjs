@@ -373,6 +373,11 @@ let got = inbox.push.find((x) => x.path === '/push/ada');
 ok(got && got.headers['content-encoding'] === 'aes128gcm', 'push delivered encrypted');
 ok(got && checkVapid(got.headers.authorization, VAPID_PUB), 'push signed with the portal key');
 let msg = got && decrypt(phone, got.body); ok(msg?.title === 'Notifications are on', 'phone can decrypt the push', JSON.stringify(msg));
+r = await call(O, 'POST', '/api/push/subscribe', { endpoint: 'http://127.0.0.1:8790/push/ada', keys: phone.keys, device: 'Same phone, Management app' }); ok(r.s === 200, 'the same phone also registered for a second account', r.s);
+inbox.push.length = 0; await call(A, 'POST', '/api/push/test'); await call(O, 'POST', '/api/push/test'); await wait(800);
+ok(inbox.push.filter((x) => x.path === '/push/ada').length === 2, 'one phone gets notifications for both accounts', inbox.push.length);
+await call(O, 'POST', '/api/push/unsubscribe', { endpoint: 'http://127.0.0.1:8790/push/ada' });
+inbox.push.length = 0; await call(A, 'POST', '/api/push/test'); await wait(800); ok(inbox.push.some((x) => x.path === '/push/ada'), 'signing out one account keeps the other’s notifications');
 const oldPhone = newBrowser();
 r = await call(F, 'POST', '/api/push/subscribe', { endpoint: 'http://127.0.0.1:8790/push/gone', keys: oldPhone.keys });
 await call(F, 'POST', '/api/push/test'); await wait(800);
@@ -638,5 +643,23 @@ r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }); await cal
 r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'unlocked again', r.s);
 fake.close();
 
+
+console.log('Salary account and Wallet');
+{
+  const before = (await call(A, 'GET', '/api/wallet')).j;
+  let x = await call(F, 'POST', '/api/admin/payments', { category: 'salary', period: 'Test salary', items: [{ staff_id: a.id, amount: '1000' }] });
+  ok(x.s === 200, 'salary entered', JSON.stringify(x.j));
+  const pid = x.j.id || x.j.ids?.[0];
+  x = await call(O, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true });
+  ok(x.s === 200, 'salary approved', JSON.stringify(x.j));
+  let w = (await call(A, 'GET', '/api/wallet')).j;
+  ok(w.salary_kobo - (before.salary_kobo || 0) === 100000 && w.balance_kobo === before.balance_kobo, 'approved salary waits in the Salary account, not the Wallet', JSON.stringify([w.salary_kobo, w.balance_kobo, before.balance_kobo]));
+  x = await call(O, 'GET', '/api/admin/salary'); ok(x.j.items.some((i) => i.id === a.id && i.salary_kobo >= 100000), 'Management see the Salary accounts', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [a.id] }); ok(x.s === 200 && x.j.released.length === 1, 'salary released', JSON.stringify(x.j));
+  w = (await call(A, 'GET', '/api/wallet')).j;
+  ok(w.salary_kobo === 0 && w.balance_kobo - before.balance_kobo === 100000 + (before.salary_kobo || 0), 'released salary is now in the Wallet', JSON.stringify([w.salary_kobo, w.balance_kobo]));
+  x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [a.id] }); ok(x.s === 200 && x.j.released.length === 0, 'nothing is released twice', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => n.title === 'Salary released'), 'staff told the salary is in their Wallet');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

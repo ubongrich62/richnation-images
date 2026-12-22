@@ -67,8 +67,9 @@ export async function unsubscribePush() {
     const r = reg || (await navigator.serviceWorker.getRegistration());
     const sub = await r?.pushManager.getSubscription();
     if (!sub) return;
+    // Only this account stops getting notifications here: the phone's connection is shared with any other
+    // account signed in on it (for example the Management app), so it is kept.
     await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }, { gate: false }).catch(() => {});
-    await sub.unsubscribe().catch(() => {});
   } catch { /* not important */ }
 }
 
