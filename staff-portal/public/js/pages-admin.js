@@ -308,11 +308,11 @@ async function reviewPage({ params }) {
   const rating = starInput(0);
   const note = h('textarea', { rows: 3, placeholder: 'Comment for the staff member (required when returning or rejecting)' });
   const canPay = hasRole('super_admin', 'admin', 'finance');
-  const pay = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '₦ amount (optional)' });
+  const pay = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', placeholder: '₦ amount (optional)', title: 'Performance pay. Added to their Wallet silently once the payment is approved.' });
   const decide = async (decision) => {
     if (decision === 'approve' && !rating.getValue()) return toast('Please give a 1–5 star rating.', 'error');
     const amount = decision === 'approve' && canPay ? pay.value : '';
-    if (amount && !(await confirmBox('Approve and pay', `Approve this report and add ${naira(Math.round(Number(amount) * 100))} to ${report.full_name}’s wallet? The payment still needs approval before it lands.`, { okText: 'Approve and pay' }))) return;
+    if (amount && !(await confirmBox('Approve and pay', `Approve this report and add ${naira(Math.round(Number(amount) * 100))} to ${report.full_name}’s wallet? Once the payment is approved it is added silently: they only see their earnings go up, with no message.`, { okText: 'Approve and pay' }))) return;
     const x = await act(() => post(`/api/admin/reports/${report.id}/review`, { decision, rating: rating.getValue(), note: note.value, pay_amount: amount || null }));
     if (x) { toast(x.payment_id ? 'Report approved. The payment is waiting for approval.' : 'Decision saved.', 'success'); go('#/admin/reports'); }
   };

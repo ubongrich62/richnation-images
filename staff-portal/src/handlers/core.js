@@ -204,7 +204,7 @@ export async function dashboard(request, env, ctx) {
   const today = new Date(Date.now() + 3600e3).toISOString().slice(0, 10);
   const [bal, pendingPay, pendingWd, strikes, reportToday, unreadN, ann, leave, tasks] = await Promise.all([
     balanceOf(env, id),
-    env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s, COUNT(*) AS n FROM payments WHERE staff_id = ? AND status = 'pending'").bind(id).first(),
+    env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s, COUNT(*) AS n FROM payments WHERE staff_id = ? AND status = 'pending' AND category != 'performance'").bind(id).first(),
     env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing')").bind(id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM strikes WHERE staff_id = ? AND status IN ('active','appealed')").bind(id).first(),
     env.DB.prepare("SELECT status FROM reports WHERE staff_id = ? AND type = 'daily' AND period = ? AND status != 'rejected' ORDER BY id DESC LIMIT 1").bind(id, today).first(),
@@ -225,7 +225,7 @@ export async function dashboard(request, env, ctx) {
   const [earn, wd, pendList, openWd, activity] = await env.DB.batch([
     env.DB.prepare(`SELECT ${lagosMonth} AS m, SUM(amount_kobo) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' GROUP BY m`).bind(id),
     env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS total, COALESCE(SUM(CASE WHEN strftime('%Y-%m', datetime(COALESCE(paid_at, created_at), '+1 hour')) = ? THEN amount_kobo END),0) AS month, COUNT(*) AS n FROM withdrawals WHERE staff_id = ? AND status = 'paid'`).bind(month, id),
-    env.DB.prepare("SELECT amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 3").bind(id),
+    env.DB.prepare("SELECT amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' AND category != 'performance' ORDER BY id DESC LIMIT 3").bind(id),
     env.DB.prepare("SELECT amount_kobo, status, created_at FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing') ORDER BY id DESC LIMIT 1").bind(id),
     env.DB.prepare('SELECT amount_kobo, kind, description, created_at FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 8').bind(id),
   ]);

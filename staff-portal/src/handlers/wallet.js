@@ -102,7 +102,7 @@ export async function myWallet(request, env, ctx) {
   const id = ctx.user.id;
   const [bal, pending, ledger, wds, settings] = await Promise.all([
     balanceOf(env, id),
-    env.DB.prepare("SELECT id, amount_kobo, category, period, note, created_at, fx_currency, fx_amount, fx_rate FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC").bind(id).all(),
+    env.DB.prepare("SELECT id, amount_kobo, category, period, note, created_at, fx_currency, fx_amount, fx_rate FROM payments WHERE staff_id = ? AND status = 'pending' AND category != 'performance' ORDER BY id DESC").bind(id).all(),
     env.DB.prepare('SELECT id, amount_kobo, kind, description, created_at, account FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 100').bind(id).all(),
     env.DB.prepare('SELECT id, amount_kobo, status, method, paid_ref, note, created_at, decided_at, paid_at FROM withdrawals WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
     getSettings(env),
@@ -179,7 +179,8 @@ export async function enterWorkPayment(env, ctx, staffId, kobo, category, period
   await audit(env, ctx, 'payment.create', 'payment', id, { category, source, amount: kobo });
   const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id && x !== staffId);
   await notify(env, approvers, 'Payment waiting for approval', `${koboToNaira(kobo)} for ${s.full_name} (${note.slice(0, 80)}), entered by ${ctx.user.full_name}.`, '#/admin/payments');
-  await notify(env, staffId, 'Payment on the way', `${await moneyFor(env, staffId, kobo)} for ${note.slice(0, 80)} is waiting for approval.`, '#/wallet');
+  // Performance pay is added silently: the staff member just sees their earnings go up once it is approved.
+  if (category !== 'performance') await notify(env, staffId, 'Payment on the way', `${await moneyFor(env, staffId, kobo)} for ${note.slice(0, 80)} is waiting for approval.`, '#/wallet');
   return id;
 }
 
@@ -214,7 +215,7 @@ export async function createPayment(request, env, ctx) {
   const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id);
   await notify(env, approvers, 'Payments waiting for approval', `${created.length} ${category} payment(s) entered by ${ctx.user.full_name}.`, '#/admin/payments');
   const staffIds = items.map((i) => Number(i.staff_id));
-  await notify(env, staffIds, 'Payment on the way', `A ${category} payment has been entered and is waiting for approval.`, '#/wallet');
+  if (category !== 'performance') await notify(env, staffIds, 'Payment on the way', `A ${category} payment has been entered and is waiting for approval.`, '#/wallet');
   return json({ ok: true, ids: created });
 }
 
@@ -266,7 +267,7 @@ export async function decidePayment(request, env, ctx) {
     stmts.push(env.DB.prepare(
       `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account)
        SELECT staff_id, amount_kobo, 'payment', ? , 'payment', id, ?, ? FROM payments WHERE id = ? AND status = 'pending'`
-    ).bind(`${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.fx_currency ? ` [${p.fx_currency} ${Number(p.fx_amount).toLocaleString('en-US')} at ₦${Number(p.fx_rate).toLocaleString('en-US')}]` : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, p.category === 'salary' ? 'salary' : 'wallet', id));
+    ).bind(p.category === 'performance' ? `Performance earnings${p.period ? ' — ' + p.period : ''}` : `${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.fx_currency ? ` [${p.fx_currency} ${Number(p.fx_amount).toLocaleString('en-US')} at ₦${Number(p.fx_rate).toLocaleString('en-US')}]` : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, p.category === 'salary' ? 'salary' : 'wallet', id));
   }
   stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, approvals = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
     .bind(approve ? 'approved' : 'rejected', ctx.user.id, JSON.stringify(approvals), note, id));
@@ -274,7 +275,7 @@ export async function decidePayment(request, env, ctx) {
   const res = await env.DB.batch(stmts);
   if (res[approve ? 1 : 0].meta.changes !== 1) throw bad('This payment has already been decided.');
   const toSalary = p.category === 'salary';
-  await notify(env, p.staff_id, approve ? (toSalary ? 'Salary added to your Salary account' : 'Money added to your wallet') : 'Payment not approved',
+  if (p.category !== 'performance') await notify(env, p.staff_id, approve ? (toSalary ? 'Salary added to your Salary account' : 'Money added to your wallet') : 'Payment not approved',
     approve ? (toSalary ? `${await moneyFor(env, p.staff_id, p.amount_kobo)} salary is in your Salary account. It moves to your Wallet when Management release salaries.` : `${await moneyFor(env, p.staff_id, p.amount_kobo)} (${p.category}) is now in your wallet.`) : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
   return json({ ok: true, status: approve ? 'approved' : 'rejected', approvals: approvals.length, needed });
 }

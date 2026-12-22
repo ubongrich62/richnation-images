@@ -549,7 +549,7 @@ r = await call(M, 'POST', `/api/admin/reports/${mrid}/review`, { decision: 'appr
 r = await call(M, 'POST', `/api/admin/reports/${mrid}/review`, { decision: 'approve', rating: 5, note: 'Great month', pay_amount: '25000' }); ok(r.s === 200 && r.j.payment_id, 'approving a report can top up the wallet', JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/admin/payments'); wp = r.j.items.find((x) => x.id === r.j.items.find((y) => y.source === 'report:' + mrid)?.id);
 ok(wp && wp.amount_kobo === 2500000 && wp.category === 'performance', 'report pay entered as performance pay', JSON.stringify(wp));
-r = await call(A, 'GET', '/api/wallet'); ok(r.j.pending_payments.some((x) => x.amount_kobo === 2500000), 'staff see the report pay waiting on their dashboard');
+r = await call(A, 'GET', '/api/wallet'); ok(!r.j.pending_payments.some((x) => x.amount_kobo === 2500000), 'report pay is not shown to staff while it waits (added silently)');
 
 console.log('Currency rules');
 r = await call(A, 'GET', '/api/fx'); ok(r.j.can_choose === true && r.j.must_choose === false && r.j.mine === 'USD', 'Ada already chose dollars, so no pop-up', JSON.stringify([r.j.can_choose, r.j.must_choose, r.j.mine]));
@@ -660,6 +660,21 @@ console.log('Salary account and Wallet');
   ok(w.salary_kobo === 0 && w.balance_kobo - before.balance_kobo === 100000 + (before.salary_kobo || 0), 'released salary is now in the Wallet', JSON.stringify([w.salary_kobo, w.balance_kobo]));
   x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [a.id] }); ok(x.s === 200 && x.j.released.length === 0, 'nothing is released twice', JSON.stringify(x.j));
   x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => n.title === 'Salary released'), 'staff told the salary is in their Wallet');
+}
+console.log('Silent performance pay');
+{
+  const before = (await call(A, 'GET', '/api/wallet')).j;
+  const topBefore = ((await call(A, 'GET', '/api/notifications')).j.items || [])[0]?.id;
+  let x = await call(F, 'POST', '/api/admin/payments', { category: 'performance', period: '2026-12-21', items: [{ staff_id: a.id, amount: '700' }] });
+  const pid = x.j.ids?.[0]; ok(pid, 'performance pay entered');
+  let w = (await call(A, 'GET', '/api/wallet')).j;
+  ok(!w.pending_payments.some((p) => p.id === pid), 'staff do not see performance pay waiting');
+  x = await call(O, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(x.s === 200, 'performance pay approved', JSON.stringify(x.j));
+  w = (await call(A, 'GET', '/api/wallet')).j;
+  ok(w.balance_kobo - before.balance_kobo === 70000, 'balance went up', JSON.stringify([w.balance_kobo, before.balance_kobo]));
+  ok(w.ledger[0].description === 'Performance earnings — 2026-12-21', 'statement just says Performance earnings', w.ledger[0].description);
+  const items = (await call(A, 'GET', '/api/notifications')).j.items || [];
+  ok(items[0]?.id === topBefore, 'staff get no message about it', items.slice(0, 2).map((n) => n.title).join(', '));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
