@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS staff (
   password_updated_at TEXT,
   chat_prefs TEXT,                       -- JSON: the person's own chat colour, wallpaper and sounds
   last_seen_at TEXT,
+  view_currency TEXT NOT NULL DEFAULT 'NGN',  -- currency the person chose to see their earnings in (pay is always in Naira)
+  salary_amount REAL,                    -- monthly salary, in salary_currency (set by Management)
+  salary_currency TEXT NOT NULL DEFAULT 'NGN',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
@@ -116,6 +119,9 @@ CREATE TABLE IF NOT EXISTS payments (
   created_by INTEGER NOT NULL REFERENCES staff(id),
   approved_by INTEGER REFERENCES staff(id),
   approvals TEXT NOT NULL DEFAULT '[]', -- ids of everyone who approved (some payments need more than one)
+  fx_currency TEXT,                      -- when entered in another currency: that currency, amount and the rate used
+  fx_amount REAL,
+  fx_rate REAL,
   decision_note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT
@@ -485,3 +491,13 @@ CREATE TABLE IF NOT EXISTS staff_activity (
 );
 CREATE INDEX IF NOT EXISTS idx_activity_staff ON staff_activity(staff_id, id);
 CREATE INDEX IF NOT EXISTS idx_activity_time ON staff_activity(created_at);
+
+-- Parallel-market exchange rates entered by Management (Naira for 1 unit). Newest row per currency is the current rate.
+CREATE TABLE IF NOT EXISTS fx_rates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  currency TEXT NOT NULL,
+  naira_per_unit REAL NOT NULL,
+  set_by INTEGER NOT NULL REFERENCES staff(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_fx_rates ON fx_rates(currency, id);

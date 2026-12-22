@@ -8,6 +8,7 @@ import * as core from './handlers/core.js';
 import * as approvals from './handlers/approvals.js';
 import * as activity from './handlers/activity.js';
 import * as look from './handlers/look.js';
+import * as fx from './handlers/fx.js';
 import * as chatlook from './handlers/chatlook.js';
 import * as reports from './handlers/reports.js';
 import * as wallet from './handlers/wallet.js';
@@ -133,6 +134,12 @@ const R = [
   ['GET', '/api/admin/activity', activity.overview],
   ['GET', '/api/admin/activity/:id', activity.person],
   ['PUT', '/api/admin/look', look.saveLook],
+  ['GET', '/api/fx', fx.getFx],
+  ['PUT', '/api/me/currency', fx.setMyCurrency],
+  ['GET', '/api/admin/fx', fx.listRates],
+  ['PUT', '/api/admin/fx', fx.saveRates],
+  ['PUT', '/api/admin/staff/:id/salary', fx.setSalary],
+  ['GET', '/api/admin/salaries', fx.listSalaries],
   ['GET', '/api/admin/approval-rules', approvals.getApprovalRules],
   ['PUT', '/api/admin/approval-rules', approvals.saveApprovalRules],
   ['POST', '/api/admin/policy', core.publishPolicy],

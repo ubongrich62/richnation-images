@@ -1,6 +1,7 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
+import { fxForClient, SALARY_EDITORS } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
@@ -114,6 +115,8 @@ export async function me(request, env, ctx) {
     ai_enabled: !!env.AI,
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
     can_approve_money: MANAGEMENT.includes(u.role) ? await canApproveMoney(env, u) : false,
+    fx: { ...(await fxForClient(env)), mine: u.view_currency || 'NGN' },
+    salary: u.salary_amount ? { amount: u.salary_amount, currency: u.salary_currency } : null,
   });
 }
 
@@ -316,6 +319,11 @@ export async function getStaff(request, env, ctx) {
   if (can(ctx.user, 'manageStaff') || (await canApproveMoney(env, ctx.user))) {
     out.bank_account_no = s.bank_account_no;
     out.bank_change_request = s.bank_change_pending ? JSON.parse(s.bank_change_pending) : null;
+  }
+  if (SALARY_EDITORS.includes(ctx.user.role)) {
+    out.salary_amount = s.salary_amount;
+    out.salary_currency = s.salary_currency || 'NGN';
+    out.can_edit_salary = s.role !== 'super_admin' || ctx.user.role === 'super_admin';
   }
   if (can(ctx.user, 'manageStaff')) {
     out.must_change_password = !!s.must_change_password;

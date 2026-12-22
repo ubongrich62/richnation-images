@@ -4,6 +4,7 @@ import {
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
+import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
@@ -171,11 +172,35 @@ async function staffDetail({ params }) {
             r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, naira(r.balance_kobo))] : null,
             h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
+        salaryCard(s),
         security,
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
         h('div', { class: 'card' }, h('h3', null, 'Strike history'),
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
       canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null));
+}
+
+// Monthly salary, in any currency. It is converted at the rate of the day and paid in Naira.
+function salaryCard(s) {
+  if (s.salary_currency === undefined) return null;
+  const fx = fxState();
+  const codes = availableCurrencies();
+  if (s.salary_currency && !codes.includes(s.salary_currency)) codes.push(s.salary_currency);
+  const amt = h('input', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal', value: s.salary_amount ?? '', placeholder: 'Monthly amount', disabled: !s.can_edit_salary });
+  const cur = h('select', { disabled: !s.can_edit_salary }, codes.map((c) => h('option', { value: c, selected: c === (s.salary_currency || 'NGN') }, c)));
+  const out = h('div', { class: 'small muted salary-conv' });
+  const draw = () => {
+    const c = cur.value, v = Number(amt.value);
+    if (!v) { out.textContent = 'No salary set.'; return; }
+    if (c !== 'NGN' && !fx.rates[c]) { out.textContent = `No rate for ${c} yet.`; return; }
+    const kobo = toNairaKobo(v, c);
+    out.textContent = [naira(kobo), ...codes.filter((x) => x !== 'NGN' && x !== c && fx.rates[x]).map((x) => fmt(kobo / 100 / fx.rates[x], x))].join(' · ') + ' a month at today’s rates. Paid in Naira.';
+  };
+  amt.addEventListener('input', draw); cur.addEventListener('change', draw); draw();
+  return h('div', { class: 'card' }, h('h3', null, 'Salary'),
+    h('div', { class: 'salary-edit' }, amt, cur,
+      s.can_edit_salary ? h('button', { class: 'btn sm', onclick: async () => { if (await act(() => put(`/api/admin/staff/${s.id}/salary`, { amount: amt.value || null, currency: cur.value }), 'Salary saved.')) rerender(); } }, 'Save') : null),
+    out);
 }
 
 // Company policy: Super Admin and Management can view a staff member's current portal password.
@@ -283,7 +308,7 @@ async function paymentsPage({ query }) {
       { label: 'Staff', render: (p) => h('div', null, h('strong', null, p.full_name), h('div', { class: 'small muted' }, p.staff_no)) },
       { label: 'Type', render: (p) => cap(p.category) },
       { label: 'Period', key: 'period' },
-      { label: 'Amount', right: true, render: (p) => h('strong', null, naira(p.amount_kobo)) },
+      { label: 'Amount', right: true, render: (p) => h('div', null, h('strong', null, naira(p.amount_kobo)), p.fx_currency ? h('div', { class: 'small muted' }, `${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)}`) : null) },
       { label: 'Note', render: (p) => p.note || '—' },
       { label: 'Entered by', render: (p) => h('div', null, p.created_by_name, h('div', { class: 'small muted' }, fmtDate(p.created_at, true))) },
       tab === 'pending' && need > 1 ? { label: 'Approvals', render: (p) => `${p.approvals.length} of ${need}` } : null,
@@ -299,29 +324,46 @@ async function newPayment() {
   const cat = h('select', null, [['salary', 'Salary'], ['bonus', 'Bonus'], ['commission', 'Commission'], ['allowance', 'Allowance'], ['refund', 'Refund / reimbursement'], ['other', 'Other']].map(([v, l]) => h('option', { value: v }, l)));
   const period = h('input', { placeholder: 'e.g. December 2026', value: new Date().toLocaleString('en-GB', { month: 'long', year: 'numeric' }) });
   const note = h('input', { placeholder: 'Optional note shown to staff' });
+  const curList = availableCurrencies();
+  const cur = h('select', null, curList.map((c) => h('option', { value: c }, `${c} · ${currencyName(c)}`)));
+  const amtHead = h('th', null, 'Amount (₦)');
+  const totalLine = h('div', { class: 'small muted pay-total' });
   const rows = h('tbody');
+  const items = () => [...rows.children].map((tr) => ({ staff_id: tr.querySelector('select').value, amount: tr.querySelector('input').value })).filter((i) => i.staff_id && i.amount);
+  const sumNaira = () => items().reduce((a, i) => a + toNairaKobo(i.amount, cur.value), 0);
+  const drawTotal = () => {
+    const c = cur.value, n = items().length;
+    amtHead.textContent = `Amount (${c === 'NGN' ? '₦' : c})`;
+    rows.querySelectorAll('input').forEach((i) => { i.placeholder = `${c === 'NGN' ? '₦' : c} amount`; });
+    totalLine.textContent = n ? `Total ${naira(sumNaira())}${c !== 'NGN' ? ` (${fmt(items().reduce((a, i) => a + Number(i.amount), 0), c)} at ${naira(fxState().rates[c] * 100)} per ${c})` : ''} for ${n} staff. Staff are paid in Naira.` : '';
+  };
+  cur.addEventListener('change', drawTotal);
+  rows.addEventListener('input', drawTotal);
   const addRow = (staffId = '', amount = '') => {
     const sel = h('select', null, staffOptions(dir).map(([v, l]) => h('option', { value: v, selected: String(v) === String(staffId) }, l)));
     const amt = h('input', { type: 'number', min: '1', step: '0.01', placeholder: '₦ amount', value: amount });
     const tr = h('tr', null, h('td', null, sel), h('td', { style: { width: '170px' } }, amt), h('td', { style: { width: '40px' } }, h('button', { class: 'btn sm ghost', type: 'button', onclick: () => tr.remove() }, icon('x'))));
     rows.append(tr);
+    drawTotal();
   };
   addRow();
   const deptSel = h('select', { style: { width: 'auto' } }, h('option', { value: '' }, 'Add a whole department…'), d.departments.map((x) => h('option', { value: x.name }, x.name)));
   deptSel.addEventListener('change', () => { dir.filter((s) => s.department_name === deptSel.value).forEach((s) => addRow(s.id)); deptSel.value = ''; });
   const m = modal('New payment', h('div', null,
     h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Type'), cat), h('label', { class: 'field' }, h('span', null, 'Period'), period)),
-    h('label', { class: 'field' }, h('span', null, 'Note'), note),
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', null, 'Staff'), h('th', null, 'Amount (₦)'), h('th', null, ''))), rows)),
+    h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Note'), note),
+      curList.length > 1 ? h('label', { class: 'field' }, h('span', null, 'Currency of the amounts'), cur) : null),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', null, 'Staff'), amtHead, h('th', null, ''))), rows)),
+    totalLine,
     h('div', { class: 'actions', style: { margin: '10px 0' } }, h('button', { class: 'btn sm secondary', type: 'button', onclick: () => addRow() }, '+ Add staff'), deptSel),
     h('div', { class: 'alert info small' }, 'Payments go to "waiting for approval". A different authorised person (Finance or Super Admin) must approve before the money appears in the wallet.'),
     h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async (e) => {
-      const items = [...rows.children].map((tr) => ({ staff_id: tr.querySelector('select').value, amount: tr.querySelector('input').value })).filter((i) => i.staff_id && i.amount);
-      if (!items.length) return toast('Add at least one staff member and amount.', 'error');
-      const total = items.reduce((a, i) => a + Number(i.amount), 0);
-      if (!(await confirmBox('Confirm payments', `Enter ${items.length} ${cat.value} payment(s), total ₦${total.toLocaleString('en-NG')}, for approval?`))) return;
+      const list = items();
+      if (!list.length) return toast('Add at least one staff member and amount.', 'error');
+      const c = cur.value;
+      if (!(await confirmBox('Confirm payments', `Enter ${list.length} ${cat.value} payment(s), total ${naira(sumNaira())}${c !== 'NGN' ? ` (converted from ${c} at today’s rate)` : ''}, for approval?`))) return;
       e.target.disabled = true;
-      if (await act(() => post('/api/admin/payments', { category: cat.value, period: period.value, note: note.value, items }), 'Payments entered and sent for approval.')) { m.close(); go('#/admin/payments'); rerender(); }
+      if (await act(() => post('/api/admin/payments', { category: cat.value, period: period.value, note: note.value, currency: c, items: list }), 'Payments entered and sent for approval.')) { m.close(); go('#/admin/payments'); rerender(); }
       e.target.disabled = false;
     } }, 'Send for approval'))), { wide: true });
 }

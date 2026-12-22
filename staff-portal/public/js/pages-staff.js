@@ -5,6 +5,7 @@ import {
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
+import { money, moneyText, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
@@ -71,11 +72,11 @@ async function dashboard() {
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
     h('div', { class: 'grid grid-4' },
-      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Wallet balance'), h('div', { class: 'value' }, naira(d.balance_kobo)),
+      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Wallet balance'), h('div', { class: 'value' }, money(d.balance_kobo)),
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: pct + '%' } })),
         h('div', { class: 'sub' }, d.balance_kobo >= d.min_withdrawal_kobo ? 'You can withdraw now' : `${pct}% of ${naira(d.min_withdrawal_kobo)} minimum`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, naira(d.pending_payments_kobo)), h('div', { class: 'sub' }, `${d.pending_payments_count} payment(s) from management`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, naira(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet', icon('next')))),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(d.pending_payments_kobo)), h('div', { class: 'sub' }, `${d.pending_payments_count} payment(s) from management`)),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, money(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet', icon('next')))),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strikes'), h('div', { class: 'strikes-meter', style: { marginTop: '8px' } },
         Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))), h('div', { class: 'sub' }, d.strikes ? h('a', { href: '#/strikes' }, 'View details', icon('next')) : 'Clean record — keep it up!'))),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
@@ -232,7 +233,8 @@ async function tasksPage() {
 
 // ---------------- wallet ----------------
 async function walletPage() {
-  const w = await get('/api/wallet');
+  const [w] = await Promise.all([get('/api/wallet'), refreshFx()]);
+  const salary = state.me.salary;
   const can = !w.frozen && w.has_bank && w.balance_kobo >= w.min_withdrawal_kobo;
   const openWd = w.withdrawals.some((x) => ['pending', 'approved', 'processing'].includes(x.status));
   const withdraw = () => {
@@ -241,22 +243,27 @@ async function walletPage() {
     ], { submitText: 'Request withdrawal', onSubmit: async (v) => { if (await act(() => post('/api/wallet/withdraw', { amount: v.amount }), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); } } }));
   };
   return h('div', null,
-    pageHead('My wallet', h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, icon('bank'), 'Withdraw')),
+    pageHead('My wallet', currencyPicker(), h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, icon('bank'), 'Withdraw')),
+    h('p', { class: 'small muted fx-note', 'data-fx-note': '' }, rateNote()),
     w.frozen ? h('div', { class: 'alert danger' }, 'Your wallet is frozen while management reviews your 3-strike case.') : null,
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can withdraw (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'You have a withdrawal in progress. You can request another once it is finished.') : null,
     h('div', { class: 'grid grid-3' },
-      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, naira(w.balance_kobo)),
+      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, money(w.balance_kobo)),
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: Math.min(100, (w.balance_kobo / w.min_withdrawal_kobo) * 100) + '%' } })),
         h('div', { class: 'sub' }, `Minimum withdrawal ${naira(w.min_withdrawal_kobo)}`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, naira(w.pending_payments.reduce((a, p) => a + p.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, naira(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(w.pending_payments.reduce((a, p) => a + p.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, money(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
     w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),
-      table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => naira(p.amount_kobo) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
+      table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => h('div', null, money(p.amount_kobo), p.fx_currency ? h('div', { class: 'small muted' }, `Set as ${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)}`) : null) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
+    salary ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),
+      h('p', { class: 'salary-line' }, h('strong', null, fmt(salary.amount, salary.currency)), salary.currency !== 'NGN' ? h('span', { class: 'muted' }, ` · about ${moneyText(Math.round(salary.amount * (state.me.fx.rates[salary.currency] || 0) * 100), 'NGN')} at today’s rate`) : null),
+      h('p', { class: 'small muted' }, salary.currency !== 'NGN' ? 'Your salary is set in ' + salary.currency + '. Each month it is converted at the rate on the day it is entered and paid into your Naira bank account.' : 'Paid into your Naira bank account.')) : null,
+    converterCard(),
     h('h3', { style: { marginTop: '20px' } }, 'Withdrawals'),
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
-      { label: 'Amount', right: true, render: (x) => naira(x.amount_kobo) },
+      { label: 'Amount', right: true, render: (x) => money(x.amount_kobo) },
       { label: 'Status', render: (x) => pill(x.status) },
       { label: 'Reference / note', render: (x) => x.paid_ref || x.note || '—' },
     ], w.withdrawals, { empty: 'No withdrawals yet.' }),
@@ -264,8 +271,8 @@ async function walletPage() {
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
       { label: 'Description', key: 'description' },
-      { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, naira(x.amount_kobo)) : '') },
-      { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, naira(-x.amount_kobo)) : '') },
+      { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, money(x.amount_kobo)) : '') },
+      { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, money(-x.amount_kobo)) : '') },
     ], w.ledger, { empty: 'No money movements yet.' }));
 }
 

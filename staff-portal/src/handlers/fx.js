@@ -1,0 +1,131 @@
+// Currencies. All pay goes into staff wallets and bank accounts in Naira. Other currencies are used to
+// show amounts, to state salaries and to enter payments, converted at the parallel-market rate Management enters.
+import { json, readJson, bad, forbidden, notFound, int, auditStmt } from '../lib.js';
+
+export const CURRENCIES = {
+  USD: { name: 'US dollar', symbol: '$' },
+  GBP: { name: 'British pound', symbol: '£' },
+  EUR: { name: 'Euro', symbol: '€' },
+  CAD: { name: 'Canadian dollar', symbol: 'C$' },
+  AED: { name: 'UAE dirham', symbol: 'AED ' },
+  CNY: { name: 'Chinese yuan', symbol: '¥' },
+};
+export const CODES = ['NGN', ...Object.keys(CURRENCIES)];
+const RATE_EDITORS = ['super_admin', 'admin', 'finance'];
+export const SALARY_EDITORS = ['super_admin', 'admin', 'hr', 'finance'];
+
+// The current rate (Naira for 1 unit) of each currency, or null if none has been entered yet.
+export async function currentRates(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT f.currency, f.naira_per_unit, f.created_at, s.full_name AS set_by_name
+     FROM fx_rates f JOIN staff s ON s.id = f.set_by
+     WHERE f.id IN (SELECT MAX(id) FROM fx_rates GROUP BY currency)`
+  ).all();
+  const rates = {}, info = {};
+  for (const c of Object.keys(CURRENCIES)) { rates[c] = null; info[c] = null; }
+  for (const r of results) if (r.currency in rates) { rates[r.currency] = r.naira_per_unit; info[r.currency] = { at: r.created_at, by: r.set_by_name }; }
+  return { rates, info };
+}
+
+// Amount in a currency → kobo, at the current rate.
+export function toKobo(amount, currency, rates) {
+  const n = Number(String(amount ?? '').replace(/[,\s]/g, ''));
+  if (!isFinite(n) || n <= 0 || n > 1_000_000_000) throw bad('Amount is invalid.');
+  if (currency === 'NGN') return { kobo: Math.round(n * 100), rate: 1, amount: n };
+  const rate = rates[currency];
+  if (!rate) throw bad(`No exchange rate has been entered for ${currency} yet. Add it under Currencies & rates.`);
+  const kobo = Math.round(n * rate * 100);
+  if (kobo > 100_000_000_000) throw bad('Amount is too large.');
+  return { kobo, rate, amount: Math.round(n * 100) / 100 };
+}
+
+export function currencyCode(v, name = 'Currency') {
+  const c = String(v || 'NGN').toUpperCase();
+  if (!CODES.includes(c)) throw bad(`${name} must be one of ${CODES.join(', ')}.`);
+  return c;
+}
+
+export async function fxForClient(env) {
+  const { rates, info } = await currentRates(env);
+  return { currencies: CURRENCIES, rates, info };
+}
+
+export async function getFx(request, env, ctx) {
+  const out = await fxForClient(env);
+  return json({ ...out, mine: ctx.user.view_currency || 'NGN', can_edit: RATE_EDITORS.includes(ctx.user.role) });
+}
+
+export async function saveRates(request, env, ctx) {
+  if (!RATE_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const b = await readJson(request);
+  const rates = b.rates && typeof b.rates === 'object' ? b.rates : {};
+  const { rates: now } = await currentRates(env);
+  const stmts = [], changed = {};
+  for (const [code, v] of Object.entries(rates)) {
+    if (!(code in CURRENCIES)) throw bad(`Unknown currency ${code}.`);
+    if (v === null || v === '' || v === undefined) continue;
+    const n = Math.round(Number(String(v).replace(/[,\s₦]/g, '')) * 100) / 100;
+    if (!isFinite(n) || n <= 0 || n > 100_000) throw bad(`The rate for ${code} is invalid. Enter how many Naira buy 1 ${code}.`);
+    if (now[code] === n) continue;
+    stmts.push(env.DB.prepare('INSERT INTO fx_rates (currency, naira_per_unit, set_by) VALUES (?,?,?)').bind(code, n, ctx.user.id));
+    changed[code] = { from: now[code], to: n };
+  }
+  if (!stmts.length) throw bad('No rate was changed.');
+  stmts.push(auditStmt(env, ctx, 'fx.rates', 'settings', null, changed));
+  await env.DB.batch(stmts);
+  return listRates(request, env, ctx);
+}
+
+// Current rates plus the last changes (for the Currencies & rates page).
+export async function listRates(request, env, ctx) {
+  if (!RATE_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const out = await fxForClient(env);
+  const { results } = await env.DB.prepare(
+    'SELECT f.currency, f.naira_per_unit, f.created_at, s.full_name AS set_by_name FROM fx_rates f JOIN staff s ON s.id = f.set_by ORDER BY f.id DESC LIMIT 60'
+  ).all();
+  return json({ ...out, history: results });
+}
+
+// The person's own choice of currency for showing their earnings.
+export async function setMyCurrency(request, env, ctx) {
+  const b = await readJson(request);
+  const c = currencyCode(b.currency);
+  if (c !== 'NGN') {
+    const { rates } = await currentRates(env);
+    if (!rates[c]) throw bad(`${c} is not available yet: Management has not entered its rate.`);
+  }
+  await env.DB.prepare('UPDATE staff SET view_currency = ? WHERE id = ?').bind(c, ctx.user.id).run();
+  return json({ ok: true, currency: c });
+}
+
+// Monthly salary of a staff member, in any currency (paid in Naira).
+export async function setSalary(request, env, ctx) {
+  if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const id = int(ctx.params.id, { min: 1 });
+  const s = await env.DB.prepare('SELECT id, role, salary_amount, salary_currency FROM staff WHERE id = ?').bind(id).first();
+  if (!s) throw notFound();
+  if (s.role === 'super_admin' && ctx.user.role !== 'super_admin') throw forbidden('Only the Super Admin can set this salary.');
+  const b = await readJson(request);
+  const currency = currencyCode(b.currency);
+  let amount = null;
+  if (b.amount !== null && b.amount !== '' && b.amount !== undefined) {
+    amount = Math.round(Number(String(b.amount).replace(/[,\s]/g, '')) * 100) / 100;
+    if (!isFinite(amount) || amount <= 0 || amount > 1_000_000_000) throw bad('Salary is invalid.');
+  }
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET salary_amount = ?, salary_currency = ? WHERE id = ?').bind(amount, currency, id),
+    auditStmt(env, ctx, 'staff.salary', 'staff', id, { from: { amount: s.salary_amount, currency: s.salary_currency }, to: { amount, currency } }),
+  ]);
+  return json({ ok: true, salary_amount: amount, salary_currency: currency });
+}
+
+// Everyone's salary with today's Naira value (the Super Admin's own salary is shown only to the Super Admin).
+export async function listSalaries(request, env, ctx) {
+  if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.staff_no, s.full_name, s.role, s.position_title, s.salary_amount, s.salary_currency, d.name AS department_name
+     FROM staff s LEFT JOIN departments d ON d.id = s.department_id
+     WHERE s.status != 'exited' ${ctx.user.role === 'super_admin' ? '' : "AND s.role != 'super_admin'"} ORDER BY s.full_name LIMIT 1000`
+  ).all();
+  return json({ items: results, ...(await fxForClient(env)), can_edit_rates: RATE_EDITORS.includes(ctx.user.role) });
+}

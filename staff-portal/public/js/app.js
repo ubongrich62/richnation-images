@@ -15,6 +15,8 @@ import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { activityRoutes } from './pages-activity.js';
 import { lookRoutes } from './pages-look.js';
+import { fxRoutes } from './pages-fx.js';
+import { setFx } from './money.js';
 import { welcomeBurst, splashMs, keepSplashCopy, loadLook, getLook, motionOff } from './look.js';
 
 export const state = { me: null, unread: { messages: 0, notifications: 0 } };
@@ -300,6 +302,7 @@ function adminNav(r) {
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
     any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestions'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
+    any('super_admin', 'admin', 'finance', 'hr') ? navLink('#/admin/fx', 'swap', 'Currencies & salaries') : null,
     any('super_admin', 'admin') ? navLink('#/admin/look', 'sparkle', 'Look & animations') : null,
     r === 'super_admin' ? navLink('#/admin/settings', 'tools', 'System settings') : null,
     sec('Communication'),
@@ -396,7 +399,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...chatRoutes, ...activityRoutes, ...lookRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -548,6 +551,7 @@ async function start(user) {
     return;
   }
   hideSplash();
+  setFx(state.me.fx);
   applyChatLook();
   // Required: the installed app with notifications switched on.
   await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });

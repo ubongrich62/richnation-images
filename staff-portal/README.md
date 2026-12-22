@@ -148,6 +148,14 @@ The Worker already serves the website. If you would rather upload the `public/` 
 - **Authenticator code for Management.** Management accounts also type a 6-digit code from Google Authenticator or Microsoft Authenticator (asked about every 12 hours). The first login shows a QR code to scan. If a manager loses their phone, the Super Admin or Management presses "Reset authenticator" on that person's staff page.
 - Every password box has an eye button to show or hide what was typed.
 
+## Currencies & salaries
+
+Staff are always paid in Naira, but anyone can view their wallet in **USD, GBP, EUR, CAD, AED or CNY**. They choose the currency on My wallet; every amount on the screen changes at once (no page reload), with the Naira amount underneath, and the wallet has a converter.
+
+Super Admin, Admin and Finance enter the **parallel-market (black-market) rate** for each currency under **Currencies & salaries** on the Management site. There is no reliable free source that publishes parallel-market rates automatically, so they are typed in by hand; every change is kept in a rate history and the audit log. A currency can only be used once it has a rate.
+
+Payments can be entered in any of these currencies: they are converted to Naira at that day's rate, and the original amount and rate are kept on the payment. Salaries can be set in any currency on each staff page (Super Admin, Admin, HR, Finance), and the **Salaries** tab shows everyone's salary in Naira and in any other currency. The Super Admin's own salary is visible only to the Super Admin.
+
 ## Look & animations
 
 Super Admin and Management open **Look & animations** in the Management menu to choose the opening animation (full, short or off), the login background (crystals, glow, stars, waves or plain), the portal background, how pages appear (rise, fade, slide, zoom, flip or none), the welcome after login (sparks, confetti, simple or off), card hover, button ripple and shine, glass, and the amount of movement (full, gentle or off). Every choice previews live on your own screen, with buttons to replay the opening, the welcome and a page change. **Save for everyone** applies it to both sites; **Undo changes** and **Original look** go back. Phones set to "reduce motion" always get no animation.

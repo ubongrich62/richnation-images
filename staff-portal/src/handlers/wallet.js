@@ -5,6 +5,7 @@ import {
 } from '../lib.js';
 import { requireRecentLogin } from '../auth.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
+import { currencyCode, currentRates, toKobo } from './fx.js';
 
 const CATEGORIES = ['salary', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
@@ -13,7 +14,7 @@ export async function myWallet(request, env, ctx) {
   const id = ctx.user.id;
   const [bal, pending, ledger, wds, settings] = await Promise.all([
     balanceOf(env, id),
-    env.DB.prepare("SELECT id, amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC").bind(id).all(),
+    env.DB.prepare("SELECT id, amount_kobo, category, period, note, created_at, fx_currency, fx_amount, fx_rate FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC").bind(id).all(),
     env.DB.prepare('SELECT id, amount_kobo, kind, description, created_at FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 100').bind(id).all(),
     env.DB.prepare('SELECT id, amount_kobo, status, method, paid_ref, note, created_at, decided_at, paid_at FROM withdrawals WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
     getSettings(env),
@@ -63,11 +64,11 @@ export async function requestWithdrawal(request, env, ctx) {
 }
 
 // ---------- management: payments ----------
-async function insertPayment(env, ctx, staffId, amount, category, period, note) {
+async function insertPayment(env, ctx, staffId, amount, category, period, note, fx = null) {
   const s = await env.DB.prepare('SELECT id, full_name, status FROM staff WHERE id = ?').bind(staffId).first();
   if (!s || s.status === 'exited') throw bad(`Staff #${staffId} not found or has exited.`);
-  const r = await env.DB.prepare('INSERT INTO payments (staff_id, amount_kobo, category, period, note, created_by) VALUES (?,?,?,?,?,?)')
-    .bind(staffId, amount, category, period, note, ctx.user.id).run();
+  const r = await env.DB.prepare('INSERT INTO payments (staff_id, amount_kobo, category, period, note, created_by, fx_currency, fx_amount, fx_rate) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(staffId, amount, category, period, note, ctx.user.id, fx?.currency ?? null, fx?.amount ?? null, fx?.rate ?? null).run();
   return { id: r.meta.last_row_id, staff: s };
 }
 
@@ -79,14 +80,18 @@ export async function createPayment(request, env, ctx) {
   const note = str(b.note, { max: 500, name: 'Note' });
   const items = Array.isArray(b.items) ? b.items : [{ staff_id: b.staff_id, amount: b.amount }];
   if (!items.length || items.length > 500) throw bad('Add between 1 and 500 staff.');
+  // Amounts can be typed in another currency; they are converted to Naira at today's rate, and the rate is kept.
+  const currency = currencyCode(b.currency);
+  const { rates } = currency === 'NGN' ? { rates: {} } : await currentRates(env);
   const created = [];
   for (const it of items) {
     const staffId = int(it.staff_id, { min: 1, name: 'Staff' });
-    const amount = nairaToKobo(it.amount);
-    const p = await insertPayment(env, ctx, staffId, amount, category, period, note);
+    const amount = currency === 'NGN' ? nairaToKobo(it.amount) : null;
+    const conv = currency === 'NGN' ? null : toKobo(it.amount, currency, rates);
+    const p = await insertPayment(env, ctx, staffId, amount ?? conv.kobo, category, period, note, conv && { currency, amount: conv.amount, rate: conv.rate });
     created.push(p.id);
   }
-  await audit(env, ctx, 'payment.create', 'payment', created[0], { count: created.length, category, period });
+  await audit(env, ctx, 'payment.create', 'payment', created[0], { count: created.length, category, period, currency });
   const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id);
   await notify(env, approvers, 'Payments waiting for approval', `${created.length} ${category} payment(s) entered by ${ctx.user.full_name}.`, '#/admin/payments');
   const staffIds = items.map((i) => Number(i.staff_id));
@@ -142,7 +147,7 @@ export async function decidePayment(request, env, ctx) {
     stmts.push(env.DB.prepare(
       `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
        SELECT staff_id, amount_kobo, 'payment', ? , 'payment', id, ? FROM payments WHERE id = ? AND status = 'pending'`
-    ).bind(`${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, id));
+    ).bind(`${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.fx_currency ? ` [${p.fx_currency} ${Number(p.fx_amount).toLocaleString('en-US')} at ₦${Number(p.fx_rate).toLocaleString('en-US')}]` : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, id));
   }
   stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, approvals = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
     .bind(approve ? 'approved' : 'rejected', ctx.user.id, JSON.stringify(approvals), note, id));
