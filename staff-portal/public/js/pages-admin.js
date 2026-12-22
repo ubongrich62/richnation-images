@@ -193,7 +193,7 @@ async function staffDetail({ params }) {
             h('div', null, 'Email'), h('div', null, s.email), h('div', null, 'Status'), h('div', null, pill(s.status)),
             h('div', null, 'Role'), h('div', null, ROLE_LABEL[s.role]), h('div', null, 'Bank'), h('div', null, s.bank_name ? `${s.bank_name} · ${s.bank_account_no} · ${s.bank_account_name}` : '—'),
             r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, money(r.balance_kobo))] : null,
-            h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
+            h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
         answers,
         gcard,

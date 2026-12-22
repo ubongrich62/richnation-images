@@ -18,18 +18,17 @@ export const DEFAULT_FIELDS = [
   { key: 'phone2', label: 'Second phone number', type: 'tel', required: false, section: 'Contact' },
   { key: 'personal_email', label: 'Personal email', type: 'email', required: true, section: 'Contact' },
   { key: 'address', label: 'Home address', type: 'textarea', required: true, section: 'Contact' },
-  { key: 'nok_name', label: 'Next of kin: full name', type: 'text', required: true, section: 'Next of kin' },
-  { key: 'nok_relationship', label: 'Next of kin: relationship', type: 'text', required: true, section: 'Next of kin' },
-  { key: 'nok_phone', label: 'Next of kin: phone number', type: 'tel', required: true, section: 'Next of kin' },
-  { key: 'nok_address', label: 'Next of kin: address', type: 'textarea', required: true, section: 'Next of kin' },
   { key: 'id_type', label: 'ID type', type: 'select', options: ['National ID (NIN)', 'International passport', "Driver's licence", "Voter's card"], required: false, section: 'Identification' },
   { key: 'id_number', label: 'ID number', type: 'text', required: false, section: 'Identification' },
   { key: 'id_file', label: 'Copy of your ID (photo or PDF)', type: 'file', required: false, section: 'Identification' },
 ];
 
+const REMOVED = ['nok_name', 'nok_relationship', 'nok_phone', 'nok_address'];
+
 export async function getFields(env) {
   const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'profile_fields'").first();
-  try { const f = JSON.parse(row?.value || ''); if (Array.isArray(f) && f.length) return f; } catch { /* use the defaults */ }
+  // Next of kin was removed from the profile (guarantors replace it).
+  try { const f = JSON.parse(row?.value || ''); if (Array.isArray(f) && f.length) return f.filter((x) => !REMOVED.includes(x.key)); } catch { /* use the defaults */ }
   return DEFAULT_FIELDS;
 }
 
@@ -49,7 +48,8 @@ export function missingFor(u, fields) {
 // Staff (not Management) must finish their profile; the gate in auth.js calls this.
 export async function profileIncomplete(env, u) {
   if (u.role !== 'staff') return false;
-  return missingFor(u, await getFields(env)).length > 0 || (await guarantorMissing(env, u)).length > 0;
+  // Guarantors can be done later: they never block the portal (Management send reminders).
+  return missingFor(u, await getFields(env)).length > 0;
 }
 
 export async function myProfileForm(request, env, ctx) {

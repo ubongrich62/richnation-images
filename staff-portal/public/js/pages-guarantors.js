@@ -2,7 +2,7 @@
 import { h, toast, modal, confirmBox, pill, fmtDate, pageHead, table, tabs } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, act, uploadFile, fileUrl } from './api.js';
-import { signaturePad, thumbCapture, fingerprintStep } from './sign.js';
+import { signaturePad } from './sign.js';
 
 const STATUS = { invited: 'Link sent, waiting for them to sign', submitted: 'Signed, waiting for HR to check', approved: 'Approved by HR', rejected: 'Not accepted' };
 const asFile = (blob, name) => new File([blob], name, { type: blob.type || 'image/png' });
@@ -47,23 +47,16 @@ function undertakingCard(data, onDone) {
   const box = h('div', { class: 'card' });
   const show = () => {
     const pad = signaturePad({ label: 'Sign here with your finger' });
-    const thumb = thumbCapture();
-    const fp = fingerprintStep(() => post('/api/me/fingerprint/challenge'));
     box.replaceChildren(
       h('div', { class: 'card-head' }, h('h3', null, icon('pencil'), ' Your undertaking')),
       h('pre', { class: 'agreement' }, data.declaration),
-      h('h4', null, '1. Your signature'), pad.node,
-      h('h4', null, '2. Your thumbprint'), thumb.node,
-      h('h4', null, '3. Confirm with your phone’s fingerprint'), fp.node,
+      h('h4', null, 'Your signature'), pad.node,
       h('button', { class: 'btn block', style: { marginTop: '14px' }, onclick: async (e) => {
         if (!pad.isSigned()) return toast('Please sign in the box with your finger.', 'error');
-        if (!thumb.has()) return toast('Please take a picture of your right thumb.', 'error');
-        if (!fp.done()) return toast('Please confirm with your fingerprint, or tap “My phone has no fingerprint check”.', 'error');
         e.target.disabled = true;
         const ok = await act(async () => {
           const s = await uploadFile(asFile(await pad.blob(), 'signature.png'), 'signature');
-          const t = await uploadFile(asFile(thumb.blob(), 'thumbprint.jpg'), 'thumbprint');
-          return post('/api/me/undertaking', { signature_file_id: s.id, thumb_file_id: t.id, fingerprint: fp.proof(), no_fingerprint_reason: fp.reason() });
+          return post('/api/me/undertaking', { signature_file_id: s.id });
         }, 'Signed. Thank you.');
         e.target.disabled = false;
         if (ok) onDone?.();
@@ -71,29 +64,29 @@ function undertakingCard(data, onDone) {
   };
   if (done) {
     box.append(h('div', { class: 'card-head' }, h('h3', null, icon('check'), ' Your undertaking')),
-      h('p', null, `Signed ${fmtDate(done.signed_at, true)}${done.fingerprint ? ', confirmed with your fingerprint' : ''}.`),
+      h('p', null, `Signed ${fmtDate(done.signed_at, true)}.`),
       h('button', { class: 'btn sm ghost', onclick: show }, 'Sign again'));
   } else show();
   return box;
 }
 
 // The page (also used as the last step of the first-time setup).
-export async function guarantorsPage({ gate = false, onDone } = {}) {
+export async function guarantorsPage() {
   const wrap = h('div', { class: 'guarantors-page' });
   const load = async () => {
     const d = await get('/api/me/guarantors');
     const slots = [];
     for (let i = 1; i <= d.required; i++) slots.push(guarantorSlot(i, d.items.find((g) => g.slot === i), load));
-    wrap.replaceChildren(
-      gate ? null : pageHead('My guarantors'),
+    // Built with h() so empty parts are skipped (replaceChildren would print them as text).
+    wrap.replaceChildren(h('div', null,
+      pageHead('My guarantors'),
       h('div', { class: 'card' },
-        h('h3', { style: { marginTop: 0 } }, gate ? 'Last step: your guarantors' : 'Why we need guarantors'),
+        h('h3', { style: { marginTop: 0 } }, 'Why we need guarantors'),
         h('p', { class: 'small' }, `RichNation staff handle company and customer money and goods, so every staff member needs ${d.required} guarantor${d.required === 1 ? '' : 's'}: respected adults outside the company who know you well (for example a civil servant, business owner, lawyer or religious leader). A guarantor confirms you are honest and helps the company if anything goes wrong.`),
-        h('p', { class: 'small' }, 'Create a private link for each one and send it to them. They open it on their own phone, fill in their details, add their photo and ID, sign with their finger and thumbprint, and confirm with their phone’s fingerprint. A guarantor cannot be a member of staff, and they must be two different people.'),
+        h('p', { class: 'small' }, 'Create a private link for each one and send it to them. They open it on their own phone, fill in their details, add their photo and ID, and sign with their finger. A guarantor cannot be a member of staff, and they must be two different people.'),
         d.missing.length ? h('div', { class: 'alert warn small' }, 'Still to do: ', d.missing.join(', '), '.') : h('div', { class: 'alert success small' }, 'All done. HR will check your guarantors.')),
       slots,
-      undertakingCard(d, load),
-      gate ? h('button', { class: 'btn block', disabled: d.missing.length > 0, onclick: () => onDone?.() }, d.missing.length ? 'Complete the steps above to continue' : 'Continue to the portal') : null);
+      undertakingCard(d, load)));
   };
   await load();
   return wrap;
@@ -109,13 +102,13 @@ async function img(id, alt) {
 
 export async function guarantorsCard(staffId) {
   const d = await get(`/api/admin/staff/${staffId}/guarantors`);
-  const card = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, icon('users'), ' Guarantors and signature')));
+  const remind = h('button', { class: 'btn sm secondary', onclick: async () => { const r = await act(() => post(`/api/admin/staff/${staffId}/guarantors/remind`), 'Reminder sent in the app and by email.'); if (r) remind.disabled = true; } }, icon('bell'), 'Send a reminder');
+  const card = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, icon('users'), ' Guarantors and signature'), remind));
   const ms = d.my_sign;
   card.append(h('h4', null, 'Staff member’s own undertaking'),
     ms?.signed_at ? h('div', { class: 'g-sign-row' },
       h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(ms.signature_file_id, 'Signature')),
-      h('div', null, h('div', { class: 'small muted' }, 'Thumbprint'), await img(ms.thumb_file_id, 'Thumbprint')),
-      h('div', { class: 'small' }, `Signed ${fmtDate(ms.signed_at, true)}`, h('br'), ms.fingerprint ? `✔ Fingerprint confirmed by their phone (${fmtDate(ms.fingerprint.at, true)})` : `No phone fingerprint: ${ms.no_fingerprint_reason || 'not given'}`))
+      h('div', { class: 'small' }, `Signed ${fmtDate(ms.signed_at, true)}`))
       : h('p', { class: 'small muted' }, 'Not signed yet.'));
   if (!d.items.length) card.append(h('p', { class: 'small muted' }, 'No guarantors named yet.'));
   for (const g of d.items) {
@@ -132,9 +125,8 @@ export async function guarantorsCard(staffId) {
         h('div', { class: 'g-sign-row' },
           h('div', null, h('div', { class: 'small muted' }, 'Photo'), await img(g.files.photo, 'Photo')),
           h('div', null, h('div', { class: 'small muted' }, 'ID'), await img(g.files.id, 'ID')),
-          h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(g.files.signature, 'Signature')),
-          h('div', null, h('div', { class: 'small muted' }, 'Thumbprint'), await img(g.files.thumb, 'Thumbprint'))),
-        h('p', { class: 'small' }, g.submitted_at ? `Signed ${fmtDate(g.submitted_at, true)}. ` : '', g.fingerprint ? `✔ Fingerprint confirmed by their phone.` : `No phone fingerprint: ${g.no_fingerprint_reason || 'not given'}.`),
+          h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(g.files.signature, 'Signature'))),
+        g.submitted_at ? h('p', { class: 'small' }, `Signed ${fmtDate(g.submitted_at, true)}.`) : null,
         g.note ? h('div', { class: 'alert warn small' }, 'Not accepted: ', g.note) : null,
         g.decided_by_name ? h('p', { class: 'small muted' }, `${g.status === 'approved' ? 'Approved' : 'Decided'} by ${g.decided_by_name}, ${fmtDate(g.decided_at, true)}`) : null),
       actions));
@@ -162,10 +154,20 @@ export async function guarantorFormEditor() {
 
 export async function adminGuarantorsPage({ query }) {
   const status = query.get('status') || 'submitted';
-  const r = await get('/api/admin/guarantors?status=' + status);
   const u = (s) => '#/admin/guarantors?status=' + s;
-  return h('div', null, pageHead('Guarantors'),
-    tabs([[u('submitted'), 'To check'], [u('invited'), 'Waiting to sign'], [u('approved'), 'Approved'], [u('rejected'), 'Not accepted']], u(status)),
+  const tabRow = tabs([[u('submitted'), 'To check'], [u('unfinished'), 'Not finished'], [u('invited'), 'Waiting to sign'], [u('approved'), 'Approved'], [u('rejected'), 'Not accepted']], u(status));
+  if (status === 'unfinished') {
+    const r = await get('/api/admin/guarantors/not-finished');
+    const all = h('button', { class: 'btn sm', disabled: !r.items.length, onclick: async () => { const x = await act(() => post('/api/admin/guarantors/remind-all')); if (x) { toast(`Reminder sent to ${x.reminded} staff member${x.reminded === 1 ? '' : 's'}.`, 'success'); all.disabled = true; } } }, icon('bell'), 'Remind everyone');
+    return h('div', null, pageHead('Guarantors', all), tabRow,
+      h('p', { class: 'small muted' }, 'Staff who have not finished their guarantors or signed their undertaking. A reminder appears in their app and is emailed to them.'),
+      table([
+        { label: 'Staff', render: (g) => h('div', null, h('strong', null, g.staff_name), h('div', { class: 'small muted' }, g.staff_no)) },
+        { label: 'Still to do', render: (g) => g.missing.join(', ') },
+      ], r.items, { onRow: (g) => { location.hash = `#/admin/staff/${g.staff_id}`; }, empty: 'Everyone has finished.' }));
+  }
+  const r = await get('/api/admin/guarantors?status=' + status);
+  return h('div', null, pageHead('Guarantors'), tabRow,
     table([
       { label: 'Staff', render: (g) => h('div', null, h('strong', null, g.staff_name), h('div', { class: 'small muted' }, g.staff_no)) },
       { label: 'Guarantor', render: (g) => h('div', null, `${g.slot}. ${g.full_name}`, h('div', { class: 'small muted' }, g.phone)) },

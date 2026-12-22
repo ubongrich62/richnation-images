@@ -1,5 +1,5 @@
 // The guarantor's page. Opened from the private link (the key is after # so it is never sent in web logs).
-import { signaturePad, thumbCapture, fingerprintStep } from './sign.js';
+import { signaturePad } from './sign.js';
 
 const app = document.getElementById('g-app');
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
@@ -71,8 +71,6 @@ async function start() {
     return el('label', { class: 'field' }, el('span', null, f.label, f.required ? ' *' : ' (optional)'), input);
   };
   const pad = signaturePad({ label: 'Sign here with your finger' });
-  const thumb = thumbCapture();
-  const fp = fingerprintStep(() => call('POST', '/api/g/challenge'));
   const agree = el('input', { type: 'checkbox' });
   const err = el('div', { class: 'alert danger small', hidden: true });
   const btn = el('button', { class: 'btn block', type: 'button' }, 'Sign and send');
@@ -85,14 +83,11 @@ async function start() {
     if (!picked.photo) return fail('Please add your passport photo.');
     if (!picked.id) return fail('Please add a copy of your ID.');
     if (!pad.isSigned()) return fail('Please sign in the box with your finger.');
-    if (!thumb.has()) return fail('Please take a picture of your right thumb.');
-    if (!fp.done()) return fail('Please confirm with your fingerprint, or tap “My phone has no fingerprint check”.');
     if (!agree.checked) return fail('Please tick that you agree to the undertaking.');
     btn.disabled = true; btn.textContent = 'Sending…';
     try {
       await upload('signature', await pad.blob(), 'signature.png');
-      await upload('thumb', thumb.blob(), 'thumbprint.jpg');
-      await call('PUT', '/api/g', { values, agree: true, fingerprint: fp.proof(), no_fingerprint_reason: fp.reason() });
+      await call('PUT', '/api/g', { values, agree: true });
       message('Thank you', `Your guarantor form for ${d.staff_name} has been sent to ${d.company}. HR will check it, and may call you to confirm.`);
     } catch (e) { btn.disabled = false; btn.textContent = 'Sign and send'; fail(e.message); }
   });
@@ -109,8 +104,6 @@ async function start() {
     el('div', { class: 'card' }, el('h3', null, '3. The undertaking'), el('pre', { class: 'agreement' }, d.agreement),
       el('label', { class: 'check' }, agree, ' I have read and agree to this undertaking.')),
     el('div', { class: 'card' }, el('h3', null, '4. Sign with your finger'), pad.node),
-    el('div', { class: 'card' }, el('h3', null, '5. Your thumbprint'), thumb.node),
-    el('div', { class: 'card' }, el('h3', null, '6. Confirm with your phone’s fingerprint'), fp.node),
     err, btn,
     el('p', { class: 'small muted', style: 'text-align:center' }, `Your details are private and only seen by ${d.company} HR. Nobody from the company will ever ask you for a password or bank PIN.`));
 }

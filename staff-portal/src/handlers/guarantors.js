@@ -1,7 +1,7 @@
 // Guarantors. Each staff member names guarantors (2 by default; Management can change it). Each guarantor gets a
-// private link, opens it on their own phone, fills in their details, uploads a photo and ID, signs with their
-// finger on the screen, takes a picture of their thumbprint and confirms with their phone's fingerprint lock.
-// The staff member signs their own undertaking the same way. Management review and approve or reject.
+// private link, opens it on their own phone, fills in their details, uploads a photo and ID, and signs with their
+// finger on the screen. The staff member signs their own undertaking the same way. Management review and approve
+// or reject, and can remind staff who have not finished. Guarantors never block a staff member from the portal.
 import { json, bad, notFound, forbidden, int, str, readJson, audit, notify, randomId, sign, verifySig, signingSecret, HttpError } from '../lib.js';
 import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 import { looksDangerous } from '../guard.js';
@@ -9,7 +9,7 @@ import { looksDangerous } from '../guard.js';
 const LINK_DAYS = 14;
 const MAX_UPLOADS = 40;
 export const GUARANTOR_EDITORS = ['super_admin', 'admin', 'hr'];
-const KINDS = { photo: 'Passport photo', id: 'Copy of ID', signature: 'Signature', thumb: 'Thumbprint' };
+const KINDS = { photo: 'Passport photo', id: 'Copy of ID', signature: 'Signature' };
 const DETAILS = [
   ['full_name', 'Full name', 3], ['phone', 'Phone number', 7], ['email', 'Email address', 0], ['address', 'Home address', 8],
   ['occupation', 'Occupation', 2], ['workplace', 'Place of work or business address', 3], ['relationship', 'Relationship to the staff member', 2],
@@ -26,13 +26,13 @@ I, {guarantor}, guarantee that {staff} ({position}) is known to me as an honest 
 4. This guarantee lasts for as long as {staff} works for the company, unless I withdraw it in writing and the company accepts a new guarantor.
 5. I understand that the company may contact me and check the information and documents I have provided.
 
-By signing with my hand and thumbprint below, I agree to this undertaking.`;
+By signing with my hand below, I agree to this undertaking.`;
 
 export const STAFF_DECLARATION = `STAFF UNDERTAKING
 
 I, {staff}, confirm that the information in my staff profile is true, that I have read the company's policies, and that I will handle the money, goods and property of {company} and its customers honestly. I understand that my guarantors are contacted if I break this trust.
 
-By signing with my hand and thumbprint below, I agree to this undertaking.`;
+By signing with my hand below, I agree to this undertaking.`;
 
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromB64url = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), (c) => c.charCodeAt(0));
@@ -47,30 +47,6 @@ async function settingsOf(env) {
 }
 const fill = (text, v) => text.replace(/\{(\w+)\}/g, (all, k) => (v[k] ?? all));
 
-// ---------- phone fingerprint (WebAuthn, "platform" authenticator with user verification) ----------
-// The phone checks the fingerprint (or face) itself; no website can ever receive the fingerprint. We keep the proof
-// that the phone's owner confirmed: the phone's signed-in check passed, for this website, at this time.
-async function newChallenge(env, scope) {
-  const challenge = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const exp = Math.floor(Date.now() / 1000) + 300;
-  return { challenge, exp, sig: await sign(signingSecret(env), `fp|${scope}|${challenge}|${exp}`) };
-}
-
-async function checkFingerprint(env, request, scope, fp) {
-  if (!fp || typeof fp !== 'object') return null;
-  const { challenge, exp, sig, clientData, authData, credId } = fp;
-  if (!(await verifySig(signingSecret(env), `fp|${scope}|${challenge}|${exp}`, String(sig || ''))) || Number(exp) < Date.now() / 1000) throw bad('The fingerprint check expired. Please try again.');
-  let cd;
-  try { cd = JSON.parse(new TextDecoder().decode(fromB64url(clientData))); } catch { throw bad('The fingerprint check could not be read.'); }
-  const origin = new URL(request.url).origin;
-  if (cd.type !== 'webauthn.create' || cd.challenge !== challenge || cd.origin !== origin) throw bad('The fingerprint check does not match this website.');
-  const ad = fromB64url(authData || '');
-  if (ad.length < 37) throw bad('The fingerprint check could not be read.');
-  const rpHash = await sha256(new URL(request.url).hostname);
-  if (hex(ad.slice(0, 32)) !== hex(rpHash)) throw bad('The fingerprint check does not match this website.');
-  if (!(ad[32] & 0x01) || !(ad[32] & 0x04)) throw bad('Your phone did not confirm your fingerprint. Please try again.');
-  return { at: new Date().toISOString(), credential: String(credId || '').slice(0, 120), device: (request.headers.get('user-agent') || '').slice(0, 160) };
-}
 
 // ---------- tokens ----------
 async function issueLink(env, gid) {
@@ -97,7 +73,7 @@ export async function guarantorMissing(env, u) {
   const { results } = await env.DB.prepare("SELECT slot, status FROM guarantors WHERE staff_id = ? AND status != 'rejected'").bind(u.id).all();
   for (let i = 1; i <= required; i++) if (!results.some((g) => g.slot === i)) out.push(`Guarantor ${i}`);
   const s = parse(u.staff_sign_data);
-  if (!s.signature_file_id || !s.thumb_file_id) out.push('Your signature and thumbprint');
+  if (!s.signature_file_id) out.push('Your signed undertaking');
   return out;
 }
 
@@ -111,7 +87,7 @@ export async function myGuarantors(request, env, ctx) {
   const s = parse(u.staff_sign_data);
   return json({ required: st.required, items: results.map(publicView), missing: await guarantorMissing(env, u),
     declaration: fill(STAFF_DECLARATION, { staff: u.full_name, company: st.company }),
-    my_sign: s.signed_at ? { signed_at: s.signed_at, fingerprint: !!s.fingerprint, signature_file_id: s.signature_file_id, thumb_file_id: s.thumb_file_id } : null });
+    my_sign: s.signed_at ? { signed_at: s.signed_at, signature_file_id: s.signature_file_id } : null });
 }
 
 export async function inviteGuarantor(request, env, ctx) {
@@ -140,16 +116,12 @@ export async function inviteGuarantor(request, env, ctx) {
   if (email && emailEnabled(env)) {
     emailed = (await sendEmails(env, [{ email, full_name: name }], () => brandedEmail(env, {
       kicker: 'Guarantor request', title: `${u.full_name} has named you as their guarantor`,
-      body: `${u.full_name} works with ${st.company} and has named you as a guarantor.\n\nPlease open the link on your phone, read the guarantor’s undertaking, fill in your details, and sign with your finger and thumbprint. It takes about 5 minutes. The link works for ${LINK_DAYS} days.\n\nIf you do not know ${u.full_name}, please ignore this email.`,
+      body: `${u.full_name} works with ${st.company} and has named you as a guarantor.\n\nPlease open the link on your phone, read the guarantor’s undertaking, fill in your details, and sign with your finger. It takes about 5 minutes. The link works for ${LINK_DAYS} days.\n\nIf you do not know ${u.full_name}, please ignore this email.`,
       url: link.base ? link.base + link.path : null, link: link.path.slice(1), buttonText: 'Open the guarantor form', recipientName: name.split(' ')[0],
       footer: `You received this because ${u.full_name} gave your email address as their guarantor at ${st.company}. Nobody from the company will ever ask you for a password or bank PIN.`,
     }))) > 0;
   }
   return json({ ok: true, id: gid, path: link.path, expires: link.expires, emailed });
-}
-
-export async function staffChallenge(request, env, ctx) {
-  return json({ ...(await newChallenge(env, 'staff:' + ctx.user.id)), rp: new URL(request.url).hostname, user: { id: b64url(await sha256('staff:' + ctx.user.id)), name: ctx.user.email, display: ctx.user.full_name } });
 }
 
 export async function signMyUndertaking(request, env, ctx) {
@@ -162,13 +134,10 @@ export async function signMyUndertaking(request, env, ctx) {
   };
   const data = {
     signature_file_id: await fileOf(b.signature_file_id, 'signature', 'Your signature'),
-    thumb_file_id: await fileOf(b.thumb_file_id, 'thumbprint', 'Your thumbprint'),
-    fingerprint: b.fingerprint ? await checkFingerprint(env, request, 'staff:' + u.id, b.fingerprint) : null,
-    no_fingerprint_reason: b.fingerprint ? null : str(b.no_fingerprint_reason, { max: 200 }) || 'This phone has no fingerprint check',
     signed_at: new Date().toISOString(),
   };
   await env.DB.prepare('UPDATE staff SET staff_sign_data = ? WHERE id = ?').bind(JSON.stringify(data), u.id).run();
-  await audit(env, ctx, 'staff.signed_undertaking', 'staff', u.id, { fingerprint: !!data.fingerprint });
+  await audit(env, ctx, 'staff.signed_undertaking', 'staff', u.id, '');
   return json({ ok: true });
 }
 
@@ -180,7 +149,7 @@ export async function guarantorForm(request, env) {
   return json({ status: g.status, note: g.note, staff_name: g.staff_name, position: g.position_title || 'Staff', company: st.company,
     agreement: fill(st.agreement, { guarantor: g.full_name, staff: g.staff_name, position: g.position_title || 'staff member', company: st.company }),
     details: DETAILS.map(([key, label, min]) => ({ key, label, required: min > 0 || key === 'email' ? min > 0 : false, value: key === 'full_name' ? g.full_name : key === 'phone' ? g.phone : key === 'email' ? g.email || '' : d[key] || '' })),
-    files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, !!d['file_' + k]])), fingerprint: !!g.fingerprint, id_types: ['National ID card (NIN)', 'International passport', "Driver's licence", "Voter's card"] });
+    files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, !!d['file_' + k]])), id_types: ['National ID card (NIN)', 'International passport', "Driver's licence", "Voter's card"] });
 }
 
 export async function guarantorUpload(request, env) {
@@ -209,11 +178,6 @@ export async function guarantorUpload(request, env) {
   return json({ ok: true });
 }
 
-export async function guarantorChallenge(request, env) {
-  const g = await byToken(env, request);
-  return json({ ...(await newChallenge(env, 'guarantor:' + g.id)), rp: new URL(request.url).hostname, user: { id: b64url(await sha256('guarantor:' + g.id)), name: g.phone, display: g.full_name } });
-}
-
 export async function guarantorSubmit(request, env) {
   const g = await byToken(env, request);
   if (g.status === 'approved') throw bad('This guarantor form has already been approved.');
@@ -229,12 +193,10 @@ export async function guarantorSubmit(request, env) {
   if (!/^\d{1,2}$/.test(d.years_known)) throw bad('Enter how many years you have known them as a number.');
   for (const [k, label] of Object.entries(KINDS)) if (!d['file_' + k]) throw bad(`Please add: ${label}.`);
   if (!b.agree) throw bad('Please tick that you agree to the undertaking.');
-  const fp = b.fingerprint ? await checkFingerprint(env, request, 'guarantor:' + g.id, b.fingerprint) : null;
-  d.no_fingerprint_reason = fp ? null : str(b.no_fingerprint_reason, { max: 200 }) || 'This phone has no fingerprint check';
   d.signed_ip = request.headers.get('cf-connecting-ip') || '';
-  await env.DB.prepare("UPDATE guarantors SET full_name = ?, phone = ?, email = ?, data = ?, fingerprint = ?, status = 'submitted', note = NULL, submitted_at = datetime('now') WHERE id = ?")
-    .bind(d.full_name, d.phone, d.email || null, JSON.stringify(d), fp ? JSON.stringify(fp) : null, g.id).run();
-  await audit(env, { user: null, ip: d.signed_ip, ua: 'guarantor link' }, 'guarantor.submitted', 'guarantor', g.id, { staff: g.staff_id, fingerprint: !!fp });
+  await env.DB.prepare("UPDATE guarantors SET full_name = ?, phone = ?, email = ?, data = ?, status = 'submitted', note = NULL, submitted_at = datetime('now') WHERE id = ?")
+    .bind(d.full_name, d.phone, d.email || null, JSON.stringify(d), g.id).run();
+  await audit(env, { user: null, ip: d.signed_ip, ua: 'guarantor link' }, 'guarantor.submitted', 'guarantor', g.id, { staff: g.staff_id });
   const hr = (await env.DB.prepare("SELECT id FROM staff WHERE role IN ('super_admin','admin','hr') AND status = 'active'").all()).results.map((x) => x.id);
   await notify(env, hr, 'Guarantor form signed', `${d.full_name} signed as guarantor ${g.slot} for ${g.staff_name}. Please check and approve it.`, `#/admin/staff/${g.staff_id}`);
   await notify(env, [g.staff_id], 'Your guarantor has signed', `${d.full_name} has signed your guarantor form. HR will check it.`, '#/guarantors');
@@ -254,7 +216,7 @@ export async function staffGuarantors(request, env, ctx) {
   return json({ required: st.required, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
     const d = parse(g.data);
     return { ...publicView(g), decided_by_name: g.decided_by_name, details: Object.fromEntries(DETAILS.map(([k, label]) => [label, k === 'full_name' ? g.full_name : k === 'phone' ? g.phone : k === 'email' ? g.email : d[k]])),
-      files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), fingerprint: parse(g.fingerprint, null), no_fingerprint_reason: d.no_fingerprint_reason || null, signed_ip: d.signed_ip || null };
+      files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), signed_ip: d.signed_ip || null };
   }) });
 }
 
@@ -302,4 +264,54 @@ export async function saveGuarantorForm(request, env, ctx) {
   ]);
   await audit(env, ctx, 'guarantor.form_saved', 'settings', null, { required });
   return getGuarantorForm(request, env, ctx);
+}
+
+// ---------- reminders (Management) ----------
+// Who has not finished: guarantors not named, refused, or still waiting to sign, or no signed undertaking.
+async function outstanding(env, staffId) {
+  const u = await env.DB.prepare("SELECT id, full_name, email, role, status, staff_sign_data FROM staff WHERE id = ?").bind(staffId).first();
+  if (!u || u.status !== 'active') return null;
+  const missing = await guarantorMissing(env, u);
+  const { results } = await env.DB.prepare("SELECT full_name FROM guarantors WHERE staff_id = ? AND status = 'invited'").bind(staffId).all();
+  for (const g of results) missing.push(`${g.full_name} has not signed yet`);
+  return { u, missing };
+}
+
+async function sendReminder(env, ctx, o) {
+  const text = `Please complete your guarantor setup in My guarantors. Still to do: ${o.missing.join('; ')}.`;
+  await notify(env, [o.u.id], 'Reminder: complete your guarantors', text, '#/guarantors');
+  if (o.u.email && emailEnabled(env)) {
+    await sendEmails(env, [{ email: o.u.email, full_name: o.u.full_name }], () => brandedEmail(env, {
+      kicker: 'Reminder', title: 'Please complete your guarantors', recipientName: o.u.full_name.split(' ')[0],
+      body: `${text}\n\nOpen the portal, go to My guarantors, and send each guarantor their private link. They sign on their own phone in about 5 minutes. You also sign your own undertaking there.`,
+      link: '#/guarantors', buttonText: 'Open My guarantors',
+    })).catch(() => 0);
+  }
+  await audit(env, ctx, 'guarantor.reminder', 'staff', o.u.id, o.missing.join('; '));
+}
+
+export async function remindStaff(request, env, ctx) {
+  needEditor(ctx.user);
+  const o = await outstanding(env, int(ctx.params.id, { min: 1 }));
+  if (!o) throw notFound();
+  if (!o.missing.length) throw bad('This staff member has nothing left to do.');
+  await sendReminder(env, ctx, o);
+  return json({ ok: true, missing: o.missing });
+}
+
+// Everyone not finished, with what each still has to do.
+export async function notFinished(request, env, ctx) {
+  needEditor(ctx.user);
+  const { results } = await env.DB.prepare("SELECT id, staff_no FROM staff WHERE status = 'active' AND role != 'super_admin' ORDER BY full_name").all();
+  const items = [];
+  for (const r of results) { const o = await outstanding(env, r.id); if (o?.missing.length) items.push({ staff_id: r.id, staff_no: r.staff_no, staff_name: o.u.full_name, missing: o.missing }); }
+  return json({ items });
+}
+
+export async function remindAll(request, env, ctx) {
+  needEditor(ctx.user);
+  const { results } = await env.DB.prepare("SELECT id FROM staff WHERE status = 'active' AND role != 'super_admin'").all();
+  let n = 0;
+  for (const r of results) { const o = await outstanding(env, r.id); if (o?.missing.length) { await sendReminder(env, ctx, o); n++; } }
+  return json({ ok: true, reminded: n });
 }

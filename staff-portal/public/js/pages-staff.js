@@ -119,8 +119,8 @@ function earningsPanel(d) {
 const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
 async function dashboard() {
-  const [d] = await Promise.all([get('/api/dashboard'), refreshFx()]);
   const u = user();
+  const [d, gu] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), refreshFx()]);
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -137,6 +137,9 @@ async function dashboard() {
         h('div', { class: 'muted' }, `${fmtDate(d.today)} · ${u.position_title || ROLE_LABEL[u.role]}${u.department_name ? ' · ' + u.department_name : ''}`)),
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
+    gu?.missing?.length ? h('div', { class: 'alert warn', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+      h('span', null, h('strong', null, 'Please complete your guarantors. '), 'Still to do: ', gu.missing.join(', '), '.'),
+      h('a', { class: 'btn sm', href: '#/guarantors' }, 'Do it now')) : null,
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
     earningsPanel(d),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
@@ -543,7 +546,6 @@ async function profilePage() {
         form([
           { name: 'phone', label: 'Phone number', value: me.phone, max: 30 },
           { name: 'address', label: 'Home address', type: 'textarea', rows: 2, value: me.address },
-          { name: 'next_of_kin', label: 'Next of kin (name, relationship, phone)', type: 'textarea', rows: 2, value: me.next_of_kin },
         ], { onSubmit: async (v) => { if (await act(() => put('/api/me', v), 'Profile saved.')) rerender(); } })),
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Bank details (for withdrawals)'), h('button', { class: 'btn sm secondary', onclick: bankForm, disabled: me.bank_change_pending }, me.bank_account_no ? 'Request change' : 'Add bank details')),
         me.bank_change_pending ? h('div', { class: 'alert info' }, 'Your bank change request is waiting for HR approval.') : null,

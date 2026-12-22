@@ -641,10 +641,8 @@ async function showGate(code, message = '') {
     if (code === 'profile_required') {
       mount(app, h('div', { class: 'auth-wrap profile-gate' }, h('div', { class: 'profile-gate-inner' },
         brandLogo({ width: 130, on: 'dark' }),
-        // First the profile, then the guarantors and the staff member's own signed undertaking.
-        (await api('GET', '/api/me/profile-form', undefined, { gate: false })).missing.length
-          ? await profileForm({ first: true, onDone: () => { state.me = null; restart(); } })
-          : await guarantorsPage({ gate: true, onDone: () => { state.me = null; restart(); } }),
+        // Only the profile blocks the portal; guarantors can be done later (Management send reminders).
+        await profileForm({ first: true, onDone: () => { state.me = null; restart(); } }),
         h('p', { class: 'small', style: { textAlign: 'center' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
       return true;
     }

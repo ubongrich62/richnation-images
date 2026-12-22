@@ -137,7 +137,7 @@ const goodProfile = { date_of_birth: '1995-04-12', gender: 'Female', marital_sta
 r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, date_of_birth: '2024-01-01' } }); ok(r.s === 400 && /date of birth/.test(r.j.error), 'an impossible date of birth is refused', JSON.stringify(r.j));
 r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, personal_email: 'nope' } }); ok(r.s === 400, 'a bad email is refused', r.s);
 r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, gender: 'Robot' } }); ok(r.s === 400, 'a choice outside the list is refused', r.s);
-r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, nok_name: '' } }); ok(r.s === 400 && /Next of kin/.test(r.j.error), 'next of kin is required', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me/profile-form'); ok(!r.j.fields.some((f) => f.key.startsWith('nok_')), 'next of kin is no longer asked', JSON.stringify(r.j.fields.map((f) => f.key)));
 { const pfd = new FormData(); pfd.append('file', new Blob([Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))], { type: 'image/png' }), 'me.png'); pfd.append('purpose', 'profile');
   r = await call(A, 'POST', '/api/files', pfd); ok(r.s === 200, 'photo upload works before the profile is finished', JSON.stringify(r.j)); globalThis.photoId = r.j?.file?.id; }
 r = await call(A, 'PUT', '/api/me/profile-form', { values: goodProfile, photo_file_id: photoId }); ok(r.s === 200 && !r.j.complete && r.j.missing.join() === 'Bank details', 'saved, but bank details still missing', JSON.stringify(r.j));
@@ -146,7 +146,7 @@ r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '
 r = await setPin(A, '730215'); ok(r.s === 200, 'Ada chooses her PIN');
 r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Ada Obi' }); ok(r.s === 200, 'bank details sent to HR', JSON.stringify(r.j));
 r = await call(A, 'PUT', '/api/me/profile-form', { values: goodProfile }); ok(r.s === 200 && r.j.complete, 'profile complete', JSON.stringify(r.j));
-r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'profile_required', 'guarantors and signature still needed', r.s);
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'the portal opens once the profile is complete (guarantors can be done later)', r.s);
 console.log('Guarantors and signatures');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const up = async (who, purpose) => { const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), purpose + '.png'); fd.append('purpose', purpose); return (await call(who, 'POST', '/api/files', fd)).j.file?.id; };
@@ -158,26 +158,25 @@ r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Chief Bello Musa
 r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200, 'guarantor 2 link created', r.s); const g2 = r.j.path.split('#t=')[1];
 r = await call(A, 'POST', '/api/me/guarantors/3', { full_name: 'Third Person', phone: '08037778888' }); ok(r.s === 400, 'no third guarantor when two are required', r.s);
 ok(inbox.email.some((e) => e.to[0] === 'bello@example.com' && /guarantor\.html#t=/.test(e.html)), 'the guarantor is emailed their private link');
-const sigId = await up(A, 'signature'), thumbId = await up(A, 'thumbprint');
-r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId, thumb_file_id: thumbId, fingerprint: { challenge: 'x', exp: 9999999999, sig: 'bad', clientData: 'e30', authData: 'AA' } }); ok(r.s === 400, 'a fake fingerprint proof is refused', r.s);
-r = await call(A, 'POST', '/api/me/fingerprint/challenge'); ok(r.s === 200 && r.j.challenge && r.j.rp === '127.0.0.1', 'fingerprint check started', JSON.stringify(r.j).slice(0, 120));
-r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId, thumb_file_id: thumbId, no_fingerprint_reason: 'No fingerprint on this phone' }); ok(r.s === 200, 'Ada signs her undertaking with hand and thumbprint', JSON.stringify(r.j));
-r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'the portal opens once guarantors are named and the undertaking is signed', r.s);
+const sigId = await up(A, 'signature');
+r = await call(A, 'POST', '/api/me/undertaking', {}); ok(r.s === 400, 'the undertaking needs a signature', r.s);
+r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId }); ok(r.s === 200, 'Ada signs her undertaking with her hand', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me/guarantors'); ok(r.j.missing.length === 0, 'nothing left to do once guarantors are named and the undertaking is signed', JSON.stringify(r.j.missing));
 // The guarantor's own page (no login).
 const G = async (tok, method, path, body) => { const isForm = body instanceof FormData; const res = await fetch(B + path, { method, headers: { 'x-guarantor-token': tok, ...(body && !isForm ? { 'content-type': 'application/json' } : {}) }, body: isForm ? body : body ? JSON.stringify(body) : undefined }); return { s: res.status, j: await res.json().catch(() => ({})) }; };
 r = await G('wrong-token-wrong-token-wrong-token', 'GET', '/api/g'); ok(r.s === 401, 'a wrong guarantor link is refused', r.s);
 r = await G(g1, 'GET', '/api/g'); ok(r.s === 200 && r.j.staff_name === 'Ada Obi' && /Chief Bello Musa/.test(r.j.agreement) && /Ada Obi/.test(r.j.agreement), 'the guarantor sees the undertaking with both names', JSON.stringify(r.j).slice(0, 160));
 const gv = { full_name: 'Chief Bello Musa', phone: '08031112222', email: 'bello@example.com', address: '12 Marina Road, Lagos', occupation: 'Civil servant', workplace: 'Lagos State Secretariat', relationship: 'Uncle', years_known: '15', id_type: 'National ID card (NIN)', id_number: '12345678901' };
-r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true }); ok(r.s === 400 && /Passport photo/.test(r.j.error), 'photo, ID, signature and thumbprint are required', JSON.stringify(r.j));
-for (const kind of ['photo', 'id', 'signature', 'thumb']) { const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), kind + '.png'); fd.append('kind', kind); r = await G(g1, 'POST', '/api/g/file', fd); ok(r.s === 200, 'guarantor uploads ' + kind, JSON.stringify(r.j)); }
+r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true }); ok(r.s === 400 && /Passport photo/.test(r.j.error), 'photo, ID and signature are required', JSON.stringify(r.j));
+for (const kind of ['photo', 'id', 'signature']) { const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), kind + '.png'); fd.append('kind', kind); r = await G(g1, 'POST', '/api/g/file', fd); ok(r.s === 200, 'guarantor uploads ' + kind, JSON.stringify(r.j)); }
 { const fd = new FormData(); fd.append('file', new Blob([Uint8Array.from([0x4d, 0x5a, 0x90, 0])], { type: 'image/png' }), 'x.png'); fd.append('kind', 'photo'); r = await G(g1, 'POST', '/api/g/file', fd); ok(r.s === 400, 'a program file is blocked on the guarantor page', r.s); }
 r = await G(g1, 'PUT', '/api/g', { values: { ...gv, years_known: 'many' }, agree: true }); ok(r.s === 400, 'years known must be a number', r.s);
 r = await G(g1, 'PUT', '/api/g', { values: gv }); ok(r.s === 400 && /agree/.test(r.j.error), 'the guarantor must agree to the undertaking', r.s);
-r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true, no_fingerprint_reason: 'No fingerprint on this phone' }); ok(r.s === 200, 'the guarantor signs and sends', JSON.stringify(r.j));
+r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true }); ok(r.s === 200, 'the guarantor signs and sends', JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Guarantor form signed'), 'HR is told the guarantor signed');
-r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); ok(r.s === 200 && r.j.items[0].status === 'submitted' && r.j.items[0].files.thumb && r.j.items[0].details['Occupation'] === 'Civil servant' && r.j.my_sign.signature_file_id, 'management see details, signature, thumbprint and the staff signature', JSON.stringify(r.j).slice(0, 200));
-const gThumb = r.j.items[0].files.thumb;
-r = await call(O, 'GET', `/api/files/${gThumb}/link`); ok(r.s === 200, 'management can open the guarantor’s thumbprint', r.s);
+r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); ok(r.s === 200 && r.j.items[0].status === 'submitted' && r.j.items[0].files.signature && r.j.items[0].details['Occupation'] === 'Civil servant' && r.j.my_sign.signature_file_id, 'management see details, the guarantor’s signature and the staff signature', JSON.stringify(r.j).slice(0, 200));
+const gThumb = r.j.items[0].files.signature;
+r = await call(O, 'GET', `/api/files/${gThumb}/link`); ok(r.s === 200, 'management can open the guarantor’s signature', r.s);
 r = await call(A, 'GET', `/api/files/${gThumb}/link`); ok(r.s === 404, 'the staff member cannot open their guarantor’s files', r.s);
 r = await call(A, 'GET', `/api/admin/staff/${a.id}/guarantors`); ok(r.s === 403, 'staff cannot see the management view', r.s);
 r = await call(O, 'GET', '/api/admin/guarantors?status=submitted'); ok(r.j.items.some((g) => g.full_name === 'Chief Bello Musa'), 'listed under “To check”');
@@ -185,13 +184,17 @@ r = await call(O, 'POST', `/api/admin/guarantors/${r.j.items[0].id}/decide`, { a
 r = await G(g1, 'GET', '/api/g'); ok(r.s === 401, 'the link stops working once approved', r.s);
 r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); const g2id = r.j.items.find((g) => g.slot === 2).id;
 r = await call(O, 'POST', `/api/admin/guarantors/${g2id}/decide`, { approve: false, note: 'Not signed yet' }); ok(r.s === 200, 'HR can refuse a guarantor', r.s);
-r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428, 'a refused guarantor must be replaced before using the portal', r.s);
+r = await call(A, 'GET', '/api/me/guarantors'); ok(r.j.missing.includes('Guarantor 2'), 'a refused guarantor must be replaced', JSON.stringify(r.j.missing));
+r = await call(O, 'GET', '/api/admin/guarantors/not-finished'); ok(r.j.items.some((x) => x.staff_id === a.id), 'listed under Not finished', JSON.stringify(r.j));
+r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/remind`); ok(r.s === 200, 'HR reminds Ada', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Reminder: complete your guarantors'), 'Ada gets the reminder');
+r = await call(O, 'POST', '/api/admin/guarantors/remind-all'); ok(r.s === 200 && r.j.reminded >= 1, 'remind everyone', JSON.stringify(r.j));
 r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mr Tunde Ade', phone: '08039990000' }); ok(r.s === 200, 'Ada names a new guarantor', r.s);
-r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'back in', r.s);
+r = await call(A, 'GET', '/api/me/guarantors'); ok(r.j.missing.length === 0, 'all done again', JSON.stringify(r.j.missing));
 r = await call(F, 'PUT', '/api/admin/guarantor-form', { required: 1, agreement: 'x'.repeat(60) }); ok(r.s === 403, 'finance cannot change the guarantor form', r.s);
 r = await call(O, 'PUT', '/api/admin/guarantor-form', { required: 2, agreement: 'I, {guarantor}, guarantee {staff} at {company}. ' + 'Agreed terms. '.repeat(5) }); ok(r.s === 200 && /\{guarantor\}/.test(r.j.agreement), 'admin edits the undertaking', r.s);
 r = await call(O, 'PUT', '/api/admin/guarantor-form', { required: 2, reset: true }); ok(r.s === 200 && /GUARANTOR'S UNDERTAKING/.test(r.j.agreement), 'admin restores the original wording', r.s);
-r = await call(O, 'GET', `/api/admin/staff/${a.id}/profile`); ok(r.s === 200 && r.j.values.nok_name === 'Grace Obi' && r.j.completed_at, 'management see the answers', JSON.stringify(r.j.values));
+r = await call(O, 'GET', `/api/admin/staff/${a.id}/profile`); ok(r.s === 200 && r.j.values.nationality === 'Nigerian' && r.j.completed_at, 'management see the answers', JSON.stringify(r.j.values));
 r = await call(A, 'GET', `/api/admin/staff/${a.id}/profile`); ok(r.s === 403, 'staff cannot see the admin view', r.s);
 r = await call(O, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Profile completed'), 'management told the profile is complete');
 r = await call(F, 'PUT', '/api/admin/profile-fields', { fields: [{ label: 'X', type: 'text' }] }); ok(r.s === 403, 'finance cannot change the form', r.s);
