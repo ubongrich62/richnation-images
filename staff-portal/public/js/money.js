@@ -1,9 +1,15 @@
 // Currencies in the browser. Money is always held and paid in Naira; another currency is only a way of
 // showing it, at the rate Management entered. Changing the currency repaints every amount on screen at once.
 import { h, naira, toast, modal } from './ui.js';
+import { icon } from './icons.js';
 import { get, put } from './api.js';
 
-const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN', canChoose: true, mustChoose: false };
+const st = { currencies: {}, rates: {}, info: {}, mine: 'NGN', canChoose: true, mustChoose: false,
+  // Two view switches kept on this device only: hide every amount, and peek at everything in Naira.
+  hidden: localStorage.getItem('rng-hide-money') === '1', peekNaira: sessionStorage.getItem('rng-peek-ngn') === '1' };
+// The currency amounts are shown in right now (the person's choice, unless they are peeking at Naira).
+const shown = () => (st.peekNaira || !st.rates[st.mine] ? 'NGN' : st.mine);
+export const amountsHidden = () => st.hidden;
 
 export function setFx(fx) {
   if (!fx) return;
@@ -30,11 +36,14 @@ export const fromKobo = (kobo, c) => (c === 'NGN' ? kobo / 100 : kobo / 100 / st
 export const toNairaKobo = (amount, c) => Math.round(Number(amount || 0) * (c === 'NGN' ? 1 : st.rates[c] || 0) * 100);
 export const moneyText = (kobo, c = st.mine) => (c === 'NGN' || !st.rates[c] ? naira(kobo) : fmt(fromKobo(kobo, c), c));
 
+const MASK = '••••••';
 function paint(el) {
   const kobo = Number(el.dataset.kobo);
-  const c = st.mine;
+  const c = shown();
+  el.classList.toggle('masked', st.hidden);
+  if (st.hidden) { el.textContent = (c === 'NGN' ? '₦' : symbol(c).trim()) + ' ' + MASK; return; }
   el.textContent = moneyText(kobo, c);
-  if (c !== 'NGN' && st.rates[c] && el.dataset.naira !== 'no') el.append(h('small', { class: 'money-ngn' }, naira(kobo)));
+  if (c !== 'NGN' && el.dataset.naira !== 'no') el.append(h('small', { class: 'money-ngn' }, naira(kobo)));
 }
 
 // An amount that follows the person's chosen currency, with the Naira amount underneath.
@@ -46,8 +55,39 @@ export function money(kobo, { naira: showNaira = true } = {}) {
 
 export function repaintMoney() {
   document.querySelectorAll('.money[data-kobo]').forEach(paint);
+  document.querySelectorAll('[data-money-text]').forEach((n) => { n.textContent = n.dataset.moneyText.replace(/\{(-?\d+)\}/g, (_, k) => (st.hidden ? MASK : moneyText(Number(k), shown()))); });
+  document.querySelectorAll('.hide-money').forEach((b) => { b.replaceChildren(icon(st.hidden ? 'eye' : 'eyeOff'), st.hidden ? 'Show amounts' : 'Hide amounts'); b.setAttribute('aria-pressed', String(st.hidden)); });
+  document.querySelectorAll('.peek-ngn').forEach(drawPeek);
   document.querySelectorAll('select.cur-pick').forEach((s) => { s.value = st.mine; });
   document.querySelectorAll('[data-fx-note]').forEach((n) => { n.textContent = rateNote(); });
+}
+
+// A sentence with amounts in it that follow the currency and the hide switch: write each amount as {kobo}.
+export function moneyLine(template, tag = 'span', attrs = {}) {
+  const el = h(tag, { ...attrs, 'data-money-text': template });
+  el.textContent = template.replace(/\{(-?\d+)\}/g, (_, k) => (st.hidden ? MASK : moneyText(Number(k), shown())));
+  return el;
+}
+
+export function hideMoneyButton() {
+  const b = h('button', { type: 'button', class: 'btn sm secondary hide-money', 'aria-pressed': String(st.hidden), onclick: () => {
+    st.hidden = !st.hidden; localStorage.setItem('rng-hide-money', st.hidden ? '1' : '0'); repaintMoney();
+  } }, icon(st.hidden ? 'eye' : 'eyeOff'), st.hidden ? 'Show amounts' : 'Hide amounts');
+  return b;
+}
+
+// One tap between the chosen currency and Naira, everywhere. It does not change the saved choice.
+function drawPeek(el) {
+  const c = st.mine;
+  el.style.display = c === 'NGN' || !st.rates[c] ? 'none' : '';
+  el.replaceChildren(...[c, 'NGN'].map((x) => h('button', { type: 'button', class: shown() === x ? 'on' : '', 'aria-pressed': String(shown() === x), onclick: () => {
+    st.peekNaira = x === 'NGN'; sessionStorage.setItem('rng-peek-ngn', st.peekNaira ? '1' : '0'); repaintMoney();
+  } }, x === 'NGN' ? '₦ Naira' : `${symbol(x).trim()} ${x}`)));
+}
+export function nairaPeek() {
+  const el = h('div', { class: 'peek-ngn seg', role: 'group', 'aria-label': 'Show amounts in' });
+  drawPeek(el);
+  return el;
 }
 
 export function rateNote(c = st.mine) {
@@ -59,6 +99,7 @@ export function rateNote(c = st.mine) {
 export async function chooseCurrency(c) {
   const prev = st.mine;
   st.mine = c;
+  st.peekNaira = false; sessionStorage.removeItem('rng-peek-ngn');
   repaintMoney();
   try { await put('/api/me/currency', { currency: c }); st.mustChoose = false; return true; }
   catch (e) { st.mine = prev; repaintMoney(); toast(e.message, 'error'); return false; }

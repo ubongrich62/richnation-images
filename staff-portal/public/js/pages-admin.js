@@ -4,7 +4,7 @@ import {
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
-import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName } from './money.js';
+import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
@@ -24,15 +24,15 @@ async function overview() {
   const o = await get('/api/admin/overview');
   const card = (label, value, sub, href, accent) => h('a', { href, class: 'stat' + (accent ? ' accent' : ''), style: { color: 'inherit', textDecoration: 'none' } },
     h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'sub' }, sub));
-  return h('div', null, pageHead('Management overview', h('span', { class: 'muted' }, fmtDate(o.today))),
+  return h('div', null, pageHead('Management overview', h('span', { class: 'muted' }, fmtDate(o.today)), nairaPeek(), hideMoneyButton()),
     h('div', { class: 'grid grid-4' },
       card('Active staff', o.staff, `${o.clocked_in_today} clocked in · ${o.on_leave_today} on leave`, '#/admin/staff', true),
       card('Reports to review', o.pending_reports, 'Waiting for your decision', '#/admin/reports'),
       card('Daily reports today', `${o.submitted_today} / ${o.staff}`, h('span', null, 'See who is missing', icon('next')), '#/admin/reports?tab=missing'),
       card('Leave requests', o.open_leave, 'Waiting for a decision', '#/admin/leave'),
-      o.withdrawals ? card('Withdrawals open', o.withdrawals.n, naira(o.withdrawals.s), '#/admin/withdrawals') : null,
-      o.payments ? card('Payments to approve', o.payments.n, naira(o.payments.s), '#/admin/payments') : null,
-      o.liability_kobo !== null ? card('Total in staff wallets', naira(o.liability_kobo), 'Money owed to staff', '#/admin/payments?tab=balances') : null,
+      o.withdrawals ? card('Withdrawals open', o.withdrawals.n, money(o.withdrawals.s, { naira: false }), '#/admin/withdrawals') : null,
+      o.payments ? card('Payments to approve', o.payments.n, money(o.payments.s, { naira: false }), '#/admin/payments') : null,
+      o.liability_kobo !== null ? card('Total in staff wallets', money(o.liability_kobo), 'Money owed to staff', '#/admin/payments?tab=balances') : null,
       o.open_cases !== null ? card('3-strike cases', o.open_cases, `${o.open_appeals} appeal(s) waiting`, '#/admin/discipline?tab=cases') : null,
       o.open_tickets !== null ? card('Support tickets', o.open_tickets, 'Not yet resolved', '#/admin/tickets') : null));
 }
@@ -169,7 +169,7 @@ async function staffDetail({ params }) {
           h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } },
             h('div', null, 'Email'), h('div', null, s.email), h('div', null, 'Status'), h('div', null, pill(s.status)),
             h('div', null, 'Role'), h('div', null, ROLE_LABEL[s.role]), h('div', null, 'Bank'), h('div', null, s.bank_name ? `${s.bank_name} · ${s.bank_account_no} · ${s.bank_account_name}` : '—'),
-            r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, naira(r.balance_kobo))] : null,
+            r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, money(r.balance_kobo))] : null,
             h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
         salaryCard(s),
@@ -234,7 +234,7 @@ async function ledgerModal(s) {
   modal(`Wallet ledger — ${s.full_name} (${naira(r.balance_kobo)})`, table([
     { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
     { label: 'Description', key: 'description' },
-    { label: 'Amount', right: true, render: (x) => h('span', { style: { color: x.amount_kobo < 0 ? 'var(--red)' : 'var(--green)' } }, naira(x.amount_kobo)) },
+    { label: 'Amount', right: true, render: (x) => h('span', { style: { color: x.amount_kobo < 0 ? 'var(--red)' : 'var(--green)' } }, money(x.amount_kobo)) },
     { label: 'By', render: (x) => x.created_by_name || '—' },
   ], r.items, { empty: 'No movements.' }), { wide: true });
 }
@@ -314,8 +314,8 @@ async function paymentsPage({ query }) {
   const t = tabs([['#/admin/payments', 'Waiting for approval'], ['#/admin/payments?tab=approved', 'Approved'], ['#/admin/payments?tab=rejected', 'Rejected'], ['#/admin/payments?tab=balances', 'Wallet balances']], tab === 'pending' ? '#/admin/payments' : '#/admin/payments?tab=' + tab);
   if (tab === 'balances') {
     const r = await get('/api/admin/wallets');
-    return h('div', null, head, t, h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Total money in staff wallets'), h('div', { class: 'value' }, naira(r.total_liability_kobo))),
-      table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Balance', right: true, render: (x) => naira(x.balance_kobo) }], r.items, { onRow: (x) => ledgerModal(x) }));
+    return h('div', null, head, t, h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Total money in staff wallets'), h('div', { class: 'value' }, money(r.total_liability_kobo))),
+      table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'Balance', right: true, render: (x) => money(x.balance_kobo) }], r.items, { onRow: (x) => ledgerModal(x) }));
   }
   const r = await get('/api/admin/payments?status=' + tab);
   const canApprove = r.can_approve;
@@ -326,7 +326,7 @@ async function paymentsPage({ query }) {
       { label: 'Staff', render: (p) => h('div', null, h('strong', null, p.full_name), h('div', { class: 'small muted' }, p.staff_no)) },
       { label: 'Type', render: (p) => cap(p.category) },
       { label: 'Period', key: 'period' },
-      { label: 'Amount', right: true, render: (p) => h('div', null, h('strong', null, naira(p.amount_kobo)), p.fx_currency ? h('div', { class: 'small muted' }, `${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)}`) : null) },
+      { label: 'Amount', right: true, render: (p) => h('div', null, h('strong', null, money(p.amount_kobo)), p.fx_currency ? h('div', { class: 'small muted' }, `${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)}`) : null) },
       { label: 'Note', render: (p) => p.note || '—' },
       { label: 'Entered by', render: (p) => h('div', null, p.created_by_name, h('div', { class: 'small muted' }, fmtDate(p.created_at, true))) },
       tab === 'pending' && need > 1 ? { label: 'Approvals', render: (p) => `${p.approvals.length} of ${need}` } : null,
@@ -405,12 +405,17 @@ async function withdrawalsPage({ query }) {
     if (['pending', 'approved'].includes(w.status)) list.push(h('button', { class: 'btn sm ghost', onclick: () => { const m = modal('Reject withdrawal', form([{ name: 'note', label: 'Reason (shown to staff)', type: 'textarea', required: true }], { submitText: 'Reject and return money', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/reject`, v), 'Rejected. Money returned to wallet.')) { m.close(); rerender(); } } })); } }, 'Reject'));
     return h('div', { class: 'actions' }, list);
   };
-  return h('div', null, pageHead('Withdrawals'),
+  const runPayday = hasRole('super_admin', 'finance') ? h('button', { class: 'btn secondary', onclick: async () => {
+    if (!(await confirmBox('Run payday now', 'Pay out everyone whose earnings from earlier months have reached their minimum? Each payout appears here for approval. Anyone below the minimum carries over to next month.'))) return;
+    const x = await act(() => post('/api/admin/payday/run'));
+    if (x) { toast(`${x.paid.length} payout(s) created${x.carried.length ? `, ${x.carried.length} carried over` : ''}.`, 'success'); rerender(); }
+  } }, icon('bank'), 'Run payday now') : null;
+  return h('div', null, pageHead('Withdrawals', runPayday),
     tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab),
     tab === 'open' ? h('div', { class: 'alert info' }, `${r.owner_only ? 'Only the Super Admin approves withdrawals.' : r.normal_needed === r.big_needed ? `Each withdrawal needs ${r.normal_needed === 1 ? 'one approval' : r.normal_needed + ' approvals from different people'}.` : `Withdrawals need ${r.normal_needed} approval(s); ${naira(r.dual_approval_kobo)} or more need ${r.big_needed} from different people.`} ${paystack ? 'Paystack is connected.' : 'Paystack is not connected — pay by bank transfer and mark as paid.'}`) : null,
     table([
       { label: 'Staff', render: (w) => h('div', null, h('strong', null, w.full_name), h('div', { class: 'small muted' }, w.staff_no)) },
-      { label: 'Amount', right: true, render: (w) => h('strong', null, naira(w.amount_kobo)) },
+      { label: 'Amount', right: true, render: (w) => h('strong', null, money(w.amount_kobo)) },
       { label: 'Bank', render: (w) => h('div', { class: 'small' }, w.bank.bank_name, h('br'), `${w.bank.account_no} · ${w.bank.account_name}`) },
       { label: 'Requested', render: (w) => fmtDate(w.created_at, true), nowrap: true },
       { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.note ? h('div', { class: 'small muted' }, w.note) : null) },
@@ -752,6 +757,9 @@ async function settingsAdmin() {
         { name: 'min_withdrawal', label: 'Minimum withdrawal — performance-based (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Performance-based staff see their money grow on their dashboard and can withdraw once it reaches this.' },
         { name: 'dual_approval', label: 'Big withdrawal from (₦)', type: 'number', value: k('dual_approval_kobo'), help: 'Withdrawals this big need the number of approvals set under “Who approves money”.' }] },
       { type: 'row', fields: [
+        { name: 'payout_day', label: 'Monthly payday (day of the month)', type: 'number', min: 0, max: 28, value: s.payout_day, help: 'On this day, everyone whose earnings from earlier months reached their minimum is paid out (the payout still needs withdrawal approval). Below the minimum, it carries over to next month. 0 = no payday.' },
+        { name: 'withdraw_anytime', label: 'Staff can also withdraw between paydays', type: 'checkbox', value: s.withdraw_anytime !== '0' }] },
+      { type: 'row', fields: [
         { name: 'strike_limit', label: 'Strikes before management takeover', type: 'number', value: s.strike_limit },
         { name: 'strike_expiry_days', label: 'Strike expires after (days)', type: 'number', value: s.strike_expiry_days }] },
       { type: 'row', fields: [
@@ -773,7 +781,7 @@ async function settingsAdmin() {
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0' };
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
       delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval;
       if (await act(() => put('/api/admin/settings', body), 'Settings saved.')) rerender();
     } })));

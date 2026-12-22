@@ -238,6 +238,8 @@ export const DEFAULT_SETTINGS = {
   monthly_report_due_day: '3',
   ai_daily_limit: '40',
   require_app: '1', // 1 = everyone must install the app and turn on notifications
+  payout_day: '20', // monthly payday (1–28); balances that reached the minimum are paid out that day. 0 = no payday
+  withdraw_anytime: '1', // 1 = staff may also request a withdrawal between paydays
 };
 
 export async function getSettings(env) {

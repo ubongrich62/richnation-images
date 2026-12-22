@@ -423,6 +423,20 @@ r = await call(A, 'PUT', '/api/me/currency', { currency: 'GBP' }); ok(r.s === 20
 r = await call(M, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.can_pick_currency === true && r.j.staff.pay_type === 'performance', 'staff page shows the permission and pay type');
 r = await call(M, 'PUT', '/api/admin/currency-policy', { mode: 'choose', currency: 'NGN' }); ok(r.s === 200, 'back to staff choosing', r.s);
 r = await call(O, 'GET', '/api/admin/audit'); ok(['fx.policy', 'staff.currency_access'].every((k) => r.j.items.some((x) => x.action === k)), 'currency rule changes are in the audit log');
+
+console.log('Earnings panel and monthly payday');
+r = await call(A, 'GET', '/api/dashboard'); const E = r.j.earnings;
+ok(E && E.by_month.length === 6 && E.month_kobo > 0 && E.activity.length > 0, 'dashboard has earnings, six months and activity', JSON.stringify(E && [E.by_month.length, E.month_kobo, E.activity.length]));
+ok(E.payout.enabled && E.payout.day === 20 && /^\d{4}-\d{2}-20$/.test(E.payout.date), 'next payday is the 20th', JSON.stringify(E.payout));
+ok(E.bank && E.bank.last4 === '6789' && !JSON.stringify(E).includes('0123456789'), 'only the last 4 digits of the bank account are shown', JSON.stringify(E.bank));
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '31' }); ok(r.s === 400, 'a payday after the 28th is refused', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '15', withdraw_anytime: '0' }); ok(r.s === 200, 'management sets payday to the 15th and turns off withdrawals between paydays', r.s);
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.payout.day === 15 && r.j.payout.withdraw_anytime === false, 'staff see the new payday', JSON.stringify(r.j.payout));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100000' }); ok(r.s === 400 && /15th/.test(JSON.stringify(r.j)), 'withdrawing between paydays is refused when turned off', JSON.stringify(r.j));
+r = await call(M, 'POST', '/api/admin/payday/run'); ok(r.s === 403, 'admin cannot run payday (Super Admin and Finance only)', r.s);
+r = await call(F, 'POST', '/api/admin/payday/run'); ok(r.s === 200 && r.j.ran && !r.j.paid.some((x) => x.staff_id === a.id), "payday does not pay this month's earnings yet (they wait for next payday)", JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'payout.run'), 'payday run is in the audit log');
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '20', withdraw_anytime: '1' }); ok(r.s === 200, 'settings restored', r.s);
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

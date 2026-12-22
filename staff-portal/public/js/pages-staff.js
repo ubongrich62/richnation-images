@@ -5,7 +5,7 @@ import {
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
-import { money, moneyText, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency } from './money.js';
+import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
@@ -50,10 +50,76 @@ function clockControl(today) {
 }
 
 // ---------------- dashboard ----------------
+const MONTH = (ym) => new Date(ym + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+const SHORT_MONTH = (ym) => new Date(ym + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+const dayRange = (a, b) => {
+  const da = new Date(a + 'T12:00:00Z'), db = new Date(b + 'T12:00:00Z');
+  const m = (d) => d.toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+  return m(da) === m(db) ? `${da.getUTCDate()}–${db.getUTCDate()} ${m(da)}` : `${da.getUTCDate()} ${m(da)} – ${db.getUTCDate()} ${m(db)}`;
+};
+const KIND = { payment: 'Payment received', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
+
+// The earnings panel: what is on its way, this month's earnings against the payout minimum, totals and activity.
+function earningsPanel(d) {
+  const e = d.earnings, p = e.payout;
+  const bank = e.bank ? `${e.bank.name} ••${e.bank.last4}` : null;
+  let headline;
+  if (e.open_withdrawal) {
+    const w = e.open_withdrawal;
+    headline = h('div', { class: 'payout-card on-way' },
+      h('div', { class: 'payout-title' }, 'A payment is headed your way!'),
+      h('div', { class: 'payout-sub' }, { pending: 'Waiting for approval', approved: 'Approved, being sent', processing: 'Being sent to your bank' }[w.status] || cap(w.status), bank ? ` · to ${bank}` : ''),
+      h('div', { class: 'payout-amount' }, money(w.amount_kobo), h('span', { class: 'payout-unit' }, 'paid in Naira')));
+  } else if (p.enabled && p.reaches_min) {
+    headline = h('div', { class: 'payout-card' },
+      h('div', { class: 'payout-title' }, 'Your next payout'),
+      h('div', { class: 'payout-sub' }, `Expect a payment ${dayRange(p.date, p.window_end)}`, bank ? ` · to ${bank}` : ''),
+      h('div', { class: 'payout-amount' }, money(p.amount_kobo), h('span', { class: 'payout-unit' }, 'paid in Naira')),
+      p.carry_kobo > 0 ? moneyLine(`{${p.carry_kobo}} earned this month will be paid on the next payday.`, 'div', { class: 'payout-note' }) : null);
+  } else if (p.enabled) {
+    headline = h('div', { class: 'payout-card waiting' },
+      h('div', { class: 'payout-title' }, 'Not at the payout minimum yet'),
+      moneyLine(`{${p.short_kobo}} more to reach the {${p.min_kobo}} minimum. Your earnings carry over until then.`, 'div', { class: 'payout-sub' }),
+      h('div', { class: 'payout-note' }, `Paydays are on the ${ordinal(p.day)} of each month.`));
+  } else {
+    headline = h('div', { class: 'payout-card waiting' },
+      h('div', { class: 'payout-title' }, d.balance_kobo >= d.min_withdrawal_kobo ? 'You can withdraw now' : 'Keep going'),
+      moneyLine(d.balance_kobo >= d.min_withdrawal_kobo ? 'Your balance has reached the minimum. Withdraw any time from My wallet.' : `{${Math.max(0, d.min_withdrawal_kobo - d.balance_kobo)}} more and you can withdraw.`, 'div', { class: 'payout-sub' }));
+  }
+  const pct = Math.min(100, Math.round((d.balance_kobo / Math.max(1, d.min_withdrawal_kobo)) * 100));
+  const canWithdraw = p.withdraw_anytime && !e.open_withdrawal && d.balance_kobo >= d.min_withdrawal_kobo && d.status !== 'restricted';
+  const max = Math.max(1, ...e.by_month.map((x) => x.kobo));
+  const chart = h('div', { class: 'earn-chart', role: 'img', 'aria-label': 'Earnings in the last six months: ' + e.by_month.map((x) => `${MONTH(x.month)} ${moneyText(x.kobo)}`).join(', ') },
+    e.by_month.map((x, i) => h('div', { class: 'earn-col' + (i === e.by_month.length - 1 ? ' now' : ''), tabindex: '0' },
+      h('div', { class: 'earn-tip' }, h('strong', null, MONTH(x.month)), money(x.kobo, { naira: false })),
+      h('div', { class: 'earn-bar-wrap' }, h('div', { class: 'earn-bar', style: { height: (x.kobo ? Math.max(4, (x.kobo / max) * 100) : 0) + '%' } })),
+      h('span', { class: 'earn-m' }, SHORT_MONTH(x.month)))));
+  return h('section', { class: 'card earnings' },
+    h('div', { class: 'earn-head' }, h('h2', null, 'Earnings'), h('div', { class: 'earn-tools' }, nairaPeek(), hideMoneyButton())),
+    headline,
+    h('div', { class: 'earn-month' },
+      h('div', { class: 'earn-label' }, `${MONTH(d.today.slice(0, 7))} earnings`),
+      h('div', { class: 'earn-value' }, money(e.month_kobo)),
+      h('div', { class: 'earn-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct), 'aria-label': 'Wallet balance towards the payout minimum' }, h('div', { style: { width: pct + '%' } })),
+      h('div', { class: 'earn-min' }, moneyLine(`Wallet {${d.balance_kobo}}`, 'span'), moneyLine(`Payout minimum: {${d.min_withdrawal_kobo}}`, 'span'))),
+    h('div', { class: 'earn-actions' },
+      h('a', { class: 'btn secondary block', href: '#/wallet' }, 'View payment activity'),
+      canWithdraw ? h('a', { class: 'btn block', href: '#/wallet?withdraw=1' }, icon('bank'), 'Withdraw now') : null),
+    h('div', { class: 'earn-stats' },
+      [['Wallet balance', d.balance_kobo], ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
+        .map(([l, k]) => h('div', { class: 'earn-stat' }, h('span', null, l), h('strong', null, money(k, { naira: false }))))),
+    h('div', { class: 'earn-grid' },
+      h('div', null, h('h3', null, 'Last six months'), chart),
+      h('div', null, h('div', { class: 'card-head' }, h('h3', null, 'Recent activity'), h('a', { href: '#/wallet' }, 'All')),
+        e.activity.length || e.pending.length ? h('ul', { class: 'activity-list' },
+          e.pending.map((x) => h('li', null, h('span', { class: 'act-dot wait' }), h('div', null, h('div', null, `${cap(x.category)} waiting for approval`), h('small', null, [x.period, x.note].filter(Boolean).join(' · ') || timeAgo(x.created_at))), h('span', { class: 'act-amt' }, money(x.amount_kobo, { naira: false })))),
+          e.activity.map((x) => h('li', null, h('span', { class: 'act-dot ' + (x.amount_kobo < 0 ? 'out' : 'in') }), h('div', null, h('div', null, KIND[x.kind] || cap(x.kind)), h('small', null, `${x.description} · ${timeAgo(x.created_at)}`)), h('span', { class: 'act-amt ' + (x.amount_kobo < 0 ? 'out' : 'in') }, x.amount_kobo < 0 ? '−' : '+', money(Math.abs(x.amount_kobo), { naira: false }))))) : h('p', { class: 'muted' }, 'No payments yet. Approved reports, tasks and salary will show here.'))));
+}
+const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
 async function dashboard() {
-  const d = await get('/api/dashboard');
+  const [d] = await Promise.all([get('/api/dashboard'), refreshFx()]);
   const u = user();
-  const pct = Math.min(100, Math.round((d.balance_kobo / d.min_withdrawal_kobo) * 100));
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -71,17 +137,13 @@ async function dashboard() {
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
-    h('div', { class: 'grid grid-4' },
-      h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Wallet balance'), h('div', { class: 'value' }, money(d.balance_kobo)),
-        h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: pct + '%' } })),
-        h('div', { class: 'sub' }, d.balance_kobo >= d.min_withdrawal_kobo ? 'You can withdraw now' : `${pct}% of ${naira(d.min_withdrawal_kobo)} minimum`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(d.pending_payments_kobo)), h('div', { class: 'sub' }, `${d.pending_payments_count} payment(s) from management`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Withdrawals in progress'), h('div', { class: 'value' }, money(d.withdrawals_in_progress_kobo)), h('div', { class: 'sub' }, h('a', { href: '#/wallet' }, 'Open wallet', icon('next')))),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strikes'), h('div', { class: 'strikes-meter', style: { marginTop: '8px' } },
-        Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))), h('div', { class: 'sub' }, d.strikes ? h('a', { href: '#/strikes' }, 'View details', icon('next')) : 'Clean record — keep it up!'))),
+    earningsPanel(d),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'My tasks'), h('a', { href: '#/tasks' }, 'All tasks')),
         d.tasks.length ? h('ul', { class: 'list' }, d.tasks.map((t) => h('li', null, h('span', null, t.title), h('span', { class: 'actions' }, t.due_date ? h('span', { class: 'small muted' }, 'Due ' + fmtDate(t.due_date)) : null, pill(t.status))))) : h('p', { class: 'muted' }, 'No open tasks.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Strikes'), d.strikes ? h('a', { href: '#/strikes' }, 'View details') : null),
+        h('div', { class: 'strikes-meter', style: { marginTop: '8px' } }, Array.from({ length: d.strike_limit }, (_, i) => h('span', { class: i < d.strikes ? 'on' : '' }, i + 1))),
+        h('p', { class: 'small muted' }, d.strikes ? `${d.strikes} of ${d.strike_limit} strikes.` : 'Clean record. Keep it up!')),
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Announcements'), h('a', { href: '#/announcements' }, 'All')),
         d.announcements.length ? h('ul', { class: 'list' }, d.announcements.map((a) => h('li', null, h('a', { href: '#/announcements' }, a.title), a.is_read ? h('span', { class: 'small muted' }, timeAgo(a.created_at)) : pill('open', 'New')))) : h('p', { class: 'muted' }, 'No announcements.')),
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Leave'), h('a', { href: '#/leave' }, 'Request leave')),
@@ -232,32 +294,39 @@ async function tasksPage() {
 }
 
 // ---------------- wallet ----------------
-async function walletPage() {
+async function walletPage({ query } = {}) {
   const [w] = await Promise.all([get('/api/wallet'), refreshFx()]);
   const salary = state.me.salary;
-  const can = !w.frozen && w.has_bank && w.balance_kobo >= w.min_withdrawal_kobo;
+  const p = w.payout;
   const openWd = w.withdrawals.some((x) => ['pending', 'approved', 'processing'].includes(x.status));
+  const can = !w.frozen && w.has_bank && w.balance_kobo >= w.min_withdrawal_kobo && p.withdraw_anytime && !openWd;
   const withdraw = () => {
     const m = modal('Withdraw money', form([
-      { name: 'amount', label: 'Amount (₦)', type: 'number', required: true, min: w.min_withdrawal_kobo / 100, maxv: w.balance_kobo / 100, step: '0.01', value: Math.floor(w.balance_kobo / 100), help: `Available: ${naira(w.balance_kobo)}. Minimum: ${naira(w.min_withdrawal_kobo)}. Paid to the bank account on your profile after Finance approves.` },
+      { name: 'amount', label: 'Amount (₦)', type: 'number', required: true, min: w.min_withdrawal_kobo / 100, maxv: w.balance_kobo / 100, step: '0.01', value: Math.floor(w.balance_kobo / 100), help: `Available: ${moneyText(w.balance_kobo)}${myCurrency() !== 'NGN' ? ` (${naira(w.balance_kobo)})` : ''}. Minimum: ${naira(w.min_withdrawal_kobo)}. You are paid in Naira to the bank account on your profile after Finance approves.` },
     ], { submitText: 'Request withdrawal', onSubmit: async (v) => { if (await act(() => post('/api/wallet/withdraw', { amount: v.amount }), 'Withdrawal requested. Finance will review it.')) { m.close(); rerender(); } } }));
   };
+  if (query?.get('withdraw') === '1' && can) setTimeout(withdraw, 300);
+  const payday = p.enabled ? (p.reaches_min
+    ? moneyLine(`Next payday: ${fmtDate(p.date)}. {${p.amount_kobo}} will be paid to your bank${p.carry_kobo > 0 ? `; {${p.carry_kobo}} earned this month follows on ${fmtDate(p.following_date)}` : ''}.`, 'div', { class: 'alert success' })
+    : moneyLine(`Next payday: ${fmtDate(p.date)}. You need {${p.short_kobo}} more to reach the {${p.min_kobo}} minimum, so your earnings carry over to the following month.`, 'div', { class: 'alert info' })) : null;
   return h('div', null,
-    pageHead('My wallet', currencyPicker(), h('button', { class: 'btn', disabled: !can || openWd, onclick: withdraw }, icon('bank'), 'Withdraw')),
+    pageHead('My wallet', nairaPeek(), hideMoneyButton(), currencyPicker(),
+      p.withdraw_anytime ? h('button', { class: 'btn', disabled: !can, onclick: withdraw }, icon('bank'), 'Withdraw') : null),
     h('p', { class: 'small muted fx-note', 'data-fx-note': '' }, rateNote()),
     w.frozen ? h('div', { class: 'alert danger' }, 'Your wallet is frozen while management reviews your 3-strike case.') : null,
-    !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can withdraw (HR must approve them).') : null,
-    openWd ? h('div', { class: 'alert info' }, 'You have a withdrawal in progress. You can request another once it is finished.') : null,
+    !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can be paid (HR must approve them).') : null,
+    openWd ? h('div', { class: 'alert info' }, 'A payment to your bank is in progress. You can request another once it is finished.') : null,
+    payday,
     h('div', { class: 'grid grid-3' },
       h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Available balance'), h('div', { class: 'value' }, money(w.balance_kobo)),
         h('div', { class: 'progress', style: { background: '#222', borderColor: '#333' } }, h('div', { style: { width: Math.min(100, (w.balance_kobo / w.min_withdrawal_kobo) * 100) + '%' } })),
-        h('div', { class: 'sub' }, w.pay_type === 'performance'
-          ? (w.balance_kobo >= w.min_withdrawal_kobo ? 'You can withdraw now' : `Performance pay builds up here. You can withdraw once it reaches ${naira(w.min_withdrawal_kobo)}.`)
-          : `You can withdraw any amount from ${naira(w.min_withdrawal_kobo)}.`)),
-      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(w.pending_payments.reduce((a, p) => a + p.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
+        moneyLine(w.pay_type === 'performance'
+          ? (w.balance_kobo >= w.min_withdrawal_kobo ? 'You have reached the minimum.' : 'Performance pay builds up here until it reaches {' + w.min_withdrawal_kobo + '}.')
+          : 'Fixed salary: paid out from {' + w.min_withdrawal_kobo + '}.', 'div', { class: 'sub' })),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(w.pending_payments.reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, money(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
     w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),
-      table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => h('div', null, money(p.amount_kobo), p.fx_currency ? h('div', { class: 'small muted' }, `Set as ${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)}`) : null) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
+      table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => h('div', null, money(p.amount_kobo), p.fx_currency ? h('div', { class: 'small muted' }, `Set as ${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)} per ${p.fx_currency}`) : null) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
     salary ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),
       h('p', { class: 'salary-line' }, h('strong', null, fmt(salary.amount, salary.currency)), salary.currency !== 'NGN' ? h('span', { class: 'muted' }, ` · about ${moneyText(Math.round(salary.amount * (state.me.fx.rates[salary.currency] || 0) * 100), 'NGN')} at today’s rate`) : null),
       h('p', { class: 'small muted' }, salary.currency !== 'NGN' ? 'Your salary is set in ' + salary.currency + '. Each month it is converted at the rate on the day it is entered and paid into your Naira bank account.' : 'Paid into your Naira bank account.')) : null,

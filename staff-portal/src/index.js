@@ -148,6 +148,7 @@ const R = [
   ['GET', '/api/admin/policy/acceptance', core.policyAcceptanceReport],
   ['GET', '/api/admin/settings', core.getSettingsRoute],
   ['PUT', '/api/admin/settings', core.saveSettings],
+  ['POST', '/api/admin/payday/run', wallet.runPaydayRoute],
   ['GET', '/api/admin/audit', core.listAudit],
 
   ['GET', '/api/admin/reports', reports.reviewQueue],

@@ -1,7 +1,7 @@
 // Wallet: payments (maker -> checker) land in an append-only ledger; withdrawals need Finance approval.
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, audit, notify,
-  getSettings, minWithdrawalFor, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
+  getSettings, minWithdrawalFor, lagosToday, addDays, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
 } from '../lib.js';
 import { requireRecentLogin } from '../auth.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
@@ -10,6 +10,93 @@ import { currencyCode, currentRates, toKobo } from './fx.js';
 const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
 // ---------- staff side ----------
+const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
+// ---------- monthly payday ----------
+// Like a creator payout: money earned up to the end of a month is paid on the payday of the next month,
+// if it has reached the person's minimum. Below the minimum it simply carries over to the next month.
+const ymd = (y, m, d) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
+export function payoutPlan(settings, user, balance, earnedThisMonth, today) {
+  const day = Number(settings.payout_day) || 0;
+  const min = minWithdrawalFor(settings, user);
+  const base = { day, min_kobo: min, balance_kobo: balance, withdraw_anytime: settings.withdraw_anytime !== '0' };
+  if (!day) return { ...base, enabled: false };
+  const [y, m, d] = today.split('-').map(Number);
+  // Money from finished months is what the next payday pays; this month's earnings join the one after.
+  const closed = Math.max(0, balance - Math.max(0, earnedThisMonth));
+  const thisMonth = d < day;
+  const date = thisMonth ? ymd(y, m - 1, day) : ymd(y, m, day);
+  const amount = thisMonth ? closed : balance;
+  return {
+    ...base, enabled: true, date, window_end: addDays(date, 5),
+    amount_kobo: amount, reaches_min: amount >= min && amount > 0,
+    // Earnings this month are paid on the payday after this one when the next payday is still this month.
+    following_date: thisMonth ? ymd(y, m, day) : ymd(y, m + 1, day),
+    carry_kobo: thisMonth ? balance - closed : 0,
+    short_kobo: Math.max(0, min - amount),
+  };
+}
+
+async function earnedInMonth(env, staffId, month) {
+  const r = await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' AND strftime('%Y-%m', datetime(created_at, '+1 hour')) = ?").bind(staffId, month).first();
+  return r.s;
+}
+
+// Runs on the payday (from the nightly job). Each person whose finished-month money reached their minimum
+// gets a withdrawal to their bank account, which then goes through the usual withdrawal approval.
+export async function runPayday(env, { force = false, by = null } = {}) {
+  const settings = await getSettings(env);
+  const day = Number(settings.payout_day) || 0;
+  const today = lagosToday();
+  const month = today.slice(0, 7);
+  if (!force && (!day || Number(today.slice(8)) !== day)) return { ran: false, reason: 'not payday' };
+  const done = await env.DB.prepare("SELECT value FROM settings WHERE key = 'payout_last_run'").first();
+  if (!force && done?.value === month) return { ran: false, reason: 'already ran this month' };
+  const { results: people } = await env.DB.prepare(
+    "SELECT * FROM staff WHERE status = 'active' AND bank_account_no IS NOT NULL AND bank_account_no != '' AND bank_name IS NOT NULL AND bank_name != ''"
+  ).all();
+  const out = { ran: true, paid: [], carried: [] };
+  for (const u of people) {
+    const bal = await balanceOf(env, u.id);
+    if (bal <= 0) continue;
+    const amount = Math.max(0, bal - (await earnedInMonth(env, u.id, month)));
+    const min = minWithdrawalFor(settings, u);
+    if (amount <= 0) continue;
+    if (amount < min) {
+      out.carried.push(u.id);
+      await notify(env, [u.id], 'Your earnings carry over', `You have ${koboToNaira(amount)} from earlier months. Payouts start at ${koboToNaira(min)}, so it carries over to next month.`, '#/wallet');
+      continue;
+    }
+    const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
+    const res = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO withdrawals (staff_id, amount_kobo, bank_snapshot, note)
+         SELECT ?, ?, ?, 'Monthly payout' WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ?) >= ?
+           AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing'))`
+      ).bind(u.id, amount, snapshot, u.id, amount, u.id),
+      env.DB.prepare(
+        `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
+         SELECT ?, ?, 'withdrawal', 'Monthly payout (held until paid)', 'withdrawal', last_insert_rowid(), ? WHERE changes() = 1`
+      ).bind(u.id, -amount, by),
+    ]);
+    if (res[0].meta.changes !== 1) continue; // a withdrawal is already open for them
+    out.paid.push({ staff_id: u.id, amount_kobo: amount, withdrawal_id: res[0].meta.last_row_id });
+    await notify(env, [u.id], 'A payment is headed your way', `Your payout of ${koboToNaira(amount)} is being sent to your ${u.bank_name} account.`, '#/wallet');
+  }
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO settings (key, value) VALUES ('payout_last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(month),
+    env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, details) VALUES (?, 'payout.run', 'withdrawal', ?)").bind(by, JSON.stringify({ month, paid: out.paid.length, carried: out.carried.length, total_kobo: out.paid.reduce((a, x) => a + x.amount_kobo, 0) })),
+  ]);
+  if (out.paid.length) await notify(env, await approverIds(env), 'Monthly payouts to approve', `${out.paid.length} payout(s), ${koboToNaira(out.paid.reduce((a, x) => a + x.amount_kobo, 0))} in total, are waiting for approval.`, '#/admin/withdrawals');
+  return out;
+}
+
+// Management can run the payday by hand (for example after fixing a missed day).
+export async function runPaydayRoute(request, env, ctx) {
+  need(ctx.user, 'approvePayments');
+  return json(await runPayday(env, { force: true, by: ctx.user.id }));
+}
+
 export async function myWallet(request, env, ctx) {
   const id = ctx.user.id;
   const [bal, pending, ledger, wds, settings] = await Promise.all([
@@ -26,6 +113,7 @@ export async function myWallet(request, env, ctx) {
     withdrawals: wds.results,
     min_withdrawal_kobo: minWithdrawalFor(settings, ctx.user),
     pay_type: ctx.user.pay_type || 'fixed',
+    payout: payoutPlan(settings, ctx.user, bal, await earnedInMonth(env, id, lagosToday().slice(0, 7)), lagosToday()),
     frozen: ctx.user.status === 'restricted',
     has_bank: !!(ctx.user.bank_account_no && ctx.user.bank_name),
   });
@@ -39,6 +127,7 @@ export async function requestWithdrawal(request, env, ctx) {
   const b = await readJson(request);
   const amount = nairaToKobo(b.amount);
   const settings = await getSettings(env);
+  if (settings.withdraw_anytime === '0') throw bad(`Withdrawals are paid automatically on the ${ordinal(Number(settings.payout_day))} of each month.`);
   const min = minWithdrawalFor(settings, u);
   if (amount < min) throw bad(`The minimum withdrawal is ${koboToNaira(min)}.`);
   const bal = await balanceOf(env, u.id);

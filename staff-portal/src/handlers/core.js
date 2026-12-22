@@ -1,6 +1,7 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
+import { payoutPlan } from './wallet.js';
 import { fxForUser, SALARY_EDITORS } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
@@ -211,6 +212,20 @@ export async function dashboard(request, env, ctx) {
   ]);
   const settings = await getSettings(env);
   const att = await env.DB.prepare('SELECT clock_in, clock_out FROM attendance WHERE staff_id = ? AND day = ?').bind(id, today).first();
+  // Earnings panel: what was paid in this month and before, what was withdrawn, what is on the way, and recent activity.
+  const month = today.slice(0, 7);
+  const first = new Date(month + '-01T00:00:00Z');
+  const months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - 5 + i, 1)).toISOString().slice(0, 7));
+  const lagosMonth = "strftime('%Y-%m', datetime(created_at, '+1 hour'))";
+  const [earn, wd, pendList, openWd, activity] = await env.DB.batch([
+    env.DB.prepare(`SELECT ${lagosMonth} AS m, SUM(amount_kobo) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' GROUP BY m`).bind(id),
+    env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS total, COALESCE(SUM(CASE WHEN strftime('%Y-%m', datetime(COALESCE(paid_at, created_at), '+1 hour')) = ? THEN amount_kobo END),0) AS month, COUNT(*) AS n FROM withdrawals WHERE staff_id = ? AND status = 'paid'`).bind(month, id),
+    env.DB.prepare("SELECT amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 3").bind(id),
+    env.DB.prepare("SELECT amount_kobo, status, created_at FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing') ORDER BY id DESC LIMIT 1").bind(id),
+    env.DB.prepare('SELECT amount_kobo, kind, description, created_at FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 8').bind(id),
+  ]);
+  const byMonth = Object.fromEntries(earn.results.map((r) => [r.m, r.s]));
+  const u = ctx.user;
   return json({
     balance_kobo: bal,
     pending_payments_kobo: pendingPay.s,
@@ -227,6 +242,21 @@ export async function dashboard(request, env, ctx) {
     attendance: att || null,
     today,
     status: ctx.user.status,
+    pay_type: u.pay_type || 'fixed',
+    earnings: {
+      month_kobo: byMonth[month] || 0,
+      last_month_kobo: byMonth[months[4]] || 0,
+      total_kobo: earn.results.reduce((a, r) => a + r.s, 0),
+      by_month: months.map((m) => ({ month: m, kobo: byMonth[m] || 0 })),
+      withdrawn_total_kobo: wd.results[0].total,
+      withdrawn_month_kobo: wd.results[0].month,
+      withdrawals_paid: wd.results[0].n,
+      pending: pendList.results,
+      open_withdrawal: openWd.results[0] || null,
+      activity: activity.results,
+      bank: u.bank_account_no ? { name: u.bank_name, last4: String(u.bank_account_no).slice(-4) } : null,
+      payout: payoutPlan(settings, u, bal, byMonth[month] || 0, today),
+    },
   });
 }
 
@@ -496,6 +526,8 @@ export async function saveSettings(request, env, ctx) {
     let v = String(b[key]).trim().slice(0, 200);
     if (key !== 'company_name' && key !== 'weekly_report_due_day' && !/^[\d:]+$/.test(v)) throw bad(`Setting ${key} is invalid.`);
     if (key.endsWith('_kobo') && Number(v) < 0) throw bad(`Setting ${key} is invalid.`);
+    if (key === 'payout_day' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 28)) throw bad('The payday must be a day from 1 to 28 (or 0 for no payday).');
+    if (key === 'withdraw_anytime' && !['0', '1'].includes(v)) throw bad('Setting withdraw_anytime is invalid.');
     stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, v));
     changed[key] = v;
   }

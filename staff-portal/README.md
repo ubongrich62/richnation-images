@@ -166,6 +166,10 @@ Each staff member is either on a **fixed salary** or **performance-based** (set 
 - Performance-based: Management adds money when approving their report (a "Pay for this report" box) or a finished task (a task can carry a "Pay when approved" amount). The money shows on their dashboard as waiting for approval, then lands in the wallet. They can withdraw once it reaches **₦80,000**.
 - Both minimums are in **System settings**. Every payment, including pay for reports and tasks, still goes through the normal payment approval.
 
+**Monthly payday.** Management sets the payday in System settings (default: the 20th; 0 turns it off). In the nightly job on that day, everyone whose money from earlier months has reached their minimum gets a payout to their bank account, which appears under Withdrawals for the usual approval. Money earned in the current month waits for the next payday, and anyone below the minimum carries over. Super Admin and Finance can also press **Run payday now** on the Withdrawals page. "Staff can also withdraw between paydays" lets staff request money themselves too.
+
+**Earnings panel.** The staff main page shows what is headed their way (or how far they are from the minimum), this month's earnings with a progress bar to the minimum, totals, a six-month chart and recent activity. **Hide amounts** masks every amount on the device, and the **₦ Naira** switch shows everything in Naira without changing the saved currency.
+
 ## Look & animations
 
 Super Admin and Management open **Look & animations** in the Management menu to choose the opening animation (full, short or off), the login background (crystals, glow, stars, waves or plain), the portal background, how pages appear (rise, fade, slide, zoom, flip or none), the welcome after login (sparks, confetti, simple or off), card hover, button ripple and shine, glass, and the amount of movement (full, gentle or off). Every choice previews live on your own screen, with buttons to replay the opening, the welcome and a page change. **Save for everyone** applies it to both sites; **Undo changes** and **Original look** go back. Phones set to "reduce motion" always get no animation.
