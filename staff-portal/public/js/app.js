@@ -14,6 +14,8 @@ import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { activityRoutes } from './pages-activity.js';
+import { lookRoutes } from './pages-look.js';
+import { welcomeBurst, splashMs, keepSplashCopy, loadLook, getLook, motionOff } from './look.js';
 
 export const state = { me: null, unread: { messages: 0, notifications: 0 } };
 const app = document.getElementById('app');
@@ -298,12 +300,17 @@ function adminNav(r) {
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
     any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestions'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
+    any('super_admin', 'admin') ? navLink('#/admin/look', 'sparkle', 'Look & animations') : null,
     r === 'super_admin' ? navLink('#/admin/settings', 'tools', 'System settings') : null,
     sec('Communication'),
     navLink('#/inbox', 'envelope', 'My inbox', 'inbox'),
     navLink('#/messages', 'message', 'Messages', 'messages'),
     navLink('#/announcements', 'megaphone', 'Announcements'),
     sec('My account'),
+    navLink('#/attendance', 'clock', 'Clock in & attendance'),
+    navLink('#/wallet', 'wallet', 'My wallet'),
+    navLink('#/leave', 'leave', 'My leave'),
+    navLink('#/letters', 'file', 'My letters'),
     navLink('#/profile', 'user', 'My profile'),
     navLink('#/settings', 'settings', 'Settings & security'),
   ];
@@ -389,7 +396,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...chatRoutes, ...activityRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [...chatRoutes, ...activityRoutes, ...lookRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -401,7 +408,7 @@ async function route() {
   const [path, qs] = raw.split('?');
   if (path === '/' && getView() === 'admin') { location.replace('#/admin'); return; }
   // Each site shows only its own pages.
-  const MGMT_PAGES = ['/admin', '/messages', '/inbox', '/announcements', '/profile', '/settings', '/policy'];
+  const MGMT_PAGES = ['/admin', '/messages', '/inbox', '/announcements', '/profile', '/settings', '/policy', '/wallet', '/leave', '/attendance', '/letters'];
   if (getView() === 'staff' && path.startsWith('/admin')) { location.replace('#/'); return; }
   if (getView() === 'admin' && !MGMT_PAGES.some((p) => path === p || path.startsWith(p + '/'))) { location.replace('#/admin'); return; }
   const query = new URLSearchParams(qs || '');
@@ -491,23 +498,11 @@ function assistantWidget() {
   return [box, fab];
 }
 
-// ---------------- welcome animation (after logging in) ----------------
-function welcomeBurst(name) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const el = h('div', { class: 'welcome-burst', 'aria-hidden': 'true' },
-    h('div', { class: 'ring r1' }), h('div', { class: 'ring r2' }),
-    Array.from({ length: 14 }, (_, i) => h('i', { class: 'spark', style: { '--a': `${(360 / 14) * i}deg`, '--d': `${120 + (i % 3) * 50}px` } })),
-    h('div', { class: 'welcome-core' }, brandLogo({ on: 'dark', alt: '', width: 240 }), h('div', { class: 'welcome-text' }, `Welcome, ${name}`)));
-  document.body.append(el);
-  setTimeout(() => el.classList.add('out'), 1500);
-  setTimeout(() => el.remove(), 2200);
-}
-
 // Small "ripple" when a button is pressed.
 function ripples() {
   addEventListener('pointerdown', (e) => {
     const b = e.target.closest?.('.btn, .icon-btn, .nav a, .portal-switch button');
-    if (!b || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!b || motionOff() || !getLook().ripple) return;
     const r = b.getBoundingClientRect();
     const size = Math.max(r.width, r.height) * 1.6;
     const dot = h('span', { class: 'ripple', style: { width: size + 'px', height: size + 'px', left: e.clientX - r.left - size / 2 + 'px', top: e.clientY - r.top - size / 2 + 'px' } });
@@ -522,15 +517,14 @@ let currentUser = null;
 const restart = () => start(currentUser);
 
 // ---------------- opening animation ----------------
-const SPLASH_MIN_MS = 5200;
 let splashGone = false;
 function hideSplash() {
   if (splashGone) return;
   splashGone = true;
   const el = document.getElementById('splash');
   if (!el) return;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const wait = document.documentElement.classList.contains('splash-seen') || reduce ? 0 : Math.max(0, SPLASH_MIN_MS - performance.now());
+  keepSplashCopy(el);
+  const wait = document.documentElement.classList.contains('splash-seen') ? 0 : Math.max(0, splashMs() - performance.now());
   try { sessionStorage.setItem('rng-splash', '1'); } catch {}
   const go = () => { el.classList.add('out'); setTimeout(() => el.remove(), 700); };
   el.addEventListener('click', go, { once: true });
@@ -627,6 +621,7 @@ async function showGate(code) {
   }
 }
 
+loadLook();
 setGateHandler((code) => showGate(code));
 setBeforeLogout(unsubscribePush);
 registerServiceWorker();

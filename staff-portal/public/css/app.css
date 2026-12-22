@@ -877,3 +877,84 @@ body:has(.chat.tg.has-active) .fab { display: none; }
 .act-table td { vertical-align: top; }
 .act-table table { min-width: 860px; }
 .act-table .act-who { min-width: 190px; }
+
+/* ========== Company look (chosen on "Look & animations") ========== */
+/* opening animation */
+[data-fx-splash="short"] .sp-lines, [data-fx-splash="short"] .sp-bar, [data-fx-splash="short"] .sp-skip { display: none; }
+.splash-seen .splash.replay { display: flex; }
+.splash.replay { z-index: 300; }
+
+/* login background */
+[data-fx-login="glow"] .aurora .shard { display: none; }
+[data-fx-login="plain"] .aurora { display: none; }
+[data-fx-login="stars"] .aurora .b2, [data-fx-login="stars"] .aurora .b3 { display: none; }
+[data-fx-login="stars"] .aurora .b1 { opacity: 0.3; }
+[data-fx-login="stars"] .aurora .shard { width: 4px !important; height: 4px !important; clip-path: none; border: 0; border-radius: 50%; background: #fff; backdrop-filter: none; box-shadow: 0 0 8px 2px rgba(255, 255, 255, 0.6); animation: twinkle 2.8s ease-in-out infinite; }
+[data-fx-login="stars"] .aurora .shard:nth-child(3n) { background: #ffb37f; box-shadow: 0 0 10px 3px rgba(253, 90, 2, 0.6); }
+@keyframes twinkle { 0%, 100% { opacity: 0.2; transform: scale(0.6); } 50% { opacity: 1; transform: scale(1.4); } }
+[data-fx-login="waves"] .aurora .blob, [data-fx-login="waves"] .aurora .shard { display: none; }
+[data-fx-login="waves"] .aurora::before, [data-fx-login="waves"] .aurora::after { content: ''; position: absolute; inset: -50%; background: repeating-linear-gradient(115deg, transparent 0 12%, rgba(253, 90, 2, 0.22) 18%, transparent 26%); animation: waves 14s linear infinite; }
+[data-fx-login="waves"] .aurora::after { background: repeating-linear-gradient(65deg, transparent 0 15%, rgba(255, 255, 255, 0.07) 20%, transparent 28%); animation-duration: 20s; animation-direction: reverse; }
+@keyframes waves { to { transform: translateX(25%); } }
+
+/* background inside the portal */
+[data-fx-app="glow"] body::before, [data-fx-app="aurora"] body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(circle at 85% 0%, rgba(253, 90, 2, 0.14), transparent 45%), radial-gradient(circle at 0% 100%, rgba(253, 90, 2, 0.09), transparent 42%); }
+[data-fx-app="aurora"] body::before { inset: -20%; background: radial-gradient(circle at 30% 30%, rgba(253, 90, 2, 0.16), transparent 35%), radial-gradient(circle at 70% 70%, rgba(255, 154, 77, 0.12), transparent 35%); animation: appDrift 24s ease-in-out infinite alternate; }
+@keyframes appDrift { to { transform: translate(8%, 6%) rotate(8deg); } }
+
+/* how a page appears */
+[data-fx-page="fade"] .page-enter { animation-name: pgFade; }
+[data-fx-page="slide"] .page-enter { animation-name: pgSlide; }
+[data-fx-page="zoom"] .page-enter { animation-name: pgZoom; }
+[data-fx-page="flip"] .page-enter { animation-name: pgFlip; transform-origin: top center; }
+[data-fx-page="fade"] .page-enter :is(.card, .stat, .inbox-item), [data-fx-page="none"] .page-enter :is(.card, .stat, .inbox-item) { animation: none; }
+[data-fx-page="none"] .page-enter { animation: none; }
+@keyframes pgFade { from { opacity: 0; } }
+@keyframes pgSlide { from { opacity: 0; transform: translateX(40px); } }
+@keyframes pgZoom { from { opacity: 0; transform: scale(0.94); filter: blur(3px); } }
+@keyframes pgFlip { from { opacity: 0; transform: perspective(1200px) rotateX(-12deg) translateY(10px); } }
+
+/* card hover */
+.stat, .grid > .card, a.card { transition: transform 0.2s var(--ease), box-shadow 0.2s, border-color 0.2s; }
+[data-fx-cards="lift"] :is(.stat, .grid > .card, a.card):hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12); }
+[data-fx-cards="glow"] :is(.stat, .grid > .card, a.card):hover { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(253, 90, 2, 0.18), 0 10px 26px rgba(253, 90, 2, 0.16); }
+
+/* shine and glass */
+[data-fx-shine="off"] :is(.btn.shine, .auth-logo)::after, [data-fx-shine="off"] .sp-shine { display: none; }
+[data-fx-glass="off"] .auth-card.glass { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); }
+
+/* welcome after logging in */
+.welcome-burst.simple { background: rgba(11, 11, 11, 0.82); }
+.welcome-burst.confetti { background: radial-gradient(circle at center, rgba(253, 90, 2, 0.25), rgba(11, 11, 11, 0.88) 65%); overflow: hidden; }
+.welcome-burst .confetti { position: absolute; top: -20px; border-radius: 2px; animation: confFall 2s cubic-bezier(.25, .6, .4, 1) both; }
+@keyframes confFall { to { transform: translate(var(--dx), 110vh) rotate(var(--r)); } }
+
+/* amount of movement */
+[data-fx-motion="gentle"] :is(.aurora *, .aurora, .sp-orbit, .sp-logo, .fab .pulse, .sp-glow, .sp-blob, .online-dot), [data-fx-motion="gentle"] body::before,
+[data-fx-motion="gentle"] :is(.btn.shine, .auth-logo)::after { animation-iteration-count: 1 !important; }
+[data-fx-motion="gentle"] .page-enter, [data-fx-motion="gentle"] .page-enter :is(.card, .stat, .inbox-item) { animation-duration: 0.25s; animation-delay: 0s !important; }
+[data-fx-motion="off"] *:not(.spinner), [data-fx-motion="off"] *::before, [data-fx-motion="off"] *::after { animation: none !important; transition: none !important; }
+
+/* ---------- Look & animations page ---------- */
+.look-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.look-opts button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 0.88rem; cursor: pointer; transition: border-color 0.15s, background 0.15s, color 0.15s; }
+.look-opts button:hover { border-color: var(--orange); }
+.look-opts button.on { background: var(--orange); border-color: var(--orange); color: #fff; font-weight: 700; }
+.look-item p { margin: 2px 0 0; }
+.look-stage { position: relative; height: 170px; border-radius: var(--radius); overflow: hidden; background: #0b0b0b; display: grid; place-items: center; isolation: isolate; }
+.look-stage .aurora { z-index: 0; }
+.look-stage .mini { position: relative; z-index: 1; color: #fff; font-weight: 700; padding: 12px 18px; border-radius: 14px; background: var(--glass); border: 1px solid var(--glass-border); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+[data-fx-glass="off"] .look-stage .mini { background: #1b1b1b; backdrop-filter: none; }
+.look-bar { position: sticky; bottom: 0; z-index: 5; display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; padding: 12px 16px; margin-top: 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.look-bar .note { margin-right: auto; }
+body:has(.look-bar) .fab { display: none; }
+[data-fx-login="stars"] .aurora::before { content: ''; position: absolute; inset: 0; animation: twinkleSky 3.5s ease-in-out infinite alternate;
+  background-image: radial-gradient(2px 2px at 12% 22%, #fff, transparent), radial-gradient(1.5px 1.5px at 28% 64%, #fff, transparent), radial-gradient(2px 2px at 44% 12%, #ffb37f, transparent),
+    radial-gradient(1.5px 1.5px at 58% 82%, #fff, transparent), radial-gradient(2px 2px at 72% 36%, #fff, transparent), radial-gradient(1.5px 1.5px at 86% 74%, #ffb37f, transparent),
+    radial-gradient(2px 2px at 94% 18%, #fff, transparent), radial-gradient(1.5px 1.5px at 6% 88%, #fff, transparent), radial-gradient(2px 2px at 36% 94%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 64% 6%, #fff, transparent), radial-gradient(2px 2px at 80% 54%, #ffb37f, transparent), radial-gradient(1.5px 1.5px at 20% 46%, #fff, transparent); }
+[data-fx-login="stars"] .aurora::after { content: ''; position: absolute; inset: 0; animation: twinkleSky 4.5s ease-in-out 1.5s infinite alternate-reverse;
+  background-image: radial-gradient(1.5px 1.5px at 8% 8%, #fff, transparent), radial-gradient(2px 2px at 50% 40%, #fff, transparent), radial-gradient(1.5px 1.5px at 90% 92%, #fff, transparent),
+    radial-gradient(2px 2px at 16% 70%, #ffb37f, transparent), radial-gradient(1.5px 1.5px at 76% 14%, #fff, transparent), radial-gradient(2px 2px at 40% 76%, #fff, transparent); }
+@keyframes twinkleSky { from { opacity: 0.25; } to { opacity: 1; } }

@@ -7,6 +7,7 @@ import { runScheduled } from './cron.js';
 import * as core from './handlers/core.js';
 import * as approvals from './handlers/approvals.js';
 import * as activity from './handlers/activity.js';
+import * as look from './handlers/look.js';
 import * as chatlook from './handlers/chatlook.js';
 import * as reports from './handlers/reports.js';
 import * as wallet from './handlers/wallet.js';
@@ -131,6 +132,7 @@ const R = [
   ['POST', '/api/presence/ping', activity.ping],
   ['GET', '/api/admin/activity', activity.overview],
   ['GET', '/api/admin/activity/:id', activity.person],
+  ['PUT', '/api/admin/look', look.saveLook],
   ['GET', '/api/admin/approval-rules', approvals.getApprovalRules],
   ['PUT', '/api/admin/approval-rules', approvals.saveApprovalRules],
   ['POST', '/api/admin/policy', core.publishPolicy],
@@ -182,6 +184,7 @@ const R = [
   ['GET', '/api/f/:id', files.serveFile, { public: true }],
   ['POST', '/api/webhooks/paystack', wallet.paystackWebhook, { public: true }],
   ['GET', '/api/health', () => json({ ok: true }), { public: true }],
+  ['GET', '/api/look', look.getLook, { public: true }],
 ].map(([method, path, handler, opts = {}]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '(\\d+)')) + '$');

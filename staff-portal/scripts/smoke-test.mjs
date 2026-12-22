@@ -342,6 +342,21 @@ ok(Array.isArray(r.j.hours) && Array.isArray(r.j.days) && r.j.top_pages.some((p)
 r = await call(O, 'GET', '/api/admin/activity/' + a.id); ok(r.s === 200 && r.j.sessions.length === 1 && r.j.pages.length === 2 && r.j.sessions[0].device, 'activity detail with sessions, pages and device', JSON.stringify(r.j.sessions?.[0]));
 r = await call(M, 'GET', '/api/admin/activity/1'); ok(r.s === 404, 'managers cannot open the Super Admin’s activity', r.s);
 r = await call(A, 'GET', '/api/me'); ok(!JSON.stringify(r.j).includes('staff_sessions') && r.s === 200, 'nothing about tracking is sent to staff');
+console.log('Look & animations');
+r = await fetch(B + '/api/look'); let lk = await r.json(); ok(r.status === 200 && lk.look.splash === 'full' && lk.options.page.includes('flip'), 'the look can be read before login (for the opening animation)');
+r = await call(A, 'PUT', '/api/admin/look', { page: 'fade' }); ok(r.s === 403, 'staff cannot change the look', r.s);
+r = await call(F, 'PUT', '/api/admin/look', { page: 'fade' }); ok(r.s === 403, 'finance cannot change the look', r.s);
+r = await call(M, 'PUT', '/api/admin/look', { page: 'disco' }); ok(r.s === 400, 'unknown choices are refused', r.s);
+r = await call(M, 'PUT', '/api/admin/look', { ripple: 'yes' }); ok(r.s === 400, 'switches must be on or off', r.s);
+r = await call(M, 'PUT', '/api/admin/look', { page: 'flip', welcome: 'confetti', splash: 'short', ripple: false }); ok(r.s === 200 && r.j.look.page === 'flip' && r.j.look.ripple === false && r.j.look.login_bg === 'crystals', 'management saves new effects; the rest stay', JSON.stringify(r.j.look));
+r = await fetch(B + '/api/look'); lk = await r.json(); ok(lk.look.welcome === 'confetti' && lk.look.splash === 'short', 'everyone gets the new look');
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'settings.look'), 'look changes are in the audit log');
+r = await call(O, 'PUT', '/api/admin/look', { reset: true }); ok(r.s === 200 && r.j.look.page === 'rise' && r.j.look.ripple === true, 'original look can be put back');
+
+console.log('Managers’ own pages on the Management site');
+r = await call(M, 'GET', '/api/wallet'); ok(r.s === 200 && 'balance_kobo' in r.j, 'manager sees their own wallet', r.s);
+r = await call(M, 'GET', '/api/leave'); ok(r.s === 200, 'manager sees their own leave', r.s);
+r = await call(M, 'POST', '/api/attendance', { action: 'in' }); ok(r.s === 200 && r.j.time, 'manager can clock in from the Management site', JSON.stringify(r.j));
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

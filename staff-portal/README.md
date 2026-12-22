@@ -148,6 +148,14 @@ The Worker already serves the website. If you would rather upload the `public/` 
 - **Authenticator code for Management.** Management accounts also type a 6-digit code from Google Authenticator or Microsoft Authenticator (asked about every 12 hours). The first login shows a QR code to scan. If a manager loses their phone, the Super Admin or Management presses "Reset authenticator" on that person's staff page.
 - Every password box has an eye button to show or hide what was typed.
 
+## Look & animations
+
+Super Admin and Management open **Look & animations** in the Management menu to choose the opening animation (full, short or off), the login background (crystals, glow, stars, waves or plain), the portal background, how pages appear (rise, fade, slide, zoom, flip or none), the welcome after login (sparks, confetti, simple or off), card hover, button ripple and shine, glass, and the amount of movement (full, gentle or off). Every choice previews live on your own screen, with buttons to replay the opening, the welcome and a page change. **Save for everyone** applies it to both sites; **Undo changes** and **Original look** go back. Phones set to "reduce motion" always get no animation.
+
+## Managers' own pages
+
+On the Management site, **My account** has Clock in & attendance, My wallet, My leave and My letters, so managers handle their own pay and time without using the Staff site.
+
 ## Staff activity (Management only)
 
 Super Admin, Management and HR see **Staff activity** in the Management menu: who is online now, first and last time seen each day, time in the portal, pages opened, messages sent, clock-in times, approximate city (from the internet connection), device and whether the app was used, plus a "read but not replied" list and charts by hour and by day. Open a person for their sessions, pages, average reply time and clock-in places. Only the Super Admin sees the Super Admin's own activity. Page history is kept 120 days and sessions one year. Nothing about this is shown to staff.

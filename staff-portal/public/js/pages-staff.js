@@ -37,6 +37,17 @@ export async function policyGate(onAccepted) {
       h('div', { class: 'actions' }, btn, h('button', { class: 'btn secondary', onclick: logout }, 'Log out'))));
 }
 
+// Clock in / clock out button (dashboard and attendance page).
+function clockControl(today) {
+  const wrap = h('div');
+  const draw = (att) => mount(wrap,
+    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); draw({ clock_in: r.time }); } } }, icon('clock'), 'Clock in')
+      : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'out' })); if (r) draw({ ...att, clock_out: r.time }); } }, 'Clock out'))
+        : h('span', { class: 'muted' }, `Today: ${att.clock_in} – ${att.clock_out}`));
+  draw(today && today.clock_in ? today : null);
+  return wrap;
+}
+
 // ---------------- dashboard ----------------
 async function dashboard() {
   const d = await get('/api/dashboard');
@@ -50,12 +61,7 @@ async function dashboard() {
     approved: ['success', 'Today’s daily report has been approved. Well done!', null],
   }[d.daily_report_status] || ['info', '', null];
 
-  const clockWrap = h('div');
-  const drawClock = (att) => mount(clockWrap,
-    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); drawClock({ clock_in: r.time }); } } }, icon('clock'), 'Clock in')
-      : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'out' })); if (r) drawClock({ ...att, clock_out: r.time }); } }, 'Clock out'))
-        : h('span', { class: 'muted' }, `Today: ${att.clock_in} – ${att.clock_out}`));
-  drawClock(d.attendance);
+  const clockWrap = clockControl(d.attendance);
 
   return h('div', null,
     h('div', { class: 'page-head' },
@@ -318,8 +324,10 @@ async function leavePage() {
 async function attendancePage({ query }) {
   const month = query.get('month') || todayLagos().slice(0, 7);
   const r = await get('/api/attendance?month=' + month);
+  const today = r.items.find((a) => a.day === todayLagos());
   return h('div', null, pageHead('My attendance', h('input', { type: 'month', value: month, style: { width: 'auto' }, onchange: (e) => go('#/attendance?month=' + e.target.value) })),
-    table([{ label: 'Day', render: (a) => fmtDate(a.day) }, { label: 'Clock in', key: 'clock_in' }, { label: 'Clock out', render: (a) => a.clock_out || '—' }, { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month. Clock in from your dashboard.' }));
+    h('div', { class: 'card' }, h('h3', null, 'Today'), clockControl(today)),
+    table([{ label: 'Day', render: (a) => fmtDate(a.day) }, { label: 'Clock in', key: 'clock_in' }, { label: 'Clock out', render: (a) => a.clock_out || '—' }, { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month yet.' }));
 }
 
 // ---------------- announcements ----------------
