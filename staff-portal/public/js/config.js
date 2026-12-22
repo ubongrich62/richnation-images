@@ -14,5 +14,5 @@ export const CONFIG = {
   },
 
   COMPANY: 'RichNation Global Limited',
-  IDLE_LOGOUT_MINUTES: 30,
+  IDLE_LOGOUT_MINUTES: 10,
 };

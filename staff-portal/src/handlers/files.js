@@ -3,7 +3,7 @@
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper'];
+const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard'];
 
 // Check the real file type from its first bytes (do not trust the browser).
 function sniff(bytes) {

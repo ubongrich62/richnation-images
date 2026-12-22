@@ -65,7 +65,9 @@ CREATE TABLE IF NOT EXISTS staff (
   step_up_reason TEXT NOT NULL DEFAULT '',
   known_devices TEXT NOT NULL DEFAULT '[]',
   known_countries TEXT NOT NULL DEFAULT '[]',
-  can_see_naira INTEGER NOT NULL DEFAULT 0
+  can_see_naira INTEGER NOT NULL DEFAULT 0,
+  profile_data TEXT NOT NULL DEFAULT '{}',
+  profile_completed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
@@ -514,3 +516,10 @@ CREATE TABLE IF NOT EXISTS fx_rates (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_fx_rates ON fx_rates(currency, id);
+
+CREATE TABLE IF NOT EXISTS device_seen (
+  staff_id INTEGER NOT NULL,
+  device TEXT NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (staff_id, device)
+);

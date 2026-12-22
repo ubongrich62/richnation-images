@@ -106,6 +106,7 @@ export async function me(request, env, ctx) {
       company_name: settings.company_name,
       min_withdrawal_kobo: minWithdrawalFor(settings, u),
       work_start_time: settings.work_start_time,
+      idle_logout_minutes: Number(settings.idle_logout_minutes) || 10,
       require_app: settings.require_app === '1',
     },
     push_public_key: env.VAPID_PUBLIC_KEY || '',
@@ -535,6 +536,7 @@ export async function saveSettings(request, env, ctx) {
     if (key.endsWith('_kobo') && Number(v) < 0) throw bad(`Setting ${key} is invalid.`);
     if (key === 'payout_day' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 28)) throw bad('The payday must be a day from 1 to 28 (or 0 for no payday).');
     if (key === 'withdraw_anytime' && !['0', '1'].includes(v)) throw bad('Setting withdraw_anytime is invalid.');
+    if (key === 'idle_logout_minutes' && !(Number(v) >= 2 && Number(v) <= 120)) throw bad('Sign-out time must be between 2 and 120 minutes.');
     stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, v));
     changed[key] = v;
   }

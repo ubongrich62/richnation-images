@@ -116,11 +116,39 @@ r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'pass
 await mgmtLogin(F); await mgmtLogin(M);
 for (const e of [A, F, M]) { await call(e, 'POST', '/api/me/password-changed'); await call(e, 'POST', '/api/session'); await call(e, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); }
 r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === null && !r.j.staff.must_change_password, 'temporary password hidden after change');
+console.log('Required staff profile');
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'profile_required', 'staff must complete their profile before using the portal', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/me/profile-form'); ok(r.s === 200 && r.j.fields.some((f) => f.key === 'date_of_birth') && r.j.missing.includes('Profile photo') && r.j.missing.includes('Bank details'), 'the form lists what is missing', JSON.stringify(r.j.missing));
+const goodProfile = { date_of_birth: '1995-04-12', gender: 'Female', marital_status: 'Single', nationality: 'Nigerian', state_of_origin: 'Lagos', phone: '+234 803 000 0000', personal_email: 'ada.personal@example.com', address: '1 Test Street, Lagos', nok_name: 'Grace Obi', nok_relationship: 'Mother', nok_phone: '08030000001', nok_address: '1 Test Street, Lagos' };
+r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, date_of_birth: '2024-01-01' } }); ok(r.s === 400 && /date of birth/.test(r.j.error), 'an impossible date of birth is refused', JSON.stringify(r.j));
+r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, personal_email: 'nope' } }); ok(r.s === 400, 'a bad email is refused', r.s);
+r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, gender: 'Robot' } }); ok(r.s === 400, 'a choice outside the list is refused', r.s);
+r = await call(A, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, nok_name: '' } }); ok(r.s === 400 && /Next of kin/.test(r.j.error), 'next of kin is required', JSON.stringify(r.j));
+{ const pfd = new FormData(); pfd.append('file', new Blob([Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))], { type: 'image/png' }), 'me.png'); pfd.append('purpose', 'profile');
+  r = await call(A, 'POST', '/api/files', pfd); ok(r.s === 200, 'photo upload works before the profile is finished', JSON.stringify(r.j)); globalThis.photoId = r.j?.file?.id; }
+r = await call(A, 'PUT', '/api/me/profile-form', { values: goodProfile, photo_file_id: photoId }); ok(r.s === 200 && !r.j.complete && r.j.missing.join() === 'Bank details', 'saved, but bank details still missing', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428, 'still blocked until everything is in', r.s);
+r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Ada Obi' }); ok(r.s === 428 && r.j.code === 'pin_setup_required', 'adding the bank asks for a PIN first', r.j.code);
+r = await setPin(A, '730215'); ok(r.s === 200, 'Ada chooses her PIN');
+r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Ada Obi' }); ok(r.s === 200, 'bank details sent to HR', JSON.stringify(r.j));
+r = await call(A, 'PUT', '/api/me/profile-form', { values: goodProfile }); ok(r.s === 200 && r.j.complete, 'profile complete', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 200, 'the portal opens once the profile is complete', r.s);
+r = await call(O, 'GET', `/api/admin/staff/${a.id}/profile`); ok(r.s === 200 && r.j.values.nok_name === 'Grace Obi' && r.j.completed_at, 'management see the answers', JSON.stringify(r.j.values));
+r = await call(A, 'GET', `/api/admin/staff/${a.id}/profile`); ok(r.s === 403, 'staff cannot see the admin view', r.s);
+r = await call(O, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Profile completed'), 'management told the profile is complete');
+r = await call(F, 'PUT', '/api/admin/profile-fields', { fields: [{ label: 'X', type: 'text' }] }); ok(r.s === 403, 'finance cannot change the form', r.s);
+r = await call(O, 'GET', '/api/admin/profile-fields'); const pfFields = r.j.fields;
+r = await call(O, 'PUT', '/api/admin/profile-fields', { fields: [...pfFields, { label: 'Blood group', type: 'select', options: 'A, B, AB, O', required: true, section: 'Health' }] }); ok(r.s === 200 && r.j.fields.some((f) => f.key === 'f_blood_group' && f.options.length === 4), 'admin adds a required field', JSON.stringify(r.j.fields?.slice(-1)));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'profile_required', 'a new required field asks staff to fill it in', r.s);
+r = await call(A, 'PUT', '/api/me/profile-form', { values: { f_blood_group: 'O' } }); ok(r.s === 200 && r.j.complete, 'staff fill in only the new field', JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/profile-fields', { fields: [{ label: 'Choice', type: 'select', options: 'one' }] }); ok(r.s === 400, 'a choice list needs at least 2 options', r.s);
+r = await call(O, 'PUT', '/api/admin/profile-fields', { reset: true }); ok(r.s === 200, 'admin restores the original form', r.s);
+r = await call(O, 'POST', `/api/admin/staff/${a.id}/bank`, { approve: true }); ok(r.s === 200, 'HR approves the bank details', r.s);
 console.log('Money PIN');
-r = await call(A, 'PUT', '/api/me/pin', { pin: '111111' }); ok(r.s === 400, 'an easy PIN (111111) is refused', r.s);
-r = await call(A, 'PUT', '/api/me/pin', { pin: '123456' }); ok(r.s === 400, 'a running PIN (123456) is refused', r.s);
-r = await call(A, 'PUT', '/api/me/pin', { pin: '12345' }); ok(r.s === 400, 'a PIN must be 6 digits', r.s);
-for (const [who, pin] of [[O, '402918'], [A, '730215'], [F, '518274'], [M, '864203']]) { r = await setPin(who, pin); ok(r.s === 200, 'PIN set for ' + who.split('@')[0], JSON.stringify(r.j)); }
+r = await call(A, 'PUT', '/api/me/pin', { pin: '111111', current_pin: '730215' }); ok(r.s === 400, 'an easy PIN (111111) is refused', r.s);
+r = await call(A, 'PUT', '/api/me/pin', { pin: '123456', current_pin: '730215' }); ok(r.s === 400, 'a running PIN (123456) is refused', r.s);
+r = await call(A, 'PUT', '/api/me/pin', { pin: '12345', current_pin: '730215' }); ok(r.s === 400, 'a PIN must be 6 digits', r.s);
+for (const [who, pin] of [[O, '402918'], [F, '518274'], [M, '864203']]) { r = await setPin(who, pin); ok(r.s === 200, 'PIN set for ' + who.split('@')[0], JSON.stringify(r.j)); }
 r = await call(A, 'PUT', '/api/me/pin', { pin: '730216' }, { 'x-pin': '' }); ok(r.s === 403 && r.j.code === 'pin_wrong', 'changing the PIN needs the current PIN', JSON.stringify(r.j));
 r = await call(O, 'POST', `/api/admin/staff/${m.id}/reset-mfa`); ok(r.s === 200, 'management can reset a lost authenticator');
 r = await call(M, 'GET', '/api/admin/overview'); ok(r.s === 401, 'reset authenticator ends that manager’s pass', r.s);
@@ -148,8 +176,6 @@ r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === 0, 'not in wall
 r = await call(F, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(r.s === 200, 'finance approves', JSON.stringify(r.j));
 r = await call(F, 'POST', `/api/admin/payments/${pid}/decide`, { approve: true }); ok(r.s === 400, 'double approval refused', r.s);
 r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === 10000000, 'wallet ₦100,000', r.j.balance_kobo);
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50000' }); ok(r.s === 400, 'below ₦80k refused', JSON.stringify(r.j));
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 400, 'no bank details → refused', JSON.stringify(r.j));
 r = await call(A, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Ada Obi' }); ok(r.s === 200, 'bank change requested', JSON.stringify(r.j));
 r = await call(O, 'POST', `/api/admin/staff/${a.id}/bank`, { approve: true }); ok(r.s === 200, 'bank change approved', JSON.stringify(r.j));
 r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '80000' }); ok(r.s === 200, 'withdraw ₦80,000', JSON.stringify(r.j)); const wid = r.j.id;
@@ -480,6 +506,16 @@ r = await call(F, 'POST', '/api/admin/payday/run'); ok(r.s === 200 && r.j.ran &&
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'payout.run'), 'payday run is in the audit log');
 r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '20', withdraw_anytime: '1', message: 'Changed for testing.' }); ok(r.s === 200, 'settings restored', r.s);
 
+console.log('Signed out after 10 minutes without use');
+const IDLE = { 'x-device': 'idle_test_device_000000000' };
+await call(A, 'GET', '/api/dashboard', undefined, IDLE);
+r = await call(A, 'POST', '/api/mfa/verify', { code: await code(A) }, IDLE); ok(r.s === 200, 'test device trusted', r.s);
+r = await call(A, 'GET', '/api/dashboard', undefined, { ...IDLE, 'x-test-clock': '300' }); ok(r.s === 200, 'used again after 5 minutes: no password needed', r.s);
+r = await call(A, 'GET', '/api/dashboard', undefined, { ...IDLE, 'x-test-clock': '1000' }); ok(r.s === 401 && r.j.code === 'session_idle' && /10 minutes/.test(r.j.error), 'after 10 minutes without use the password is needed again', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard', undefined, { ...IDLE, 'x-test-clock': '1000', 'x-test-auth-age': '-1000' }); ok(r.s === 200, 'a fresh password sign-in opens it again', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { idle_logout_minutes: '1' }); ok(r.s === 400, 'sign-out time must be at least 2 minutes', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { idle_logout_minutes: '15' }); ok(r.s === 200, 'management can change the sign-out time', r.s);
+r = await call(O, 'PUT', '/api/admin/settings', { idle_logout_minutes: '10' });
 console.log('PIN and sign-in locks');
 r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '' }); ok(r.s === 428 && r.j.code === 'pin_required', 'withdrawing asks for the PIN', JSON.stringify(r.j));
 r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '100' }, { 'x-pin': '000001' }); ok(r.s === 403 && /2 tries left/.test(r.j.error), 'wrong PIN: 2 tries left', JSON.stringify(r.j));

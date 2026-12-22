@@ -5,6 +5,7 @@ import {
 } from './ui.js';
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, askPin, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
+import { profileForm } from './pages-profileform.js';
 import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
@@ -531,7 +532,8 @@ async function profilePage() {
     } }));
   };
   const row = (k, v) => [h('div', { class: 'muted small' }, k), h('div', null, v || '—')];
-  return h('div', null, pageHead('My profile'),
+  const editDetails = async () => { const m = modal('My details', await profileForm({ onDone: () => { m.close(); rerender(); } }), { wide: true }); };
+  return h('div', null, pageHead('My profile', h('button', { class: 'btn secondary', onclick: editDetails }, icon('pencil'), 'Edit my details')),
     h('div', { class: 'grid grid-2' },
       h('div', { class: 'card' },
         h('div', { class: 'actions', style: { marginBottom: '14px' } }, avatar, h('div', null, h('h2', { style: { margin: 0 } }, me.full_name), h('div', { class: 'muted' }, `${me.staff_no} · ${ROLE_LABEL[me.role]}`), h('button', { class: 'btn sm ghost', onclick: changePhoto }, 'Change photo'))),

@@ -232,6 +232,7 @@ export const DEFAULT_SETTINGS = {
   leave_compassionate_days: '5',
   leave_study_days: '10',
   work_start_time: '08:00',
+  idle_logout_minutes: '10', // sign out after this many minutes without use, on each device
   late_after_minutes: '15',
   daily_report_deadline: '23:59',
   weekly_report_due_day: 'Sunday',

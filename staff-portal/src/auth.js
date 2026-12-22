@@ -1,5 +1,6 @@
 // Verifies Firebase ID tokens inside the Worker (no Firebase Admin SDK needed),
 // then loads the staff member from D1. The role always comes from OUR database.
+import { profileIncomplete } from './handlers/profile.js';
 import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -60,13 +61,18 @@ function devPayload(token, request, env) {
   if (!token.startsWith('dev:')) return null;
   const email = token.slice(4).toLowerCase();
   const now = Math.floor(Date.now() / 1000);
-  return { sub: 'dev-' + email, email, email_verified: true, auth_time: now, iat: now };
+  // Tests can pretend the password was typed some seconds ago.
+  const age = Number(request.headers.get('x-test-auth-age')) || 0;
+  return { sub: 'dev-' + email, email, email_verified: true, auth_time: now - age, iat: now };
 }
 
 // Paths a staff member may use before accepting the current company policy.
 const PRE_MFA = new Set(['GET /api/me', 'POST /api/mfa/setup', 'POST /api/mfa/verify', 'POST /api/me/signout-all']);
 const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'POST /api/me/signout-all', 'POST /api/mfa/setup', 'POST /api/mfa/verify']);
 const PRE_POLICY = new Set([...PRE_PASSWORD, 'GET /api/policy', 'POST /api/policy/accept']);
+// While the staff profile is not finished, only what is needed to finish it works.
+const PRE_PROFILE = new Set([...PRE_POLICY, 'GET /api/me/profile-form', 'PUT /api/me/profile-form', 'POST /api/files', 'GET /api/files/:id/link',
+  'GET /api/banks', 'POST /api/me/bank', 'PUT /api/me/pin', 'POST /api/me/pin/reset', 'GET /api/look', 'GET /api/notifications']);
 
 // Proof that the authenticator code was entered (kept for older app versions): "<staffId>.<expiry>.<signature>".
 const MFA_HOURS = 12;
@@ -144,7 +150,10 @@ export async function authenticate(request, env, ctx, routeKey) {
     throw new HttpError(403, 'This is a staff account. Please log in on the Staff site.', 'wrong_portal');
   }
 
-  // 2. The authenticator code is asked for only when something looks risky: a new phone or computer,
+  // 2. Not used for 10 minutes on this device (app left open or closed): the password is needed again.
+  await checkIdle(request, env, user, payload);
+
+  // 3. The authenticator code is asked for only when something looks risky: a new phone or computer,
   //    a sign-in from another country, 3 wrong passwords or 3 wrong PINs. Everyone sets it up once.
   if (!PRE_MFA.has(routeKey)) await checkTrust(request, env, ctx, user);
 
@@ -159,7 +168,30 @@ export async function authenticate(request, env, ctx, routeKey) {
       throw new HttpError(428, 'Please read and accept the company policy to continue.', 'policy_required');
     }
   }
+  if (!PRE_PROFILE.has(routeKey) && (await profileIncomplete(env, user))) {
+    throw new HttpError(428, 'Please complete your staff profile to continue.', 'profile_required');
+  }
   return user;
+}
+
+// Each device's last activity is kept on the server, so closing the app does not get around the rule.
+// A fresh password sign-in (Firebase auth_time) after the gap starts a new session.
+async function checkIdle(request, env, user, payload) {
+  const raw = request.headers.get('x-device') || '';
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(raw)) return;
+  const dev = (await sign(await signingSecret(env), `idle|${user.id}|${raw}`)).slice(0, 22);
+  const row = await env.DB.prepare("SELECT d.last_seen, (SELECT value FROM settings WHERE key = 'idle_logout_minutes') AS mins FROM (SELECT 1) LEFT JOIN device_seen d ON d.staff_id = ? AND d.device = ?").bind(user.id, dev).first();
+  const limit = Math.max(1, Number(row?.mins) || 10) * 60;
+  let now = Math.floor(Date.now() / 1000);
+  // Local tests only: pretend time has moved on.
+  if (env.DEV_AUTH_BYPASS === 'true' && ['localhost', '127.0.0.1'].includes(new URL(request.url).hostname)) now += Math.max(0, Number(request.headers.get('x-test-clock')) || 0);
+  const last = row?.last_seen || 0;
+  if (last && now - last > limit && payload.auth_time < now - limit) {
+    throw new HttpError(401, `You were signed out after ${limit / 60} minutes without using the portal. Please enter your password again.`, 'session_idle');
+  }
+  if (now - last >= 30) {
+    await env.DB.prepare('INSERT INTO device_seen (staff_id, device, last_seen) VALUES (?,?,?) ON CONFLICT(staff_id, device) DO UPDATE SET last_seen = excluded.last_seen').bind(user.id, dev, now).run();
+  }
 }
 
 const STEP_UP_TEXT = {

@@ -3,6 +3,7 @@ import { CONFIG } from './config.js';
 import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo, brandLogo } from './ui.js';
 import { icon } from './icons.js';
 import qrcode from './vendor/qrcode.js';
+import { profileForm } from './pages-profileform.js';
 import {
   initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword, changePassword,
   api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, otherSite, setMfaToken,
@@ -453,15 +454,23 @@ export const rerender = route;
 
 // ---------------- idle logout ----------------
 function idleWatch() {
-  let last = Date.now();
-  const bump = () => (last = Date.now());
-  ['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach((ev) => addEventListener(ev, bump, { passive: true }));
-  setInterval(() => {
-    if (Date.now() - last > CONFIG.IDLE_LOGOUT_MINUTES * 60000) {
-      toast('You were logged out after 30 minutes without activity.', 'info', 8000);
+  // Signed out after a few minutes without use (10 unless Management changes it), also when the app was
+  // closed or in the background. The server checks the same rule, so this only makes it happen sooner.
+  const mins = Number(state.me?.settings?.idle_logout_minutes) || 10;
+  const bump = () => localStorage.setItem('rng-last-active', String(Date.now()));
+  bump();
+  let t = 0;
+  const throttled = () => { if (Date.now() - t > 5000) { t = Date.now(); bump(); } };
+  ['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach((ev) => addEventListener(ev, throttled, { passive: true }));
+  const check = () => {
+    const last = Number(localStorage.getItem('rng-last-active')) || Date.now();
+    if (Date.now() - last > mins * 60000) {
+      sessionStorage.setItem('rng-logout-msg', `You were signed out after ${mins} minutes without using the portal. Please enter your password again.`);
       logout();
     }
-  }, 30000);
+  };
+  setInterval(check, 20000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); else bump(); });
 }
 
 // ---------------- assistant widget ----------------
@@ -544,7 +553,11 @@ function hideSplash() {
 async function start(user) {
   currentUser = user;
   if (!user || state.me) hideSplash();
-  if (!user) { state.me = null; mainEl = null; mount(app, loginPage()); return; }
+  if (!user) {
+    state.me = null; mainEl = null;
+    const msg = sessionStorage.getItem('rng-logout-msg'); sessionStorage.removeItem('rng-logout-msg');
+    mount(app, loginPage('login', msg || '')); return;
+  }
   mount(app, h('div', { class: 'auth-wrap' }, spinner()));
   try {
     state.me = await api('POST', '/api/session', {}, { gate: false });
@@ -622,6 +635,13 @@ async function showGate(code, message = '') {
     mainEl = null;
     if (code === 'mfa_required' || code === 'mfa_setup_required') { mount(app, await mfaPage(code === 'mfa_setup_required', message)); return true; }
     if (code === 'password_change_required') { mount(app, passwordChangePage()); return true; }
+    if (code === 'profile_required') {
+      mount(app, h('div', { class: 'auth-wrap profile-gate' }, h('div', { class: 'profile-gate-inner' },
+        brandLogo({ width: 130, on: 'dark' }),
+        await profileForm({ first: true, onDone: () => { state.me = null; restart(); } }),
+        h('p', { class: 'small', style: { textAlign: 'center' } }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, 'Log out')))));
+      return true;
+    }
     if (code === 'policy_required') {
       const me = await api('GET', '/api/me', undefined, { gate: false });
       state.me = me;

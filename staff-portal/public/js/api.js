@@ -183,7 +183,7 @@ export class ApiError extends Error {
 // Called when the server needs something first: the policy, a new password, or the authenticator code.
 let onGate = () => {};
 export const setGateHandler = (fn) => (onGate = fn);
-const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required'];
+const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required', 'profile_required'];
 
 export async function api(method, path, body, { retry = true, raw = false, gate = true, pin = null, pinTries = 0 } = {}) {
   const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal(), 'x-device': deviceId() };
@@ -202,6 +202,12 @@ export async function api(method, path, body, { retry = true, raw = false, gate 
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
+  // Not used for a while on this device: the server wants the password again.
+  if (data.code === 'session_idle') {
+    sessionStorage.setItem('rng-logout-msg', data.error || 'Please log in again.');
+    await logout();
+    throw new ApiError(data.error || 'Please log in again.', 401, 'cancelled');
+  }
   // Money actions need the 6-digit PIN: ask, then send the same request again with it.
   if (data.code === 'pin_setup_required' && pinTries < 4) {
     const p = await pinBox('Set your PIN', 'Choose a 6-digit PIN. You will enter it before withdrawals and other money actions. Do not share it with anyone, including management.', { confirm: true });

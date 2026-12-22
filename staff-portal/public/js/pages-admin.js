@@ -2,6 +2,7 @@
 import {
   h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner, askPayMessage,
 } from './ui.js';
+import { profileAnswersCard, profileFieldsEditor } from './pages-profileform.js';
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
@@ -107,7 +108,7 @@ async function staffList({ query }) {
 }
 
 async function staffDetail({ params }) {
-  const [r, d, dir] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory()]);
+  const [r, d, dir, answers] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null]);
   const s = r.staff;
   const canEdit = hasRole('super_admin', 'admin', 'hr');
   const bankReq = r.staff.bank_change_request;
@@ -173,6 +174,7 @@ async function staffDetail({ params }) {
             r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, money(r.balance_kobo))] : null,
             h('div', null, 'Next of kin'), h('div', null, s.next_of_kin || '—'), h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
+        answers,
         salaryCard(s),
         security,
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
@@ -753,7 +755,8 @@ function approvalRulesCard(a) {
 async function settingsAdmin() {
   const [{ settings: s }, a] = await Promise.all([get('/api/admin/settings'), get('/api/admin/approval-rules')]);
   const k = (key) => Number(s[key]) / 100;
-  return h('div', null, pageHead('System settings'), approvalRulesCard(a),
+  const pf = hasRole('super_admin', 'admin', 'hr') ? await profileFieldsEditor() : null;
+  return h('div', null, pageHead('System settings'), approvalRulesCard(a), pf,
     h('div', { class: 'card' }, form([
       { name: 'company_name', label: 'Company name', value: s.company_name },
       { type: 'row', fields: [
@@ -769,6 +772,7 @@ async function settingsAdmin() {
       { type: 'row', fields: [
         { name: 'work_start_time', label: 'Work starts at (HH:MM)', value: s.work_start_time },
         { name: 'late_after_minutes', label: 'Late after (minutes)', type: 'number', value: s.late_after_minutes }] },
+      { name: 'idle_logout_minutes', label: 'Sign everyone out after this many minutes without use (password needed again)', type: 'number', value: s.idle_logout_minutes },
       { type: 'row', fields: [
         { name: 'monthly_report_due_day', label: 'Monthly report due (day of next month)', type: 'number', value: s.monthly_report_due_day },
         { name: 'ai_daily_limit', label: 'Assistant questions per staff per day', type: 'number', value: s.ai_daily_limit }] },

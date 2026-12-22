@@ -212,7 +212,9 @@ Messages works like a modern phone chat app:
 - The wallet is a ledger that **cannot be edited or deleted**, not even by the Super Admin. The same is true of the audit log.
 - Files are private. They open only through links that expire after 5 minutes. Fake files (for example, a web page renamed `.png`) are refused. Photos are shrunk, and their hidden location data is removed.
 - Report and policy text is cleaned on the server, so no scripts can be hidden inside.
-- Staff are logged out after 30 minutes of inactivity. "Sign out on all devices" ends every session at once. Suspended or exited staff are locked out immediately.
+- Everyone is signed out after 10 minutes without use (System settings can change it), checked on the server per device, so closing the app does not get around it; the password is needed again.
+- **Required staff profile:** staff must complete their profile (photo, date of birth, gender, marital status, nationality, state of origin, contact details, next of kin, bank account, optional ID) before using the portal. Super Admin and Admin can add, rename, delete, reorder or make optional any field in System settings › Staff profile form; HR, Admin and Super Admin see the answers on each staff page.
+- "Sign out on all devices" ends every session at once. Suspended or exited staff are locked out immediately.
 - Strict browser security headers (no framing, no outside scripts except Firebase), and search engines are told not to index the portal.
 - Suggestion box messages store **no** sender information.
 

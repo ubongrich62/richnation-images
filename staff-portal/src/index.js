@@ -16,6 +16,7 @@ import * as disc from './handlers/discipline.js';
 import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
 import * as files from './handlers/files.js';
+import * as profile from './handlers/profile.js';
 import { assistant } from './handlers/assistant.js';
 import * as dir from './handlers/directives.js';
 import * as suggestions from './handlers/suggest.js';
@@ -27,6 +28,11 @@ const R = [
   // session & profile
   ['POST', '/api/session', core.session],
   ['PUT', '/api/me/pin', security.setPin],
+  ['GET', '/api/me/profile-form', profile.myProfileForm],
+  ['PUT', '/api/me/profile-form', profile.saveMyProfileForm],
+  ['GET', '/api/admin/profile-fields', profile.listFields],
+  ['PUT', '/api/admin/profile-fields', profile.saveFields],
+  ['GET', '/api/admin/staff/:id/profile', profile.staffProfileAnswers],
   ['POST', '/api/me/pin/reset', security.resetPin],
   ['POST', '/api/me/devices/forget', security.forgetDevices],
   ['GET', '/api/me', core.me],
