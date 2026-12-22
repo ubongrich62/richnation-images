@@ -10,6 +10,9 @@ export const platform = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === '
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
+// The Management site installs as its own app.
+const MGMT_SITE = location.pathname.startsWith('/manage');
+const APP_NAME = MGMT_SITE ? 'RichNation Mgmt' : 'RichNation Staff';
 let installEvent = null;
 const installListeners = new Set();
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; installListeners.forEach((fn) => fn()); });
@@ -84,7 +87,7 @@ export async function notificationStatus(publicKey) {
 function gateShell(step, title, body, onLogout) {
   return h('div', { class: 'auth-wrap' }, crystals(),
     h('div', { class: 'auth-card glass gate-card' },
-      h('div', { class: 'auth-logo' }, brandLogo({ width: 280 }), h('div', null, 'Staff app')),
+      h('div', { class: 'auth-logo' }, brandLogo({ width: 280 }), h('div', null, MGMT_SITE ? 'Management app' : 'Staff app')),
       h('div', { class: 'gate-steps' },
         h('span', { class: step === 1 ? 'on' : 'done' }, step > 1 ? icon('check') : '1', ' Install the app'),
         h('span', { class: step === 2 ? 'on' : '' }, '2 Turn on notifications')),
@@ -108,18 +111,18 @@ function installStep(onLogout) {
       h('li', null, 'Open this page in ', h('b', null, 'Safari'), ' (iPhone or iPad, iOS 16.4 or newer).'),
       h('li', null, 'Tap the ', h('b', null, 'Share'), ' button ', icon('share'), ' at the bottom of the screen.'),
       h('li', null, 'Choose ', h('b', null, 'Add to Home Screen'), ', then tap ', h('b', null, 'Add'), '.'),
-      h('li', null, 'Open ', h('b', null, 'RichNation Staff'), ' from your Home Screen and log in there.'))
+      h('li', null, 'Open ', h('b', null, APP_NAME), ' from your Home Screen and log in there.'))
     : platform === 'android'
       ? h('ol', { class: 'steps' },
         h('li', null, 'Tap the button above. If nothing happens, open the ', h('b', null, 'Chrome menu (⋮)'), ' and choose ', h('b', null, 'Install app'), ' or ', h('b', null, 'Add to Home screen'), '.'),
-        h('li', null, 'Open ', h('b', null, 'RichNation Staff'), ' from your home screen and log in there.'))
+        h('li', null, 'Open ', h('b', null, APP_NAME), ' from your home screen and log in there.'))
       : h('ol', { class: 'steps' },
         h('li', null, 'Use ', h('b', null, 'Google Chrome'), ' or ', h('b', null, 'Microsoft Edge'), '.'),
         h('li', null, 'Click the button above, or the install icon ', icon('download'), ' at the right end of the address bar.'),
         h('li', null, 'The app opens in its own window. Log in there.'));
   const refresh = (ev) => {
     btn.classList.toggle('hidden', !installEvent);
-    if (ev === 'installed') { status.textContent = 'Installed! Now open RichNation Staff from your home screen (or app list) and log in there.'; status.classList.remove('hidden'); }
+    if (ev === 'installed') { status.textContent = `Installed! Now open ${APP_NAME} from your home screen (or app list) and log in there.`; status.classList.remove('hidden'); }
   };
   btn.addEventListener('click', async () => {
     if (!installEvent) return;
@@ -129,9 +132,9 @@ function installStep(onLogout) {
   });
   installListeners.add(refresh);
   refresh();
-  return gateShell(1, 'Install the staff app',
+  return gateShell(1, MGMT_SITE ? 'Install the Management app' : 'Install the staff app',
     h('div', null,
-      h('p', { class: 'muted', style: { textAlign: 'center' } }, 'Everyone at RichNation uses the portal as an app on their phone or computer, so that messages and instructions from management reach you straight away. It is free and takes less than a minute.'),
+      h('p', { class: 'muted', style: { textAlign: 'center' } }, MGMT_SITE ? 'Management use their own RichNation Management app, separate from the staff app, so approvals and messages reach you straight away. It is free and takes less than a minute.' : 'Everyone at RichNation uses the portal as an app on their phone or computer, so that messages and instructions from management reach you straight away. It is free and takes less than a minute.'),
       status, btn, steps), onLogout);
 }
 
@@ -153,13 +156,13 @@ function notifyStep(publicKey, onDone, onLogout) {
     } catch (e) { err.textContent = e.message || 'Could not turn on notifications.'; err.classList.remove('hidden'); btn.disabled = false; }
   });
   const help = platform === 'ios'
-    ? 'iPhone: open Settings › Notifications › RichNation Staff and turn on Allow Notifications.'
+    ? `iPhone: open Settings › Notifications › ${APP_NAME} and turn on Allow Notifications.`
     : platform === 'android'
-      ? 'Android: press and hold the RichNation Staff icon › App info › Notifications › turn on.'
+      ? `Android: press and hold the ${APP_NAME} icon › App info › Notifications › turn on.`
       : 'Computer: click the icon on the left of the address bar › Site settings › Notifications › Allow. Also allow notifications for your browser in your computer settings.';
   return gateShell(2, 'Turn on notifications',
     h('div', null,
-      h('p', { class: 'muted', style: { textAlign: 'center' } }, 'You will get instructions, messages, approvals and reminders even when the app is closed. This is required for all staff.'),
+      h('p', { class: 'muted', style: { textAlign: 'center' } }, MGMT_SITE ? 'You will get approvals, reports, messages and reminders even when the app is closed.' : 'You will get instructions, messages, approvals and reminders even when the app is closed. This is required for all staff.'),
       err, blocked ? h('div', { class: 'alert warn' }, 'Notifications are blocked on this device. ', help) : null,
       btn,
       blocked ? null : h('p', { class: 'small muted', style: { textAlign: 'center', marginTop: '10px' } }, 'When your phone asks, choose ', h('b', null, 'Allow'), '.'),

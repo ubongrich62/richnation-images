@@ -1,4 +1,5 @@
 // Leave & permission, attendance, tasks, performance score, appraisals.
+import { placeOf } from './activity.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, auditStmt, audit,
   notify, getSettings, lagosToday, lagosNow, weekdaysBetween, staffIdsWithRoles,
@@ -143,7 +144,7 @@ export async function clock(request, env, ctx) {
     const [h, m] = (settings.work_start_time || '08:00').split(':').map(Number);
     const [ch, cm] = time.split(':').map(Number);
     const late = ch * 60 + cm > h * 60 + m + (Number(settings.late_after_minutes) || 15) ? 1 : 0;
-    const r = await env.DB.prepare('INSERT OR IGNORE INTO attendance (staff_id, day, clock_in, late) VALUES (?,?,?,?)').bind(ctx.user.id, today, time, late).run();
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO attendance (staff_id, day, clock_in, late, clock_in_place) VALUES (?,?,?,?,?)').bind(ctx.user.id, today, time, late, placeOf(request)).run();
     if (r.meta.changes !== 1) throw bad('You have already clocked in today.');
     return json({ ok: true, time, late: !!late });
   }

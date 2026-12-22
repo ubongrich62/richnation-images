@@ -856,3 +856,24 @@ main img, main video, main canvas, main iframe { max-width: 100%; height: auto; 
 body:has(.chat.tg.has-active) .fab { display: none; }
 .wp-tile.upload .i { width: 22px; height: 22px; }
 .wp-tile.wp-photo { background: var(--wall-img, #555) center / cover; }
+
+/* ---------- Staff activity (Management) ---------- */
+.act-who { display: flex; align-items: center; gap: 10px; }
+.act-av { position: relative; display: inline-flex; flex: 0 0 auto; }
+.act-av .online-dot { position: absolute; right: -1px; bottom: -1px; }
+.act-head { display: flex; align-items: center; gap: 14px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.82rem; }
+.act-feed { max-height: 360px; overflow: auto; }
+.act-chart .bars { display: flex; align-items: flex-end; gap: 2px; height: 170px; padding-top: 22px; border-bottom: 1px solid var(--border); }
+.act-chart .bar-col { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; outline: none; cursor: default; }
+.act-chart .bar { width: 70%; max-width: 26px; background: var(--orange); border-radius: 4px 4px 0 0; transition: filter 0.15s; }
+.act-chart .bar-x { position: absolute; bottom: -18px; font-size: 0.66rem; color: var(--muted); white-space: nowrap; }
+.act-chart .bar-col:nth-child(even) .bar-x { visibility: hidden; }
+.act-chart .bars { margin-bottom: 22px; }
+.act-chart .bar-col:hover .bar, .act-chart .bar-col:focus .bar { filter: brightness(1.12); }
+.act-chart .bar-col:hover::after, .act-chart .bar-col:focus::after { content: attr(data-tip); position: absolute; bottom: calc(100% - 18px); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--surface); font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; white-space: nowrap; z-index: 2; pointer-events: none; }
+.act-table th, .act-head + .grid ~ .card th { white-space: nowrap; }
+.act-table td { vertical-align: top; }
+.act-table table { min-width: 860px; }
+.act-table .act-who { min-width: 190px; }

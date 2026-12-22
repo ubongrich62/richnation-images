@@ -87,13 +87,13 @@ async function emailDirective(env, id, ids, { kind, title, body, due, sender }) 
   const people = [];
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
-    people.push(...(await env.DB.prepare(`SELECT email, full_name FROM staff WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all()).results);
+    people.push(...(await env.DB.prepare(`SELECT email, full_name, role FROM staff WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all()).results);
   }
   const n = await sendEmails(env, people, (p) => {
     const m = brandedEmail(env, {
       kicker: kind === 'instruction' ? 'Instruction from management' : 'Message from management',
       title, body, due, sender: sender.full_name, senderTitle: sender.position_title, link: '#/inbox/' + id,
-      recipientName: p.full_name.split(' ')[0], buttonText: kind === 'instruction' ? 'Open and mark as done' : 'Open in the portal',
+      recipientName: p.full_name.split(' ')[0], recipientRole: p.role, buttonText: kind === 'instruction' ? 'Open and mark as done' : 'Open in the portal',
     });
     return { subject: `${kind === 'instruction' ? '[Action needed] ' : ''}${title}`, ...m };
   });

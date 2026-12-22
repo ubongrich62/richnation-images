@@ -138,16 +138,21 @@ The Worker already serves the website. If you would rather upload the `public/` 
 
 ## How login works
 
-- **One login page with a switch:** "Staff" or "Management". A staff account is refused on the Management login, and a Management account (Super Admin, Management, HR, Finance, Supervisor) is refused on the Staff login.
+- **Two separate sites and apps.** Staff use the main address (`/`) and install "RichNation Staff". Management, HR, Finance and Supervisors use **`/manage/`** and install their own app, "RichNation Mgmt". A staff account is refused on the Management site and a Management account is refused on the Staff site; either way the portal shows a button to the right site. Emails and phone notifications open the right site for each person.
 - **HR creates the login.** When HR adds a staff member, they set a temporary password (the portal suggests one). At the first login the staff member must choose their own password. If someone forgets it, HR presses "Send password reset link".
 - **Management can view staff passwords (company policy).** The Super Admin and Management can press "View password" on a staff page to see that person's current portal password, also after it has been changed. Safeguards:
   - The copy is stored encrypted, and the portal checks it with Firebase before saving it, so it is always the real current password.
   - Every view is written to the Audit log with the viewer's name.
   - Nobody can view the Super Admin's password. HR, Finance and Supervisors cannot view passwords.
-  - Staff are told on every password screen not to use a password they use anywhere else.
+  - Staff are asked on every password screen to choose a password used only for this portal. Staff screens do not mention that Management can view it.
 - **Authenticator code for Management.** Management accounts also type a 6-digit code from Google Authenticator or Microsoft Authenticator (asked about every 12 hours). The first login shows a QR code to scan. If a manager loses their phone, the Super Admin or Management presses "Reset authenticator" on that person's staff page.
-- **Managers' own pages.** Managers see the Management menu, and a "Switch to my staff view" button opens their own reports, wallet and leave.
 - Every password box has an eye button to show or hide what was typed.
+
+## Staff activity (Management only)
+
+Super Admin, Management and HR see **Staff activity** in the Management menu: who is online now, first and last time seen each day, time in the portal, pages opened, messages sent, clock-in times, approximate city (from the internet connection), device and whether the app was used, plus a "read but not replied" list and charts by hour and by day. Open a person for their sessions, pages, average reply time and clock-in places. Only the Super Admin sees the Super Admin's own activity. Page history is kept 120 days and sessions one year. Nothing about this is shown to staff.
+
+**Legal note:** Nigeria's Data Protection Act 2023 expects employees to be told, in general terms, that work systems are logged. A short line in the staff handbook or contract (for example "use of company systems is logged for security and attendance") covers this without showing details in the portal.
 
 ## Chat
 
@@ -169,7 +174,7 @@ Messages works like a modern phone chat app:
 ## Security built in
 
 - Every request is checked on the server with Firebase's signing keys. Roles come from the database, never from the browser.
-- **Two-person rule:** whoever enters a payment cannot approve it. Nobody can approve money to themselves. Withdrawals of ₦500,000 or more need two approvers.
+- **Who approves money (set by the Super Admin):** System settings › Who approves money. Choose roles (Admin, Finance, HR) and named people, and how many approvals payments, withdrawals and big withdrawals need (1–3), or "Only me". The portal refuses a rule that asks for more approvals than there are approvers. Whoever enters a payment cannot approve it (except the Super Admin under "Only me"), and nobody can approve money to themselves.
 - Approving money or marking a payout as paid asks for the password again if the last login was more than 5 minutes ago.
 - The wallet is a ledger that **cannot be edited or deleted**, not even by the Super Admin. The same is true of the audit log.
 - Files are private. They open only through links that expire after 5 minutes. Fake files (for example, a web page renamed `.png`) are refused. Photos are shrunk, and their hidden location data is removed.
@@ -182,10 +187,10 @@ Messages works like a modern phone chat app:
 
 | Role | Main powers |
 |---|---|
-| Super Admin | Everything, including system settings and approving payments |
+| Super Admin | Everything, including system settings and choosing who approves money |
 | Management (admin) | Staff, reports, discipline decisions, leave, announcements, policy, audit log |
 | HR | Staff records, bank-change approval, strikes, letters, leave, announcements, tickets |
-| Finance | Enter and approve payments, approve and pay withdrawals, salary/wallet tickets |
+| Finance | Enter payments; approve and pay money when the Super Admin allows it; salary/wallet tickets |
 | Supervisor | Own department only: review reports, recommend leave, assign tasks, appraisals |
 | Staff | Their own work, wallet, leave, chat, support |
 
@@ -195,7 +200,7 @@ Messages works like a modern phone chat app:
 npm test
 ```
 
-This starts a **fresh local copy** (nothing touches the live site), then runs over 100 checks covering logins, the Staff / Management switch, authenticator codes, temporary passwords, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787/?dev=1` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
+This starts a **fresh local copy** (nothing touches the live site), then runs over 200 checks covering logins, the separate Staff and Management sites, approval rules, staff activity, authenticator codes, temporary passwords, reports, the wallet, the two-person rule, the 3 strikes, leave, chat, files and the security rules. To click around locally instead, run `npm run db:local` and then `npm run dev`. Open `http://localhost:8787/?dev=1` and log in with any email: local test mode skips Firebase. It works only on your own computer, and only when `.dev.vars` contains `DEV_AUTH_BYPASS=true`. **Never** set that on the live site.
 
 ## Changing things later
 

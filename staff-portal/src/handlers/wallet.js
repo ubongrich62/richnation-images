@@ -4,6 +4,7 @@ import {
   getSettings, balanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
 } from '../lib.js';
 import { requireRecentLogin } from '../auth.js';
+import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
 
 const CATEGORIES = ['salary', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
@@ -57,7 +58,7 @@ export async function requestWithdrawal(request, env, ctx) {
   if (res[0].meta.changes !== 1) throw bad('You already have a withdrawal in progress, or your balance is not enough.');
   const wid = res[0].meta.last_row_id;
   await audit(env, ctx, 'withdrawal.request', 'withdrawal', wid, { amount });
-  await notify(env, await staffIdsWithRoles(env, ['finance', 'super_admin']), 'Withdrawal request', `${u.full_name} requested ${koboToNaira(amount)}.`, '#/admin/withdrawals');
+  await notify(env, await approverIds(env), 'Withdrawal request', `${u.full_name} requested ${koboToNaira(amount)}.`, '#/admin/withdrawals');
   return json({ ok: true, id: wid });
 }
 
@@ -86,7 +87,7 @@ export async function createPayment(request, env, ctx) {
     created.push(p.id);
   }
   await audit(env, ctx, 'payment.create', 'payment', created[0], { count: created.length, category, period });
-  const approvers = (await staffIdsWithRoles(env, ['finance', 'super_admin'])).filter((x) => x !== ctx.user.id);
+  const approvers = (await approverIds(env)).filter((x) => x !== ctx.user.id);
   await notify(env, approvers, 'Payments waiting for approval', `${created.length} ${category} payment(s) entered by ${ctx.user.full_name}.`, '#/admin/payments');
   const staffIds = items.map((i) => Number(i.staff_id));
   await notify(env, staffIds, 'Payment on the way', `A ${category} payment has been entered and is waiting for approval.`, '#/wallet');
@@ -94,18 +95,20 @@ export async function createPayment(request, env, ctx) {
 }
 
 export async function listPayments(request, env, ctx) {
-  if (!can(ctx.user, 'createPayments') && !can(ctx.user, 'approvePayments')) throw forbidden();
+  const rules = await getRules(env);
+  const approver = isApprover(rules, ctx.user);
+  if (!can(ctx.user, 'createPayments') && !approver) throw forbidden();
   const status = oneOf(ctx.query.get('status') || 'pending', ['pending', 'approved', 'rejected'], 'Status');
   const { results } = await env.DB.prepare(
     `SELECT p.*, s.full_name, s.staff_no, c.full_name AS created_by_name, a.full_name AS approved_by_name
      FROM payments p JOIN staff s ON s.id = p.staff_id JOIN staff c ON c.id = p.created_by LEFT JOIN staff a ON a.id = p.approved_by
      WHERE p.status = ? ORDER BY p.id DESC LIMIT 300`
   ).bind(status).all();
-  return json({ items: results });
+  return json({ items: results.map((p) => ({ ...p, approvals: parseJsonArray(p.approvals) })), can_approve: approver, needed: await approvalsNeeded(env, rules, 'payment', 0), me: ctx.user.id });
 }
 
 export async function decidePayment(request, env, ctx) {
-  need(ctx.user, 'approvePayments');
+  const rules = await needMoneyApprover(env, ctx.user);
   requireRecentLogin(ctx);
   const id = int(ctx.params.id, { min: 1 });
   const b = await readJson(request);
@@ -116,8 +119,24 @@ export async function decidePayment(request, env, ctx) {
   if (p.status !== 'pending') throw bad('This payment has already been decided.');
   if (p.staff_id === ctx.user.id) throw forbidden('You cannot approve a payment to yourself.');
   const settings = await getSettings(env);
-  const selfOk = settings.single_approver_mode === '1' && ctx.user.role === 'super_admin';
-  if (p.created_by === ctx.user.id && !selfOk) throw forbidden('A different person must approve a payment you entered (two-person rule).');
+  const selfOk = (settings.single_approver_mode === '1' || rules.who === 'owner_only') && ctx.user.role === 'super_admin';
+  if (approve && p.created_by === ctx.user.id && !selfOk) throw forbidden('A different person must approve a payment you entered (two-person rule).');
+  const approvals = parseJsonArray(p.approvals);
+  if (approve && approvals.includes(ctx.user.id)) throw bad('You have already approved this payment. Another approver is needed.');
+  const needed = await approvalsNeeded(env, rules, 'payment', p.amount_kobo);
+  if (approve && approvals.length + 1 < needed) {
+    // Not enough approvals yet: record this one and wait for the next approver.
+    approvals.push(ctx.user.id);
+    const r = await env.DB.batch([
+      env.DB.prepare("UPDATE payments SET approvals = ? WHERE id = ? AND status = 'pending'").bind(JSON.stringify(approvals), id),
+      auditStmt(env, ctx, 'payment.approve', 'payment', id, { amount: p.amount_kobo, staff: p.staff_id, approvals: approvals.length, needed }),
+    ]);
+    if (r[0].meta.changes !== 1) throw bad('This payment has already been decided.');
+    await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== p.staff_id && x !== p.created_by), 'Another approval needed',
+      `Payment #${id} (${koboToNaira(p.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/payments');
+    return json({ ok: true, status: 'pending', approvals: approvals.length, needed });
+  }
+  if (approve) approvals.push(ctx.user.id);
   const stmts = [];
   if (approve) {
     stmts.push(env.DB.prepare(
@@ -125,19 +144,19 @@ export async function decidePayment(request, env, ctx) {
        SELECT staff_id, amount_kobo, 'payment', ? , 'payment', id, ? FROM payments WHERE id = ? AND status = 'pending'`
     ).bind(`${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, id));
   }
-  stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
-    .bind(approve ? 'approved' : 'rejected', ctx.user.id, note, id));
-  stmts.push(auditStmt(env, ctx, approve ? 'payment.approve' : 'payment.reject', 'payment', id, { amount: p.amount_kobo, staff: p.staff_id }));
+  stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, approvals = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
+    .bind(approve ? 'approved' : 'rejected', ctx.user.id, JSON.stringify(approvals), note, id));
+  stmts.push(auditStmt(env, ctx, approve ? 'payment.approve' : 'payment.reject', 'payment', id, { amount: p.amount_kobo, staff: p.staff_id, approvals: approvals.length, needed }));
   const res = await env.DB.batch(stmts);
   if (res[approve ? 1 : 0].meta.changes !== 1) throw bad('This payment has already been decided.');
   await notify(env, p.staff_id, approve ? 'Money added to your wallet' : 'Payment not approved',
     approve ? `${koboToNaira(p.amount_kobo)} (${p.category}) is now in your wallet.` : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
-  return json({ ok: true });
+  return json({ ok: true, status: approve ? 'approved' : 'rejected', approvals: approvals.length, needed });
 }
 
 // ---------- management: withdrawals ----------
 export async function listWithdrawals(request, env, ctx) {
-  need(ctx.user, 'approveWithdrawals');
+  const rules = await needMoneyApprover(env, ctx.user);
   const status = ctx.query.get('status') || 'open';
   const where = status === 'open' ? "w.status IN ('pending','approved','processing')" : 'w.status = ?';
   const stmt = env.DB.prepare(
@@ -146,7 +165,10 @@ export async function listWithdrawals(request, env, ctx) {
   );
   const { results } = await (status === 'open' ? stmt : stmt.bind(status)).all();
   const settings = await getSettings(env);
-  return json({ items: results.map((w) => ({ ...w, bank: JSON.parse(w.bank_snapshot), approvals: parseJsonArray(w.approvals) })), dual_approval_kobo: Number(settings.dual_approval_kobo) });
+  const normal = await approvalsNeeded(env, rules, 'withdrawal', 0);
+  const big = await approvalsNeeded(env, rules, 'withdrawal', Number(settings.dual_approval_kobo));
+  return json({ items: results.map((w) => ({ ...w, bank: JSON.parse(w.bank_snapshot), approvals: parseJsonArray(w.approvals), needed: w.amount_kobo >= Number(settings.dual_approval_kobo) ? big : normal })), dual_approval_kobo: Number(settings.dual_approval_kobo),
+    normal_needed: await approvalsNeeded(env, rules, 'withdrawal', 0), big_needed: await approvalsNeeded(env, rules, 'withdrawal', Number(settings.dual_approval_kobo)), owner_only: rules.who === 'owner_only', me: ctx.user.id });
 }
 
 async function loadWd(env, ctx, id) {
@@ -157,16 +179,15 @@ async function loadWd(env, ctx, id) {
 }
 
 export async function approveWithdrawal(request, env, ctx) {
-  need(ctx.user, 'approveWithdrawals');
+  const rules = await needMoneyApprover(env, ctx.user);
   requireRecentLogin(ctx);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
   if (w.status !== 'pending') throw bad('This withdrawal is not waiting for approval.');
   const approvals = parseJsonArray(w.approvals);
-  if (approvals.includes(ctx.user.id)) throw bad('You have already approved this. A second approver is needed.');
+  if (approvals.includes(ctx.user.id)) throw bad('You have already approved this. Another approver is needed.');
   approvals.push(ctx.user.id);
-  const settings = await getSettings(env);
-  const needed = w.amount_kobo >= Number(settings.dual_approval_kobo) ? 2 : 1;
+  const needed = await approvalsNeeded(env, rules, 'withdrawal', w.amount_kobo);
   const done = approvals.length >= needed;
   const res = await env.DB.batch([
     env.DB.prepare(`UPDATE withdrawals SET approvals = ?, status = ?, decided_by = ?, decided_at = CASE WHEN ? THEN datetime('now') ELSE decided_at END WHERE id = ? AND status = 'pending'`)
@@ -175,12 +196,12 @@ export async function approveWithdrawal(request, env, ctx) {
   ]);
   if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
   if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${koboToNaira(w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
-  else await notify(env, (await staffIdsWithRoles(env, ['finance', 'super_admin'])).filter((x) => x !== ctx.user.id && x !== w.staff_id), 'Second approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) needs a second approval.`, '#/admin/withdrawals');
+  else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals');
   return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed });
 }
 
 export async function rejectWithdrawal(request, env, ctx) {
-  need(ctx.user, 'approveWithdrawals');
+  await needMoneyApprover(env, ctx.user);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
   const b = await readJson(request);
@@ -200,7 +221,7 @@ export async function rejectWithdrawal(request, env, ctx) {
 }
 
 export async function markPaid(request, env, ctx) {
-  need(ctx.user, 'approveWithdrawals');
+  await needMoneyApprover(env, ctx.user);
   requireRecentLogin(ctx);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
@@ -243,7 +264,7 @@ export async function listBanks(request, env) {
 }
 
 export async function payWithPaystack(request, env, ctx) {
-  need(ctx.user, 'approveWithdrawals');
+  await needMoneyApprover(env, ctx.user);
   requireRecentLogin(ctx);
   const id = int(ctx.params.id, { min: 1 });
   const w = await loadWd(env, ctx, id);
@@ -305,7 +326,7 @@ export async function paystackWebhook(request, env) {
       env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ?").bind(`Paystack ${evt.event.split('.')[1]} — retry or pay manually`, w.id),
       auditStmt(env, sys, 'withdrawal.' + evt.event.replace('.', '_'), 'withdrawal', w.id, ref),
     ]);
-    await notify(env, await staffIdsWithRoles(env, ['finance', 'super_admin']), 'Paystack transfer failed', `Withdrawal #${w.id} failed on Paystack. Retry or pay manually.`, '#/admin/withdrawals');
+    await notify(env, await approverIds(env), 'Paystack transfer failed', `Withdrawal #${w.id} failed on Paystack. Retry or pay manually.`, '#/admin/withdrawals');
   }
   return new Response('ok');
 }
@@ -318,7 +339,7 @@ function timingSafeEqual(a, b) {
 
 // Full ledger for a staff member (finance view) + company liability.
 export async function walletOverview(request, env, ctx) {
-  if (!can(ctx.user, 'approvePayments') && !can(ctx.user, 'createPayments')) throw forbidden();
+  if (!can(ctx.user, 'createPayments') && !(await canApproveMoney(env, ctx.user))) throw forbidden();
   const [total, rows] = await Promise.all([
     env.DB.prepare('SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger').first(),
     env.DB.prepare(
@@ -330,7 +351,7 @@ export async function walletOverview(request, env, ctx) {
 }
 
 export async function staffLedger(request, env, ctx) {
-  if (!can(ctx.user, 'approvePayments') && !can(ctx.user, 'createPayments')) throw forbidden();
+  if (!can(ctx.user, 'createPayments') && !(await canApproveMoney(env, ctx.user))) throw forbidden();
   const id = int(ctx.params.id, { min: 1 });
   const { results } = await env.DB.prepare(
     'SELECT l.*, c.full_name AS created_by_name FROM ledger l LEFT JOIN staff c ON c.id = l.created_by WHERE l.staff_id = ? ORDER BY l.id DESC LIMIT 500'

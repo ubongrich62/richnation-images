@@ -1,7 +1,7 @@
 // Phone / computer notifications (Web Push) sent straight from the Worker.
 // Standards: RFC 8291 (message encryption), RFC 8188 (aes128gcm), RFC 8292 (VAPID sender identity).
 // Keys: VAPID_PUBLIC_KEY (wrangler.toml var) and VAPID_PRIVATE_KEY (secret, never in Git).
-import { b64url, b64urlDecode } from './lib.js';
+import { b64url, b64urlDecode, MANAGEMENT } from './lib.js';
 
 const enc = new TextEncoder();
 const concat = (...parts) => {
@@ -84,14 +84,16 @@ export async function sendPush(env, staffIds, message) {
   const ids = [...new Set([].concat(staffIds).filter(Boolean))];
   if (!ids.length || !pushEnabled(env)) return { sent: 0 };
   const { results } = await env.DB.prepare(
-    `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE staff_id IN (${ids.map(() => '?').join(',')})`
+    `SELECT p.id, p.endpoint, p.p256dh, p.auth, s.role FROM push_subscriptions p JOIN staff s ON s.id = p.staff_id WHERE p.staff_id IN (${ids.map(() => '?').join(',')})`
   ).bind(...ids).all();
-  const payload = JSON.stringify({
+  const base = {
     title: String(message.title || 'RichNation').slice(0, 120),
     body: String(message.body || '').slice(0, 400),
     link: String(message.link || '#/').slice(0, 200),
     tag: String(message.tag || '').slice(0, 60),
-  });
+  };
+  // Management have their own site: a tap on their notification opens it.
+  const payloadFor = (role) => JSON.stringify({ ...base, site: MANAGEMENT.includes(role) ? '/manage/' : '/' });
   let sent = 0;
   const gone = [];
   await Promise.allSettled(results.map(async (s) => {
@@ -106,7 +108,7 @@ export async function sendPush(env, staffIds, message) {
           ttl: '86400',
           urgency: 'high',
         },
-        body: await encryptPayload(payload, s.p256dh, s.auth),
+        body: await encryptPayload(payloadFor(s.role), s.p256dh, s.auth),
       });
       if (res.status === 404 || res.status === 410) gone.push(s.id);
       else if (res.ok) sent++;

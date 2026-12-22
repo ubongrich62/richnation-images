@@ -5,7 +5,7 @@ import { icon } from './icons.js';
 import qrcode from './vendor/qrcode.js';
 import {
   initAuth, login, activate, logout, resetPassword, resendVerification, reloadUser, authError, strongPassword, changePassword,
-  api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, setPortal, setMfaToken,
+  api, get, post, act, setGateHandler, connectLive, onLive, DEV_MODE, fileUrl, getPortal, otherSite, setMfaToken,
   syncPassword, setBeforeLogout,
 } from './api.js';
 import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals } from './pwa.js';
@@ -13,14 +13,15 @@ import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
+import { activityRoutes } from './pages-activity.js';
 
 export const state = { me: null, unread: { messages: 0, notifications: 0 } };
 const app = document.getElementById('app');
 const MGMT = ['super_admin', 'admin', 'hr', 'finance', 'supervisor'];
 export const isMgmt = () => MGMT.includes(state.me?.user?.role);
 export const hasRole = (...roles) => roles.includes(state.me?.user?.role);
-// Managers can look at the portal as Management (default) or switch to their own staff pages.
-const getView = () => (isMgmt() && localStorage.getItem('rng-view') !== 'staff' ? 'admin' : 'staff');
+// The Management site shows Management pages; the Staff site shows staff pages. They are never mixed.
+const getView = () => (getPortal() === 'admin' ? 'admin' : 'staff');
 
 // ---------------- login screens ----------------
 function authShell(title, ...content) {
@@ -47,14 +48,6 @@ export function passwordField(attrs = {}) {
   const wrap = h('div', { class: 'pw' }, input, btn);
   wrap.input = input;
   return wrap;
-}
-
-function portalSwitch(onChange) {
-  const mk = (p, label, ic) => h('button', {
-    type: 'button', role: 'tab', 'aria-selected': String(getPortal() === p), class: getPortal() === p ? 'on' : '',
-    onclick: () => { if (getPortal() !== p) { setPortal(p); onChange(); } },
-  }, icon(ic), label);
-  return h('div', { class: 'portal-switch', role: 'tablist', 'aria-label': 'Choose your login' }, mk('staff', 'Staff', 'user'), mk('admin', 'Management', 'shield'));
 }
 
 function loginPage(mode = 'login', message = '') {
@@ -101,13 +94,12 @@ function loginPage(mode = 'login', message = '') {
     mode === 'login' && admin ? h('a', { href: '#', onclick: go('activate') }, 'Owner first-time setup') : null);
 
   const sub = {
-    login: admin ? 'For Management, HR, Finance and Supervisors. You will also need your authenticator app.' : 'Use the email and password HR gave you.',
+    login: admin ? 'For Management, HR, Finance and Supervisors. You will also need your authenticator app.' : 'Use the work email and password HR gave you.',
     activate: 'Only for the company owner’s very first login. Staff get their login from HR.',
     reset: 'We will email you a link to set a new password.',
   }[mode];
   const title = mode === 'login' ? (admin ? 'Management login' : 'Staff login') : mode === 'activate' ? 'First-time setup' : 'Reset password';
   return authShell(title,
-    mode === 'login' ? portalSwitch(() => mount(app, loginPage('login'))) : null,
     h('p', { class: 'muted', style: { textAlign: 'center' } }, sub), f, links);
 }
 
@@ -118,6 +110,15 @@ function verifyPage(email) {
       h('button', { class: 'btn', onclick: async () => { const u = await reloadUser(); if (u?.emailVerified) { await u.getIdToken(true); start(u); } else toast('Not verified yet. Check your inbox and spam folder.', 'error'); } }, 'I have verified my email'),
       h('button', { class: 'btn secondary', onclick: () => act(resendVerification, 'Verification email sent again.') }, 'Send the email again'),
       h('button', { class: 'btn ghost', onclick: logout }, 'Log out')));
+}
+
+// A Management account on the Staff site (or the other way round): send them to the right site.
+function wrongSitePage(message) {
+  const toMgmt = getPortal() !== 'admin';
+  return authShell(toMgmt ? 'Please use the Management site' : 'Please use the Staff site',
+    h('div', { class: 'alert info' }, message),
+    h('a', { class: 'btn block', href: otherSite() }, toMgmt ? 'Go to the Management site' : 'Go to the Staff site', icon('next')),
+    h('button', { class: 'btn block ghost', style: { marginTop: '8px' }, onclick: () => mount(app, loginPage()) }, icon('back'), 'Back to log in'));
 }
 
 function blockedPage(message) {
@@ -194,9 +195,9 @@ async function mfaPage(setupNeeded) {
       setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask the Super Admin to reset it.')));
 }
 
-// Company policy, shown wherever a password is chosen.
+// Security advice, shown wherever a password is chosen.
 export const passwordNotice = () => h('div', { class: 'alert warn small' }, icon('shield'),
-  ' Company policy: Management can view your portal password. Do not use a password you use anywhere else (email, bank, social media).');
+  ' Choose a new password just for this portal. Do not use a password you use anywhere else (email, bank, social media).');
 
 // First login: replace the temporary password from HR with your own.
 function passwordChangePage() {
@@ -278,9 +279,10 @@ function adminNav(r) {
     sec('Management'),
     navLink('#/admin', 'overview', 'Overview'),
     navLink('#/admin/staff', 'users', 'Staff'),
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/activity', 'chart', 'Staff activity') : null,
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
-    any('super_admin', 'admin', 'finance') ? navLink('#/admin/payments', 'cash', 'Payments') : null,
-    any('super_admin', 'finance') ? navLink('#/admin/withdrawals', 'bank', 'Withdrawals') : null,
+    any('super_admin', 'admin', 'finance') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
+    state.me.can_approve_money ? navLink('#/admin/withdrawals', 'bank', 'Withdrawals') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests') : null,
     navLink('#/admin/attendance', 'timer', 'Attendance'),
@@ -311,22 +313,10 @@ function buildNav() {
   return h('nav', { class: 'nav' }, getView() === 'admin' ? adminNav(state.me.user.role) : staffNav());
 }
 
-function switchView() {
-  const toStaff = getView() === 'admin';
-  localStorage.setItem('rng-view', toStaff ? 'staff' : 'admin');
-  mainEl = null;
-  layout();
-  if (location.hash === (toStaff ? '#/' : '#/admin')) route();
-  else location.hash = toStaff ? '#/' : '#/admin';
-}
-
 function layout() {
   const u = state.me.user;
   const view = getView();
-  sidebar = h('aside', { class: 'sidebar' },
-    isMgmt() ? h('button', { class: 'view-switch', onclick: switchView, title: 'Switch between the Management pages and your own staff pages' },
-      icon('swap'), view === 'admin' ? 'Switch to my staff view' : 'Back to Management view') : null,
-    buildNav());
+  sidebar = h('aside', { class: 'sidebar' }, buildNav());
   mainEl = h('main', { id: 'main', tabindex: '-1' });
   notifBtn = h('button', { class: 'icon-btn', 'aria-label': 'Notifications', onclick: toggleNotifications }, icon('bell'), h('span', { class: 'badge-dot hidden' }));
   const themeBtn = h('button', { class: 'icon-btn', 'aria-label': 'Switch dark / light mode', title: 'Dark / light mode', onclick: toggleTheme }, icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'));
@@ -344,7 +334,7 @@ function layout() {
   const backdrop = h('div', { class: 'menu-backdrop', 'aria-hidden': 'true', onclick: () => setMenu(false) });
   mount(app, h('div', { class: 'route-progress', 'aria-hidden': 'true' }), top, h('div', { class: 'layout' }, sidebar, backdrop, mainEl), assistantWidget());
   refreshInboxCount();
-  sidebar.addEventListener('click', (e) => (e.target.closest('a') || e.target.closest('.view-switch')) && setMenu(false));
+  sidebar.addEventListener('click', (e) => e.target.closest('a') && setMenu(false));
 }
 
 // The phone menu and the notifications list close when you tap anywhere else, or press Escape.
@@ -399,7 +389,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [...chatRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [...chatRoutes, ...activityRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -410,6 +400,10 @@ async function route() {
   const raw = location.hash.slice(1) || '/';
   const [path, qs] = raw.split('?');
   if (path === '/' && getView() === 'admin') { location.replace('#/admin'); return; }
+  // Each site shows only its own pages.
+  const MGMT_PAGES = ['/admin', '/messages', '/inbox', '/announcements', '/profile', '/settings', '/policy'];
+  if (getView() === 'staff' && path.startsWith('/admin')) { location.replace('#/'); return; }
+  if (getView() === 'admin' && !MGMT_PAGES.some((p) => path === p || path.startsWith(p + '/'))) { location.replace('#/admin'); return; }
   const query = new URLSearchParams(qs || '');
   if (!mainEl) layout();
   sidebar.querySelectorAll('a[data-href]').forEach((a) => {
@@ -552,7 +546,7 @@ async function start(user) {
     state.me = await api('POST', '/api/session', {}, { gate: false });
   } catch (e) {
     state.me = null; mainEl = null;
-    if (e.code === 'wrong_portal') { await logout(false); mount(app, loginPage('login', e.message)); return; }
+    if (e.code === 'wrong_portal') { await logout(false); hideSplash(); mount(app, wrongSitePage(e.message)); return; }
     if (e.code === 'email_unverified') { mount(app, verifyPage(user.email)); return; }
     hideSplash();
     if (await showGate(e.code)) return;
@@ -592,6 +586,21 @@ async function start(user) {
   connectLive();
   refreshCounts();
   route();
+  heartbeat();
+}
+
+// Quietly tells the server the portal is open (about once a minute while on screen, and on each page change).
+let beatTimer = null;
+function heartbeat() {
+  const send = (route = '') => {
+    if (!state.me || document.visibilityState !== 'visible') return;
+    api('POST', '/api/presence/ping', { route, app: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true }, { gate: false }).catch(() => {});
+  };
+  if (beatTimer) return send(location.hash || '#/');
+  beatTimer = setInterval(() => send(), 60000);
+  addEventListener('hashchange', () => send(location.hash || '#/'));
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && send(location.hash || '#/'));
+  send(location.hash || '#/');
 }
 
 // Screens that must be completed before the portal opens. Returns true when one was shown.

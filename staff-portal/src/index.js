@@ -5,6 +5,8 @@ import * as security from './handlers/security.js';
 import { authenticate } from './auth.js';
 import { runScheduled } from './cron.js';
 import * as core from './handlers/core.js';
+import * as approvals from './handlers/approvals.js';
+import * as activity from './handlers/activity.js';
 import * as chatlook from './handlers/chatlook.js';
 import * as reports from './handlers/reports.js';
 import * as wallet from './handlers/wallet.js';
@@ -125,6 +127,12 @@ const R = [
   ['POST', '/api/admin/staff/:id/reset-mfa', security.resetStaffMfa],
   ['POST', '/api/admin/departments', core.saveDepartment],
   ['POST', '/api/admin/positions', core.savePosition],
+  ['DELETE', '/api/admin/positions/:id', core.deletePosition],
+  ['POST', '/api/presence/ping', activity.ping],
+  ['GET', '/api/admin/activity', activity.overview],
+  ['GET', '/api/admin/activity/:id', activity.person],
+  ['GET', '/api/admin/approval-rules', approvals.getApprovalRules],
+  ['PUT', '/api/admin/approval-rules', approvals.saveApprovalRules],
   ['POST', '/api/admin/policy', core.publishPolicy],
   ['GET', '/api/admin/policy/acceptance', core.policyAcceptanceReport],
   ['GET', '/api/admin/settings', core.getSettingsRoute],

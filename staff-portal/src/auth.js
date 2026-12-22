@@ -145,10 +145,10 @@ export async function authenticate(request, env, ctx, routeKey) {
   const isMgmt = MANAGEMENT.includes(user.role);
   if (portal !== 'admin' && portal !== 'staff') throw new HttpError(400, 'Please reload the portal.', 'portal_missing');
   if (isMgmt && portal !== 'admin') {
-    throw new HttpError(403, 'This is a Management account. Please log in with the "Management" button.', 'wrong_portal');
+    throw new HttpError(403, 'This is a Management account. Management have their own site and app. Please log in on the Management site.', 'wrong_portal');
   }
   if (!isMgmt && portal === 'admin') {
-    throw new HttpError(403, 'Staff accounts cannot log in to Management. Please log in with the "Staff" button.', 'wrong_portal');
+    throw new HttpError(403, 'This is a staff account. Please log in on the Staff site.', 'wrong_portal');
   }
 
   // 2. Management must also enter the 6-digit code from their authenticator app.

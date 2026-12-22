@@ -295,6 +295,53 @@ r = await call(M, 'GET', `/api/admin/staff/1/password`); ok(r.s === 403, 'nobody
 r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'staff.password_viewed'), 'every password view is logged');
 await call(A, 'POST', '/api/push/unsubscribe', { endpoint: 'http://127.0.0.1:8790/push/ada' });
 inbox.push.length = 0; await call(A, 'POST', '/api/push/test'); await wait(500); ok(inbox.push.length === 0, 'logged-out device gets no more notifications');
+console.log('Who approves money');
+r = await call(M, 'GET', '/api/admin/approval-rules'); ok(r.s === 403, 'only the Super Admin sees the approval rules', r.s);
+r = await call(O, 'GET', '/api/admin/approval-rules'); ok(r.j.rules.roles.includes('finance') && r.j.rules.payment_approvals === 1, 'default: Super Admin and Finance, one approval');
+r = await call(M, 'GET', '/api/me'); ok(r.j.can_approve_money === false, 'admin is not an approver by default');
+r = await call(O, 'PUT', '/api/admin/approval-rules', { who: 'roles', roles: ['finance'], people: [], payment_approvals: 3, withdrawal_approvals: 1, big_withdrawal_approvals: 2 }); ok(r.s === 400 && /approve/.test(r.j.error || r.j.message || ''), 'cannot ask for more approvals than there are approvers', JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/approval-rules', { who: 'roles', roles: ['finance'], people: [m.id], payment_approvals: 2, withdrawal_approvals: 1, big_withdrawal_approvals: 2 }); ok(r.s === 200 && r.j.rules.roles.includes('super_admin') && r.j.rules.people[0] === m.id, 'owner adds a named approver and asks for two approvals', JSON.stringify(r.j));
+r = await call(M, 'GET', '/api/me'); ok(r.j.can_approve_money === true, 'the named person can now approve');
+r = await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Dec 2026', items: [{ staff_id: a.id, amount: '5000' }] }); const p2 = r.j.ids?.[0]; ok(p2, 'finance enters a payment');
+r = await call(M, 'POST', `/api/admin/payments/${p2}/decide`, { approve: true }); ok(r.s === 200 && r.j.status === 'pending' && r.j.approvals === 1 && r.j.needed === 2, 'first approval recorded, payment still waiting', JSON.stringify(r.j));
+r = await call(M, 'POST', `/api/admin/payments/${p2}/decide`, { approve: true }); ok(r.s === 400, 'the same person cannot approve twice', r.s);
+const before = (await call(A, 'GET', '/api/wallet')).j.balance_kobo;
+r = await call(O, 'POST', `/api/admin/payments/${p2}/decide`, { approve: true }); ok(r.s === 200 && r.j.status === 'approved', 'second approval lands the money', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.balance_kobo === before + 500000, 'wallet credited once', `${before} → ${r.j.balance_kobo}`);
+r = await call(O, 'PUT', '/api/admin/approval-rules', { who: 'owner_only' }); ok(r.s === 200 && r.j.rules.who === 'owner_only', 'owner sets “only me”');
+r = await call(F, 'GET', '/api/admin/withdrawals'); ok(r.s === 403, 'finance can no longer approve when it is owner only', r.s);
+r = await call(O, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Dec 2026', items: [{ staff_id: a.id, amount: '1000' }] }); const p3 = r.j.ids?.[0];
+r = await call(O, 'POST', `/api/admin/payments/${p3}/decide`, { approve: true }); ok(r.s === 200 && r.j.status === 'approved', 'with “only me”, the owner approves their own entry', JSON.stringify(r.j));
+await call(O, 'PUT', '/api/admin/approval-rules', { who: 'roles', roles: ['super_admin', 'finance'], people: [], payment_approvals: 1, withdrawal_approvals: 1, big_withdrawal_approvals: 2 });
+
+console.log('Positions');
+r = await call(O, 'POST', '/api/admin/positions', { title: 'Temporary Role', department_id: dept, job_description: 'Short-term duties.' }); const tmp = r.j.positions.find((x) => x.title === 'Temporary Role'); ok(tmp, 'position created');
+r = await call(O, 'POST', '/api/admin/positions', { id: tmp.id, title: 'Temporary Role 2', department_id: dept, job_description: 'Edited duties.' }); ok(r.j.positions.some((x) => x.id === tmp.id && x.job_description === 'Edited duties.'), 'position title and description edited');
+r = await call(O, 'PUT', `/api/admin/staff/${a.id}`, { position_id: tmp.id, position_title: 'Temporary Role 2', job_description: 'Edited duties, plus front desk.' }); ok(r.s === 200, 'staff given a position with an edited description', JSON.stringify(r.j));
+r = await call(A, 'DELETE', `/api/admin/positions/${tmp.id}`); ok(r.s === 403, 'staff cannot delete positions', r.s);
+r = await call(O, 'DELETE', `/api/admin/positions/${tmp.id}`); ok(r.s === 200 && !r.j.positions.some((x) => x.id === tmp.id), 'position deleted');
+r = await call(A, 'GET', '/api/me'); ok(r.j.user.position_title === 'Temporary Role 2' && !r.j.user.position_id, 'staff keep their title after the position is deleted', JSON.stringify(r.j.user));
+
+console.log('Separate Management site');
+r = await fetch(B + '/manage/'); let sitePage = await r.text(); ok(r.status === 200 && sitePage.includes('/manage.webmanifest') && sitePage.includes('Management'), 'Management site has its own app');
+r = await fetch(B + '/'); sitePage = await r.text(); ok(sitePage.includes('/manifest.webmanifest') && !sitePage.includes('/manage.webmanifest'), 'Staff site keeps the staff app');
+r = await fetch(B + '/manage', { redirect: 'manual' }); ok(r.status === 301 && r.headers.get('location').endsWith('/manage/'), '/manage goes to /manage/');
+r = await fetch(B + '/manage.webmanifest'); const mf = await r.json(); ok(mf.id === '/manage/' && mf.scope === '/manage/', 'Management app installs separately');
+PORTAL[M] = 'staff'; r = await call(M, 'POST', '/api/session'); PORTAL[M] = 'admin'; ok(r.s === 403 && r.j.code === 'wrong_portal' && /Management site/.test(r.j.error || r.j.message), 'Management account on the Staff site is sent to the Management site', JSON.stringify(r.j));
+
+console.log('Staff activity');
+r = await call(A, 'POST', '/api/presence/ping', { route: '#/wallet', app: true }); ok(r.s === 200, 'heartbeat accepted');
+await call(A, 'POST', '/api/presence/ping', { route: '#/reports' });
+await call(A, 'POST', '/api/presence/ping', {});
+r = await call(A, 'GET', '/api/admin/activity'); ok(r.s === 403, 'staff cannot see activity', r.s);
+r = await call(F, 'GET', '/api/admin/activity'); ok(r.s === 403, 'finance cannot see activity', r.s);
+r = await call(M, 'GET', '/api/admin/activity'); const ada = r.j?.items?.find((x) => x.id === a.id);
+ok(r.s === 200 && ada && ada.sessions === 1 && ada.pages === 2 && ada.first_seen && ada.is_app === 1, 'management sees time, pages and app use', JSON.stringify(ada));
+ok(!r.j.items.some((x) => x.role === 'super_admin'), 'the Super Admin’s own activity is hidden from other managers');
+ok(Array.isArray(r.j.hours) && Array.isArray(r.j.days) && r.j.top_pages.some((p) => p.route === '#/wallet'), 'charts data and most used pages');
+r = await call(O, 'GET', '/api/admin/activity/' + a.id); ok(r.s === 200 && r.j.sessions.length === 1 && r.j.pages.length === 2 && r.j.sessions[0].device, 'activity detail with sessions, pages and device', JSON.stringify(r.j.sessions?.[0]));
+r = await call(M, 'GET', '/api/admin/activity/1'); ok(r.s === 404, 'managers cannot open the Super Admin’s activity', r.s);
+r = await call(A, 'GET', '/api/me'); ok(!JSON.stringify(r.j).includes('staff_sessions') && r.s === 200, 'nothing about tracking is sent to staff');
 fake.close();
 
 console.log(`\n${pass} passed, ${fail} failed`);

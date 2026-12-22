@@ -1,5 +1,6 @@
 // Scheduled jobs (Worker Cron Triggers — replaces Firebase Cloud Functions).
 import { lagosToday, lagosNow, addDays, notify } from './lib.js';
+import { prune } from './handlers/activity.js';
 
 const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
@@ -12,6 +13,7 @@ export async function runScheduled(event, env) {
   const hour = lagosNow().getUTCHours();
   if (event.cron === '0 1 * * *' || hour === 2) {
     await expireStrikes(env);
+    await prune(env).catch((e) => console.log('prune failed', e?.message));
     await backup(env);
   } else {
     await remindDailyReports(env);

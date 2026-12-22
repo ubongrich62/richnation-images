@@ -1,8 +1,9 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
+import { canApproveMoney } from './approvals.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
-  json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope,
+  json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
   audit, auditStmt, notify, getSettings, balanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
   encryptText,
 } from '../lib.js';
@@ -112,6 +113,7 @@ export async function me(request, env, ctx) {
     paystack_enabled: !!env.PAYSTACK_SECRET_KEY,
     ai_enabled: !!env.AI,
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
+    can_approve_money: MANAGEMENT.includes(u.role) ? await canApproveMoney(env, u) : false,
   });
 }
 
@@ -262,6 +264,20 @@ export async function savePosition(request, env, ctx) {
   return listDepartments(request, env);
 }
 
+export async function deletePosition(request, env, ctx) {
+  need(ctx.user, 'manageStaff');
+  const id = int(ctx.params.id, { min: 1 });
+  const p = await env.DB.prepare('SELECT title FROM positions WHERE id = ?').bind(id).first();
+  if (!p) throw bad('That position was not found.');
+  // Staff keep their title and job description; they are just no longer linked to this position.
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET position_id = NULL WHERE position_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM positions WHERE id = ?').bind(id),
+  ]);
+  await audit(env, ctx, 'position.delete', 'position', id, p.title);
+  return listDepartments(request, env);
+}
+
 // ---------- staff management ----------
 export async function directory(request, env, ctx) {
   // Basic directory every staff member can see (for chat and cover selection).
@@ -297,7 +313,7 @@ export async function getStaff(request, env, ctx) {
   const s = await env.DB.prepare('SELECT * FROM staff WHERE id = ?').bind(id).first();
   if (!s || !inScope(ctx.user, s)) throw notFound();
   const out = publicUser(s);
-  if (can(ctx.user, 'manageStaff') || can(ctx.user, 'approveWithdrawals')) {
+  if (can(ctx.user, 'manageStaff') || (await canApproveMoney(env, ctx.user))) {
     out.bank_account_no = s.bank_account_no;
     out.bank_change_request = s.bank_change_pending ? JSON.parse(s.bank_change_pending) : null;
   }
@@ -307,7 +323,7 @@ export async function getStaff(request, env, ctx) {
     out.mfa_enabled = !!s.totp_secret;
   }
   const [bal, strikes, files] = await Promise.all([
-    can(ctx.user, 'approvePayments') || can(ctx.user, 'createPayments') ? balanceOf(env, id) : null,
+    (await canApproveMoney(env, ctx.user)) || can(ctx.user, 'createPayments') ? balanceOf(env, id) : null,
     env.DB.prepare('SELECT id, rule_text, details, status, created_at, expires_at FROM strikes WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
     can(ctx.user, 'manageStaff')
       ? env.DB.prepare("SELECT id, filename, mime, size, created_at FROM files WHERE owner_id = ? AND purpose = 'document' ORDER BY id DESC").bind(id).all()

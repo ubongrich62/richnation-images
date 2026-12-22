@@ -12,8 +12,9 @@ let fb = null;
 
 // Which login the person chose on the login page: 'staff' or 'admin' (Management).
 // The server refuses a staff account on the Management login and a Management account on the Staff login.
-export const getPortal = () => (localStorage.getItem('rng-portal') === 'admin' ? 'admin' : 'staff');
-export const setPortal = (p) => localStorage.setItem('rng-portal', p === 'admin' ? 'admin' : 'staff');
+// Staff and Management have separate sites: /manage/ is Management, everything else is Staff.
+export const getPortal = () => (location.pathname.startsWith('/manage') ? 'admin' : 'staff');
+export const otherSite = () => (getPortal() === 'admin' ? '/' : '/manage/');
 // 12-hour pass given after a correct authenticator code (Management only).
 export const setMfaToken = (t) => (t ? localStorage.setItem('rng-mfa', t) : localStorage.removeItem('rng-mfa'));
 

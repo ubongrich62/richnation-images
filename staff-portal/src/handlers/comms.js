@@ -261,11 +261,11 @@ export async function createAnnouncement(request, env, ctx) {
     const sender = ctx.user;
     const job = (async () => {
       const { results: people } = await env.DB.prepare(
-        `SELECT email, full_name FROM staff WHERE status IN ('active','restricted') ${dept ? 'AND department_id = ?' : ''} AND id != ?`
+        `SELECT email, full_name, role FROM staff WHERE status IN ('active','restricted') ${dept ? 'AND department_id = ?' : ''} AND id != ?`
       ).bind(...(dept ? [dept, sender.id] : [sender.id])).all();
       await sendEmails(env, people, (p) => ({
         subject: `Announcement: ${title}`,
-        ...brandedEmail(env, { kicker: 'Company announcement', title, body, sender: sender.full_name, senderTitle: sender.position_title, link: '#/announcements', recipientName: p.full_name.split(' ')[0] }),
+        ...brandedEmail(env, { kicker: 'Company announcement', title, body, sender: sender.full_name, senderTitle: sender.position_title, link: '#/announcements', recipientName: p.full_name.split(' ')[0], recipientRole: p.role }),
       }));
     })();
     if (env.waitUntil) env.waitUntil(job); else await job;

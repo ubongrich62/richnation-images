@@ -26,6 +26,19 @@ const files = {};
   }
 })(ROOT);
 
+// The Management site (/manage/) is the same app with its own name and install manifest,
+// so Management install it as a separate app from the Staff one.
+{
+  const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+  const manage = html
+    .replace('href="/manifest.webmanifest"', 'href="/manage.webmanifest"')
+    .replace(/<title>[^<]*<\/title>/, '<title>RichNation Global — Management</title>')
+    .replace('<html lang="en">', '<html lang="en" data-site="manage">');
+  if (manage === html || !manage.includes('/manage.webmanifest')) throw new Error('Could not make the Management page from index.html');
+  const buf = Buffer.from(manage);
+  files['/manage/index.html'] = { type: TYPES['.html'], etag: '"' + createHash('sha256').update(buf).digest('hex').slice(0, 16) + '"', b64: buf.toString('base64') };
+}
+
 // Parse public/_headers (same format Cloudflare uses) into [pattern, headers] rules.
 const rules = [];
 let current = null;

@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS payments (
   status TEXT NOT NULL DEFAULT 'pending',-- pending | approved | rejected
   created_by INTEGER NOT NULL REFERENCES staff(id),
   approved_by INTEGER REFERENCES staff(id),
+  approvals TEXT NOT NULL DEFAULT '[]', -- ids of everyone who approved (some payments need more than one)
   decision_note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT
