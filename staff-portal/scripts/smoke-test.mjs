@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 // Full API test. Run with: npm test  (starts a fresh local copy; nothing touches the live site).
 // End-to-end API smoke test against local wrangler dev (dev token bypass).
 const B = 'http://127.0.0.1:8787';
@@ -954,6 +955,137 @@ console.log('Monthly summary');
   x = await call(O, 'POST', '/api/admin/summary/send?month=' + month); ok(x.s === 200 && x.j.recipients >= 2, 'sent to the owner and admins', JSON.stringify(x.j));
   ok(inbox.email.slice(before).some((e) => /Monthly summary|at RichNation/.test(e.subject) && /Total approved pay/.test(e.text || e.html)), 'the email has the payroll total', JSON.stringify(inbox.email.slice(before).map((e) => e.subject)));
   ok(((await call(M, 'GET', '/api/notifications')).j.items || []).some((n) => n.title.startsWith('Monthly summary')), 'admins get it in the app too');
+}
+console.log('Stage 4: company items, rota, staff of the month, suggestion box, surveys, accounts file, leaving');
+{
+  const sh4 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const idOf = async (who) => { const j = (await call(who, 'GET', '/api/me')).j; return (j.user || j).id; };
+  const adaId = await idOf(A), finId = await idOf(F), ownerId = await idOf(O);
+  const month = today.slice(0, 7);
+  const tomorrow = new Date(Date.parse(today + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+  const raw = async (who, path) => {
+    const headers = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff', 'x-device': dev(who) };
+    if (MFA[who]) headers['x-mfa'] = MFA[who];
+    const r = await fetch(B + path, { headers });
+    return { s: r.status, type: r.headers.get('content-type') || '', bytes: Buffer.from(await r.arrayBuffer()) };
+  };
+  // ---- company items ----
+  let x = await call(O, 'POST', '/api/admin/assets', { name: 'HP laptop', kind: 'laptop', tag: 'SN-001', value: '350000' }); ok(x.s === 200 && x.j.id, 'HR adds a company item', JSON.stringify(x.j));
+  const laptop = x.j.id;
+  x = await call(O, 'POST', '/api/admin/assets', { name: 'Another laptop', kind: 'laptop', tag: 'SN-001' }); ok(x.s === 400, 'the same serial number cannot be used twice', x.s);
+  x = await call(O, 'POST', `/api/admin/assets/${laptop}/move`, { action: 'assign', staff_id: adaId, note: 'With charger' }); ok(x.s === 200, 'HR gives it to Ada', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/assets/${laptop}/move`, { action: 'assign', staff_id: finId }); ok(x.s === 400, 'an item with someone cannot be given again', x.s);
+  x = await call(A, 'GET', '/api/me/items'); ok(x.j.items.length === 1 && x.j.to_confirm === 1, 'Ada sees it and is asked to confirm', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'POST', `/api/me/items/${laptop}/confirm`); ok(x.s === 200, 'Ada confirms she received it');
+  x = await call(F, 'POST', `/api/me/items/${laptop}/confirm`); ok(x.s === 403, 'someone else cannot confirm it', x.s);
+  x = await call(O, 'POST', `/api/admin/assets/${laptop}/move`, { action: 'lost', note: '' }); ok(x.s === 400, 'marking lost needs a reason', x.s);
+  x = await call(O, 'GET', `/api/admin/assets/${laptop}/history`); ok(['added', 'assigned', 'confirmed'].every((a) => x.j.events.some((e) => e.action === a)), 'the history is kept', JSON.stringify(x.j.events.map((e) => e.action)));
+  x = await call(O, 'GET', '/api/admin/assets'); ok(x.j.totals.assigned === 1 && x.j.totals.value_out_kobo === 35000000, 'the register shows what is with staff', JSON.stringify(x.j.totals));
+  // ---- shift rota ----
+  x = await call(O, 'GET', '/api/admin/shifts'); ok(x.j.items.length >= 2, 'two shift types come ready', x.j.items.length);
+  const [morning, evening] = x.j.items;
+  x = await call(O, 'POST', '/api/admin/shifts', { name: 'Night', start_time: '25:00', end_time: '06:00' }); ok(x.s === 400, 'a wrong time is refused', x.s);
+  x = await call(O, 'PUT', '/api/admin/rota', { staff_id: adaId, day: '2020-01-06', shift_id: morning.id }); ok(x.s === 400, 'past days cannot be planned', x.s);
+  x = await call(O, 'PUT', '/api/admin/rota', { staff_id: adaId, day: today, shift_id: morning.id }); ok(x.s === 200 && x.j.cell.shift_id === morning.id, 'Ada gets the morning shift today', JSON.stringify(x.j));
+  const adaCell = x.j.cell.id;
+  x = await call(O, 'PUT', '/api/admin/rota', { staff_id: finId, day: tomorrow, shift_id: evening.id }); const finCell = x.j.cell.id;
+  x = await call(A, 'GET', '/api/rota?week=' + today); ok(x.j.mine.some((c) => c.id === adaCell), 'Ada sees her shift', JSON.stringify(x.j.mine));
+  x = await call(A, 'POST', '/api/rota/swaps', { from_rota_id: finCell, to_rota_id: adaCell }); ok(x.s === 403, 'staff cannot offer someone else’s shift', x.s);
+  x = await call(A, 'POST', '/api/rota/swaps', { from_rota_id: adaCell, to_rota_id: finCell, reason: 'Doctor’s appointment' }); ok(x.s === 200, 'Ada asks Femi to swap', JSON.stringify(x.j));
+  const swapId = x.j.id;
+  x = await call(A, 'POST', '/api/rota/swaps', { from_rota_id: adaCell, to_rota_id: finCell }); ok(x.s === 400, 'a shift can only have one swap waiting', x.s);
+  x = await call(A, 'POST', `/api/rota/swaps/${swapId}/answer`, { accept: true }); ok(x.s === 403, 'only the colleague can agree', x.s);
+  x = await call(F, 'POST', `/api/rota/swaps/${swapId}/answer`, { accept: true }); ok(x.s === 200 && x.j.status === 'manager', 'Femi agrees; a manager now approves', JSON.stringify(x.j));
+  x = await call(M, 'GET', '/api/admin/rota/swaps'); ok(x.j.items.some((w) => w.id === swapId), 'the manager sees the swap');
+  x = await call(M, 'POST', `/api/admin/rota/swaps/${swapId}/decide`, { approve: false }); ok(x.s === 400, 'declining a swap needs a reason', x.s);
+  x = await call(M, 'POST', `/api/admin/rota/swaps/${swapId}/decide`, { approve: true }); ok(x.s === 200 && x.j.status === 'approved', 'the manager approves', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/rota?week=' + tomorrow); ok(x.j.mine.some((c) => c.day === tomorrow && c.shift_id === evening.id), 'Ada now works tomorrow evening', JSON.stringify(x.j.mine));
+  x = await call(O, 'POST', '/api/admin/rota/copy', { week: new Date(Date.parse(today + 'T12:00:00Z') + 7 * 864e5).toISOString().slice(0, 10) }); ok(x.s === 200 && typeof x.j.added === 'number', 'last week can be copied', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/rota/publish', { week: today }); ok(x.s === 200 && x.j.told >= 1, 'staff are told their shifts are ready', JSON.stringify(x.j));
+  // ---- staff of the month ----
+  x = await call(O, 'GET', '/api/admin/awards/candidates?month=' + month); ok(x.s === 200 && x.j.candidates.length >= 1 && typeof x.j.candidates[0].score === 'number', 'the portal suggests people by score', JSON.stringify(x.j).slice(0, 200));
+  x = await call(O, 'POST', '/api/admin/awards', { month, staff_id: adaId, citation: 'Great.' }); ok(x.s === 400, 'a proper reason is needed', x.s);
+  x = await call(O, 'POST', '/api/admin/awards', { month, staff_id: ownerId, citation: 'For running the company very well this month.' }); ok(x.s === 403, 'you cannot choose yourself', x.s);
+  x = await call(O, 'POST', '/api/admin/awards', { month, staff_id: adaId, citation: 'Ada sent every report on time and helped two new colleagues settle in.', bonus: '5000' }); ok(x.s === 200, 'Ada is Staff of the month, with a bonus', JSON.stringify(x.j));
+  const awardId = x.j.id;
+  x = await call(O, 'POST', '/api/admin/awards', { month, staff_id: finId, citation: 'Femi kept the accounts tidy all month long, great work.' }); ok(x.s === 400, 'only one per month', x.s);
+  x = await call(O, 'GET', '/api/admin/payments?status=pending'); ok(x.j.items.some((p) => p.source === 'award:' + awardId && p.category === 'bonus' && p.amount_kobo === 500000), 'the bonus waits for payment approval');
+  x = await call(A, 'GET', '/api/awards'); ok(x.j.latest && x.j.latest.staff_id === adaId, 'everyone sees the winner', JSON.stringify(x.j.latest));
+  ok(((await call(F, 'GET', '/api/notifications')).j.items || []).some((n) => n.title.startsWith('Staff of the month')), 'everyone is told');
+  x = await call(O, 'DELETE', '/api/admin/awards/' + awardId); ok(x.s === 400, 'an award with a bonus cannot be removed', x.s);
+  x = await call(F, 'POST', '/api/admin/awards', { month, staff_id: adaId, citation: 'Someone from Finance trying to choose a winner.' }); ok(x.s === 403, 'Finance cannot choose', x.s);
+  // ---- suggestion box ----
+  x = await call(A, 'POST', '/api/suggestions', { category: 'Suggestion', body: 'Could we have a short team meeting every Monday?', sign: true }); ok(x.s === 200, 'staff can sign a suggestion');
+  x = await call(O, 'GET', '/api/admin/suggestions'); const signed = x.j.items.find((g) => g.signed_name === 'Ada Obi'); ok(signed && x.j.items.some((g) => !g.signed_name), 'a signed one shows the name; others stay anonymous', JSON.stringify(x.j.items.map((g) => g.signed_name)));
+  x = await call(O, 'POST', '/api/admin/suggestions/' + signed.id, { status: 'actioned', shared: true }); ok(x.s === 400, 'sharing needs a reply', x.s);
+  x = await call(O, 'POST', '/api/admin/suggestions/' + signed.id, { status: 'actioned', reply: 'Good idea. We start next Monday at 9 am.', shared: true }); ok(x.s === 200, 'the owner replies and shares it');
+  x = await call(A, 'GET', '/api/suggestions'); ok(x.j.items.some((g) => g.id === signed.id && /next Monday/.test(g.reply)), 'staff see the shared answer');
+  for (let i = 0; i < 3; i++) await call(A, 'POST', '/api/suggestions', { category: 'Other', body: 'Test message number ' + i + ' for the daily limit.' });
+  x = await call(A, 'POST', '/api/suggestions', { category: 'Other', body: 'One message too many for one day.' }); ok(x.s === 400 && /5 messages a day/.test(x.j.error), 'at most 5 messages a day', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/suggestions'); ok(x.s === 403, 'Finance cannot read the box', x.s);
+  // ---- surveys ----
+  x = await call(O, 'POST', '/api/admin/voice/surveys', { title: 'Empty survey', questions: [] }); ok(x.s === 400, 'a survey needs questions', x.s);
+  x = await call(O, 'POST', '/api/admin/voice/surveys', { title: 'Bad choice', questions: [{ type: 'choice', text: 'Pick one', options: 'Only one' }] }); ok(x.s === 400, 'a choice needs two options', x.s);
+  const qs = [{ type: 'rating', text: 'How happy are you at work?' }, { type: 'choice', text: 'Best day for training?', options: 'Monday\nFriday' }, { type: 'text', text: 'Anything else?', required: false }];
+  x = await call(O, 'POST', '/api/admin/voice/surveys', { title: 'Team mood', questions: qs }); ok(x.s === 200, 'the owner sends an anonymous survey', JSON.stringify(x.j));
+  const sv = x.j.id;
+  x = await call(A, 'GET', '/api/voice/surveys'); ok(x.j.to_answer >= 1, 'staff are asked to answer');
+  x = await call(A, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 4 } }); ok(x.s === 400, 'required questions must be answered', x.s);
+  x = await call(A, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 4, q2: 'Sunday' } }); ok(x.s === 400, 'only listed options are accepted', x.s);
+  x = await call(A, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 4, q2: 'Monday', q3: 'More fans please' } }); ok(x.s === 200, 'Ada answers');
+  x = await call(A, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 5, q2: 'Monday' } }); ok(x.s === 400, 'one answer per person', x.s);
+  x = await call(O, 'GET', `/api/admin/voice/surveys/${sv}/results`); ok(x.j.hidden === true && x.j.count === 1, 'results stay hidden under 3 answers', JSON.stringify(x.j).slice(0, 120));
+  await call(F, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 2, q2: 'Friday' } });
+  await call(M, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 3, q2: 'Monday', q3: 'All good' } });
+  x = await call(O, 'GET', `/api/admin/voice/surveys/${sv}/results`); const res = x.j.results || [];
+  ok(x.j.count === 3 && res[0].average === 3 && res[1].tally.find((t) => t.option === 'Monday').n === 2 && res[2].texts.every((t) => t.name === null), 'results show averages and counts, with no names', JSON.stringify(x.j).slice(0, 300));
+  x = await call(O, 'POST', `/api/admin/voice/surveys/${sv}/close`, {}); x = await call(O, 'POST', '/api/admin/voice/surveys', { title: 'Named one', anonymous: false, questions: [{ type: 'text', text: 'Your idea?' }] }); const named = x.j.id;
+  await call(A, 'POST', '/api/voice/surveys/' + named, { answers: { q1: 'A staff party' } });
+  x = await call(O, 'GET', `/api/admin/voice/surveys/${named}/results`); ok(x.j.results[0].texts[0].name === 'Ada Obi', 'a named survey shows who answered', JSON.stringify(x.j.results));
+  x = await call(F, 'POST', '/api/voice/surveys/' + sv, { answers: { q1: 1, q2: 'Friday' } }); ok(x.s === 400, 'a closed survey takes no answers', x.s);
+  // ---- accounts file for the accountant ----
+  x = await raw(F, '/api/admin/export?month=' + month);
+  ok(x.s === 200 && /spreadsheetml/.test(x.type) && x.bytes.slice(0, 2).toString() === 'PK', 'Finance downloads the Excel file', x.s + ' ' + x.type);
+  const xfile = '/tmp/claude-0/s/904575891152/scratchpad/accounts-test.xlsx';
+  writeFileSync(xfile, x.bytes);
+  let sheets = ''; try { sheets = execSync(`python3 -I -c "import zipfile,sys,re; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; w=z.read('xl/workbook.xml').decode(); print('|'.join(re.findall(r'name=\\"([^\\"]+)\\"', w))); s=z.read('xl/worksheets/sheet3.xml').decode(); print('MASK' if '0123456789' not in s else 'FULL')" ${xfile}`).toString(); } catch (e) { sheets = String(e); }
+  ok(/Summary\|Payments\|Withdrawals\|Advances and loans\|Expense claims/.test(sheets) && /MASK/.test(sheets), 'the file opens, has all sheets, and hides bank numbers', sheets);
+  x = await call(F, 'GET', '/api/admin/export?month=2026-13'); ok(x.s === 400, 'a wrong month is refused', x.s);
+  // ---- leaving the company ----
+  const lv = await mk('leaver@test.local', 'Lee Leaver', 'staff'); const lid = lv.id;
+  const lv2 = await mk('leaver2@test.local', 'Second Leaver', 'staff'); const lid2 = lv2.id;
+  sh4(`UPDATE staff SET status = 'active', bank_name = 'Test Bank', bank_code = '999', bank_account_no = '0987654321', bank_account_name = 'Lee Leaver' WHERE id IN (${lid}, ${lid2})`);
+  sh4(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, account) VALUES (${lid}, 2500000, 'payment', 'Test pay', 'wallet'), (${lid}, 1000000, 'payment', 'Test salary', 'salary'), (${lid2}, 1000000, 'payment', 'Test pay', 'wallet')`);
+  sh4(`INSERT INTO loans (staff_id, kind, amount_kobo, months, monthly_kobo, reason, status, first_month) VALUES (${lid}, 'loan', 2000000, 2, 1000000, 'Test loan', 'active', '${month}'), (${lid2}, 'loan', 5000000, 2, 2500000, 'Test loan', 'active', '${month}')`);
+  x = await call(O, 'POST', '/api/admin/assets', { name: 'Shop key', kind: 'key', staff_id: lid }); const key = x.j.id;
+  x = await call(O, 'POST', '/api/admin/exits', { staff_id: ownerId, last_day: today }); ok(x.s === 403, 'no one starts their own exit', x.s);
+  x = await call(O, 'POST', '/api/admin/exits', { staff_id: lid, last_day: today, reason: 'resigned', note: 'Moving to Abuja' }); ok(x.s === 200 && x.j.id, 'HR starts an exit', JSON.stringify(x.j));
+  const ex = x.j.id;
+  x = await call(O, 'POST', '/api/admin/exits', { staff_id: lid, last_day: today }); ok(x.s === 400, 'only one exit at a time', x.s);
+  x = await call(O, 'GET', '/api/admin/exits/' + ex); const chk = x.j.checklist;
+  ok(!chk.ready && !chk.auto.find((c) => c.key === 'items').done && chk.money.wallet === 2500000 && chk.money.salary === 1000000 && chk.money.loan_owed === 2000000 && x.j.exit.bank_account_no === '•••• 4321', 'the checklist sees items, money and the loan', JSON.stringify(chk).slice(0, 300));
+  x = await call(O, 'POST', `/api/admin/exits/${ex}/complete`); ok(x.s === 400, 'it cannot be completed early', x.s);
+  x = await call(M, 'POST', `/api/admin/exits/${ex}/settle`, {}); ok(x.s === 403, 'only a payment approver settles final pay', x.s);
+  x = await call(F, 'POST', `/api/admin/exits/${ex}/settle`, {}); ok(x.s === 200 && x.j.ok && x.j.released_kobo === 1000000 && x.j.repaid_kobo === 2000000 && x.j.final_pay_kobo === 1500000 && x.j.withdrawal_id, 'final pay: salary released, loan taken, rest sent to the bank', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/withdrawals?status=pending'); ok((x.j.items || []).some((w) => w.staff_id === lid && w.amount_kobo === 1500000), 'the final pay waits in Withdrawals', JSON.stringify(x.j).slice(0, 200));
+  sh4(`UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE staff_id = ${lid}`);
+  x = await call(O, 'POST', `/api/admin/assets/${key}/move`, { action: 'return' }); ok(x.s === 200, 'the key is returned');
+  for (const k of ['handover', 'id_card']) await call(O, 'POST', `/api/admin/exits/${ex}/tick`, { key: k, done: true });
+  x = await call(O, 'GET', '/api/admin/exits/' + ex); ok(!x.j.checklist.ready, 'still not ready while company logins are not handed back', JSON.stringify(x.j.checklist.manual));
+  x = await call(O, 'POST', `/api/admin/exits/${ex}/tick`, { key: 'logins', done: true }); ok(x.j.checklist.ready, 'everything is ticked', JSON.stringify(x.j.checklist).slice(0, 300));
+  x = await call(O, 'POST', `/api/admin/exits/${ex}/complete`); ok(x.s === 200 && /^CL-/.test(x.j.ref), 'HR completes the exit', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/staff/' + lid); ok(x.j.staff.status === 'exited', 'the person is marked as left', x.j.staff.status);
+  x = await raw(O, `/api/admin/exits/${ex}/letter`); ok(x.s === 200 && x.bytes.slice(0, 5).toString() === '%PDF-', 'the clearance letter downloads', x.s + ' ' + x.type);
+  x = await call(O, 'POST', '/api/admin/exits', { staff_id: lid2, last_day: today, reason: 'contract_end' }); const ex2 = x.j.id;
+  x = await call(F, 'POST', `/api/admin/exits/${ex2}/settle`, {}); ok(x.s === 200 && x.j.ok === false && x.j.owed_kobo === 4000000, 'pay that does not cover the loan is reported', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/admin/exits/${ex2}/settle`, { write_off: true }); ok(x.s === 200 && x.j.ok && x.j.written_off_kobo === 4000000 && x.j.final_pay_kobo === 0, 'the rest can be written off', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/loans?status=closed'); ok((x.j.items || []).some((l) => l.staff_id === lid2 && l.status === 'written_off'), 'the loan shows as written off', JSON.stringify((x.j.items || []).map((l) => l.status)));
+  x = await call(O, 'POST', `/api/admin/exits/${ex2}/cancel`); ok(x.s === 200, 'an exit can be cancelled');
+  x = await call(O, 'GET', '/api/admin/exits'); ok(x.j.items.some((e) => e.id === ex && e.status === 'completed') && x.j.items.some((e) => e.id === ex2 && e.status === 'cancelled'), 'the list shows both', JSON.stringify(x.j.items.map((e) => e.status)));
+  x = await call(F, 'GET', '/api/admin/exits'); ok(x.s === 403, 'Finance does not manage exits', x.s);
+  // Last, because refused pages count towards Ada's automatic lock.
+  x = await call(A, 'GET', '/api/admin/assets'); ok(x.s === 403 || x.s === 401, 'staff cannot open the items register', x.s);
+  x = await raw(A, '/api/admin/export?month=' + month); ok(x.s === 403 || x.s === 401, 'staff cannot download the accounts', x.s);
 }
 fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);

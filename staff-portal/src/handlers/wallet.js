@@ -69,20 +69,9 @@ export async function runPayday(env, { force = false, by = null } = {}) {
       await notify(env, [u.id], 'Your earnings carry over', `You have ${await moneyFor(env, u.id, amount)} from earlier months. Payouts start at ${await moneyFor(env, u.id, min)}, so it carries over to next month.`, '#/wallet');
       continue;
     }
-    const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
-    const res = await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO withdrawals (staff_id, amount_kobo, bank_snapshot, note)
-         SELECT ?, ?, ?, 'Monthly payout' WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ? AND account = 'wallet') >= ?
-           AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing'))`
-      ).bind(u.id, amount, snapshot, u.id, amount, u.id),
-      env.DB.prepare(
-        `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
-         SELECT ?, ?, 'withdrawal', 'Monthly payout (held until paid)', 'withdrawal', last_insert_rowid(), ? WHERE changes() = 1`
-      ).bind(u.id, -amount, by),
-    ]);
-    if (res[0].meta.changes !== 1) continue; // a withdrawal is already open for them
-    out.paid.push({ staff_id: u.id, amount_kobo: amount, withdrawal_id: res[0].meta.last_row_id });
+    const wid = await openPayout(env, u, amount, 'Monthly payout', by);
+    if (!wid) continue; // a withdrawal is already open for them
+    out.paid.push({ staff_id: u.id, amount_kobo: amount, withdrawal_id: wid });
     await notify(env, [u.id], 'A payment is headed your way', `Your payout of ${await moneyFor(env, u.id, amount)} is being sent to your ${u.bank_name} account.`, '#/wallet');
   }
   await env.DB.batch([
@@ -626,6 +615,41 @@ export async function salaryAccounts(request, env, ctx) {
   return json({ items: results, total_kobo: results.reduce((a, r) => a + r.salary_kobo, 0), me: ctx.user.id });
 }
 
+// Moves one person's Salary account into their Wallet (an advance or loan due this month is taken first).
+export async function releaseSalaryOf(env, sid, by, { quiet = false } = {}) {
+  await collectRepayment(env, sid, 'salary', by);
+  const amount = await salaryBalanceOf(env, sid);
+  if (amount <= 0) return 0;
+  // Both rows only go in if the Salary account still holds this amount (so it cannot be released twice).
+  const res = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, created_by, account)
+      SELECT ?, ?, 'salary_release', 'Moved to your Wallet', ?, 'salary' WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ? AND account = 'salary') = ?`).bind(sid, -amount, by, sid, amount),
+    env.DB.prepare(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, created_by, account)
+      SELECT ?, ?, 'salary_release', 'Salary released', ?, 'wallet' WHERE changes() = 1`).bind(sid, amount, by),
+  ]);
+  if (res[0].meta.changes !== 1) return 0;
+  if (!quiet) await notify(env, [sid], 'Salary released', `${await moneyFor(env, sid, amount)} salary has moved into your Wallet. You can withdraw it now.`, '#/wallet');
+  return amount;
+}
+
+// Opens a payout to the person's bank account and holds the money in the same step.
+// Returns the withdrawal id, or 0 if the balance is too low or another payout is already open.
+export async function openPayout(env, u, amount, note, by) {
+  const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
+  const res = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO withdrawals (staff_id, amount_kobo, bank_snapshot, note)
+       SELECT ?, ?, ?, ? WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ? AND account = 'wallet') >= ?
+         AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing'))`
+    ).bind(u.id, amount, snapshot, note, u.id, amount, u.id),
+    env.DB.prepare(
+      `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by)
+       SELECT ?, ?, 'withdrawal', ?, 'withdrawal', last_insert_rowid(), ? WHERE changes() = 1`
+    ).bind(u.id, -amount, `${note} (held until paid)`, by),
+  ]);
+  return res[0].meta.changes === 1 ? res[0].meta.last_row_id : 0;
+}
+
 export async function releaseSalary(request, env, ctx) {
   if (!(await canApproveMoney(env, ctx.user))) throw forbidden('Only payment approvers can release salaries.');
   await requirePin(env, ctx, request);
@@ -637,19 +661,8 @@ export async function releaseSalary(request, env, ctx) {
   const released = [], skippedSelf = ids.includes(ctx.user.id);
   for (const sid of ids) {
     if (sid === ctx.user.id) continue;
-    await collectRepayment(env, sid, 'salary', ctx.user.id); // an advance or loan due this month comes out of the salary first
-    const amount = await salaryBalanceOf(env, sid);
-    if (amount <= 0) continue;
-    // Both rows only go in if the Salary account still holds this amount (so it cannot be released twice).
-    const res = await env.DB.batch([
-      env.DB.prepare(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, created_by, account)
-        SELECT ?, ?, 'salary_release', 'Moved to your Wallet', ?, 'salary' WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ? AND account = 'salary') = ?`).bind(sid, -amount, ctx.user.id, sid, amount),
-      env.DB.prepare(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, created_by, account)
-        SELECT ?, ?, 'salary_release', 'Salary released', ?, 'wallet' WHERE changes() = 1`).bind(sid, amount, ctx.user.id),
-    ]);
-    if (res[0].meta.changes !== 1) continue;
-    released.push({ staff_id: sid, amount_kobo: amount });
-    await notify(env, [sid], 'Salary released', `${await moneyFor(env, sid, amount)} salary has moved into your Wallet. You can withdraw it now.`, '#/wallet');
+    const amount = await releaseSalaryOf(env, sid, ctx.user.id);
+    if (amount > 0) released.push({ staff_id: sid, amount_kobo: amount });
   }
   await audit(env, ctx, 'salary.release', 'ledger', null, { count: released.length, total_kobo: released.reduce((a, r) => a + r.amount_kobo, 0) });
   return json({ ok: true, released, skipped_self: skippedSelf });

@@ -2,6 +2,7 @@
 import { placeOf } from './activity.js';
 import { enterWorkPayment } from './wallet.js';
 import { kpiScore } from './kpis.js';
+import { shiftToday } from './rota.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, auditStmt, audit,
   notify, getSettings, lagosToday, lagosNow, weekdaysBetween, staffIdsWithRoles,
@@ -144,7 +145,9 @@ export async function clock(request, env, ctx) {
   const time = lagosNow().toISOString().slice(11, 16);
   if (action === 'in') {
     const settings = await getSettings(env);
-    const [h, m] = (settings.work_start_time || '08:00').split(':').map(Number);
+    // Someone on the rota today is late against their own shift's start time.
+    const shift = await shiftToday(env, ctx.user.id, today);
+    const [h, m] = (shift?.start_time || settings.work_start_time || '08:00').split(':').map(Number);
     const [ch, cm] = time.split(':').map(Number);
     const late = ch * 60 + cm > h * 60 + m + (Number(settings.late_after_minutes) || 15) ? 1 : 0;
     const r = await env.DB.prepare('INSERT OR IGNORE INTO attendance (staff_id, day, clock_in, late, clock_in_place) VALUES (?,?,?,?,?)').bind(ctx.user.id, today, time, late, placeOf(request)).run();

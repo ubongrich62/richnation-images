@@ -26,6 +26,12 @@ import * as loans from './handlers/loans.js';
 import * as training from './handlers/training.js';
 import * as kpis from './handlers/kpis.js';
 import * as guarantors from './handlers/guarantors.js';
+import * as offboarding from './handlers/offboarding.js';
+import * as assets from './handlers/assets.js';
+import * as rota from './handlers/rota.js';
+import * as awards from './handlers/awards.js';
+import * as voice from './handlers/voice.js';
+import * as exportx from './handlers/export.js';
 import { noteForbidden } from './guard.js';
 import * as release from './release.js';
 import { assistant } from './handlers/assistant.js';
@@ -123,6 +129,49 @@ const R = [
   ['PUT', '/api/admin/kpis/:id', kpis.updateKpi],
   ['DELETE', '/api/admin/kpis/:id', kpis.deleteKpi],
   ['POST', '/api/admin/kpis/:id/close', kpis.closeKpi],
+  // Stage 4: leaving, company items, rota, staff of the month, staff voice, accounts export
+  ['GET', '/api/admin/exits', offboarding.listExits],
+  ['POST', '/api/admin/exits', offboarding.startExit],
+  ['GET', '/api/admin/exits/:id', offboarding.getExit],
+  ['POST', '/api/admin/exits/:id/tick', offboarding.tickExit],
+  ['POST', '/api/admin/exits/:id/settle', offboarding.settleExit],
+  ['POST', '/api/admin/exits/:id/complete', offboarding.completeExit],
+  ['POST', '/api/admin/exits/:id/cancel', offboarding.cancelExit],
+  ['GET', '/api/admin/exits/:id/letter', offboarding.clearanceLetter],
+  ['GET', '/api/me/items', assets.myItems],
+  ['POST', '/api/me/items/:id/confirm', assets.confirmItem],
+  ['GET', '/api/admin/assets', assets.listAssets],
+  ['POST', '/api/admin/assets', assets.createAsset],
+  ['PUT', '/api/admin/assets/:id', assets.updateAsset],
+  ['GET', '/api/admin/assets/:id/history', assets.assetHistory],
+  ['POST', '/api/admin/assets/:id/move', assets.moveAsset],
+  ['GET', '/api/admin/staff/:id/items', assets.staffItems],
+  ['GET', '/api/rota', rota.myRota],
+  ['POST', '/api/rota/swaps', rota.requestSwap],
+  ['POST', '/api/rota/swaps/:id/answer', rota.answerSwap],
+  ['POST', '/api/rota/swaps/:id/cancel', rota.cancelSwap],
+  ['GET', '/api/admin/rota', rota.adminRota],
+  ['PUT', '/api/admin/rota', rota.setRota],
+  ['POST', '/api/admin/rota/copy', rota.copyWeek],
+  ['POST', '/api/admin/rota/publish', rota.publishWeek],
+  ['GET', '/api/admin/rota/swaps', rota.listSwaps],
+  ['POST', '/api/admin/rota/swaps/:id/decide', rota.decideSwap],
+  ['GET', '/api/admin/shifts', rota.listShifts],
+  ['POST', '/api/admin/shifts', rota.saveShift],
+  ['PUT', '/api/admin/shifts/:id', rota.saveShift],
+  ['GET', '/api/awards', awards.listAwards],
+  ['GET', '/api/admin/awards/candidates', awards.awardCandidates],
+  ['POST', '/api/admin/awards', awards.giveAward],
+  ['DELETE', '/api/admin/awards/:id', awards.removeAward],
+  ['GET', '/api/suggestions', voice.sharedSuggestions],
+  ['GET', '/api/voice/surveys', voice.mySurveys],
+  ['GET', '/api/voice/surveys/:id', voice.getSurvey],
+  ['POST', '/api/voice/surveys/:id', voice.answerSurvey],
+  ['GET', '/api/admin/voice/surveys', voice.listSurveysAdmin],
+  ['POST', '/api/admin/voice/surveys', voice.createSurvey],
+  ['POST', '/api/admin/voice/surveys/:id/close', voice.closeSurvey],
+  ['GET', '/api/admin/voice/surveys/:id/results', voice.surveyResults],
+  ['GET', '/api/admin/export', exportx.accountantExport],
   ['GET', '/api/admin/summary', summary.getSummary],
   ['POST', '/api/admin/summary/send', summary.sendSummaryNow],
   ['GET', '/api/admin/salary', wallet.salaryAccounts],
@@ -167,7 +216,7 @@ const R = [
   ['POST', '/api/tickets', comms.createTicket],
   ['GET', '/api/tickets/:id', comms.getTicket],
   ['POST', '/api/tickets/:id/reply', comms.replyTicket],
-  ['POST', '/api/suggestions', comms.createSuggestion],
+  ['POST', '/api/suggestions', voice.sendSuggestion],
   ['POST', '/api/feedback', comms.createFeedback],
 
   // files & assistant
@@ -252,8 +301,8 @@ const R = [
   ['POST', '/api/admin/appraisals/:id', people.completeAppraisal],
 
   ['POST', '/api/admin/announcements', comms.createAnnouncement],
-  ['GET', '/api/admin/suggestions', comms.listSuggestions],
-  ['POST', '/api/admin/suggestions/:id', comms.updateSuggestion],
+  ['GET', '/api/admin/suggestions', voice.listSuggestions],
+  ['POST', '/api/admin/suggestions/:id', voice.replySuggestion],
   ['GET', '/api/admin/feedback', comms.listFeedback],
 
   // public (no login) — protected by their own checks

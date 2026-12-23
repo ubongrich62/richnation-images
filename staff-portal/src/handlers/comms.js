@@ -337,29 +337,6 @@ export async function replyTicket(request, env, ctx) {
   return json({ ok: true });
 }
 
-// ---------- anonymous suggestions (no staff id is ever stored) ----------
-export async function createSuggestion(request, env, ctx) {
-  const b = await readJson(request, 20_000);
-  const category = oneOf(b.category, ['Suggestion', 'Complaint', 'Report wrongdoing', 'Other'], 'Category');
-  const body = str(b.body, { min: 10, max: 5000, name: 'Message' });
-  await env.DB.prepare('INSERT INTO suggestions (category, body) VALUES (?, ?)').bind(category, body).run();
-  // Deliberately NOT written to the audit log, to protect anonymity.
-  return json({ ok: true });
-}
-
-export async function listSuggestions(request, env, ctx) {
-  if (!['super_admin', 'admin'].includes(ctx.user.role)) throw forbidden();
-  const { results } = await env.DB.prepare('SELECT * FROM suggestions ORDER BY id DESC LIMIT 300').all();
-  return json({ items: results });
-}
-
-export async function updateSuggestion(request, env, ctx) {
-  if (!['super_admin', 'admin'].includes(ctx.user.role)) throw forbidden();
-  const b = await readJson(request);
-  await env.DB.prepare('UPDATE suggestions SET status = ? WHERE id = ?').bind(oneOf(b.status, ['new', 'reviewed', 'actioned'], 'Status'), int(ctx.params.id, { min: 1 })).run();
-  return json({ ok: true });
-}
-
 // ---------- feedback / reviews ----------
 export async function createFeedback(request, env, ctx) {
   const b = await readJson(request, 20_000);

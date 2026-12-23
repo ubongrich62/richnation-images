@@ -13,7 +13,7 @@ const monthName = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString('en-GB
 const cur = () => (canSeeNaira() ? 'NGN' : myCurrency());
 const curLabel = () => (cur() === 'NGN' ? '₦' : `${cur()} · ${currencyName(cur())}`);
 const progress = (pct) => h('div', { class: 'meter', title: pct + '%' }, h('span', { style: { width: Math.min(100, Math.max(0, pct)) + '%' } }));
-const LOAN_STATUS = { pending: ['pending', 'Waiting for approval'], active: ['approved', 'Paying back'], repaid: ['approved', 'Paid back'], rejected: ['rejected', 'Not approved'], cancelled: ['', 'Cancelled'] };
+const LOAN_STATUS = { pending: ['pending', 'Waiting for approval'], active: ['approved', 'Paying back'], repaid: ['approved', 'Paid back'], rejected: ['rejected', 'Not approved'], cancelled: ['', 'Cancelled'] , written_off: ['', 'Written off']};
 const loanPill = (s) => pill(LOAN_STATUS[s]?.[0] ?? s, LOAN_STATUS[s]?.[1] ?? cap(s));
 const EXP_CAT = { transport: 'Transport', fuel: 'Fuel', data_airtime: 'Data / airtime', meals: 'Meals', supplies: 'Office supplies', delivery: 'Delivery', accommodation: 'Accommodation', other: 'Other' };
 

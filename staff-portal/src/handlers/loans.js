@@ -73,6 +73,21 @@ export async function collectRepayment(env, staffId, account = 'wallet', by = nu
   return take;
 }
 
+// What is still owed on the person's active advance or loan (0 if none).
+export async function loanLeft(env, staffId) {
+  const loan = await env.DB.prepare("SELECT * FROM loans WHERE staff_id = ? AND status = 'active' ORDER BY id LIMIT 1").bind(staffId).first();
+  if (!loan) return { loan: null, left: 0 };
+  return { loan, left: Math.max(0, loan.amount_kobo - (await repaidOf(env, loan.id))) };
+}
+// When someone leaves, Management may choose not to collect the rest of a loan.
+export async function writeOffLoan(env, staffId, by) {
+  const { loan, left } = await loanLeft(env, staffId);
+  if (!loan || left <= 0) return 0;
+  await env.DB.prepare("UPDATE loans SET status = 'written_off', decision_note = ?, repaid_at = datetime('now') WHERE id = ? AND status = 'active'")
+    .bind(`Not collected when leaving (${koboToNaira(left)} written off).`, loan.id).run();
+  return left;
+}
+
 // Nightly job: take what is due from the Wallet for everyone with an active advance or loan.
 export async function loanRepaymentsCron(env) {
   const { results } = await env.DB.prepare("SELECT DISTINCT staff_id FROM loans WHERE status = 'active'").all();
@@ -167,7 +182,7 @@ export async function repayLoan(request, env, ctx) {
 export async function listLoans(request, env, ctx) {
   if (!(await canApproveMoney(env, ctx.user))) throw forbidden('Only payment approvers can see advances and loans.');
   const tab = oneOf(ctx.query.get('status') || 'pending', ['pending', 'active', 'closed'], 'Status');
-  const where = tab === 'closed' ? "l.status IN ('repaid','rejected','cancelled')" : 'l.status = ?';
+  const where = tab === 'closed' ? "l.status IN ('repaid','rejected','cancelled','written_off')" : 'l.status = ?';
   const stmt = env.DB.prepare(`SELECT l.*, s.full_name, s.staff_no, s.pay_type, d.full_name AS decided_by_name FROM loans l JOIN staff s ON s.id = l.staff_id
     LEFT JOIN staff d ON d.id = l.decided_by WHERE ${where} ORDER BY l.id DESC LIMIT 300`);
   const { results } = await (tab === 'closed' ? stmt : stmt.bind(tab)).all();

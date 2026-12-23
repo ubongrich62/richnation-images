@@ -12,6 +12,7 @@ import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
 import { suggestPanel, attachJobHelper } from './pages-comms.js';
 import { staffPayslipsModal, reissueCard, celebrationsBlock } from './pages-extra.js';
+import { startExitModal, exitsAdmin, exitView, assetsAdmin, rotaAdmin, awardsAdmin, suggestionsAdmin, surveysAdmin, surveyResultsPage, exportPage } from './pages-stage4.js';
 import { loansAdmin, expensesAdmin, trainingAdmin, kpisAdmin } from './pages-stage3.js';
 
 const go = (hash) => (location.hash = hash);
@@ -225,7 +226,8 @@ async function staffDetail({ params }) {
       hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn secondary', onclick: () => ledgerModal(s) }, 'Wallet ledger') : null,
       hasRole('super_admin', 'admin', 'hr', 'finance') ? h('button', { class: 'btn secondary', onclick: () => staffPayslipsModal(s) }, icon('file'), 'Payslips') : null,
       canEdit && s.status !== 'invited' ? h('button', { class: 'btn secondary', onclick: () => reissueCard(s) }, icon('key'), 'New ID card') : null,
-      hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null),
+      hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null,
+      hasRole('super_admin', 'admin', 'hr') && s.role !== 'super_admin' && s.id !== state.me.user.id && !['exited', 'invited'].includes(s.status) ? h('button', { class: 'btn secondary', onclick: () => startExitModal(s) }, icon('logout'), 'Start exit') : null),
     bankReq && canEdit ? h('div', { class: 'alert warn' },
       h('strong', null, 'Bank details change request: '), `${bankReq.bank_name} · ${bankReq.bank_account_no} · ${bankReq.bank_account_name}. `,
       bankReq.verified ? h('span', { class: 'pill active' }, icon('check'), ' Name confirmed by the bank and matches the portal name') : 'Check it with the staff member before approving.',
@@ -828,14 +830,6 @@ async function ticketsAdmin({ params }) {
       r.items, { onRow: (t) => go('#/admin/tickets/' + t.id), empty: 'No tickets.' }));
 }
 
-async function suggestionsAdmin() {
-  const r = await get('/api/admin/suggestions');
-  return h('div', null, pageHead('Anonymous suggestions'), h('div', { class: 'alert info' }, 'These messages are anonymous by design — the portal does not store who sent them.'),
-    r.items.length ? r.items.map((s) => h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('strong', null, `${s.category} · ${fmtDate(s.created_at)}`),
-      h('select', { style: { width: 'auto' }, onchange: (e) => act(() => post('/api/admin/suggestions/' + s.id, { status: e.target.value }), 'Updated.') }, ['new', 'reviewed', 'actioned'].map((x) => h('option', { value: x, selected: x === s.status }, cap(x))))),
-      h('p', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, s.body))) : h('div', { class: 'card empty' }, 'No suggestions yet.'));
-}
-
 async function feedbackAdmin() {
   const r = await get('/api/admin/feedback');
   const avg = r.items.length ? (r.items.reduce((a, f) => a + f.rating, 0) / r.items.length).toFixed(1) : '—';
@@ -1019,6 +1013,14 @@ export const adminRoutes = [
   ['/admin/expenses', expensesAdmin],
   ['/admin/training', trainingAdmin],
   ['/admin/kpis', kpisAdmin],
+  ['/admin/exits', exitsAdmin],
+  ['/admin/exits/:id', exitView],
+  ['/admin/items', assetsAdmin],
+  ['/admin/rota', rotaAdmin],
+  ['/admin/awards', awardsAdmin],
+  ['/admin/surveys', surveysAdmin],
+  ['/admin/surveys/:id', surveyResultsPage],
+  ['/admin/export', exportPage],
   ['/admin/withdrawals', withdrawalsPage],
   ['/admin/discipline', disciplinePage],
   ['/admin/leave', leaveAdmin],

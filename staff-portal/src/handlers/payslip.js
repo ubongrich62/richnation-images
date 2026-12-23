@@ -136,7 +136,7 @@ async function availableMonths(env, staffId) {
   return results.map((r) => ({ month: r.m, name: monthName(r.m), earned_kobo: r.earned, current: r.m === now }));
 }
 
-const pdfResponse = (bytes, name) => new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' } });
+export const pdfResponse = (bytes, name) => new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' } });
 const fileName = (u, m) => `RichNation-payslip-${m}-${String(u.staff_no || u.id).replace(/[^\w-]/g, '')}.pdf`;
 const PAYSLIP_READERS = (u) => can(u, 'manageStaff') || can(u, 'createPayments');
 

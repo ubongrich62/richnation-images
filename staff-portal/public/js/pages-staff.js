@@ -12,6 +12,7 @@ import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { guarantorBox } from './countdown.js';
 import { payslipsPage, idCardPage, celebrationsBlock } from './pages-extra.js';
 import { loansPage, expensesPage, trainingList, trainingView, kpisPage, trainingReminder } from './pages-stage3.js';
+import { stage4Dashboard, rotaPage, itemsPage, awardsPage, suggestionPage, surveysPage, surveyView } from './pages-stage4.js';
 import { bankFormModal } from './bankform.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
@@ -125,7 +126,7 @@ const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st',
 
 async function dashboard() {
   const u = user();
-  const [d, gu, party, learn] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), trainingReminder(), refreshFx()]);
+  const [d, gu, party, learn, extras] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), trainingReminder(), stage4Dashboard(), refreshFx()]);
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -143,6 +144,7 @@ async function dashboard() {
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
     party,
+    extras,
     learn,
     guarantorBox(gu),
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
@@ -486,16 +488,6 @@ export async function ticketPage(id, back = '#/support') {
 }
 
 // ---------------- suggestion box & feedback ----------------
-function suggestionPage() {
-  return h('div', null, pageHead('Anonymous suggestion box'),
-    h('div', { class: 'card' },
-      h('div', { class: 'alert info' }, icon('lock'), 'Your name is NOT saved with this message. Use it for ideas, complaints or to report wrongdoing safely.'),
-      form([
-        { name: 'category', label: 'Type', type: 'select', options: ['Suggestion', 'Complaint', 'Report wrongdoing', 'Other'] },
-        { name: 'body', label: 'Your message', type: 'textarea', required: true, rows: 7, placeholder: 'Write clearly what happened or what you suggest. Do not include your name if you want to stay anonymous.' },
-      ], { submitText: 'Send anonymously', onSubmit: async (v, f) => { if (await act(() => post('/api/suggestions', v), 'Sent anonymously. Thank you for speaking up.')) f.reset(); } })));
-}
-
 function feedbackPage() {
   const rating = starInput(0);
   return h('div', null, pageHead('Leave a review'),
@@ -705,6 +697,11 @@ export const staffRoutes = [
   ['/training', trainingList],
   ['/training/:id', trainingView],
   ['/kpis', kpisPage],
+  ['/rota', rotaPage],
+  ['/items', itemsPage],
+  ['/awards', awardsPage],
+  ['/surveys', surveysPage],
+  ['/surveys/:id', surveyView],
   ['/performance', performancePage],
   ['/leave', leavePage],
   ['/attendance', attendancePage],
