@@ -1,10 +1,10 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
-import { mainStatus } from './mainaccount.js';
+import { mainStatus, nextPayday, estimateMonth, salaryKoboOf, topEarners } from './mainaccount.js';
 import { resolveAccount, namesMatch, surnameOf } from './wallet.js';
 import { requirePin } from './security.js';
-import { fxForUser, SALARY_EDITORS, payNotice, checkFixedSalary, currencyCode } from './fx.js';
+import { fxForUser, SALARY_EDITORS, payNotice, checkFixedSalary, currencyCode, currentRates } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
@@ -252,14 +252,19 @@ export async function dashboard(request, env, ctx) {
   const first = new Date(month + '-01T00:00:00Z');
   const months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - 5 + i, 1)).toISOString().slice(0, 7));
   const lagosMonth = "strftime('%Y-%m', datetime(created_at, '+1 hour'))";
-  const [earn, wd, pendList, openWd, activity] = await env.DB.batch([
+  const earnBatch = await env.DB.batch([
     env.DB.prepare(`SELECT ${lagosMonth} AS m, SUM(amount_kobo) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' GROUP BY m`).bind(id),
     env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS total, COALESCE(SUM(CASE WHEN strftime('%Y-%m', datetime(COALESCE(paid_at, created_at), '+1 hour')) = ? THEN amount_kobo END),0) AS month, COUNT(*) AS n FROM withdrawals WHERE staff_id = ? AND status = 'paid'`).bind(month, id),
     env.DB.prepare("SELECT amount_kobo, category, period, note, created_at FROM payments WHERE staff_id = ? AND status = 'pending' AND category != 'performance' ORDER BY id DESC LIMIT 3").bind(id),
     env.DB.prepare("SELECT amount_kobo, status, created_at FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing') ORDER BY id DESC LIMIT 1").bind(id),
     env.DB.prepare('SELECT amount_kobo, kind, description, created_at FROM ledger WHERE staff_id = ? ORDER BY id DESC LIMIT 8').bind(id),
+    env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' AND created_at >= datetime('now', '-28 days')").bind(id),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM salary_credits WHERE staff_id = ? AND month = ?').bind(id, month),
   ]);
+  const last28 = earnBatch[5].results[0].s, creditedNow = earnBatch[6].results[0].n > 0;
+  const [earn, wd, pendList, openWd, activity] = earnBatch;
   const byMonth = Object.fromEntries(earn.results.map((r) => [r.m, r.s]));
+  const { rates: fxRates } = await currentRates(env);
   const u = ctx.user;
   return json({
     balance_kobo: bal,
@@ -292,6 +297,13 @@ export async function dashboard(request, env, ctx) {
       activity: activity.results,
       bank: u.bank_account_no ? { name: u.bank_name, last4: String(u.bank_account_no).slice(-4) } : null,
       main: await mainStatus(env, settings, u),
+      next_payday: nextPayday(settings, today),
+      revenue: {
+        last28_kobo: last28,
+        month_kobo: byMonth[month] || 0,
+        estimate_kobo: estimateMonth({ earned: byMonth[month] || 0, payType: u.pay_type || 'fixed', credited: creditedNow, salaryKobo: salaryKoboOf(u, fxRates), today }),
+        last_month_kobo: byMonth[months[4]] || 0,
+      },
     },
   });
 }
@@ -710,5 +722,6 @@ export async function adminOverview(request, env, ctx) {
     withdrawals: showMoney ? wd : null,
     payments: showMoney ? pay : null,
     liability_kobo: showMoney ? liability.s : null,
+    top_earners: showMoney ? await topEarners(env, { limit: 10 }) : null,
   });
 }

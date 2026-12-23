@@ -65,24 +65,74 @@ const dayRange = (a, b) => {
 };
 const KIND = { payment: 'Payment received', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment', deduction: 'Deduction', deduction_refund: 'Deduction given back', salary_release: 'Moved to Wallet' };
 
-// The Main account card. Performance pay: a progress bar to the payment minimum (like a creator payout).
-// Fixed salary: this month's salary, locked until payday, with any deductions.
-function mainCard(mn) {
+// Earnings, laid out like a creator payout page:
+// 1. "A payment is headed your way" when money is due to move to the Wallet (with when to expect it),
+// 2. this month's earnings with a thin bar (progress to the payment minimum, or to payday for a salary),
+// 3. "View payment activity".
+const fullDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+function payoutHero(mn, nextPay) {
   if (mn.type === 'performance') {
-    return h('div', { class: 'payout-card main-card' + (mn.reached ? ' reached' : ' waiting') },
-      h('div', { class: 'payout-title' }, 'Earnings progress'),
-      h('div', { class: 'payout-sub' }, mn.reached ? 'Management will move it to your Wallet' : 'Moves to your Wallet once it reaches the payment minimum'),
-      h('div', { class: 'payout-amount' }, money(mn.main_kobo)),
-      h('div', { class: 'main-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(mn.pct), 'aria-label': 'Main account towards the payment minimum' }, h('div', { style: { width: mn.pct + '%' } })),
-      mn.reached ? h('div', { class: 'main-reached' }, icon('check'), 'Payment minimum reached')
-        : moneyLine(`{${mn.short_kobo}} more to reach the {${mn.target_kobo}} payment minimum.`, 'div', { class: 'payout-note' }));
+    if (!mn.reached) return null;
+    return h('div', { class: 'payout-card yt-hero' },
+      h('div', { class: 'yt-hero-title' }, 'A payment is headed your way.'),
+      h('div', { class: 'yt-hero-sub' }, nextPay ? `Expect it in your Wallet by ${fullDate(nextPay)}` : 'Management will move it to your Wallet soon', ' ',
+        h('button', { type: 'button', class: 'yt-info', 'aria-label': 'About this payment', onclick: () => modal('About this payment', h('p', null, 'Your Main account has reached the payment minimum. Management have been told and will move it to your Wallet, usually before payday. Once it is in your Wallet you can withdraw it to your bank.')) }, icon('info'))),
+      h('div', { class: 'payout-amount' }, money(mn.main_kobo), h('span', { class: 'payout-unit' }, 'paid in Naira')));
   }
-  return h('div', { class: 'payout-card main-card' },
-    h('div', { class: 'payout-title' }, h('span', { class: 'lock-ico' }, icon(mn.salary_kobo && !mn.main_kobo ? 'check' : 'lock')), ` ${mn.month_name} salary`),
-    h('div', { class: 'payout-sub' }, mn.salary_kobo ? (!mn.main_kobo && mn.release_date && mn.release_date.slice(0, 7) !== mn.month ? 'Moved to your Wallet on payday' : mn.release_date ? `Locked in your Main account until payday, ${fmtDate(mn.release_date)}` : 'Locked in your Main account') : 'Your salary for this month is added on the 1st'),
-    h('div', { class: 'payout-amount' }, money(mn.main_kobo)),
+  if (!mn.salary_kobo) return null;
+  const moved = !mn.main_kobo && mn.release_date && mn.release_date.slice(0, 7) !== mn.month;
+  if (moved) return h('div', { class: 'payout-card yt-hero done' },
+    h('div', { class: 'yt-hero-title' }, icon('check'), ` Your ${mn.month_name} salary is in your Wallet.`),
+    mn.deducted_kobo ? moneyLine(`Full salary {${mn.salary_kobo}}, less {${mn.deducted_kobo}} deducted.`, 'div', { class: 'yt-hero-sub' }) : moneyLine(`Full salary {${mn.salary_kobo}}.`, 'div', { class: 'yt-hero-sub' }));
+  return h('div', { class: 'payout-card yt-hero' },
+    h('div', { class: 'yt-hero-title' }, `Your ${mn.month_name} salary is headed your way.`),
+    h('div', { class: 'yt-hero-sub' }, mn.release_date ? `Expect it in your Wallet on ${fullDate(mn.release_date)}` : 'Locked in your Main account', ' ',
+      h('button', { type: 'button', class: 'yt-info', 'aria-label': 'About your salary', onclick: () => modal('About your salary', h('p', null, 'Your full salary is put in your Main account on the 1st and stays locked there until payday. On payday what is left moves to your Wallet, where you can withdraw it.')) }, icon('info'))),
+    h('div', { class: 'payout-amount' }, money(mn.main_kobo), h('span', { class: 'payout-unit' }, h('span', { class: 'lock-ico' }, icon('lock')), 'locked until payday')),
     mn.deducted_kobo ? moneyLine(`{${mn.deducted_kobo}} deducted this month. See My wallet for why.`, 'div', { class: 'payout-note warn' })
-      : mn.salary_kobo ? moneyLine(`Full salary {${mn.salary_kobo}}. No deductions this month.`, 'div', { class: 'payout-note' }) : null);
+      : moneyLine(`Full salary {${mn.salary_kobo}}. No deductions this month.`, 'div', { class: 'payout-note' }));
+}
+
+function earningsProgress(mn, monthKobo, monthKey, nextPay, { link = true } = {}) {
+  let pct, caption;
+  if (mn.type === 'performance') {
+    pct = mn.pct;
+    caption = h('div', { class: 'yt-min' }, moneyLine(`Payment minimum: {${mn.target_kobo}}`, 'span'),
+      h('button', { type: 'button', class: 'yt-info', 'aria-label': 'About the payment minimum', onclick: () => modal('Payment minimum', h('div', null,
+        h('p', null, 'Your approved earnings build up in your Main account. When they reach the payment minimum, Management are told and move them to your Wallet.'),
+        moneyLine(`In your Main account now: {${mn.main_kobo}}. ${mn.reached ? 'You have reached the minimum.' : `Still to go: {${mn.short_kobo}}.`}`, 'p'))) }, icon('info')));
+  } else {
+    pct = 0;
+    if (nextPay) { // time gone since the last payday, out of the gap to the next one
+      const next = Date.parse(nextPay + 'T00:00:00Z'), nd = new Date(next);
+      const prev = Date.UTC(nd.getUTCFullYear(), nd.getUTCMonth() - 1, nd.getUTCDate());
+      const now = Date.parse(new Date(Date.now() + 3600e3).toISOString().slice(0, 10) + 'T00:00:00Z');
+      pct = Math.round(((now - prev) / (next - prev)) * 100);
+    }
+    caption = h('div', { class: 'yt-min' }, h('span', null, nextPay ? `Next payday: ${fullDate(nextPay)}` : 'No payday set'));
+  }
+  return h('div', { class: 'yt-earn' },
+    h('div', { class: 'yt-earn-label' }, `${MONTH(monthKey)} earnings`),
+    h('div', { class: 'yt-earn-value' }, money(monthKobo)),
+    h('div', { class: 'yt-bar' + (mn.type === 'performance' && mn.reached ? ' full' : ''), role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.max(0, pct)),
+      'aria-label': mn.type === 'performance' ? 'Main account towards the payment minimum' : 'Time until payday' }, h('div', { style: { width: Math.max(pct > 0 ? 2 : 0, Math.min(100, pct)) + '%' } })),
+    caption,
+    link ? h('a', { class: 'btn secondary block yt-activity', href: '#/wallet' }, 'View payment activity') : null);
+}
+
+// "Your estimated revenue": last 28 days, an estimate for this month, and last month.
+function revenueCard(rv, perf) {
+  if (!rv) return null;
+  const tile = (label, k, note) => h('div', { class: 'rev-tile' }, h('span', null, label), h('strong', null, money(k, { naira: false })), note ? h('small', null, note) : null);
+  return h('div', { class: 'rev-card' },
+    h('div', { class: 'rev-head' }, h('h3', null, 'Your estimated revenue'),
+      h('button', { type: 'button', class: 'yt-info', 'aria-label': 'How the estimate works', onclick: () => modal('How the estimate works', h('p', null, perf
+        ? 'The estimate for this month follows your pace so far: what you have earned divided by the days gone, times the days in the month. Approved reports and tasks raise it. It is a guide, not a promise.'
+        : 'The estimate for this month is your monthly salary plus any bonuses or other pay already approved this month. Deductions are not included. It is a guide, not a promise.')) }, icon('info'))),
+    h('div', { class: 'rev-grid' },
+      tile('Last 28 days', rv.last28_kobo),
+      tile('This month (estimate)', rv.estimate_kobo, rv.month_kobo !== rv.estimate_kobo ? moneyLine(`{${rv.month_kobo}} so far`, 'span') : null),
+      tile('Last month', rv.last_month_kobo)));
 }
 
 // The earnings panel: what is on its way, this month's earnings against the payout minimum, totals and activity.
@@ -96,7 +146,7 @@ function earningsPanel(d) {
       h('div', { class: 'payout-title' }, 'A payment is headed your way!'),
       h('div', { class: 'payout-sub' }, { pending: 'Waiting for approval', approved: 'Approved, being sent', processing: 'Being sent to your bank' }[w.status] || cap(w.status), bank ? ` · to ${bank}` : ''),
       h('div', { class: 'payout-amount' }, money(w.amount_kobo), h('span', { class: 'payout-unit' }, 'paid in Naira')));
-  } else headline = mainCard(mn);
+  } else headline = payoutHero(mn, e.next_payday);
   const canWithdraw = !e.open_withdrawal && d.balance_kobo >= d.min_withdrawal_kobo && d.status !== 'restricted';
   const max = Math.max(1, ...e.by_month.map((x) => x.kobo));
   const chart = h('div', { class: 'earn-chart', role: 'img', 'aria-label': 'Earnings in the last six months: ' + e.by_month.map((x) => `${MONTH(x.month)} ${moneyText(x.kobo)}`).join(', ') },
@@ -107,14 +157,12 @@ function earningsPanel(d) {
   return h('section', { class: 'card earnings' },
     h('div', { class: 'earn-head' }, h('h2', null, 'Earnings'), h('div', { class: 'earn-tools' }, nairaPeek(), hideMoneyButton())),
     headline,
-    h('div', { class: 'earn-month' },
-      h('div', { class: 'earn-label' }, `${MONTH(d.today.slice(0, 7))} earnings`),
-      h('div', { class: 'earn-value' }, money(e.month_kobo)),
-      h('div', { class: 'earn-min' }, moneyLine(`Main account {${mn.main_kobo}}`, 'span'), moneyLine(`Wallet {${d.balance_kobo}}`, 'span')),
-      d.pay_type === 'performance' ? h('div', { class: 'perf-note' }, icon('sparkle'), 'Performance pay: your earnings are added automatically when your reports are approved.') : null),
+    earningsProgress(mn, e.month_kobo, d.today.slice(0, 7), e.next_payday, { link: false }),
+    d.pay_type === 'performance' ? h('div', { class: 'perf-note' }, icon('sparkle'), 'Performance pay: your earnings are added automatically when your reports are approved.') : null,
     h('div', { class: 'earn-actions' },
-      h('a', { class: 'btn secondary block', href: '#/wallet' }, 'View payment activity'),
+      h('a', { class: 'btn secondary block yt-activity', href: '#/wallet' }, 'View payment activity'),
       canWithdraw ? h('a', { class: 'btn block', href: '#/wallet?withdraw=1' }, icon('bank'), 'Withdraw now') : null),
+    revenueCard(e.revenue, d.pay_type === 'performance'),
     h('div', { class: 'earn-stats' },
       [['Main account', mn.main_kobo], ['Wallet', d.balance_kobo], ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
         .map(([l, k]) => h('div', { class: 'earn-stat' }, h('span', null, l), h('strong', null, money(k, { naira: false }))))),
@@ -363,7 +411,8 @@ async function walletPage({ query } = {}) {
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can be paid (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'A payment to your bank is in progress. You can request another once it is finished.') : null,
     windowNote,
-    mainCard(mn),
+    payoutHero(mn, pd.next),
+    earningsProgress(mn, w.month_kobo || 0, new Date(Date.now() + 3600e3).toISOString().slice(0, 7), pd.next, { link: false }),
     h('div', { class: 'grid accounts grid-2', style: { marginTop: '16px' } },
       h('div', { class: 'stat account-card' }, h('div', { class: 'label' }, icon('lock'), ' Main account'), h('div', { class: 'value' }, money(mn.main_kobo)),
         h('div', { class: 'sub' }, mn.type === 'performance' ? 'Your earnings build up here. Management move them to your Wallet once they reach the payment minimum.' : 'Your monthly salary, locked until payday. Then what is left moves to your Wallet.')),

@@ -1,12 +1,12 @@
 // Management (admin) pages. The server checks every permission again; hiding buttons here is only for convenience.
 import {
-  h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner, askPayMessage,
+  h, mount, naira, fmtDate, timeAgo, todayLagos, cap, pill, stars, ROLE_LABEL, toast, modal, confirmBox, form, table, tabs, starInput, pageHead, spinner, askPayMessage, initials,
 } from './ui.js';
 import { profileAnswersCard, profileFieldsEditor } from './pages-profileform.js';
 import { guarantorsCard, guarantorFormEditor } from './pages-guarantors.js';
 import { icon } from './icons.js';
 import { mainAccountsPage } from './pages-main.js';
-import { api, get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
+import { api, get, post, put, del, act, uploadFile, pickFile, openFile, fileUrl } from './api.js';
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
@@ -41,7 +41,26 @@ async function overview() {
       o.payments ? card('Payments to approve', o.payments.n, money(o.payments.s, { naira: false }), '#/admin/payments') : null,
       o.liability_kobo !== null ? card('Total in staff wallets', money(o.liability_kobo), 'Money owed to staff', '#/admin/payments?tab=balances') : null,
       o.open_cases !== null ? card('3-strike cases', o.open_cases, `${o.open_appeals} appeal(s) waiting`, '#/admin/discipline?tab=cases') : null,
-      o.open_tickets !== null ? card('Support tickets', o.open_tickets, 'Not yet resolved', '#/admin/tickets') : null));
+      o.open_tickets !== null ? card('Support tickets', o.open_tickets, 'Not yet resolved', '#/admin/tickets') : null),
+    topEarnersCard(o.top_earners));
+}
+
+// Top earning staff this month, with each person's estimate for the whole month.
+function topEarnersCard(t) {
+  if (!t) return null;
+  const max = Math.max(1, ...t.items.map((x) => x.earned_kobo));
+  const av = (x) => { const el = h('div', { class: 'avatar' }, initials(x.full_name)); if (x.photo_file_id) fileUrl(x.photo_file_id).then((u) => el.replaceChildren(h('img', { src: u, alt: '' }))).catch(() => {}); return el; };
+  return h('section', { class: 'card top-earn' },
+    h('div', { class: 'card-head' }, h('h2', null, `Top earning staff · ${t.month_name}`), h('a', { href: '#/admin/main' }, 'Main accounts')),
+    h('p', { class: 'muted small' }, 'Pay received this month (salary, performance pay, bonuses and task pay), highest first. The estimate is what each person is likely to earn by the end of the month. Only Management can see this.'),
+    t.items.length ? h('ol', null, t.items.map((x, i) => h('li', null,
+      h('span', { class: 'rank' }, String(i + 1)),
+      av(x),
+      h('div', { class: 'who' }, h('b', null, x.full_name), h('small', null, [x.position_title, x.pay_type === 'performance' ? 'Performance pay' : 'Fixed salary'].filter(Boolean).join(' · ')),
+        h('div', { class: 'te-bar' }, h('div', { style: { width: Math.round((x.earned_kobo / max) * 100) + '%' } }))),
+      h('div', { class: 'amt' }, h('strong', null, money(x.earned_kobo, { naira: false })), h('small', null, 'Est. ', money(x.estimate_kobo, { naira: false })))))) 
+      : h('p', { class: 'muted' }, 'Nobody has been paid this month yet.'),
+    t.items.length ? h('div', { class: 'te-total muted small' }, 'All staff this month: ', money(t.total_earned_kobo, { naira: false }), ' so far · estimated ', money(t.total_estimate_kobo, { naira: false }), ' by the end of the month.') : null);
 }
 
 // ---------------- staff ----------------

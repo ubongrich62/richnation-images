@@ -45,6 +45,46 @@ export async function mainStatus(env, settings, u) {
     release_date: nextPayday(settings, today), max_deduct_kobo: Math.floor((salary * maxPct(settings)) / 100) };
 }
 
+// ---------- estimated revenue ----------
+// A simple estimate of what someone will earn this month.
+// Fixed salary: what is already in, plus the monthly salary if it has not been added yet.
+// Performance pay: the pace so far, counted over at least 7 days so one early payment does not inflate it.
+export function estimateMonth({ earned, payType, credited, salaryKobo, today }) {
+  const [y, m, d] = today.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (payType !== 'performance') return earned + (credited ? 0 : salaryKobo || 0);
+  return Math.max(earned, Math.round((earned / Math.max(7, d)) * days));
+}
+
+// Monthly salary in kobo at today's rate (0 when it cannot be converted).
+export function salaryKoboOf(u, rates) {
+  if (!(u.salary_amount > 0)) return 0;
+  try { return toKobo(u.salary_amount, u.salary_currency || 'NGN', rates).kobo; } catch { return 0; }
+}
+
+// Top earning staff this month, for Management (pay received into the Main account or Wallet).
+export async function topEarners(env, { limit = 10, departmentId = null } = {}) {
+  const today = lagosToday(), month = today.slice(0, 7);
+  const dep = departmentId != null ? ' AND s.department_id = ' + Number(departmentId) : '';
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.full_name, s.position_title, s.photo_file_id, COALESCE(s.pay_type, 'fixed') AS pay_type, s.salary_amount, s.salary_currency,
+       COALESCE(SUM(CASE WHEN l.kind = 'payment' AND strftime('%Y-%m', datetime(l.created_at, '+1 hour')) = ? THEN l.amount_kobo END), 0) AS earned,
+       (SELECT COUNT(*) FROM salary_credits c WHERE c.staff_id = s.id AND c.month = ?) AS credited
+     FROM staff s LEFT JOIN ledger l ON l.staff_id = s.id
+     WHERE s.status IN ('active','restricted') AND s.deleted_at IS NULL AND s.role != 'super_admin'${dep}
+     GROUP BY s.id`
+  ).bind(month, month).all();
+  const { rates } = await currentRates(env);
+  const rows = results.map((r) => ({
+    id: r.id, full_name: r.full_name, position_title: r.position_title, photo_file_id: r.photo_file_id, pay_type: r.pay_type,
+    earned_kobo: r.earned,
+    estimate_kobo: estimateMonth({ earned: r.earned, payType: r.pay_type, credited: r.credited > 0, salaryKobo: salaryKoboOf(r, rates), today }),
+  })).filter((r) => r.earned_kobo > 0 || r.estimate_kobo > 0);
+  rows.sort((a, b) => b.earned_kobo - a.earned_kobo || b.estimate_kobo - a.estimate_kobo);
+  return { month, month_name: monthName(month), items: rows.slice(0, limit), total_earned_kobo: rows.reduce((a, r) => a + r.earned_kobo, 0),
+    total_estimate_kobo: rows.reduce((a, r) => a + r.estimate_kobo, 0) };
+}
+
 // ---------- monthly salary ----------
 // Puts each fixed-salary person's monthly salary in their Main account, once a month. Someone who joined
 // during the month gets their first full salary on the 1st of the next month (Management can add part of a month by hand).

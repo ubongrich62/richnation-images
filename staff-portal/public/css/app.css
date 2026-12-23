@@ -1339,3 +1339,48 @@ body.setup-lock { overflow: hidden; }
 .target-bar { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; min-width: 90px; margin-top: 4px; }
 .target-bar > div { height: 100%; background: var(--orange); }
 .target-bar.done > div { background: var(--green); }
+
+/* Earnings, laid out like a creator payout page */
+.yt-hero { border-radius: 18px; padding: 20px 22px; }
+.yt-hero-title { font-style: italic; font-weight: 600; font-size: 1.05rem; display: flex; align-items: center; gap: 6px; }
+.yt-hero.done .yt-hero-title svg { color: var(--green); }
+.yt-hero-sub { font-style: italic; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.yt-hero .payout-amount .money { font-size: clamp(2.2rem, 9vw, 3rem); }
+.yt-hero .payout-unit { font-style: italic; display: inline-flex; align-items: center; gap: 4px; }
+.yt-hero .payout-unit .lock-ico svg { width: 15px; height: 15px; }
+.yt-info { border: 0; background: none; padding: 2px; color: var(--muted); cursor: pointer; display: inline-flex; border-radius: 50%; line-height: 0; }
+.yt-info svg { width: 18px; height: 18px; }
+.yt-info:hover, .yt-info:focus-visible { color: var(--orange); }
+.yt-earn { margin-top: 18px; }
+.yt-earn-label { font-style: italic; color: var(--muted); }
+.yt-earn-value .money { font-style: italic; font-weight: 800; font-size: clamp(1.6rem, 6vw, 2rem); letter-spacing: -0.01em; }
+.yt-bar { height: 8px; border-radius: 999px; background: var(--border); margin: 12px 0 8px; overflow: hidden; }
+.yt-bar > div { height: 100%; border-radius: 999px; background: #10a37f; transition: width 0.8s var(--ease-pop, ease); }
+.yt-bar.full > div { background: var(--green); }
+.yt-min { font-style: italic; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.yt-activity { border-radius: 999px; margin-top: 14px; }
+.rev-card { border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; margin-top: 16px; background: var(--surface); }
+.rev-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rev-head h3 { margin: 0; }
+.rev-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.rev-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rev-tile span { color: var(--muted); font-size: 0.82rem; }
+.rev-tile strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+.rev-tile small { color: var(--muted); font-size: 0.78rem; }
+@media (max-width: 330px) { .rev-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 480px) { .rev-tile strong { font-size: 1rem; } .rev-tile span { font-size: 0.76rem; } }
+/* Top earning staff (Management overview) */
+.top-earn { margin-top: 18px; }
+.top-earn ol { list-style: none; margin: 10px 0 0; padding: 0; }
+.top-earn li { display: grid; grid-template-columns: 28px 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.top-earn li:first-child { border-top: 0; }
+.top-earn .rank { font-weight: 800; color: var(--muted); text-align: center; }
+.top-earn li:nth-child(-n+3) .rank { color: var(--orange); }
+.top-earn .avatar { width: 40px; height: 40px; }
+.top-earn .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-earn .who small { color: var(--muted); }
+.top-earn .te-bar { height: 6px; border-radius: 999px; background: var(--border); margin-top: 6px; overflow: hidden; }
+.top-earn .te-bar > div { height: 100%; background: var(--orange); border-radius: 999px; }
+.top-earn .amt { text-align: right; }
+.top-earn .amt strong { display: block; }
+.top-earn .amt small { color: var(--muted); }

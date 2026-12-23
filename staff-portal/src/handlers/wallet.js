@@ -68,8 +68,10 @@ export async function myWallet(request, env, ctx) {
     getSettings(env),
   ]);
   const win = withdrawWindow(settings);
+  const monthKobo = (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' AND strftime('%Y-%m', datetime(created_at, '+1 hour')) = ?").bind(id, lagosToday().slice(0, 7)).first()).s;
   return json({
     balance_kobo: bal,
+    month_kobo: monthKobo,
     salary_kobo: await salaryBalanceOf(env, id),
     main: await mainStatus(env, settings, ctx.user),
     deductions: (ctx.user.pay_type || 'fixed') === 'fixed' ? await myDeductions(env, id) : [],

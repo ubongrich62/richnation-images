@@ -599,6 +599,7 @@ console.log('Earnings panel and monthly payday');
 r = await call(A, 'GET', '/api/dashboard'); const E = r.j.earnings;
 ok(E && E.by_month.length === 6 && E.month_kobo > 0 && E.activity.length > 0, 'dashboard has earnings, six months and activity', JSON.stringify(E && [E.by_month.length, E.month_kobo, E.activity.length]));
 ok(E.main && E.main.type === 'performance' && E.main.target_kobo === 9000000 && typeof E.main.pct === 'number', 'the dashboard shows progress to the payment minimum', JSON.stringify(E.main));
+ok(E.revenue && E.revenue.estimate_kobo >= E.revenue.month_kobo && E.revenue.last28_kobo > 0 && 'last_month_kobo' in E.revenue && /^\d{4}-\d{2}-\d{2}$/.test(E.next_payday), 'staff see their estimated revenue and next payday', JSON.stringify([E.revenue, E.next_payday]));
 ok(E.bank && E.bank.last4 === '6789' && !JSON.stringify(E).includes('0123456789'), 'only the last 4 digits of the bank account are shown', JSON.stringify(E.bank));
 r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '31', message: 'Changed for testing.' }); ok(r.s === 400, 'a payday after the 28th is refused', r.s);
 const pdTest = Number(today.slice(8)) >= 10 ? 3 : 20; // a payday whose five-day window does not include today
@@ -1015,6 +1016,10 @@ console.log('Main account and Wallet');
   x = await call(F, 'GET', `/api/admin/staff/${pf1.id}/ledger`); ok((x.j.balance_kobo === 8000000 && x.j.salary_kobo === 0), 'it is now in the Wallet', JSON.stringify([x.s, x.j.balance_kobo, x.j.salary_kobo]));
   x = await call(F, 'GET', `/api/admin/staff/${fx1.id}/ledger`); ok(x.j.items.some((l) => l.kind === 'deduction') && x.j.items.some((l) => l.kind === 'deduction_refund'), 'deductions and refunds are in the statement');
   x = await call(O, 'PUT', '/api/admin/settings', { max_deduction_pct: '150', message: 'Testing.' }); ok(x.s === 400, 'the deduction limit is checked', x.s);
+  x = await call(O, 'GET', '/api/admin/overview'); const te = x.j.top_earners;
+  ok(te && te.items.length > 0 && te.items.every((r, k, arr) => k === 0 || arr[k - 1].earned_kobo >= r.earned_kobo) && te.items.some((r) => r.id === fx1.id && r.estimate_kobo >= r.earned_kobo), 'Management see top earning staff, highest first, with an estimate', JSON.stringify(te && te.items.slice(0, 3)));
+  ok(!te.items.some((r) => r.full_name === 'Owner Test' || r.role === 'super_admin') && !('salary_amount' in te.items[0]), 'the list leaves out the Super Admin and raw salary settings');
+  x = await call(M, 'GET', '/api/admin/overview'); ok(x.j.top_earners, 'admins see it too');
 }
 console.log('Stage 4: company items, rota, staff of the month, suggestion box, surveys, accounts file, leaving');
 {
@@ -1146,6 +1151,7 @@ console.log('Stage 4: company items, rota, staff of the month, suggestion box, s
   // Last, because refused pages count towards Ada's automatic lock.
   x = await call(A, 'GET', '/api/admin/assets'); ok(x.s === 403 || x.s === 401, 'staff cannot open the items register', x.s);
   x = await raw(A, '/api/admin/export?month=' + month); ok(x.s === 403 || x.s === 401, 'staff cannot download the accounts', x.s);
+  x = await call(A, 'GET', '/api/admin/overview'); ok(x.s === 403 || x.s === 401, 'staff cannot see other people’s earnings', x.s);
 }
 fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);
