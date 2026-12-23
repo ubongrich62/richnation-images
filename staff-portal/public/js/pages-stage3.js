@@ -1,0 +1,347 @@
+// Salary advances and loans, expense claims, training documents, and KPI targets (staff and Management).
+import { h, fmtDate, cap, pill, toast, modal, confirmBox, form, table, tabs, pageHead } from './ui.js';
+import { icon } from './icons.js';
+import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
+import { money, myCurrency, canSeeNaira, fmt, currencyName } from './money.js';
+import { createEditor } from './editor.js';
+import { state, rerender, hasRole } from './app.js';
+
+const me = () => state.me.user;
+const monthNow = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 7);
+const monthName = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+// Amounts are typed in the person's own currency when they may not see Naira.
+const cur = () => (canSeeNaira() ? 'NGN' : myCurrency());
+const curLabel = () => (cur() === 'NGN' ? '₦' : `${cur()} · ${currencyName(cur())}`);
+const progress = (pct) => h('div', { class: 'meter', title: pct + '%' }, h('span', { style: { width: Math.min(100, Math.max(0, pct)) + '%' } }));
+const LOAN_STATUS = { pending: ['pending', 'Waiting for approval'], active: ['approved', 'Paying back'], repaid: ['approved', 'Paid back'], rejected: ['rejected', 'Not approved'], cancelled: ['', 'Cancelled'] };
+const loanPill = (s) => pill(LOAN_STATUS[s]?.[0] ?? s, LOAN_STATUS[s]?.[1] ?? cap(s));
+const EXP_CAT = { transport: 'Transport', fuel: 'Fuel', data_airtime: 'Data / airtime', meals: 'Meals', supplies: 'Office supplies', delivery: 'Delivery', accommodation: 'Accommodation', other: 'Other' };
+
+// ======================= staff: advances & loans =======================
+export async function loansPage() {
+  const r = await get('/api/me/loans');
+  const active = r.items.find((l) => l.status === 'active');
+  const pending = r.items.find((l) => l.status === 'pending');
+  const head = pageHead('Salary advance & loans');
+  const rules = h('p', { class: 'muted' }, `Ask for part of your pay early (a salary advance, paid back next month) or a staff loan paid back over up to ${r.rules.max_months} month${r.rules.max_months === 1 ? '' : 's'}. The most you can ask for is `, money(r.rules.max_kobo), '. There is no interest. Once approved, the money goes into your Wallet, and the repayments are taken automatically from your pay each month.');
+  const blocks = [head, rules];
+  if (active) {
+    const pct = Math.round((active.repaid_kobo / active.amount_kobo) * 100);
+    blocks.push(h('div', { class: 'card loan-card' },
+      h('div', { class: 'card-head' }, h('h3', null, active.kind === 'advance' ? 'Your salary advance' : 'Your staff loan'), loanPill(active.status)),
+      h('div', { class: 'grid grid-3' },
+        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Borrowed'), h('div', { class: 'value' }, money(active.amount_kobo))),
+        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid back'), h('div', { class: 'value' }, money(active.repaid_kobo))),
+        h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Left to pay'), h('div', { class: 'value' }, money(active.remaining_kobo)))),
+      progress(pct),
+      h('p', { class: 'small muted' }, active.months === 1 ? `Paid back from your pay in ${active.first_month_name}.` : ``, active.months > 1 ? h('span', null, money(active.monthly_kobo), ` a month from ${active.first_month_name} to ${active.last_month_name}.`) : null,
+        active.due_now_kobo ? h('span', null, ' Due now: ', money(active.due_now_kobo), '. It is taken from your salary when it is released, or from your Wallet.') : null),
+      h('div', { class: 'actions' }, h('button', { class: 'btn secondary', onclick: () => repayModal(active) }, icon('cash'), 'Pay back early'))));
+  } else if (pending) {
+    blocks.push(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Your request'), loanPill('pending')),
+      h('p', null, money(pending.amount_kobo), ` ${pending.kind === 'advance' ? 'salary advance' : `loan over ${pending.months} months`}, asked on ${fmtDate(pending.created_at)}.`),
+      h('p', { class: 'small muted' }, 'Reason: ', pending.reason),
+      h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Cancel this request?', 'You can ask again later.', { okText: 'Cancel request', danger: true }) && (await act(() => post(`/api/me/loans/${pending.id}/cancel`), 'Request cancelled.'))) rerender(); } }, 'Cancel request')));
+  } else if (r.not_eligible) {
+    blocks.push(h('div', { class: 'alert info' }, icon('alert'), r.not_eligible));
+  } else {
+    blocks.push(h('div', { class: 'card' }, h('h3', null, 'Ask for money'), loanForm(r.rules)));
+  }
+  const past = r.items.filter((l) => l !== active && l !== pending);
+  if (past.length) {
+    blocks.push(h('h3', { style: { marginTop: '20px' } }, 'History'), table([
+      { label: 'Asked', render: (l) => fmtDate(l.created_at), nowrap: true },
+      { label: 'Type', render: (l) => (l.kind === 'advance' ? 'Salary advance' : `Loan (${l.months} months)`) },
+      { label: 'Amount', right: true, render: (l) => money(l.amount_kobo) },
+      { label: 'Status', render: (l) => loanPill(l.status) },
+      { label: 'Note', render: (l) => l.decision_note || '—' },
+    ], past));
+  }
+  return h('div', null, ...blocks);
+}
+
+function loanForm(rules) {
+  const months = Array.from({ length: Math.max(0, rules.max_months - 1) }, (_, i) => [i + 2, `${i + 2} months`]);
+  const kind = [['advance', 'Salary advance (paid back next month)'], ...(months.length ? [['loan', 'Staff loan (paid back over several months)']] : [])];
+  const f = form([
+    { name: 'kind', label: 'What do you need?', type: 'select', options: kind, value: 'advance' },
+    { type: 'row', fields: [
+      { name: 'amount', label: `Amount (${curLabel()})`, type: 'number', required: true, inputmode: 'decimal', step: '0.01' },
+      { name: 'months', label: 'Pay back over', type: 'select', options: months.length ? months : [[1, '1 month']] }] },
+    { name: 'reason', label: 'Why do you need it?', type: 'textarea', rows: 3, required: true, max: 1000, help: 'Only Management who approve money see this.' },
+  ], { submitText: 'Send request', onSubmit: async (v) => {
+    if (await act(() => post('/api/me/loans', { kind: v.kind, amount: v.amount, currency: cur(), months: v.kind === 'loan' ? Number(v.months) : 1, reason: v.reason }), 'Request sent. You will get a message when it is decided.')) rerender();
+  } });
+  const sel = f.querySelector('select[name=kind]'), monthsField = f.querySelector('select[name=months]').closest('label');
+  const sync = () => { monthsField.style.display = sel.value === 'loan' ? '' : 'none'; };
+  sel.addEventListener('change', sync); sync();
+  return f;
+}
+
+function repayModal(loan) {
+  const m = modal('Pay back early', h('div', null,
+    h('p', null, 'The money comes out of your Wallet. Left to pay: ', money(loan.remaining_kobo), '.'),
+    form([{ name: 'amount', label: `Amount (${curLabel()})`, type: 'number', inputmode: 'decimal', step: '0.01', help: 'Leave empty to pay back everything that is left.' }], { submitText: 'Pay back', onSubmit: async (v) => {
+      const body = String(v.amount).trim() ? { amount: v.amount, currency: cur() } : { all: true };
+      if (await act(() => post(`/api/me/loans/${loan.id}/repay`, body), 'Thank you. Your repayment has been taken.')) { m.close(); rerender(); }
+    } })));
+}
+
+// ======================= staff: expense claims =======================
+export async function expensesPage() {
+  const r = await get('/api/me/expenses');
+  const head = pageHead('Expense claims', r.enabled ? h('button', { class: 'btn', onclick: () => claimModal(r.categories) }, icon('plus'), 'New claim') : null);
+  return h('div', null, head,
+    h('p', { class: 'muted' }, 'Spent your own money on work, for example transport, fuel or data? Claim it back with a photo of the receipt. Once approved, the money goes into your Wallet.'),
+    r.enabled ? null : h('div', { class: 'alert info' }, 'Expense claims are switched off at the moment.'),
+    table([
+      { label: 'Spent on', render: (e) => fmtDate(e.spent_on), nowrap: true },
+      { label: 'Type', render: (e) => EXP_CAT[e.category] || cap(e.category) },
+      { label: 'What for', key: 'description' },
+      { label: 'Amount', right: true, render: (e) => money(e.amount_kobo) },
+      { label: 'Status', render: (e) => h('div', null, pill(e.status === 'approved' ? 'approved' : e.status === 'pending' ? 'pending' : e.status === 'rejected' ? 'rejected' : '', e.status === 'approved' ? 'Paid back' : e.status === 'pending' ? 'Waiting' : cap(e.status)), e.decision_note ? h('div', { class: 'small muted' }, e.decision_note) : null) },
+      { label: '', render: (e) => h('div', { class: 'actions' },
+        h('button', { class: 'btn sm secondary', onclick: () => openFile(e.receipt_file_id) }, icon('eye'), 'Receipt'),
+        e.status === 'pending' ? h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Cancel this claim?', 'You can claim again later.', { okText: 'Cancel claim', danger: true }) && (await act(() => post(`/api/me/expenses/${e.id}/cancel`), 'Claim cancelled.'))) rerender(); } }, 'Cancel') : null) },
+    ], r.items, { empty: 'You have not made any claims yet.' }));
+}
+
+function claimModal(categories) {
+  let receipt = null;
+  const recBtn = h('button', { class: 'btn secondary', type: 'button', onclick: async () => {
+    const f = await pickFile('image/*,.pdf'); if (!f) return;
+    recBtn.disabled = true; recBtn.textContent = 'Uploading…';
+    const up = await act(() => uploadFile(f, 'receipt'));
+    recBtn.disabled = false;
+    if (up) { receipt = up.id; recBtn.replaceChildren(icon('check'), ' ', up.filename); } else recBtn.replaceChildren(icon('upload'), ' Add receipt photo');
+  } }, icon('upload'), ' Add receipt photo');
+  const m = modal('New expense claim', form([
+    { type: 'row', fields: [
+      { name: 'category', label: 'Type', type: 'select', options: categories.map((c) => [c, EXP_CAT[c] || cap(c)]) },
+      { name: 'spent_on', label: 'Date spent', type: 'date', required: true, value: new Date(Date.now() + 3600e3).toISOString().slice(0, 10) }] },
+    { name: 'amount', label: `Amount (${curLabel()})`, type: 'number', required: true, inputmode: 'decimal', step: '0.01' },
+    { name: 'description', label: 'What was it for?', type: 'textarea', rows: 2, required: true, max: 1000, placeholder: 'e.g. Taxi to deliver orders to Lekki' },
+  ], { submitText: 'Send claim', extra: h('div', { class: 'field' }, h('span', null, 'Receipt (required)'), h('div', null, recBtn), h('small', null, 'A clear photo or a PDF. Claims must be made within 90 days.')), onSubmit: async (v) => {
+    if (!receipt) return toast('Please add a photo of the receipt.', 'error');
+    if (await act(() => post('/api/me/expenses', { ...v, currency: cur(), receipt_file_id: receipt }), 'Claim sent. You will get a message when it is decided.')) { m.close(); rerender(); }
+  } }));
+}
+
+// ======================= staff: training =======================
+export async function trainingReminder() {
+  let r;
+  try { r = await get('/api/me/trainings'); } catch { return null; }
+  if (!r.to_read) return null;
+  return h('a', { class: 'alert warn training-alert', href: '#/training' }, icon('book'), h('span', null, h('b', null, `You have ${r.to_read} training document${r.to_read === 1 ? '' : 's'} to read.`), ' Read and confirm them.'));
+}
+
+export async function trainingList() {
+  const r = await get('/api/me/trainings');
+  return h('div', null, pageHead('Training & onboarding'),
+    h('p', { class: 'muted' }, 'Read each document and confirm that you have understood it. Management can see who has read them.'),
+    r.items.length ? h('div', { class: 'card' }, h('ul', { class: 'list training-list' }, r.items.map((t) => h('li', null,
+      h('a', { href: '#/training/' + t.id, class: 'training-row' },
+        h('span', { class: 'training-ico' + (t.read_at ? ' done' : '') }, icon(t.read_at ? 'check' : 'book')),
+        h('span', null, h('b', null, t.title), t.summary ? h('div', { class: 'small muted' }, t.summary) : null),
+        t.read_at ? pill('approved', 'Read') : t.required ? pill('pending', 'To read') : pill('', 'Optional')))))) : h('div', { class: 'card empty' }, 'There are no training documents yet.'));
+}
+
+export async function trainingView({ params }) {
+  const { training: t } = await get('/api/me/trainings/' + params.id);
+  const confirmBtn = t.read_at ? h('div', { class: 'alert success' }, icon('check'), `You confirmed that you read this on ${fmtDate(t.read_at, true)}.`)
+    : h('div', { class: 'card training-confirm' }, h('p', null, 'When you have read everything above (and any attached file), confirm it here.'),
+      h('button', { class: 'btn', onclick: async () => { if (await act(() => post(`/api/me/trainings/${t.id}/read`), 'Thank you. Marked as read.')) rerender(); } }, icon('check'), 'I have read and understood this'));
+  return h('div', null, pageHead(t.title, h('a', { class: 'btn secondary', href: '#/training' }, icon('back'), 'All training')),
+    t.summary ? h('p', { class: 'muted' }, t.summary) : null,
+    t.file_id ? h('div', { class: 'card' }, h('button', { class: 'btn secondary', onclick: () => openFile(t.file_id) }, icon('file'), 'Open the attached document')) : null,
+    t.content_html ? h('div', { class: 'doc-view', html: t.content_html }) : null,
+    confirmBtn);
+}
+
+// ======================= staff: KPI targets =======================
+export async function kpisPage({ query }) {
+  const month = query.get('month') || monthNow();
+  const r = await get('/api/me/kpis?month=' + month);
+  const months = [...new Set([monthNow(), ...r.months])].sort().reverse();
+  const pick = h('select', { onchange: (e) => (location.hash = '#/kpis?month=' + e.target.value) }, months.map((m) => h('option', { value: m, selected: m === month }, monthName(m))));
+  return h('div', null, pageHead('My targets (KPIs)', pick),
+    h('p', { class: 'muted' }, 'These are the targets Management set for you. Update your progress as you go; Management confirm the final figure at the end of the month. Reaching your targets raises your performance score, and some targets also earn performance pay.'),
+    r.score !== null ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Reached overall'), h('div', { class: 'value' }, r.score + '%')) : null,
+    r.items.length ? h('div', { class: 'kpi-grid' }, r.items.map((k) => h('div', { class: 'card kpi-card' },
+      h('div', { class: 'card-head' }, h('h3', null, k.title), k.status === 'closed' ? pill('approved', 'Confirmed') : pill('pending', 'Open')),
+      h('div', { class: 'kpi-figure' }, h('b', null, (k.actual ?? 0).toLocaleString('en-US')), ` of ${k.target.toLocaleString('en-US')}${k.unit ? ' ' + k.unit : ''}`),
+      progress(k.achievement),
+      h('div', { class: 'small muted' }, `${k.achievement}% reached`, k.weight > 1 ? ` · importance ×${k.weight}` : ''),
+      k.reward_kobo ? h('div', { class: 'small' }, 'Performance pay: up to ', money(k.reward_kobo), k.status === 'open' ? ['. So far: ', money(k.reward_now_kobo)] : '') : null,
+      k.staff_note ? h('p', { class: 'small muted' }, 'Your note: ', k.staff_note) : null,
+      k.status === 'open' ? h('button', { class: 'btn sm secondary', onclick: () => progressModal(k) }, icon('pencil'), 'Update progress') : null))) : h('div', { class: 'card empty' }, 'No targets for this month.'));
+}
+
+function progressModal(k) {
+  const m = modal('Update progress', form([
+    { name: 'actual', label: `How many so far?${k.unit ? ' (' + k.unit + ')' : ''}`, type: 'number', step: 'any', value: k.actual ?? '', required: true },
+    { name: 'note', label: 'Note for Management (optional)', type: 'textarea', rows: 2, value: k.staff_note || '' },
+  ], { submitText: 'Save', onSubmit: async (v) => { if (await act(() => put('/api/me/kpis/' + k.id, v), 'Progress saved.')) { m.close(); rerender(); } } }));
+}
+
+// ======================= Management: advances & loans =======================
+export async function loansAdmin({ query }) {
+  const tab = query.get('tab') || 'pending';
+  const r = await get('/api/admin/loans?status=' + tab);
+  const t = tabs([['#/admin/loans', 'Waiting'], ['#/admin/loans?tab=active', 'Being paid back'], ['#/admin/loans?tab=closed', 'Finished']], tab === 'pending' ? '#/admin/loans' : '#/admin/loans?tab=' + tab);
+  const decide = async (l, approve) => {
+    let note = '';
+    if (!approve) { note = prompt('Reason (the staff member will see it):') ?? null; if (note === null) return; }
+    else if (!(await confirmBox('Approve and pay?', `${l.full_name} gets ${fmt(l.amount_kobo / 100, 'NGN')} in their Wallet now. It is paid back automatically${l.months > 1 ? ` over ${l.months} months` : ' next month'}.`, { okText: 'Approve and pay' }))) return;
+    if (await act(() => post(`/api/admin/loans/${l.id}/decide`, { approve, note }), approve ? 'Approved. The money is in their Wallet.' : 'Request declined.')) rerender();
+  };
+  return h('div', null, pageHead('Salary advances & loans'), t,
+    tab === 'active' ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Still owed by staff'), h('div', { class: 'value' }, money(r.owed_kobo))) : null,
+    tab === 'pending' ? h('div', { class: 'alert info' }, 'Approving pays the money into the staff member’s Wallet straight away and asks for your PIN. Repayments are then taken automatically: from salary when you release salaries, and from the Wallet on payday or before a withdrawal.') : null,
+    table([
+      { label: 'Staff', render: (l) => h('div', null, h('strong', null, l.full_name), h('div', { class: 'small muted' }, l.staff_no)) },
+      { label: 'Type', render: (l) => (l.kind === 'advance' ? 'Salary advance' : `Loan · ${l.months} months`) },
+      { label: 'Amount', right: true, render: (l) => h('div', null, h('strong', null, money(l.amount_kobo)), l.months > 1 ? h('div', { class: 'small muted' }, money(l.monthly_kobo), ' a month') : null) },
+      tab === 'pending' ? { label: 'Reason', key: 'reason' } : { label: 'Paid back', render: (l) => h('div', null, money(l.repaid_kobo), ' of ', money(l.amount_kobo), progress(Math.round((l.repaid_kobo / l.amount_kobo) * 100))) },
+      tab === 'pending' ? { label: 'Asked', render: (l) => fmtDate(l.created_at, true) } : { label: 'Status', render: (l) => h('div', null, loanPill(l.status), l.decided_by_name ? h('div', { class: 'small muted' }, 'By ', l.decided_by_name) : null) },
+      tab === 'pending' ? { label: '', render: (l) => (l.staff_id === r.me ? h('span', { class: 'small muted' }, 'Your own request') : h('div', { class: 'actions' },
+        h('button', { class: 'btn sm success', onclick: () => decide(l, true) }, 'Approve'),
+        h('button', { class: 'btn sm secondary', onclick: () => decide(l, false) }, 'Decline'))) } : null,
+    ].filter(Boolean), r.items, { empty: tab === 'pending' ? 'No requests waiting.' : 'Nothing here.' }));
+}
+
+// ======================= Management: expenses =======================
+export async function expensesAdmin({ query }) {
+  const tab = query.get('tab') || 'pending';
+  const r = await get('/api/admin/expenses?status=' + tab);
+  const t = tabs([['#/admin/expenses', 'Waiting'], ['#/admin/expenses?tab=approved', 'Paid back'], ['#/admin/expenses?tab=rejected', 'Declined']], tab === 'pending' ? '#/admin/expenses' : '#/admin/expenses?tab=' + tab);
+  const decide = async (e, approve) => {
+    let note = '';
+    if (!approve) { note = prompt('Reason (the staff member will see it):') ?? null; if (note === null) return; }
+    if (await act(() => post(`/api/admin/expenses/${e.id}/decide`, { approve, note }), approve ? 'Approved. The money is in their Wallet.' : 'Claim declined.')) rerender();
+  };
+  return h('div', null, pageHead('Expense claims'), t,
+    tab === 'pending' ? h('div', { class: 'alert info' }, 'Open the receipt before you approve. Approving pays the amount into the staff member’s Wallet and asks for your PIN.') : null,
+    table([
+      { label: 'Staff', render: (e) => h('div', null, h('strong', null, e.full_name), h('div', { class: 'small muted' }, e.staff_no)) },
+      { label: 'Spent on', render: (e) => fmtDate(e.spent_on), nowrap: true },
+      { label: 'Type', render: (e) => EXP_CAT[e.category] || cap(e.category) },
+      { label: 'What for', key: 'description' },
+      { label: 'Amount', right: true, render: (e) => h('strong', null, money(e.amount_kobo)) },
+      { label: '', render: (e) => h('div', { class: 'actions' },
+        h('button', { class: 'btn sm secondary', onclick: () => openFile(e.receipt_file_id) }, icon('eye'), 'Receipt'),
+        tab === 'pending' && e.staff_id !== r.me ? [h('button', { class: 'btn sm success', onclick: () => decide(e, true) }, 'Approve'), h('button', { class: 'btn sm secondary', onclick: () => decide(e, false) }, 'Decline')] : null,
+        tab !== 'pending' ? h('span', { class: 'small muted' }, `${e.decided_by_name || ''} · ${fmtDate(e.decided_at)}${e.decision_note ? ' · ' + e.decision_note : ''}`) : null) },
+    ], r.items, { empty: tab === 'pending' ? 'No claims waiting.' : 'Nothing here.' }));
+}
+
+// ======================= Management: training =======================
+export async function trainingAdmin() {
+  const [r, d] = await Promise.all([get('/api/admin/trainings'), get('/api/departments')]);
+  return h('div', null, pageHead('Training & onboarding', h('button', { class: 'btn', onclick: () => trainingEditor(null, d.departments) }, icon('plus'), 'New document')),
+    h('p', { class: 'muted' }, 'Publish onboarding guides, product training and how-to documents. Staff read each one and confirm it. You can see who has not read it yet and remind them.'),
+    table([
+      { label: 'Title', render: (t) => h('div', null, h('strong', null, t.title), t.archived ? h('span', { class: 'pill' }, 'Archived') : null, t.summary ? h('div', { class: 'small muted' }, t.summary) : null) },
+      { label: 'For', render: (t) => t.department_name || 'Everyone' },
+      { label: 'Read', render: (t) => h('div', null, `${t.read_count} of ${t.audience_count}`, progress(t.audience_count ? Math.round((t.read_count / t.audience_count) * 100) : 0)) },
+      { label: '', render: (t) => h('div', { class: 'actions' },
+        h('button', { class: 'btn sm secondary', onclick: () => readersModal(t) }, icon('users'), 'Who read it'),
+        h('button', { class: 'btn sm secondary', onclick: () => trainingEditor(t, d.departments) }, icon('pencil'), 'Edit'),
+        h('button', { class: 'btn sm secondary', onclick: async () => { if (await act(() => put('/api/admin/trainings/' + t.id, { archived: !t.archived }), t.archived ? 'Document restored.' : 'Document archived.')) rerender(); } }, t.archived ? 'Restore' : 'Archive')) },
+    ], r.items, { empty: 'No training documents yet. Add your first one, for example a welcome guide for new staff.' }));
+}
+
+async function trainingEditor(t, departments) {
+  const full = t ? (await get(`/api/admin/trainings/${t.id}/readers`)).training : null;
+  const title = h('input', { value: full?.title || '', placeholder: 'e.g. Welcome to RichNation: your first week' });
+  const summary = h('input', { value: full?.summary || '', placeholder: 'One line about what this covers' });
+  const dep = h('select', null, h('option', { value: '' }, 'Everyone'), departments.map((x) => h('option', { value: x.id, selected: full?.department_id === x.id }, x.name)));
+  const required = h('input', { type: 'checkbox', checked: full ? !!full.required : true });
+  const reread = h('input', { type: 'checkbox' });
+  let fileId = full?.file_id || null;
+  const fileBtn = h('button', { class: 'btn secondary', type: 'button', onclick: async () => {
+    const f = await pickFile('.pdf,.doc,.docx,.pptx,image/*'); if (!f) return;
+    const up = await act(() => uploadFile(f, 'training'));
+    if (up) { fileId = up.id; fileBtn.replaceChildren(icon('check'), ' ', up.filename); }
+  } }, icon('upload'), fileId ? ' Replace attached file' : ' Attach a file (optional)');
+  const editor = createEditor(full?.content_html || '');
+  const m = modal(t ? 'Edit training document' : 'New training document', h('div', null,
+    h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Title'), title), h('label', { class: 'field' }, h('span', null, 'Who must read it'), dep)),
+    h('label', { class: 'field' }, h('span', null, 'Short summary'), summary),
+    h('div', { class: 'field' }, h('span', null, 'Attached document (PDF, Word, PowerPoint)'), h('div', null, fileBtn)),
+    editor.el,
+    h('label', { class: 'check field' }, required, h('span', null, 'Required: staff must read and confirm it')),
+    t ? h('label', { class: 'check field' }, reread, h('span', null, 'Ask everyone to read it again (use this after a big change)')) : null,
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async () => {
+      const body = { title: title.value, summary: summary.value, department_id: dep.value || null, required: required.checked, file_id: fileId, content_html: editor.getHtml(), reread: reread.checked };
+      if (await act(() => (t ? put('/api/admin/trainings/' + t.id, body) : post('/api/admin/trainings', body)), t ? 'Document saved.' : 'Document published. Staff have been told.')) { m.close(); rerender(); }
+    } }, t ? 'Save' : 'Publish'))), { wide: true });
+}
+
+async function readersModal(t) {
+  const r = await get(`/api/admin/trainings/${t.id}/readers`);
+  const notYet = r.items.filter((x) => !x.read_at).length;
+  modal(`Who read “${t.title}”`, h('div', null,
+    h('p', null, `${r.items.length - notYet} of ${r.items.length} have read it.`),
+    notYet && !t.archived ? h('button', { class: 'btn sm', onclick: async () => { const x = await act(() => post(`/api/admin/trainings/${t.id}/remind`)); if (x) toast(`Reminder sent to ${x.reminded} staff.`, 'success'); } }, icon('bell'), `Remind the ${notYet} who have not read it`) : null,
+    table([{ label: 'Staff', render: (x) => h('div', null, x.full_name, h('div', { class: 'small muted' }, x.staff_no)) },
+      { label: 'Read', render: (x) => (x.read_at ? pill('approved', fmtDate(x.read_at, true)) : pill('pending', 'Not yet')) }], r.items)), { wide: true });
+}
+
+// ======================= Management: KPI targets =======================
+export async function kpisAdmin({ query }) {
+  const month = query.get('month') || monthNow();
+  const [r, dir] = await Promise.all([get('/api/admin/kpis?month=' + month), get('/api/directory')]);
+  const opts = [];
+  for (let i = -6; i <= 2; i++) { const d = new Date(Date.UTC(Number(monthNow().slice(0, 4)), Number(monthNow().slice(5)) - 1 + i, 1)); opts.push(d.toISOString().slice(0, 7)); }
+  const pick = h('select', { onchange: (e) => (location.hash = '#/admin/kpis?month=' + e.target.value) }, [...new Set([...opts, month])].sort().reverse().map((m) => h('option', { value: m, selected: m === month }, monthName(m))));
+  const canAdd = month >= monthNow();
+  const byStaff = new Map();
+  for (const k of r.items) { if (!byStaff.has(k.staff_id)) byStaff.set(k.staff_id, []); byStaff.get(k.staff_id).push(k); }
+  return h('div', null, pageHead('Targets (KPIs)', pick, canAdd ? h('button', { class: 'btn', onclick: () => kpiEditor(null, month, dir.items.filter((s) => s.id !== me().id), r.can_pay) }, icon('plus'), 'Set a target') : null),
+    h('p', { class: 'muted' }, 'Set monthly targets for each person. Staff update their progress; you confirm the final figure and close each target. Targets count for 25 of the 100 points in the performance score. A target can carry performance pay, paid in proportion to what was reached, through the normal payment approval.'),
+    byStaff.size ? [...byStaff.values()].map((list) => h('div', { class: 'card', style: { marginBottom: '12px' } },
+      h('div', { class: 'card-head' }, h('h3', null, list[0].full_name, h('span', { class: 'small muted' }, ' · ', list[0].staff_no))),
+      table([
+        { label: 'Target', render: (k) => h('div', null, h('strong', null, k.title), k.staff_note ? h('div', { class: 'small muted' }, 'Staff note: ', k.staff_note) : null) },
+        { label: 'Progress', render: (k) => h('div', null, `${(k.actual ?? 0).toLocaleString('en-US')} of ${k.target.toLocaleString('en-US')}${k.unit ? ' ' + k.unit : ''}`, progress(k.achievement)) },
+        { label: 'Reached', render: (k) => k.achievement + '%' },
+        { label: 'Pay', right: true, render: (k) => (k.reward_kobo ? h('div', null, money(k.status === 'closed' ? k.reward_now_kobo : k.reward_kobo), h('div', { class: 'small muted' }, k.status === 'closed' ? 'Sent for approval' : 'At 100%')) : '—') },
+        { label: '', render: (k) => (k.status === 'closed' ? h('span', { class: 'small muted' }, 'Closed by ', k.closed_by_name || '—') : k.staff_id === me().id ? h('span', { class: 'small muted' }, 'Your own target') : h('div', { class: 'actions' },
+          h('button', { class: 'btn sm success', onclick: () => closeKpi(k, r.can_pay) }, 'Confirm & close'),
+          h('button', { class: 'btn sm secondary', onclick: () => kpiEditor(k, month, [], r.can_pay) }, 'Edit'),
+          h('button', { class: 'btn sm secondary', onclick: async () => { if (await confirmBox('Delete this target?', `“${k.title}” for ${k.full_name} will be removed.`, { okText: 'Delete', danger: true }) && (await act(() => del('/api/admin/kpis/' + k.id), 'Target deleted.'))) rerender(); } }, icon('trash')))) },
+      ], list))) : h('div', { class: 'card empty' }, canAdd ? 'No targets for this month yet. Press “Set a target”.' : 'No targets were set for this month.'));
+}
+
+function kpiEditor(k, month, people, canPay) {
+  const fields = [
+    k ? null : { name: 'staff_ids', label: 'For', type: 'select', options: [['', '— Choose staff —'], ['all', 'Everyone in this list'], ...people.map((s) => [s.id, `${s.full_name}${s.department_name ? ' · ' + s.department_name : ''}`])], required: true },
+    { name: 'title', label: 'Target', value: k?.title || '', required: true, placeholder: 'e.g. New customers signed up' },
+    { type: 'row', fields: [
+      { name: 'target', label: 'Target number', type: 'number', step: 'any', value: k?.target ?? '', required: true },
+      { name: 'unit', label: 'Unit (optional)', value: k?.unit || '', placeholder: 'customers, orders, ₦ sales…' }] },
+    { type: 'row', fields: [
+      { name: 'weight', label: 'Importance', type: 'select', options: [[1, 'Normal'], [2, 'High (counts double)'], [3, 'Very high (counts triple)']], value: k?.weight ?? 1 },
+      canPay ? { name: 'reward', label: 'Performance pay at 100% (₦, optional)', type: 'number', step: '0.01', value: k?.reward_kobo ? k.reward_kobo / 100 : '' } : null].filter(Boolean) },
+    k ? { name: 'actual', label: 'Progress so far', type: 'number', step: 'any', value: k.actual ?? '' } : null,
+  ].filter(Boolean);
+  const m = modal(k ? 'Edit target' : `New target for ${monthName(month)}`, form(fields, { submitText: k ? 'Save' : 'Set target', onSubmit: async (v) => {
+    const body = { ...v, month, reward: canPay ? v.reward : k ? k.reward_kobo / 100 : '' };
+    if (!k) { if (!v.staff_ids) return toast('Choose who the target is for.', 'error'); body.staff_ids = v.staff_ids === 'all' ? people.map((s) => s.id) : [Number(v.staff_ids)]; }
+    if (await act(() => (k ? put('/api/admin/kpis/' + k.id, body) : post('/api/admin/kpis', body)), k ? 'Target saved.' : 'Target set. The staff member has been told.')) { m.close(); rerender(); }
+  } }));
+}
+
+function closeKpi(k, canPay) {
+  const m = modal('Confirm the final figure', h('div', null,
+    h('p', null, `${k.full_name} · ${k.title}. Target: ${k.target.toLocaleString('en-US')}${k.unit ? ' ' + k.unit : ''}.`),
+    k.reward_kobo && !canPay ? h('div', { class: 'alert info' }, 'This target carries performance pay, so Finance or an admin must close it.') : null,
+    form([{ name: 'actual', label: 'Final figure', type: 'number', step: 'any', value: k.actual ?? '', required: true, help: k.reward_kobo ? 'The performance pay is worked out from this and sent for payment approval.' : '' }],
+      { submitText: 'Confirm & close', onSubmit: async (v) => {
+        const x = await act(() => post(`/api/admin/kpis/${k.id}/close`, v));
+        if (x) { toast(x.pay_kobo ? `Closed at ${x.achievement}%. Performance pay sent for approval.` : `Closed at ${x.achievement}%.`, 'success'); m.close(); rerender(); }
+      } })));
+}
+
+

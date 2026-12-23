@@ -1245,3 +1245,21 @@ body.setup-lock { overflow: hidden; }
 .verify-photo { width: 120px; height: 120px; border-radius: 50%; object-fit: cover; border: 4px solid #FD5A02; display: block; margin: 8px auto; }
 .verify-name { font-size: 1.25rem; font-weight: 800; margin-bottom: 2px; }
 .idc-qr .qr { width: 100%; height: auto; border: 0; border-radius: 0; }
+
+/* Stage 3: advances & loans, expenses, training, KPI targets */
+.meter { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: 8px 0 4px; }
+.meter > span { display: block; height: 100%; background: var(--orange); border-radius: 99px; transition: width .4s ease; }
+.loan-card .grid { margin-bottom: 6px; }
+.training-alert { display: flex; gap: 10px; align-items: center; text-decoration: none; }
+.training-list li { padding: 0; }
+.training-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 4px; color: inherit; text-decoration: none; }
+.training-row:hover b { color: var(--orange); }
+.training-ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--amber-soft); color: var(--orange); }
+.training-ico.done { background: var(--green-soft); color: var(--green); }
+.training-confirm { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; }
+.training-confirm p { margin: 0; }
+.kpi-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.kpi-card { margin: 0; }
+.kpi-card h3 { font-size: 1rem; }
+.kpi-figure { font-size: .95rem; margin-top: 6px; }
+.kpi-figure b { font-size: 1.6rem; }

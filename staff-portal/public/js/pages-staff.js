@@ -11,6 +11,7 @@ import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { guarantorBox } from './countdown.js';
 import { payslipsPage, idCardPage, celebrationsBlock } from './pages-extra.js';
+import { loansPage, expensesPage, trainingList, trainingView, kpisPage, trainingReminder } from './pages-stage3.js';
 import { bankFormModal } from './bankform.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
@@ -124,7 +125,7 @@ const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st',
 
 async function dashboard() {
   const u = user();
-  const [d, gu, party] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), refreshFx()]);
+  const [d, gu, party, learn] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), trainingReminder(), refreshFx()]);
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -142,6 +143,7 @@ async function dashboard() {
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
     party,
+    learn,
     guarantorBox(gu),
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
     earningsPanel(d),
@@ -397,7 +399,7 @@ async function performancePage({ query }) {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Bonus level'), h('div', { class: 'value' }, p.bonus_multiplier ? p.bonus_multiplier + '×' : 'None'), h('div', { class: 'sub' }, 'Used by management to decide bonuses')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Strike deduction'), h('div', { class: 'value' }, '−' + p.parts.strikes.penalty), h('div', { class: 'sub' }, p.parts.strikes.detail))),
     h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'How your score is made'),
-      bar('Reports on time', p.parts.submission), bar('Report quality', p.parts.quality), bar('Tasks done on time', p.parts.tasks), bar('Attendance', p.parts.attendance),
+      bar('Reports on time', p.parts.submission), bar('Report quality', p.parts.quality), bar('Tasks done on time', p.parts.tasks), bar('Attendance', p.parts.attendance), p.parts.kpi ? bar('Targets (KPIs)', p.parts.kpi) : null,
       h('p', { class: 'small muted' }, 'Grades: 90+ Excellent (1.5×) · 75+ Very good (1.2×) · 60+ Good (1.0×) · 40+ Needs improvement (0.5×) · below 40 Poor.')));
 }
 
@@ -698,6 +700,11 @@ export const staffRoutes = [
   ['/wallet', walletPage],
   ['/payslips', payslipsPage],
   ['/id-card', idCardPage],
+  ['/loans', loansPage],
+  ['/expenses', expensesPage],
+  ['/training', trainingList],
+  ['/training/:id', trainingView],
+  ['/kpis', kpisPage],
   ['/performance', performancePage],
   ['/leave', leavePage],
   ['/attendance', attendancePage],

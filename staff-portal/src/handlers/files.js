@@ -1,10 +1,11 @@
 // Private file storage in R2. Files are only reachable through short-lived signed links,
 // issued after checking that the person is allowed to see the file.
 import { looksDangerous, dangerousUpload, rejectedUpload } from '../guard.js';
+import { canApproveMoney } from './approvals.js';
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint'];
+const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint', 'receipt', 'training'];
 
 // Check the real file type from its first bytes (do not trust the browser).
 function sniff(bytes) {
@@ -37,6 +38,7 @@ export async function uploadFile(request, env, ctx) {
   if (!file || typeof file === 'string') throw bad('No file was sent.');
   if (file.size > MAX_BYTES) throw bad('File is too large (max 10 MB).');
   if (purpose === 'document' && !can(ctx.user, 'manageStaff')) throw forbidden();
+  if (purpose === 'training' && !can(ctx.user, 'managePolicies')) throw forbidden();
   const buf = new Uint8Array(await file.arrayBuffer());
   const danger = looksDangerous(buf, file.name || '');
   if (danger) await dangerousUpload(env, ctx, danger, file.name || '');
@@ -47,6 +49,7 @@ export async function uploadFile(request, env, ctx) {
   if (purpose === 'profile' && !type.mime.startsWith('image/')) throw bad('Profile photo must be an image.');
   if ((purpose === 'signature' || purpose === 'thumbprint') && !type.mime.startsWith('image/')) throw bad('Signatures and thumbprints must be pictures.');
   if (purpose === 'wallpaper' && !type.mime.startsWith('image/')) throw bad('Chat wallpaper must be a picture (JPG, PNG or WebP).');
+  if (purpose === 'receipt' && !type.mime.startsWith('image/') && type.mime !== 'application/pdf') throw bad('A receipt must be a photo (JPG, PNG or WebP) or a PDF.');
   const safeName = String(file.name || 'file').replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
   const key = `${purpose}/${ctx.user.id}/${Date.now()}-${randomId(9)}.${type.ext}`;
   await env.FILES.put(key, buf, { httpMetadata: { contentType: type.mime }, customMetadata: { owner: String(ctx.user.id) } });
@@ -78,6 +81,9 @@ async function canView(env, ctx, f) {
     const owner = await env.DB.prepare('SELECT department_id FROM staff WHERE id = ?').bind(f.owner_id).first();
     return owner?.department_id === u.department_id;
   }
+  // Training files are for everyone; receipts for the people who approve expense claims.
+  if (f.purpose === 'training') return !!(await env.DB.prepare('SELECT 1 FROM trainings WHERE file_id = ? AND archived = 0 LIMIT 1').bind(f.id).first());
+  if (f.purpose === 'receipt') return (await canApproveMoney(env, u)) && !!(await env.DB.prepare('SELECT 1 FROM expenses WHERE receipt_file_id = ? LIMIT 1').bind(f.id).first());
   if (f.purpose === 'evidence') {
     const k = await env.DB.prepare('SELECT 1 FROM strikes WHERE evidence_file_id = ? AND staff_id = ?').bind(f.id, u.id).first();
     return !!k;

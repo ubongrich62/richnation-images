@@ -595,7 +595,9 @@ export async function saveSettings(request, env, ctx) {
     if (key !== 'company_name' && key !== 'weekly_report_due_day' && !/^[\d:]+$/.test(v)) throw bad(`Setting ${key} is invalid.`);
     if (key.endsWith('_kobo') && Number(v) < 0) throw bad(`Setting ${key} is invalid.`);
     if (key === 'payout_day' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 28)) throw bad('The payday must be a day from 1 to 28 (or 0 for no payday).');
-    if ((key === 'withdraw_anytime' || key === 'celebrate_team') && !['0', '1'].includes(v)) throw bad(`Setting ${key} is invalid.`);
+    if (['withdraw_anytime', 'celebrate_team', 'loans_enabled', 'expenses_enabled'].includes(key) && !['0', '1'].includes(v)) throw bad(`Setting ${key} is invalid.`);
+    if (key === 'loan_max_months' && !(Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 24)) throw bad('Loans can be paid back over 1 to 24 months.');
+    if (key === 'loan_min_service_days' && !(Number(v) >= 0 && Number(v) <= 730)) throw bad('Days worked before a loan must be from 0 to 730.');
     if (key === 'auto_pay' && !['0', '1'].includes(v)) throw bad('Setting auto_pay is invalid.');
     if ((key === 'auto_pay' || key === 'auto_pay_daily_limit_kobo') && String(current[key]) !== v) {
       if (ctx.user.role !== 'super_admin') throw forbidden('Only the Super Admin can change automatic payments.');

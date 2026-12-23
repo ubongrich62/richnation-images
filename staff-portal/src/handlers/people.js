@@ -1,6 +1,7 @@
 // Leave & permission, attendance, tasks, performance score, appraisals.
 import { placeOf } from './activity.js';
 import { enterWorkPayment } from './wallet.js';
+import { kpiScore } from './kpis.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, auditStmt, audit,
   notify, getSettings, lagosToday, lagosNow, weekdaysBetween, staffIdsWithRoles,
@@ -271,17 +272,21 @@ export async function computePerformance(env, staffId, month) {
   const attended = att?.days || 0;
   const lateDays = att?.late || 0;
   const attendance = expectedDays ? Math.min(Math.max(attended - lateDays * 0.5, 0) / expectedDays, 1) : 1;
-  let score = submission * 25 + quality * 30 + taskScore * 25 + attendance * 20;
+  // With KPI targets for the month, they count for 25 points and the other parts are scaled down.
+  const kpi = await kpiScore(env, staffId, month);
+  const W = kpi ? { submission: 20, quality: 20, tasks: 20, attendance: 15, kpi: 25 } : { submission: 25, quality: 30, tasks: 25, attendance: 20, kpi: 0 };
+  let score = submission * W.submission + quality * W.quality + taskScore * W.tasks + attendance * W.attendance + (kpi ? kpi.value * W.kpi : 0);
   const strikePenalty = Math.min(strikes.n * 10, 30);
   score = Math.max(Math.round(score - strikePenalty), 0);
   const grade = score >= 90 ? ['Excellent', 1.5] : score >= 75 ? ['Very good', 1.2] : score >= 60 ? ['Good', 1.0] : score >= 40 ? ['Needs improvement', 0.5] : ['Poor', 0];
   return {
     month, score, grade: grade[0], bonus_multiplier: grade[1],
     parts: {
-      submission: { score: Math.round(submission * 25), max: 25, detail: `${onTime} of ${expectedDays} daily reports on time` },
-      quality: { score: Math.round(quality * 30), max: 30, detail: rated.length ? `Average ${(quality * 5).toFixed(1)}/5 from ${rated.length} rated report(s)` : 'No rated reports yet' },
-      tasks: { score: Math.round(taskScore * 25), max: 25, detail: due ? `${doneOnTime} of ${due} tasks done on time` : 'No tasks due' },
-      attendance: { score: Math.round(attendance * 20), max: 20, detail: `${attended} day(s) clocked in, ${lateDays} late` },
+      submission: { score: Math.round(submission * W.submission), max: W.submission, detail: `${onTime} of ${expectedDays} daily reports on time` },
+      quality: { score: Math.round(quality * W.quality), max: W.quality, detail: rated.length ? `Average ${(quality * 5).toFixed(1)}/5 from ${rated.length} rated report(s)` : 'No rated reports yet' },
+      tasks: { score: Math.round(taskScore * W.tasks), max: W.tasks, detail: due ? `${doneOnTime} of ${due} tasks done on time` : 'No tasks due' },
+      attendance: { score: Math.round(attendance * W.attendance), max: W.attendance, detail: `${attended} day(s) clocked in, ${lateDays} late` },
+      ...(kpi ? { kpi: { score: Math.round(kpi.value * W.kpi), max: W.kpi, detail: `${kpi.met} of ${kpi.count} target(s) reached (${Math.round(kpi.value * 100)}% overall)` } } : {}),
       strikes: { penalty: strikePenalty, detail: `${strikes.n} active strike(s)` },
     },
   };

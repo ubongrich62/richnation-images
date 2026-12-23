@@ -834,6 +834,107 @@ console.log('Payslips, ID card, celebrations');
   x = await call(A, 'GET', `/api/admin/staff/${adaId}/payslips`); ok(x.s === 403 || x.s === 401, 'staff cannot open other payslips', x.s);
   x = await call(A, 'POST', `/api/admin/staff/${adaId}/id-card`); ok(x.s === 403 || x.s === 401, 'staff cannot reissue cards', x.s);
 }
+console.log('Advances & loans, expenses, training, KPI targets');
+{
+  const sh3 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  // The last Stage 2 checks locked Ada again on purpose (refused pages); she unlocks with her authenticator code.
+  sh3("UPDATE staff SET must_change_password = 0, temp_password = NULL, can_see_naira = 1 WHERE email = 'ada@test.local'"); // amounts below are typed in Naira
+  await secureLogin(A);
+  const me0 = (await call(A, 'GET', '/api/me')).j;
+  const adaU = me0.user || me0;
+  const adaId = adaU.id;
+  const month = today.slice(0, 7);
+  const wal = async () => (await call(A, 'GET', '/api/wallet')).j;
+  // ---- advances and loans ----
+  let x = await call(A, 'GET', '/api/me/loans'); ok(x.s === 200 && x.j.not_eligible === '' && x.j.rules.max_months === 3, 'staff see the loan rules', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '300000', months: 3, reason: 'School fees for my children' }); ok(x.s === 400 && /most you can ask/.test(x.j.error), 'more than the limit is refused', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '30000', months: 3, reason: 'short' }); ok(x.s === 400, 'a reason is needed', x.s);
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '30000', months: 3, reason: 'School fees for my children' }); ok(x.s === 200, 'staff ask for a loan', JSON.stringify(x.j));
+  const loanId = x.j.id;
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Another request please' }); ok(x.s === 400, 'only one request at a time', x.s);
+  x = await call(M, 'GET', '/api/admin/loans'); ok(x.s === 403, 'people who cannot approve money do not see loans', x.s);
+  x = await call(F, 'GET', '/api/admin/loans'); ok(x.s === 200 && x.j.items.some((l) => l.id === loanId && l.monthly_kobo === 1000000), 'Finance sees the request', JSON.stringify(x.j).slice(0, 200));
+  const w0 = await wal();
+  x = await call(F, 'POST', `/api/admin/loans/${loanId}/decide`, { approve: false }); ok(x.s === 400, 'declining needs a reason', x.s);
+  x = await call(F, 'POST', `/api/admin/loans/${loanId}/decide`, { approve: true }); ok(x.s === 200 && x.j.status === 'active', 'Finance approves the loan', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/admin/loans/${loanId}/decide`, { approve: true }); ok(x.s === 400, 'it cannot be approved twice', x.s);
+  let w1 = await wal(); ok(w1.balance_kobo - w0.balance_kobo === 3000000, 'the loan is paid into the Wallet', w1.balance_kobo - w0.balance_kobo);
+  x = await call(A, 'GET', '/api/me/loans'); let L = x.j.items.find((l) => l.id === loanId);
+  ok(L.status === 'active' && L.due_now_kobo === 0 && L.remaining_kobo === 3000000, 'repayments start next month', JSON.stringify(L));
+  // Pretend the first repayment month has come, then release a salary: the repayment comes out of it.
+  sh3(`UPDATE loans SET first_month = '${month}' WHERE id = ${loanId}`);
+  x = await call(F, 'POST', '/api/admin/payments', { category: 'salary', period: 'Loan test', items: [{ staff_id: adaId, amount: '20000' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  w1 = await wal();
+  x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [adaId] }); ok(x.s === 200 && x.j.released[0]?.amount_kobo === 1000000, 'the monthly repayment comes out of the salary first', JSON.stringify(x.j));
+  let w2 = await wal(); ok(w2.balance_kobo - w1.balance_kobo === 1000000 && w2.ledger.some((l) => l.kind === 'loan_repayment' && l.account === 'salary' && l.amount_kobo === -1000000), 'the rest of the salary reaches the Wallet', w2.balance_kobo - w1.balance_kobo);
+  x = await call(A, 'GET', '/api/me/loans'); L = x.j.items.find((l) => l.id === loanId); ok(L.repaid_kobo === 1000000 && L.due_now_kobo === 0, 'one month is paid back', JSON.stringify(L));
+  x = await call(F, 'POST', '/api/admin/payments', { category: 'salary', period: 'Loan test 2', items: [{ staff_id: adaId, amount: '5000' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [adaId] }); ok(x.j.released[0]?.amount_kobo === 500000, 'nothing more is taken in the same month', JSON.stringify(x.j));
+  x = await call(A, 'POST', `/api/me/loans/${loanId}/repay`, { amount: '5000' }); ok(x.s === 200 && x.j.taken_kobo === 500000, 'staff pay part back early', JSON.stringify(x.j));
+  x = await call(A, 'POST', `/api/me/loans/${loanId}/repay`, { all: true }); ok(x.s === 200 && x.j.remaining_kobo === 0, 'staff pay back the rest', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/me/loans'); ok(x.j.items.find((l) => l.id === loanId).status === 'repaid' && x.j.not_eligible === '', 'the loan is marked paid back', JSON.stringify(x.j.items[0]));
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => /fully paid back/.test(n.title)), 'staff are told when it is paid back');
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); const adv = x.j.id; ok(x.s === 200, 'staff ask for an advance');
+  x = await call(F, 'POST', `/api/admin/loans/${adv}/decide`, { approve: false, note: 'Please wait until next month.' }); ok(x.s === 200 && x.j.status === 'rejected', 'an advance can be declined with a reason');
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); const adv2 = x.j.id;
+  x = await call(A, 'POST', `/api/me/loans/${adv2}/cancel`); ok(x.s === 200, 'staff can cancel a waiting request');
+  // ---- expense claims ----
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'receipt.png'); fd.append('purpose', 'receipt');
+  x = await call(A, 'POST', '/api/files', fd); ok(x.s === 200, 'staff upload a receipt photo', JSON.stringify(x.j)); const rec = x.j.file.id;
+  const claim = { category: 'transport', spent_on: today, amount: '2500', description: 'Taxi to deliver orders' };
+  x = await call(A, 'POST', '/api/me/expenses', claim); ok(x.s === 400 && /receipt/.test(x.j.error), 'a receipt is required', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/me/expenses', { ...claim, receipt_file_id: rec, spent_on: '2099-01-01' }); ok(x.s === 400, 'a future date is refused', x.s);
+  x = await call(A, 'POST', '/api/me/expenses', { ...claim, receipt_file_id: rec }); ok(x.s === 200, 'staff claim an expense', JSON.stringify(x.j)); const exp = x.j.id;
+  x = await call(A, 'POST', '/api/me/expenses', { ...claim, receipt_file_id: rec }); ok(x.s === 400, 'the same receipt cannot be used twice', x.s);
+  x = await call(M, 'GET', '/api/admin/expenses'); ok(x.s === 403, 'people who cannot approve money do not see claims', x.s);
+  x = await call(F, 'GET', '/api/admin/expenses'); ok(x.j.items.some((e) => e.id === exp), 'Finance sees the claim');
+  x = await call(F, 'GET', `/api/files/${rec}/link`); ok(x.s === 200 && x.j.url, 'Finance can open the receipt', x.s);
+  const w3 = await wal();
+  x = await call(F, 'POST', `/api/admin/expenses/${exp}/decide`, { approve: true }); ok(x.s === 200, 'Finance approves the claim', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/admin/expenses/${exp}/decide`, { approve: true }); ok(x.s === 400, 'a claim is paid once only', x.s);
+  ok((await wal()).balance_kobo - w3.balance_kobo === 250000, 'the claim is paid into the Wallet');
+  // ---- payslip shows deductions, the loan and the refund ----
+  const ph = { authorization: 'Bearer dev:' + A, 'x-portal': 'staff', 'x-device': dev(A) }; if (MFA[A]) ph['x-mfa'] = MFA[A];
+  const slip = Buffer.from(await (await fetch(B + '/api/me/payslip?month=' + month, { headers: ph })).arrayBuffer()).toString('latin1');
+  ok(slip.includes('(Total deductions)') && slip.includes('(Salary advance or loan paid to your Wallet)') && slip.includes('(Expenses paid back to your Wallet)'), 'the payslip shows repayments as deductions, the loan and the refund');
+  // ---- training ----
+  x = await call(F, 'POST', '/api/admin/trainings', { title: 'Welcome', content_html: '<p>Hello there, welcome to the team.</p>' }); ok(x.s === 403, 'Finance cannot publish training', x.s);
+  x = await call(M, 'POST', '/api/admin/trainings', { title: 'Welcome guide', content_html: '<p>Hi</p>' }); ok(x.s === 400, 'a document needs content or a file', x.s);
+  x = await call(M, 'POST', '/api/admin/trainings', { title: 'Welcome guide', summary: 'Your first week', content_html: '<p>Welcome to RichNation. Clock in by 8:00 and send your daily report.</p><script>alert(1)</script>' }); ok(x.s === 200, 'Management publish a training document', JSON.stringify(x.j));
+  const tr = x.j.id;
+  x = await call(A, 'GET', '/api/me/trainings'); ok(x.j.to_read >= 1 && x.j.items.some((t) => t.id === tr && !t.read_at), 'staff see it as to read');
+  x = await call(A, 'GET', '/api/me/trainings/' + tr); ok(x.s === 200 && !x.j.training.content_html.includes('<script'), 'the content is cleaned', x.j.training?.content_html);
+  x = await call(A, 'POST', `/api/me/trainings/${tr}/read`); ok(x.s === 200, 'staff confirm they read it');
+  x = await call(A, 'GET', '/api/me/trainings'); ok(x.j.items.find((t) => t.id === tr).read_at, 'it is marked as read');
+  x = await call(M, 'GET', `/api/admin/trainings/${tr}/readers`); ok(x.j.items.some((p) => p.id === adaId && p.read_at) && x.j.items.some((p) => !p.read_at), 'Management see who has and has not read it');
+  x = await call(M, 'POST', `/api/admin/trainings/${tr}/remind`); ok(x.s === 200 && x.j.reminded >= 1, 'Management remind those who have not read it', JSON.stringify(x.j));
+  x = await call(M, 'PUT', '/api/admin/trainings/' + tr, { title: 'Welcome guide', summary: 'Your first week', content_html: '<p>Welcome to RichNation. Clock in by 8:30 now and send your daily report.</p>', reread: true }); ok(x.s === 200, 'Management update it and ask for a new read');
+  x = await call(A, 'GET', '/api/me/trainings'); ok(!x.j.items.find((t) => t.id === tr).read_at, 'staff must read it again');
+  const dep = (await call(O, 'GET', '/api/departments')).j.departments.find((d) => d.id !== adaU.department_id);
+  x = await call(M, 'POST', '/api/admin/trainings', { title: 'Warehouse safety', content_html: '<p>Wear your safety boots in the warehouse at all times.</p>', department_id: dep.id }); const tr2 = x.j.id;
+  x = await call(A, 'GET', '/api/me/trainings'); ok(!x.j.items.some((t) => t.id === tr2), 'a document for another department is not shown');
+  x = await call(M, 'PUT', '/api/admin/trainings/' + tr, { archived: true }); x = await call(A, 'GET', '/api/me/trainings'); ok(!x.j.items.some((t) => t.id === tr), 'an archived document is hidden');
+  // ---- KPI targets ----
+  x = await call(F, 'POST', '/api/admin/kpis', { staff_ids: [adaId], month, title: 'New customers', target: 20 }); ok(x.s === 403, 'Finance cannot set targets', x.s);
+  x = await call(O, 'POST', '/api/admin/kpis', { staff_ids: [adaId], month: '2020-01', title: 'New customers', target: 20 }); ok(x.s === 400, 'targets cannot be set for past months', x.s);
+  x = await call(O, 'POST', '/api/admin/kpis', { staff_ids: [adaId], month, title: 'New customers', unit: 'customers', target: 20, reward: '10000' }); ok(x.s === 200, 'Management set a target with performance pay', JSON.stringify(x.j));
+  const k1 = x.j.ids[0];
+  x = await call(O, 'POST', '/api/admin/kpis', { staff_ids: [adaId], month, title: 'Orders delivered', target: 10, weight: 2 }); const k2 = x.j.ids[0];
+  x = await call(A, 'GET', '/api/me/kpis'); ok(x.j.items.length === 2 && x.j.score === 0, 'staff see their targets', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'PUT', '/api/me/kpis/' + k1, { actual: 10, note: 'Halfway there' }); ok(x.s === 200, 'staff update their progress');
+  x = await call(A, 'GET', '/api/me/kpis'); ok(x.j.items.find((k) => k.id === k1).achievement === 50, 'progress is shown as a percentage');
+  x = await call(A, 'GET', '/api/performance'); ok(x.j.performance.parts.kpi && x.j.performance.parts.kpi.max === 25, 'targets count in the performance score', JSON.stringify(x.j.performance.parts.kpi));
+  x = await call(O, 'POST', `/api/admin/kpis/${k1}/close`, { actual: 15 }); ok(x.s === 200 && x.j.achievement === 75 && x.j.pay_kobo === 750000 && x.j.payment_id, 'closing pays in proportion, through payment approval', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/payments?status=pending'); ok(x.j.items.some((p) => p.id && p.source === 'kpi:' + k1 && p.category === 'performance' && p.amount_kobo === 750000), 'the performance pay waits for approval');
+  x = await call(A, 'PUT', '/api/me/kpis/' + k1, { actual: 20 }); ok(x.s === 400, 'a closed target cannot be changed by staff', x.s);
+  x = await call(O, 'DELETE', '/api/admin/kpis/' + k2); ok(x.s === 200, 'an open target can be deleted');
+  x = await call(O, 'PUT', '/api/admin/settings', { loan_max_months: '40' }); ok(x.s === 400, 'loan months are checked', x.s);
+  x = await call(O, 'PUT', '/api/admin/settings', { loans_enabled: '0' }); x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); ok(x.s === 400 && /switched off/.test(x.j.error), 'Management can switch loans off', JSON.stringify(x.j));
+  await call(O, 'PUT', '/api/admin/settings', { loans_enabled: '1' });
+}
 console.log('Monthly summary');
 {
   const month = today.slice(0, 7);

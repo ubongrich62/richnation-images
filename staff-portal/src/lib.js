@@ -243,7 +243,12 @@ export const DEFAULT_SETTINGS = {
   require_app: '1', // 1 = everyone must install the app and turn on notifications
   payout_day: '20', // monthly payday (1–28); balances that reached the minimum are paid out that day. 0 = no payday
   withdraw_anytime: '1', // 1 = staff may also request a withdrawal between paydays
-  celebrate_team: '1', // 1 = everyone sees today's birthdays and work anniversaries on their dashboard
+  celebrate_team: '1',
+  loans_enabled: '1', // 1 = staff can ask for a salary advance or a loan
+  loan_max_kobo: '20000000', // ₦200,000 at most for one advance or loan
+  loan_max_months: '3', // a loan is paid back over at most this many months
+  loan_min_service_days: '30', // staff must have worked here this long first
+  expenses_enabled: '1', // 1 = staff can claim back money they spent for work // 1 = everyone sees today's birthdays and work anniversaries on their dashboard
 };
 
 export async function getSettings(env) {

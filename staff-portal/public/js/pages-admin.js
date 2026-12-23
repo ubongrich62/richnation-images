@@ -12,6 +12,7 @@ import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
 import { suggestPanel, attachJobHelper } from './pages-comms.js';
 import { staffPayslipsModal, reissueCard, celebrationsBlock } from './pages-extra.js';
+import { loansAdmin, expensesAdmin, trainingAdmin, kpisAdmin } from './pages-stage3.js';
 
 const go = (hash) => (location.hash = hash);
 const me = () => state.me.user;
@@ -934,11 +935,17 @@ async function settingsAdmin() {
         { name: 'leave_paternity_days', label: 'Paternity leave days', type: 'number', value: s.leave_paternity_days }] },
       { name: 'leave_study_days', label: 'Study leave days', type: 'number', value: s.leave_study_days },
       { name: 'celebrate_team', label: 'Show everyone today’s birthdays and work anniversaries on their dashboard', type: 'checkbox', value: s.celebrate_team !== '0' },
+      { name: 'loans_enabled', label: 'Staff can ask for a salary advance or a loan', type: 'checkbox', value: s.loans_enabled !== '0' },
+      { type: 'row', fields: [
+        { name: 'loan_max', label: 'Most for one advance or loan (₦)', type: 'number', value: Number(s.loan_max_kobo) / 100 },
+        { name: 'loan_max_months', label: 'Loans paid back over at most (months)', type: 'number', value: s.loan_max_months }] },
+      { name: 'loan_min_service_days', label: 'Days a person must have worked before asking for an advance or loan', type: 'number', value: s.loan_min_service_days },
+      { name: 'expenses_enabled', label: 'Staff can claim back money they spent for work (with a receipt photo)', type: 'checkbox', value: s.expenses_enabled !== '0' },
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
-      delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval;
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', loans_enabled: v.loans_enabled ? '1' : '0', expenses_enabled: v.expenses_enabled ? '1' : '0', loan_max_kobo: Math.round(Number(v.loan_max) * 100), withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
+      delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval; delete body.loan_max;
       const payChanged = String(body.payout_day) !== String(s.payout_day) || (body.withdraw_anytime ? '1' : '0') !== String(s.withdraw_anytime)
         || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo);
       if (payChanged) { body.message = await askPayMessage('You changed pay rules', 'all staff'); if (!body.message) return; }
@@ -996,6 +1003,10 @@ export const adminRoutes = [
   ['/admin/reports', reportsQueue],
   ['/admin/reports/:id', reviewPage],
   ['/admin/payments', paymentsPage],
+  ['/admin/loans', loansAdmin],
+  ['/admin/expenses', expensesAdmin],
+  ['/admin/training', trainingAdmin],
+  ['/admin/kpis', kpisAdmin],
   ['/admin/withdrawals', withdrawalsPage],
   ['/admin/discipline', disciplinePage],
   ['/admin/leave', leaveAdmin],

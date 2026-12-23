@@ -6,6 +6,7 @@ import {
 import { requirePin } from './security.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
 import { currencyCode, currentRates, toKobo, moneyFor, canSeeNairaFor, fxForUser } from './fx.js';
+import { collectRepayment } from './loans.js';
 
 const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
@@ -57,6 +58,7 @@ export async function runPayday(env, { force = false, by = null } = {}) {
   ).all();
   const out = { ran: true, paid: [], carried: [] };
   for (const u of people) {
+    await collectRepayment(env, u.id, 'wallet', by); // a salary advance or loan due this month is paid back first
     const bal = await balanceOf(env, u.id);
     if (bal <= 0) continue;
     const amount = Math.max(0, bal - (await earnedInMonth(env, u.id, month)));
@@ -127,6 +129,7 @@ export async function requestWithdrawal(request, env, ctx) {
   if (!u.bank_account_no || !u.bank_name) throw bad('Please add your bank details in your profile first (HR must approve them).');
   await requirePin(env, ctx, request);
   const b = await readJson(request);
+  await collectRepayment(env, u.id, 'wallet', u.id); // what is due on an advance or loan is paid back first
   const bal = await balanceOf(env, u.id);
   // Staff may type the amount in their own currency; it is converted to Naira at today's rate.
   // "all" withdraws the whole balance (no rounding left over).
@@ -634,6 +637,7 @@ export async function releaseSalary(request, env, ctx) {
   const released = [], skippedSelf = ids.includes(ctx.user.id);
   for (const sid of ids) {
     if (sid === ctx.user.id) continue;
+    await collectRepayment(env, sid, 'salary', ctx.user.id); // an advance or loan due this month comes out of the salary first
     const amount = await salaryBalanceOf(env, sid);
     if (amount <= 0) continue;
     // Both rows only go in if the Salary account still holds this amount (so it cannot be released twice).

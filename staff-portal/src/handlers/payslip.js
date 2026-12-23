@@ -21,20 +21,25 @@ async function payslipData(env, staffId, month) {
   const u = await env.DB.prepare(`SELECT s.*, d.name AS department_name FROM staff s LEFT JOIN departments d ON d.id = s.department_id WHERE s.id = ? AND s.deleted_at IS NULL`).bind(staffId).first();
   if (!u) throw notFound('Staff member not found.');
   const end = monthEndUtc(month);
-  const [earn, released, withdrawn, wallet, salary] = await env.DB.batch([
+  const [earn, released, withdrawn, wallet, salary, ded, other] = await env.DB.batch([
     env.DB.prepare(`SELECT l.amount_kobo, l.description, l.created_at, l.account, p.category, p.note FROM ledger l LEFT JOIN payments p ON l.ref_type = 'payment' AND p.id = l.ref_id
       WHERE l.staff_id = ? AND l.kind = 'payment' AND strftime('%Y-%m', datetime(l.created_at, '+1 hour')) = ? ORDER BY l.id`).bind(staffId, month),
     env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND kind = 'salary_release' AND account = 'wallet' AND ${LAGOS_MONTH} = ?`).bind(staffId, month),
     env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS k, COUNT(*) AS n FROM withdrawals WHERE staff_id = ? AND status = 'paid' AND strftime('%Y-%m', datetime(paid_at, '+1 hour')) = ?`).bind(staffId, month),
     env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND account = 'wallet' AND created_at <= ?").bind(staffId, end),
     env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND account = 'salary' AND created_at <= ?").bind(staffId, end),
+    env.DB.prepare(`SELECT amount_kobo, description, created_at FROM ledger WHERE staff_id = ? AND kind = 'loan_repayment' AND ${LAGOS_MONTH} = ? ORDER BY id`).bind(staffId, month),
+    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN kind = 'loan' THEN amount_kobo END),0) AS lent, COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount_kobo END),0) AS refunded
+      FROM ledger WHERE staff_id = ? AND kind IN ('loan','expense') AND ${LAGOS_MONTH} = ?`).bind(staffId, month),
   ]);
   const rows = earn.results.map((r) => ({
     date: r.created_at, amount_kobo: r.amount_kobo,
     text: [CATEGORY[r.category] || r.description || 'Payment', r.note].filter(Boolean).join(' - '),
   }));
   const gross = rows.reduce((a, r) => a + r.amount_kobo, 0);
-  return { u, month, rows, gross, deductions: 0, net: gross, released: released.results[0].k, withdrawn: withdrawn.results[0].k, withdrawals: withdrawn.results[0].n, wallet_end: wallet.results[0].k, salary_end: salary.results[0].k };
+  const dedRows = ded.results.map((r) => ({ date: r.created_at, amount_kobo: -r.amount_kobo, text: r.description }));
+  const deductions = dedRows.reduce((a, r) => a + r.amount_kobo, 0);
+  return { u, month, rows, gross, dedRows, deductions, net: gross - deductions, lent: other.results[0].lent, refunded: other.results[0].refunded, released: released.results[0].k, withdrawn: withdrawn.results[0].k, withdrawals: withdrawn.results[0].n, wallet_end: wallet.results[0].k, salary_end: salary.results[0].k };
 }
 
 // Staff who may not see Naira get their own currency at today's rate (pay itself is always in Naira).
@@ -81,9 +86,21 @@ export function renderPayslip(d, cur, company = 'RichNation Global Ltd') {
   pdf.text(R - 10, y + 4, money(d.gross), { size: 10, bold: true, align: 'right' });
   y += 26;
   head('Deductions');
-  pdf.text(L + 10, y, 'No deductions this month.', { size: 9.5, color: MUTED });
-  pdf.text(R - 10, y, money(d.deductions), { size: 9.5, align: 'right' });
-  y += 26;
+  if (!d.dedRows.length) { pdf.text(L + 10, y, 'No deductions this month.', { size: 9.5, color: MUTED }); pdf.text(R - 10, y, money(0), { size: 9.5, align: 'right' }); y += 26; }
+  else {
+    for (const r of d.dedRows) {
+      if (y > 700) { pdf.newPage(); y = 50; head('Deductions (continued)'); }
+      pdf.text(L + 10, y, dateText(r.date), { size: 9, color: MUTED });
+      pdf.text(L + 90, y, r.text, { size: 9.5, maxWidth: 300 });
+      pdf.text(R - 10, y, '-' + money(r.amount_kobo), { size: 9.5, align: 'right' });
+      pdf.line(L, y + 7, R, y + 7, '#EEEEEE');
+      y += 20;
+    }
+    pdf.text(L + 10, y + 4, 'Total deductions', { size: 10, bold: true });
+    pdf.text(R - 10, y + 4, '-' + money(d.deductions), { size: 10, bold: true, align: 'right' });
+    y += 26;
+  }
+  if (y > 680) { pdf.newPage(); y = 50; }
   // Net pay
   pdf.box(L, y, R - L, 44, BLACK);
   pdf.box(L, y, 6, 44, ORANGE);
@@ -95,6 +112,8 @@ export function renderPayslip(d, cur, company = 'RichNation Global Ltd') {
   y += 16;
   const mv = [
     ['Salary released to your Wallet', money(d.released)],
+    ...(d.lent ? [['Salary advance or loan paid to your Wallet', money(d.lent)]] : []),
+    ...(d.refunded ? [['Expenses paid back to your Wallet', money(d.refunded)]] : []),
     [`Withdrawn to your bank (${d.withdrawals})`, money(d.withdrawn)],
     ['Wallet balance at the end of the month', money(d.wallet_end)],
     ['Salary account balance at the end of the month', money(d.salary_end)],

@@ -69,6 +69,8 @@ export async function deleteStaff(request, env, ctx) {
     run('DELETE FROM guarantors WHERE staff_id = ?', id),
     run('DELETE FROM files WHERE owner_id = ?', id),
     run('DELETE FROM celebrations WHERE staff_id = ?', id),
+    run('DELETE FROM training_reads WHERE staff_id = ?', id),
+    run("DELETE FROM kpis WHERE staff_id = ? AND status = 'open'", id),
     run('UPDATE staff SET line_manager_id = NULL WHERE line_manager_id = ?', id),
     // The row stays only for the money records. Nothing personal is kept, and the login no longer matches it.
     run(`UPDATE staff SET full_name = ?, email = ?, uid = NULL, status = 'exited', deleted_at = datetime('now'),

@@ -22,6 +22,9 @@ import * as summary from './handlers/summary.js';
 import * as payslip from './handlers/payslip.js';
 import * as idcard from './handlers/idcard.js';
 import * as celebrations from './handlers/celebrations.js';
+import * as loans from './handlers/loans.js';
+import * as training from './handlers/training.js';
+import * as kpis from './handlers/kpis.js';
 import * as guarantors from './handlers/guarantors.js';
 import { noteForbidden } from './guard.js';
 import * as release from './release.js';
@@ -94,6 +97,32 @@ const R = [
   ['GET', '/api/me/id-card', idcard.myIdCard],
   ['POST', '/api/admin/staff/:id/id-card', idcard.reissueIdCard],
   ['GET', '/api/celebrations', celebrations.celebrations],
+  ['GET', '/api/me/loans', loans.myLoans],
+  ['POST', '/api/me/loans', loans.requestLoan],
+  ['POST', '/api/me/loans/:id/cancel', loans.cancelLoan],
+  ['POST', '/api/me/loans/:id/repay', loans.repayLoan],
+  ['GET', '/api/admin/loans', loans.listLoans],
+  ['POST', '/api/admin/loans/:id/decide', loans.decideLoan],
+  ['GET', '/api/me/expenses', loans.myExpenses],
+  ['POST', '/api/me/expenses', loans.claimExpense],
+  ['POST', '/api/me/expenses/:id/cancel', loans.cancelExpense],
+  ['GET', '/api/admin/expenses', loans.listExpenses],
+  ['POST', '/api/admin/expenses/:id/decide', loans.decideExpense],
+  ['GET', '/api/me/trainings', training.myTrainings],
+  ['GET', '/api/me/trainings/:id', training.myTraining],
+  ['POST', '/api/me/trainings/:id/read', training.confirmTraining],
+  ['GET', '/api/admin/trainings', training.listTrainings],
+  ['POST', '/api/admin/trainings', training.createTraining],
+  ['PUT', '/api/admin/trainings/:id', training.updateTraining],
+  ['GET', '/api/admin/trainings/:id/readers', training.trainingReaders],
+  ['POST', '/api/admin/trainings/:id/remind', training.remindTraining],
+  ['GET', '/api/me/kpis', kpis.myKpis],
+  ['PUT', '/api/me/kpis/:id', kpis.updateMyKpi],
+  ['GET', '/api/admin/kpis', kpis.listKpis],
+  ['POST', '/api/admin/kpis', kpis.createKpi],
+  ['PUT', '/api/admin/kpis/:id', kpis.updateKpi],
+  ['DELETE', '/api/admin/kpis/:id', kpis.deleteKpi],
+  ['POST', '/api/admin/kpis/:id/close', kpis.closeKpi],
   ['GET', '/api/admin/summary', summary.getSummary],
   ['POST', '/api/admin/summary/send', summary.sendSummaryNow],
   ['GET', '/api/admin/salary', wallet.salaryAccounts],
