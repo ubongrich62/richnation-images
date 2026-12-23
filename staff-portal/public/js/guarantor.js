@@ -20,7 +20,7 @@ async function call(method, path, body) {
   if (!res.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
   return j;
 }
-const logo = () => el('img', { class: 'g-logo', src: '/img/logo-full-dark.webp', alt: 'RichNation Global Ltd', width: 200, height: 110 });
+const logo = () => el('img', { class: 'g-logo', src: `/img/logo-full-${document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'}.webp`, alt: 'RichNation Global Ltd', width: 200, height: 110 });
 const message = (title, text) => app.replaceChildren(logo(), el('div', { class: 'card' }, el('h2', null, title), el('p', null, text)));
 
 async function upload(kind, blob, name) {

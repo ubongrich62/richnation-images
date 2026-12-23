@@ -68,6 +68,7 @@ export async function deleteStaff(request, env, ctx) {
     run('DELETE FROM device_seen WHERE staff_id = ?', id),
     run('DELETE FROM guarantors WHERE staff_id = ?', id),
     run('DELETE FROM files WHERE owner_id = ?', id),
+    run('DELETE FROM celebrations WHERE staff_id = ?', id),
     run('UPDATE staff SET line_manager_id = NULL WHERE line_manager_id = ?', id),
     // The row stays only for the money records. Nothing personal is kept, and the login no longer matches it.
     run(`UPDATE staff SET full_name = ?, email = ?, uid = NULL, status = 'exited', deleted_at = datetime('now'),
@@ -75,7 +76,7 @@ export async function deleteStaff(request, env, ctx) {
       bank_name = '', bank_code = '', bank_account_no = '', bank_account_name = '', bank_change_pending = NULL, paystack_recipient = NULL,
       totp_secret = NULL, temp_password = NULL, password_enc = NULL, chat_prefs = NULL, pin_hash = NULL,
       known_devices = '[]', known_countries = '[]', profile_data = '{}', staff_sign_data = NULL,
-      guarantor_due_at = NULL, guarantor_locked_at = NULL, sessions_valid_after = ? WHERE id = ?`,
+      guarantor_due_at = NULL, guarantor_locked_at = NULL, id_token = NULL, sessions_valid_after = ? WHERE id = ?`,
     `Former staff #${id}`, `removed-${id}@deleted.invalid`, Math.floor(Date.now() / 1000) + 1, id),
   );
   await D.batch(stmts);

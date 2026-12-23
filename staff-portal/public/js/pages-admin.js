@@ -11,6 +11,7 @@ import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
 import { ticketPage } from './pages-staff.js';
 import { suggestPanel, attachJobHelper } from './pages-comms.js';
+import { staffPayslipsModal, reissueCard, celebrationsBlock } from './pages-extra.js';
 
 const go = (hash) => (location.hash = hash);
 const me = () => state.me.user;
@@ -23,10 +24,11 @@ const staffOptions = (list, blank = '— Choose staff —') => [['', blank], ...
 
 // ---------------- overview ----------------
 async function overview() {
-  const o = await get('/api/admin/overview');
+  const [o, party] = await Promise.all([get('/api/admin/overview'), celebrationsBlock()]);
   const card = (label, value, sub, href, accent) => h('a', { href, class: 'stat' + (accent ? ' accent' : ''), style: { color: 'inherit', textDecoration: 'none' } },
     h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'sub' }, sub));
   return h('div', null, pageHead('Management overview', h('span', { class: 'muted' }, fmtDate(o.today)), nairaPeek(), hideMoneyButton()),
+    party,
     h('div', { class: 'grid grid-4' },
       card('Active staff', o.staff, `${o.clocked_in_today} clocked in · ${o.on_leave_today} on leave`, '#/admin/staff', true),
       card('Reports to review', o.pending_reports, 'Waiting for your decision', '#/admin/reports'),
@@ -209,6 +211,8 @@ async function staffDetail({ params }) {
     pageHead(`${s.full_name} · ${s.staff_no}`, h('a', { class: 'btn ghost', href: '#/admin/staff' }, icon('back'), 'All staff'),
       h('a', { class: 'btn secondary', href: `#/admin/reports?tab=approved&staff_id=${s.id}` }, 'Reports'),
       hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn secondary', onclick: () => ledgerModal(s) }, 'Wallet ledger') : null,
+      hasRole('super_admin', 'admin', 'hr', 'finance') ? h('button', { class: 'btn secondary', onclick: () => staffPayslipsModal(s) }, icon('file'), 'Payslips') : null,
+      canEdit && s.status !== 'invited' ? h('button', { class: 'btn secondary', onclick: () => reissueCard(s) }, icon('key'), 'New ID card') : null,
       hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null),
     bankReq && canEdit ? h('div', { class: 'alert warn' },
       h('strong', null, 'Bank details change request: '), `${bankReq.bank_name} · ${bankReq.bank_account_no} · ${bankReq.bank_account_name}. `,
@@ -929,10 +933,11 @@ async function settingsAdmin() {
         { name: 'leave_maternity_days', label: 'Maternity leave days', type: 'number', value: s.leave_maternity_days },
         { name: 'leave_paternity_days', label: 'Paternity leave days', type: 'number', value: s.leave_paternity_days }] },
       { name: 'leave_study_days', label: 'Study leave days', type: 'number', value: s.leave_study_days },
+      { name: 'celebrate_team', label: 'Show everyone today’s birthdays and work anniversaries on their dashboard', type: 'checkbox', value: s.celebrate_team !== '0' },
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
       delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval;
       const payChanged = String(body.payout_day) !== String(s.payout_day) || (body.withdraw_anytime ? '1' : '0') !== String(s.withdraw_anytime)
         || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo);

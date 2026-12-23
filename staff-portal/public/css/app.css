@@ -1191,3 +1191,57 @@ body.setup-lock { overflow: hidden; }
 .modal > .card-head { flex-wrap: nowrap; align-items: flex-start; }
 .modal > .card-head h2 { flex: 1; min-width: 0; }
 .modal > .card-head .icon-btn { flex: none; }
+
+/* ---------- Payslips ---------- */
+.payslip-list li.payslip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+.payslip-month { font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Digital staff ID card ---------- */
+.idcard { width: min(340px, 100%); margin: 16px auto; border-radius: 18px; overflow: hidden; background: #fff; color: #0B0B0B; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28); border: 1px solid rgba(0, 0, 0, 0.08); }
+.idc-top { background: #0B0B0B; padding: 14px 16px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 4px solid #FD5A02; }
+.idc-logo { height: 46px; width: auto; }
+.idc-kicker { color: #FD5A02; font-weight: 800; font-size: 0.7rem; letter-spacing: 1.5px; text-align: right; }
+.idc-body { padding: 18px 18px 10px; text-align: center; }
+.idc-photo { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; border: 4px solid #FD5A02; display: block; margin: 0 auto 10px; background: #FFF1E8; }
+.idc-initials { display: grid; place-items: center; font-size: 2.2rem; font-weight: 800; color: #FD5A02; }
+.idc-name { font-size: 1.3rem; font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+.idc-role { color: #FD5A02; font-weight: 700; margin-top: 2px; }
+.idc-dept { color: #555; font-size: 0.9rem; }
+.idc-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 10px; text-align: left; }
+.idc-facts div { background: #F6F3F0; border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.idc-facts span { display: block; font-size: 0.7rem; color: #666; text-transform: uppercase; letter-spacing: 0.4px; }
+.idc-facts b { font-size: 0.92rem; overflow-wrap: anywhere; }
+.idc-qr { width: 148px; margin: 4px auto 0; background: #fff; padding: 6px; border-radius: 10px; border: 1px solid #eee; }
+.idc-qr svg { width: 100%; height: auto; display: block; }
+.idc-scan { font-size: 0.78rem; color: #666; margin-top: 6px; }
+.idc-foot { background: #0B0B0B; color: #fff; text-align: center; font-size: 0.75rem; font-weight: 600; padding: 8px; letter-spacing: 0.5px; }
+.idcard.invalid { filter: grayscale(1); opacity: 0.75; }
+.idcard.invalid .idc-scan { color: #c0392b; font-weight: 700; }
+.idc-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 6px 0 12px; }
+@media print {
+  body * { visibility: hidden !important; }
+  .idcard, .idcard * { visibility: visible !important; }
+  .idcard { position: absolute; left: 0; top: 0; margin: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* ---------- Birthdays and work anniversaries ---------- */
+.celebrations { display: grid; gap: 12px; margin-bottom: 16px; }
+.celebrate-banner { position: relative; overflow: hidden; display: flex; gap: 14px; align-items: center; padding: 18px; border-radius: var(--radius); color: #fff;
+  background: linear-gradient(135deg, #0B0B0B 0%, #3a1704 55%, #FD5A02 140%); box-shadow: var(--shadow); }
+.celebrate-banner h3 { margin: 0 0 4px; color: #fff; }
+.celebrate-banner p { margin: 0; color: rgba(255, 255, 255, 0.88); }
+.celebrate-emoji { font-size: 2.4rem; line-height: 1; flex: none; }
+.celebrate-row { display: flex; align-items: center; gap: 10px; }
+.avatar.sm { width: 32px; height: 32px; font-size: 0.8rem; flex: none; overflow: hidden; }
+.confetti { position: absolute; inset: 0; pointer-events: none; }
+.confetti i { position: absolute; top: -12px; width: 7px; height: 12px; border-radius: 2px; opacity: 0.95; animation: confettiFall linear forwards; }
+@keyframes confettiFall { to { transform: translateY(220px) rotate(540deg); opacity: 0; } }
+
+/* ---------- Public ID check page ---------- */
+.verify-result { text-align: center; }
+.verify-mark { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto 8px; font-size: 2rem; font-weight: 800; color: #fff; }
+.verify-result.ok .verify-mark { background: #1f9d55; }
+.verify-result.bad .verify-mark { background: #c0392b; }
+.verify-photo { width: 120px; height: 120px; border-radius: 50%; object-fit: cover; border: 4px solid #FD5A02; display: block; margin: 8px auto; }
+.verify-name { font-size: 1.25rem; font-weight: 800; margin-bottom: 2px; }
+.idc-qr .qr { width: 100%; height: auto; border: 0; border-radius: 0; }

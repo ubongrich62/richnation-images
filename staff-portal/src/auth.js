@@ -74,7 +74,7 @@ const PRE_MFA = new Set(['GET /api/me', 'POST /api/mfa/setup', 'POST /api/mfa/ve
 // them to install it, turn on notifications and set up the authenticator; nothing else works until that is done.
 const DASHBOARD_ONLY = new Set(['POST /api/session', 'GET /api/dashboard', 'GET /api/me/guarantors', 'GET /api/fx', 'GET /api/look',
   'GET /api/notifications', 'POST /api/notifications/read', 'GET /api/unread', 'GET /api/inbox', 'POST /api/presence/ping',
-  'POST /api/push/subscribe', 'POST /api/push/unsubscribe', 'POST /api/push/test', 'PUT /api/me/currency']);
+  'POST /api/push/subscribe', 'POST /api/push/unsubscribe', 'POST /api/push/test', 'PUT /api/me/currency', 'GET /api/celebrations']);
 // While the account is paused for missing guarantors, only these work.
 const PAUSED_OK = new Set(['GET /api/me', 'POST /api/me/signout-all', 'POST /api/push/unsubscribe']);
 const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'POST /api/me/signout-all', 'POST /api/mfa/setup', 'POST /api/mfa/verify']);

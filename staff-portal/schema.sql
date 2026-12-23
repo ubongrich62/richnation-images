@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS staff (
   staff_sign_data TEXT,
   guarantor_due_at INTEGER,
   guarantor_locked_at TEXT,
-  deleted_at TEXT
+  deleted_at TEXT,
+  id_token TEXT                          -- random key in the ID card's QR code
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
@@ -552,3 +553,12 @@ CREATE TABLE IF NOT EXISTS guarantors (
 );
 CREATE INDEX IF NOT EXISTS idx_guarantors_token ON guarantors(token_hash);
 CREATE INDEX IF NOT EXISTS idx_guarantors_status ON guarantors(status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_id_token ON staff(id_token);
+CREATE TABLE IF NOT EXISTS celebrations (
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  kind TEXT NOT NULL,                    -- birthday | anniversary
+  year INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (staff_id, kind, year)
+);

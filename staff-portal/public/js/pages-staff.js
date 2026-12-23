@@ -6,10 +6,11 @@ import {
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, askPin, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
 import { profileForm } from './pages-profileform.js';
-import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
+import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { guarantorBox } from './countdown.js';
+import { payslipsPage, idCardPage, celebrationsBlock } from './pages-extra.js';
 import { bankFormModal } from './bankform.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
@@ -123,7 +124,7 @@ const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st',
 
 async function dashboard() {
   const u = user();
-  const [d, gu] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), refreshFx()]);
+  const [d, gu, party] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), refreshFx()]);
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -140,6 +141,7 @@ async function dashboard() {
         h('div', { class: 'muted' }, `${fmtDate(d.today)} · ${u.position_title || ROLE_LABEL[u.role]}${u.department_name ? ' · ' + u.department_name : ''}`)),
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
+    party,
     guarantorBox(gu),
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
     earningsPanel(d),
@@ -361,7 +363,7 @@ async function walletPage({ query } = {}) {
     salary ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),
       h('p', { class: 'salary-line' }, h('strong', null, fmt(salary.amount, salary.currency)), salary.currency !== 'NGN' ? h('span', { class: 'muted' }, ` · about ${moneyText(Math.round(salary.amount * (state.me.fx.rates[salary.currency] || 0) * 100), 'NGN')} at today’s rate`) : null),
       h('p', { class: 'small muted' }, salary.currency !== 'NGN' ? 'Your salary is set in ' + salary.currency + '. Each month it is converted at the rate on the day it is entered and paid into your Naira bank account.' : 'Paid into your Naira bank account.')) : null,
-    converterCard(),
+    h('div', { class: 'alert info', style: { marginTop: '16px' } }, icon('bank'), 'Your money is always converted by the bank and paid into your Naira bank account.'),
     h('h3', { style: { marginTop: '20px' } }, 'Withdrawals'),
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
@@ -694,6 +696,8 @@ export const staffRoutes = [
   ['/reports/:id', reportEditor],
   ['/tasks', tasksPage],
   ['/wallet', walletPage],
+  ['/payslips', payslipsPage],
+  ['/id-card', idCardPage],
   ['/performance', performancePage],
   ['/leave', leavePage],
   ['/attendance', attendancePage],

@@ -139,7 +139,7 @@ function blockedPage(message) {
   return authShell('Access not available', h('div', { class: 'alert danger' }, message), h('button', { class: 'btn block secondary', onclick: logout }, 'Log out'));
 }
 
-function qrSvg(text) {
+export function qrSvg(text) {
   const q = qrcode(0, 'M');
   q.addData(text);
   q.make();
@@ -270,6 +270,7 @@ function staffNav() {
     navLink('#/reports', 'report', 'My reports'),
     navLink('#/tasks', 'tasks', 'Tasks'),
     navLink('#/wallet', 'wallet', 'Wallet'),
+    navLink('#/payslips', 'file', 'Payslips'),
     navLink('#/performance', 'chart', 'Performance'),
     navLink('#/leave', 'leave', 'Leave & permission'),
     navLink('#/attendance', 'clock', 'Attendance'),
@@ -282,6 +283,7 @@ function staffNav() {
     navLink('#/feedback', 'star', 'Leave a review'),
     sec('Company'),
     navLink('#/profile', 'user', 'My profile'),
+    navLink('#/id-card', 'key', 'My ID card'),
     navLink('#/guarantors', 'users', 'My guarantors'),
     navLink('#/job', 'clipboard', 'Job description'),
     navLink('#/policy', 'book', 'Company policy'),

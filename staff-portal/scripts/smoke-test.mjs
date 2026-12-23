@@ -777,6 +777,63 @@ console.log('First login, guarantor deadline, bank name check, deleting staff');
   x = await call(O, 'GET', '/api/admin/staff/' + k.id); ok(x.s === 404, 'her staff page is gone', x.s);
   x = await call(O, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: 'Former staff #' + k.id }); ok(x.s === 404, 'she cannot be deleted twice', x.s);
 }
+console.log('Payslips, ID card, celebrations');
+{
+  const sh2 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const raw = async (who, path) => {
+    const hd = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff', 'x-device': dev(who) };
+    if (MFA[who]) hd['x-mfa'] = MFA[who];
+    const r = await fetch(B + path, { headers: hd });
+    return { s: r.status, type: r.headers.get('content-type') || '', text: Buffer.from(await r.arrayBuffer()).toString('latin1') };
+  };
+  // An earlier check locked Ada on purpose (too many refused pages). She unlocks with her authenticator code.
+  sh2("UPDATE staff SET must_change_password = 0, temp_password = NULL WHERE email = 'ada@test.local'");
+  await secureLogin(A);
+  const me = (await call(A, 'GET', '/api/me')).j;
+  const adaId = me.id || me.user?.id;
+  const month = today.slice(0, 7);
+  let x = await call(A, 'GET', '/api/me/payslips'); ok(x.s === 200 && x.j.items.some((p) => p.month === month && p.earned_kobo > 0), 'staff see their payslip months', JSON.stringify(x.j).slice(0, 200));
+  let p = await raw(A, '/api/me/payslip?month=' + month);
+  ok(p.s === 200 && p.type.includes('application/pdf') && p.text.startsWith('%PDF-1.4') && p.text.includes('%%EOF'), 'payslip is a PDF file', p.s + ' ' + p.type + ' ' + p.text.slice(0, 40));
+  ok(p.text.includes('(PAYSLIP)') && p.text.includes('(Ada Obi)') && p.text.includes('(Total earnings)') && p.text.includes('(NET PAY)'), 'payslip shows name, earnings and net pay');
+  const nairaOk = me.can_see_naira || me.settings?.can_see_naira;
+  ok(nairaOk ? /\(NGN [\d,]+\.\d\d\)/.test(p.text) : !/\(NGN [\d,]+\.\d\d\)/.test(p.text), 'staff payslip follows the Naira rule', nairaOk);
+  const pdfObjs = (p.text.match(/^\d+ 0 obj$/gm) || []).length;
+  const xrefCount = Number((p.text.match(/xref\n0 (\d+)/) || [])[1]);
+  ok(xrefCount === pdfObjs + 1, 'PDF index matches its contents', `${xrefCount} vs ${pdfObjs}`);
+  const off = Number((p.text.match(/startxref\n(\d+)/) || [])[1]); ok(off > 0 && p.text.slice(off, off + 4) === 'xref', 'PDF index position is right');
+  x = await call(A, 'GET', '/api/me/payslip?month=2099-01'); ok(x.s === 400, 'future month refused', x.s);
+  p = await raw(F, `/api/admin/staff/${adaId}/payslip?month=${month}`); ok(p.s === 200 && /\(NGN [\d,]+\.\d\d\)/.test(p.text), 'Finance downloads a payslip in Naira', p.s);
+  // ID card
+  x = await call(A, 'GET', '/api/me/id-card'); ok(x.s === 200 && /^\/verify\.html#t=[\w-]{20,}$/.test(x.j.verify_path) && x.j.full_name === 'Ada Obi', 'staff get an ID card with a QR link', JSON.stringify(x.j).slice(0, 200));
+  const t1 = x.j.verify_path.split('t=')[1];
+  x = await call(A, 'GET', '/api/me/id-card'); ok(x.j.verify_path.endsWith(t1), 'the card stays the same');
+  let v = await (await fetch(B + '/api/verify?t=' + t1)).json(); ok(v.valid === true && v.full_name === 'Ada Obi' && !('email' in v) && !('phone' in v), 'scanning shows a valid card, without private details', JSON.stringify(v));
+  v = await (await fetch(B + '/api/verify?t=nonsense-token-that-is-fake')).json(); ok(v.valid === false, 'an unknown card is not valid');
+  x = await call(O, 'POST', `/api/admin/staff/${adaId}/id-card`); ok(x.s === 200, 'owner issues a new card', x.s);
+  v = await (await fetch(B + '/api/verify?t=' + t1)).json(); ok(v.valid === false, 'the old card stops working');
+  x = await call(A, 'GET', '/api/me/id-card'); const t2 = x.j.verify_path.split('t=')[1]; ok(t2 && t2 !== t1, 'the staff member sees the new card');
+  sh2(`UPDATE staff SET status = 'exited' WHERE id = ${adaId}`);
+  v = await (await fetch(B + '/api/verify?t=' + t2)).json(); ok(v.valid === false && /no longer works/.test(v.reason) && !v.photo_url, 'a card of someone who left shows as not valid', JSON.stringify(v));
+  sh2(`UPDATE staff SET status = 'active' WHERE id = ${adaId}`);
+  // Birthday and work anniversary
+  const yrs = 3, joined = (Number(today.slice(0, 4)) - yrs) + today.slice(4);
+  sh2(`UPDATE staff SET profile_data = json_set(profile_data, '$.date_of_birth', '1995${today.slice(4)}'), date_joined = '${joined}' WHERE id = ${adaId}`);
+  x = await call(A, 'GET', '/api/celebrations');
+  ok(x.s === 200 && x.j.mine.some((g) => g.kind === 'birthday' && g.title.startsWith('Happy birthday, Ada')) && x.j.mine.some((g) => g.kind === 'anniversary' && g.years === yrs), 'staff see their own birthday and anniversary greeting', JSON.stringify(x.j));
+  await call(A, 'GET', '/api/celebrations');
+  const notes = ((await call(A, 'GET', '/api/notifications')).j.items || []).filter((n) => n.title.startsWith('Happy birthday, Ada'));
+  ok(notes.length === 1, 'the birthday message is sent once only', notes.length);
+  x = await call(M, 'GET', '/api/celebrations'); ok(x.j.team.some((e) => e.name === 'Ada Obi' && e.kind === 'birthday'), 'colleagues see who is celebrating', JSON.stringify(x.j.team));
+  x = await call(O, 'PUT', '/api/admin/settings', { celebrate_team: '0' }); ok(x.s === 200, 'Management can turn off the team box', JSON.stringify(x.j));
+  x = await call(M, 'GET', '/api/celebrations'); ok(x.j.team.length === 0, 'with it off, colleagues see nothing');
+  x = await call(A, 'GET', '/api/celebrations'); ok(x.j.mine.length === 2, 'the person still gets their own greeting');
+  await call(O, 'PUT', '/api/admin/settings', { celebrate_team: '1' });
+  x = await call(O, 'PUT', '/api/admin/settings', { celebrate_team: 'yes' }); ok(x.s === 400, 'a wrong value is refused', x.s);
+  // Last, because refused pages count towards Ada's automatic lock.
+  x = await call(A, 'GET', `/api/admin/staff/${adaId}/payslips`); ok(x.s === 403 || x.s === 401, 'staff cannot open other payslips', x.s);
+  x = await call(A, 'POST', `/api/admin/staff/${adaId}/id-card`); ok(x.s === 403 || x.s === 401, 'staff cannot reissue cards', x.s);
+}
 console.log('Monthly summary');
 {
   const month = today.slice(0, 7);

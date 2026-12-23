@@ -243,6 +243,7 @@ export const DEFAULT_SETTINGS = {
   require_app: '1', // 1 = everyone must install the app and turn on notifications
   payout_day: '20', // monthly payday (1–28); balances that reached the minimum are paid out that day. 0 = no payday
   withdraw_anytime: '1', // 1 = staff may also request a withdrawal between paydays
+  celebrate_team: '1', // 1 = everyone sees today's birthdays and work anniversaries on their dashboard
 };
 
 export async function getSettings(env) {

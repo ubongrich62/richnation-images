@@ -19,6 +19,9 @@ import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
 import * as staffdelete from './handlers/staffdelete.js';
 import * as summary from './handlers/summary.js';
+import * as payslip from './handlers/payslip.js';
+import * as idcard from './handlers/idcard.js';
+import * as celebrations from './handlers/celebrations.js';
 import * as guarantors from './handlers/guarantors.js';
 import { noteForbidden } from './guard.js';
 import * as release from './release.js';
@@ -84,6 +87,13 @@ const R = [
   ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
   ['GET', '/api/banks', wallet.listBanks],
   ['GET', '/api/banks/resolve', wallet.resolveBankAccount],
+  ['GET', '/api/me/payslips', payslip.myPayslips],
+  ['GET', '/api/me/payslip', payslip.myPayslipPdf],
+  ['GET', '/api/admin/staff/:id/payslips', payslip.staffPayslips],
+  ['GET', '/api/admin/staff/:id/payslip', payslip.staffPayslipPdf],
+  ['GET', '/api/me/id-card', idcard.myIdCard],
+  ['POST', '/api/admin/staff/:id/id-card', idcard.reissueIdCard],
+  ['GET', '/api/celebrations', celebrations.celebrations],
   ['GET', '/api/admin/summary', summary.getSummary],
   ['POST', '/api/admin/summary/send', summary.sendSummaryNow],
   ['GET', '/api/admin/salary', wallet.salaryAccounts],
@@ -236,6 +246,7 @@ const R = [
   ['POST', '/api/admin/guarantors/:id/decide', guarantors.decideGuarantor],
   ['GET', '/api/admin/guarantor-form', guarantors.getGuarantorForm],
   ['PUT', '/api/admin/guarantor-form', guarantors.saveGuarantorForm],
+  ['GET', '/api/verify', idcard.verifyCard, { public: true }],
   ['GET', '/api/health', () => json({ ok: true }), { public: true }],
   ['GET', '/api/version', release.version, { public: true }],
   ['POST', '/api/auth/failed', security.loginFailed, { public: true }],

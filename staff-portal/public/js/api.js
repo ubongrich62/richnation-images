@@ -298,6 +298,16 @@ export async function openFile(id) {
   if (r) window.open(CONFIG.API_BASE + r.url, '_blank', 'noopener');
 }
 
+// Downloads a file the server makes (such as a payslip PDF) with the person's login.
+export async function download(path, filename) {
+  const res = await api('GET', path, undefined, { raw: true });
+  if (!res.ok) { const j = await res.json().catch(() => ({})); throw new ApiError(j.error || 'Could not download the file.', res.status, j.code); }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 export async function fileUrl(id) {
   const r = await get(`/api/files/${id}/link`);
   return CONFIG.API_BASE + r.url;
