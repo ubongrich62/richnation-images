@@ -3,7 +3,7 @@ import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
 import { payoutPlan, resolveAccount, namesMatch, surnameOf } from './wallet.js';
 import { requirePin } from './security.js';
-import { fxForUser, SALARY_EDITORS, payNotice } from './fx.js';
+import { fxForUser, SALARY_EDITORS, payNotice, checkFixedSalary, currencyCode } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
@@ -105,6 +105,7 @@ export async function me(request, env, ctx) {
     settings: {
       company_name: settings.company_name,
       min_withdrawal_kobo: minWithdrawalFor(settings, u),
+      min_fixed_salary_kobo: Number(settings.min_fixed_salary_kobo ?? 8000000),
       work_start_time: settings.work_start_time,
       idle_logout_minutes: Number(settings.idle_logout_minutes) || 10,
       require_app: settings.require_app === '1',
@@ -121,7 +122,7 @@ export async function me(request, env, ctx) {
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
     can_approve_money: MANAGEMENT.includes(u.role) ? await canApproveMoney(env, u) : false,
     fx: await fxForUser(env, u),
-    salary: u.salary_amount ? { amount: u.salary_amount, currency: u.salary_currency } : null,
+    salary: u.salary_amount && (u.pay_type || 'fixed') === 'fixed' ? { amount: u.salary_amount, currency: u.salary_currency } : null,
     pay_type: u.pay_type || 'fixed',
   });
 }
@@ -470,20 +471,29 @@ export async function createStaff(request, env, ctx) {
       await audit(env, ctx, 'position.create', 'position', newPositionId, positionTitle);
     }
   }
+  // How they are paid is chosen when they are registered; a fixed salary needs its monthly amount.
+  const payType = oneOf(b.pay_type || 'fixed', ['fixed', 'performance'], 'Pay type');
+  let salaryAmount = null, salaryCurrency = 'NGN';
+  if (payType === 'fixed') {
+    salaryCurrency = currencyCode(b.salary_currency || 'NGN');
+    salaryAmount = Math.round(Number(String(b.salary_amount ?? '').replace(/[,\s]/g, '')) * 100) / 100;
+    if (!isFinite(salaryAmount) || salaryAmount <= 0 || salaryAmount > 1_000_000_000) throw bad('Enter their monthly salary.');
+    await checkFixedSalary(env, payType, salaryAmount, salaryCurrency);
+  }
   const tempPassword = checkTempPassword(b.temp_password);
   const staffNo = await nextStaffNo(env);
   // Create the login first (Firebase), so HR can hand over the temporary password straight away.
   const uid = await createLogin(env, email, tempPassword);
   const r = await env.DB.prepare(
     `INSERT INTO staff (email, full_name, role, status, staff_no, department_id, position_id, position_title, job_description, line_manager_id, phone, date_joined,
-       uid, must_change_password, temp_password, password_enc, password_updated_at)
-     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, datetime('now'))`
+       uid, must_change_password, temp_password, password_enc, password_updated_at, pay_type, salary_amount, salary_currency)
+     VALUES (?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, datetime('now'), ?, ?, ?)`
   ).bind(
     email, fullName, role, staffNo,
     deptId, newPositionId, positionTitle, jd,
     int(b.line_manager_id, { min: 1, optional: true }), str(b.phone, { max: 30 }),
     dateStr(b.date_joined, 'Date joined', true) || new Date().toISOString().slice(0, 10),
-    uid, await encryptText(env, tempPassword), await encryptText(env, tempPassword)
+    uid, await encryptText(env, tempPassword), await encryptText(env, tempPassword), payType, salaryAmount, salaryCurrency
   ).run();
   const id = r.meta.last_row_id;
   await syncMemberships(env, id);
@@ -604,6 +614,7 @@ export async function saveSettings(request, env, ctx) {
       if (key === 'auto_pay' && v === '1' && !env.PAYSTACK_SECRET_KEY) throw bad('Connect Paystack first (the PAYSTACK_SECRET_KEY secret), then turn on automatic payments.');
       await requirePin(env, ctx, request);
     }
+    if (key === 'min_fixed_salary_kobo' && !(Number(v) >= 0 && Number(v) <= 100000000000)) throw bad('Lowest fixed salary is invalid.');
     if (key === 'idle_logout_minutes' && !(Number(v) >= 2 && Number(v) <= 120)) throw bad('Sign-out time must be between 2 and 120 minutes.');
     stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, v));
     changed[key] = v;

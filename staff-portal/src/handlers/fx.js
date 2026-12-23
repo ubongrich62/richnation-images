@@ -1,6 +1,6 @@
 // Currencies. All pay goes into staff wallets and bank accounts in Naira. Other currencies are used to
 // show amounts, to state salaries and to enter payments, converted at the parallel-market rate Management enters.
-import { json, readJson, bad, forbidden, notFound, int, auditStmt, notify } from '../lib.js';
+import { json, readJson, bad, forbidden, notFound, int, auditStmt, notify, getSettings } from '../lib.js';
 
 export const CURRENCIES = {
   USD: { name: 'US dollar', symbol: '$' },
@@ -208,6 +208,20 @@ export async function payNotice(env, ctx, staffIds, summary, message) {
 }
 const nairaText = (n) => Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 
+// A fixed salary may not be below the minimum Management set (₦80,000 a month by default).
+export async function checkFixedSalary(env, payType, amount, currency) {
+  if (payType !== 'fixed' || amount === null) return;
+  const min = Number((await getSettings(env)).min_fixed_salary_kobo ?? 8000000);
+  if (!min) return;
+  let kobo = Math.round(amount * 100);
+  if (currency !== 'NGN') {
+    const rate = (await currentRates(env)).rates[currency];
+    if (!rate) throw bad(`Enter today's ${currency} rate under Currencies first, so the salary can be checked against the minimum.`);
+    kobo = Math.round(amount * rate * 100);
+  }
+  if (kobo < min) throw bad(`A fixed salary must be at least ₦${(min / 100).toLocaleString('en-NG')} a month${currency !== 'NGN' ? ` (this is about ₦${Math.round(kobo / 100).toLocaleString('en-NG')})` : ''}. You can change the minimum in Settings.`);
+}
+
 // Monthly salary of a staff member, in any currency (paid in Naira).
 export async function setSalary(request, env, ctx) {
   if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
@@ -224,6 +238,7 @@ export async function setSalary(request, env, ctx) {
   }
   const payType = b.pay_type === undefined ? s.pay_type || 'fixed' : b.pay_type;
   if (!['fixed', 'performance'].includes(payType)) throw bad('Pay type must be fixed salary or performance-based.');
+  await checkFixedSalary(env, payType, amount, currency);
   const message = payMessage(b);
   const parts = [];
   if (payType !== (s.pay_type || 'fixed')) parts.push(`Your pay type is now ${payType === 'fixed' ? 'fixed salary' : 'performance-based'}.`);

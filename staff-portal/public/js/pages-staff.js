@@ -112,7 +112,7 @@ function earningsPanel(d) {
       h('a', { class: 'btn secondary block', href: '#/wallet' }, 'View payment activity'),
       canWithdraw ? h('a', { class: 'btn block', href: '#/wallet?withdraw=1' }, icon('bank'), 'Withdraw now') : null),
     h('div', { class: 'earn-stats' },
-      [['Wallet', d.balance_kobo], ['Salary account', d.salary_kobo || 0], ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
+      [['Wallet', d.balance_kobo], ...(d.pay_type === 'performance' ? [] : [['Salary account', d.salary_kobo || 0]]), ['Waiting for approval', d.pending_payments_kobo], ['Withdrawn this month', e.withdrawn_month_kobo], ['Withdrawn in total', e.withdrawn_total_kobo]]
         .map(([l, k]) => h('div', { class: 'earn-stat' }, h('span', null, l), h('strong', null, money(k, { naira: false }))))),
     h('div', { class: 'earn-grid' },
       h('div', null, h('h3', null, 'Last six months'), chart),
@@ -346,8 +346,8 @@ async function walletPage({ query } = {}) {
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can be paid (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'A payment to your bank is in progress. You can request another once it is finished.') : null,
     payday,
-    h('div', { class: 'grid grid-2 accounts' },
-      h('div', { class: 'stat account-card' }, h('div', { class: 'label' }, icon('cash'), ' Salary account'), h('div', { class: 'value' }, money(w.salary_kobo || 0)),
+    h('div', { class: 'grid accounts ' + (w.pay_type === 'performance' ? 'grid-1' : 'grid-2') },
+      w.pay_type === 'performance' ? null : h('div', { class: 'stat account-card' }, h('div', { class: 'label' }, icon('cash'), ' Salary account'), h('div', { class: 'value' }, money(w.salary_kobo || 0)),
         h('div', { class: 'sub' }, 'Your approved salary. It moves to your Wallet when Management release salaries.')),
       h('div', { class: 'stat accent account-card' }, h('div', { class: 'label' }, icon('wallet'), ' Wallet'), h('div', { class: 'value' }, money(w.balance_kobo)),
         h('div', { class: 'sub' }, 'Ready to withdraw to your bank account.'),
@@ -362,7 +362,7 @@ async function walletPage({ query } = {}) {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, money(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
     w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),
       table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => h('div', null, money(p.amount_kobo), p.fx_currency ? h('div', { class: 'small muted' }, `Set as ${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)} per ${p.fx_currency}`) : null) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
-    salary ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),
+    salary && w.pay_type !== 'performance' ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),
       h('p', { class: 'salary-line' }, h('strong', null, fmt(salary.amount, salary.currency)), salary.currency !== 'NGN' ? h('span', { class: 'muted' }, ` · about ${moneyText(Math.round(salary.amount * (state.me.fx.rates[salary.currency] || 0) * 100), 'NGN')} at today’s rate`) : null),
       h('p', { class: 'small muted' }, salary.currency !== 'NGN' ? 'Your salary is set in ' + salary.currency + '. Each month it is converted at the rate on the day it is entered and paid into your Naira bank account.' : 'Paid into your Naira bank account.')) : null,
     h('div', { class: 'alert info', style: { marginTop: '16px' } }, icon('bank'), 'Your money is always converted by the bank and paid into your Naira bank account.'),

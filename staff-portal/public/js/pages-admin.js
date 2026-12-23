@@ -81,9 +81,15 @@ async function staffList({ query }) {
       { name: 'save_position', label: 'Also save this position and job description to the department list, for next time', type: 'checkbox', value: false },
       { type: 'row', fields: [{ name: 'role', label: 'Portal role', type: 'select', options: ROLES.filter(([k]) => k !== 'super_admin' || hasRole('super_admin')), value: 'staff' }, { name: 'phone', label: 'Phone' }] },
       { type: 'row', fields: [
+        { name: 'pay_type', label: 'How they are paid', type: 'select', options: [['fixed', 'Fixed salary'], ['performance', 'Performance-based']], value: 'fixed' },
+        { name: 'salary_amount', label: `Monthly salary (at least ₦${(Number(state.me.settings?.min_fixed_salary_kobo ?? 8000000) / 100).toLocaleString('en-NG')})`, type: 'number', step: '0.01', inputmode: 'decimal' },
+        { name: 'salary_currency', label: 'Salary currency', type: 'select', options: availableCurrencies().map((c) => [c, c === 'NGN' ? 'NGN · Naira' : `${c} · ${currencyName(c)}`]), value: 'NGN' }] },
+      { type: 'row', fields: [
         { name: 'date_joined', label: 'Date joined', type: 'date', value: todayLagos() },
         { name: 'temp_password', label: 'Temporary password', value: suggestTempPassword(), required: true, help: 'They must change it on first login. Super Admin and Management can still view their current password later (company policy).' }] },
     ], { submitText: 'Create staff account', onSubmit: async (v) => {
+      if (v.pay_type === 'fixed' && !String(v.salary_amount).trim()) { toast('Enter their monthly salary, or choose performance-based pay.', 'error'); return; }
+      if (v.pay_type === 'performance') { delete v.salary_amount; delete v.salary_currency; }
       if (!/^(?=.*[A-Za-z])(?=.*\d).{10,}$/.test(v.temp_password)) { toast('Temporary password: at least 10 characters, with letters and numbers.', 'error'); return; }
       const known = d.positions.find((p) => p.title.toLowerCase() === String(v.position_title).trim().toLowerCase());
       const r2 = await act(() => post('/api/admin/staff', { ...v, department_id: v.department_id || null, position_id: known?.id || null }));
@@ -97,6 +103,11 @@ async function staffList({ query }) {
         rerender();
       }
     } }), { wide: true });
+    // Salary boxes are only for fixed-salary staff.
+    const ptSel = m.box.querySelector('select[name=pay_type]');
+    const salBoxes = ['salary_amount', 'salary_currency'].map((n) => m.box.querySelector(`[name=${n}]`).closest('label'));
+    const syncPay = () => salBoxes.forEach((el) => { el.style.visibility = ptSel.value === 'fixed' ? '' : 'hidden'; });
+    ptSel.addEventListener('change', syncPay); syncPay();
     // Suggestions: saved positions (those of the chosen department first). Picking one fills the job description.
     const f = m.box.querySelector('form');
     const title = f.querySelector('[name=position_title]'), jd = f.querySelector('[name=job_description]'), dep = f.querySelector('[name=department_id]');
@@ -910,6 +921,7 @@ async function settingsAdmin() {
       { type: 'row', fields: [
         { name: 'min_withdrawal_fixed', label: 'Minimum withdrawal — fixed salary (₦)', type: 'number', value: k('min_withdrawal_fixed_kobo'), help: 'Staff on a fixed salary can withdraw any amount from this.' },
         { name: 'min_withdrawal', label: 'Minimum withdrawal — performance-based (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Performance-based staff see their money grow on their dashboard and can withdraw once it reaches this.' },
+        { name: 'min_fixed_salary', label: 'Lowest fixed salary a month (₦)', type: 'number', value: k('min_fixed_salary_kobo'), help: 'A fixed salary cannot be set below this.' },
         { name: 'dual_approval', label: 'Big withdrawal from (₦)', type: 'number', value: k('dual_approval_kobo'), help: 'Withdrawals this big need the number of approvals set under “Who approves money”.' }] },
       { type: 'row', fields: [
         { name: 'payout_day', label: 'Monthly payday (day of the month)', type: 'number', min: 0, max: 28, value: s.payout_day, help: 'On this day, everyone whose earnings from earlier months reached their minimum is paid out (the payout still needs withdrawal approval). Below the minimum, it carries over to next month. 0 = no payday.' },
@@ -944,8 +956,8 @@ async function settingsAdmin() {
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },
     ], { submitText: 'Save settings', onSubmit: async (v) => {
-      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', loans_enabled: v.loans_enabled ? '1' : '0', expenses_enabled: v.expenses_enabled ? '1' : '0', loan_max_kobo: Math.round(Number(v.loan_max) * 100), withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
-      delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.dual_approval; delete body.loan_max;
+      const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), min_fixed_salary_kobo: Math.round(Number(v.min_fixed_salary) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', loans_enabled: v.loans_enabled ? '1' : '0', expenses_enabled: v.expenses_enabled ? '1' : '0', loan_max_kobo: Math.round(Number(v.loan_max) * 100), withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
+      delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.min_fixed_salary; delete body.dual_approval; delete body.loan_max;
       const payChanged = String(body.payout_day) !== String(s.payout_day) || (body.withdraw_anytime ? '1' : '0') !== String(s.withdraw_anytime)
         || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo);
       if (payChanged) { body.message = await askPayMessage('You changed pay rules', 'all staff'); if (!body.message) return; }

@@ -132,7 +132,14 @@ r = await call(O, 'GET', '/api/rules'); ok(r.j.items.length >= 16, 'rules seeded
 
 console.log('Staff');
 r = await call(O, 'POST', '/api/admin/staff', { email: 'x@test.local', full_name: 'No Password', role: 'staff' }); ok(r.s === 400, 'temporary password required');
-const mk = async (email, name, role) => (await call(O, 'POST', '/api/admin/staff', { email, full_name: name, role, department_id: dept, position_id: pos, date_joined: today, temp_password: 'Welcome2026x' })).j;
+const mk = async (email, name, role) => (await call(O, 'POST', '/api/admin/staff', { email, full_name: name, role, department_id: dept, position_id: pos, date_joined: today, temp_password: 'Welcome2026x', pay_type: 'fixed', salary_amount: '100000', salary_currency: 'NGN' })).j;
+{
+  const base = { full_name: 'Pay Type Test', role: 'staff', department_id: dept, date_joined: today, position_title: 'Sales Rep', temp_password: 'Welcome2026x' };
+  r = await call(O, 'POST', '/api/admin/staff', { ...base, email: 'pt1@test.local', pay_type: 'fixed' }); ok(r.s === 400 && /monthly salary/.test(r.j.error), 'a fixed-salary person needs a salary', JSON.stringify(r.j));
+  r = await call(O, 'POST', '/api/admin/staff', { ...base, email: 'pt1@test.local', pay_type: 'fixed', salary_amount: '50000' }); ok(r.s === 400 && /at least ₦80,000/.test(r.j.error), 'a fixed salary below ₦80,000 is refused', JSON.stringify(r.j));
+  r = await call(O, 'POST', '/api/admin/staff', { ...base, email: 'pt1@test.local', pay_type: 'performance' }); ok(r.s === 200, 'a performance-based person needs no salary', JSON.stringify(r.j));
+  r = await call(O, 'GET', `/api/admin/staff/${r.j.id}`); ok(r.j.pay_type === 'performance' || r.j.staff?.pay_type === 'performance', 'their pay type is saved', JSON.stringify(r.j).slice(0, 200));
+}
 const a = await mk(A, 'Ada Obi', 'staff'); ok(a.staff_no?.startsWith('RNG-'), 'create staff ' + a.staff_no, JSON.stringify(a));
 const f = await mk(F, 'Femi Finance', 'finance'); ok(f.id, 'create finance');
 const m = await mk(M, 'Mary Manager', 'admin'); ok(m.id, 'create management');
@@ -526,6 +533,8 @@ r = await call(A, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, curre
 r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'ABC', message: 'Changed for testing.' }); ok(r.s === 400, 'salary currency must be known', r.s);
 r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD' }); ok(r.s === 400 && /message/.test(r.j.error), 'a pay change needs a message to the staff', JSON.stringify(r.j));
 r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', message: 'Changed for testing.' }); ok(r.s === 200 && r.j.salary_currency === 'USD', 'finance sets a salary in dollars', JSON.stringify(r.j));
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 40000, currency: 'NGN', message: 'Changed for testing.' }); ok(r.s === 400 && /at least/.test(r.j.error), 'a fixed salary below the minimum is refused', JSON.stringify(r.j));
+r = await call(O, 'PUT', '/api/admin/settings', { min_fixed_salary_kobo: '-5' }); ok(r.s === 400, 'the lowest salary setting is checked', r.s);
 r = await call(A, 'GET', '/api/notifications'); { const n = (r.j.items || r.j).find((x) => x.title === 'Your pay details changed'); ok(n && /USD 500/.test(n.body) && /Changed for testing/.test(n.body), 'staff are told what changed, with Management’s message', JSON.stringify(n)); }
 console.log('Naira hidden unless allowed');
 r = await call(A, 'GET', '/api/me'); ok(r.j.fx.can_see_naira === false && r.j.fx.mine === 'USD', 'staff do not see Naira by default', JSON.stringify(r.j.fx));
