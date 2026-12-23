@@ -165,3 +165,19 @@ export function askCurrencyIfNeeded() {
 
 // Payment descriptions may carry the Naira conversion, e.g. "Bonus [USD 50 at ₦1,600]". Hide it from staff who see only their currency.
 export const cleanDesc = (t) => (st.canSeeNaira ? t : String(t || '').replace(/\s*\[[A-Z]{3}[^\]]*₦[^\]]*\]/g, ''));
+
+// Counts an amount up (or down) from an earlier value to the one it shows, so a top-up is seen to arrive.
+export function countUp(el, fromKobo, ms = 1200) {
+  const to = Number(el.dataset.kobo), from = Number(fromKobo);
+  if (!Number.isFinite(from) || from === to || st.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return el;
+  const t0 = performance.now();
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - p, 3);
+    el.dataset.kobo = String(Math.round(from + (to - from) * e));
+    paint(el);
+    if (p < 1) requestAnimationFrame(step); else { el.dataset.kobo = String(to); paint(el); }
+  };
+  el.dataset.kobo = String(from); paint(el);
+  setTimeout(() => requestAnimationFrame(step), 250);
+  return el;
+}

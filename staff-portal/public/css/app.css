@@ -1355,8 +1355,11 @@ body.setup-lock { overflow: hidden; }
 .yt-earn-label { font-style: italic; color: var(--muted); }
 .yt-earn-value .money { font-style: italic; font-weight: 800; font-size: clamp(1.6rem, 6vw, 2rem); letter-spacing: -0.01em; }
 .yt-bar { height: 8px; border-radius: 999px; background: var(--border); margin: 12px 0 8px; overflow: hidden; }
-.yt-bar > div { height: 100%; border-radius: 999px; background: #10a37f; transition: width 0.8s var(--ease-pop, ease); }
-.yt-bar.full > div { background: var(--green); }
+.yt-bar > .yt-fill { height: 100%; border-radius: 999px; background: var(--orange); transition: width 1.4s cubic-bezier(.22,.8,.24,1), background-color .4s; }
+.yt-bar.full > .yt-fill { background: var(--green); }
+.yt-new { color: var(--green); font-size: 0.85rem; font-weight: 600; margin-top: 2px; animation: yt-pop .6s ease both; }
+@keyframes yt-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .yt-bar > .yt-fill { transition: none; } .yt-new { animation: none; } }
 .yt-min { font-style: italic; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .yt-activity { border-radius: 999px; margin-top: 14px; }
 .rev-card { border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; margin-top: 16px; background: var(--surface); }
@@ -1384,3 +1387,16 @@ body.setup-lock { overflow: hidden; }
 .top-earn .amt { text-align: right; }
 .top-earn .amt strong { display: block; }
 .top-earn .amt small { color: var(--muted); }
+/* Revenue page */
+.rev-hero .rev-total .money { font-style: italic; font-weight: 800; font-size: clamp(2.2rem, 9vw, 3.2rem); letter-spacing: -0.02em; }
+.rev-sub { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); margin-top: 6px; font-size: 0.9rem; }
+.rev-est .label { display: flex; align-items: center; gap: 4px; }
+.rev-types { list-style: none; margin: 8px 0 0; padding: 0; }
+.rev-types li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+.rev-types li:first-child { border-top: 0; }
+.rev-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--orange-soft); color: var(--orange); }
+.rev-type-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.rev-types .yt-bar { margin: 8px 0 4px; height: 6px; }
+.rev-chart { display: flex; overflow-x: auto; overflow-y: visible; height: 170px; padding-top: 24px; scroll-behavior: smooth; }
+.rev-chart .earn-col { flex: 1 0 44px; }
+.card > .yt-earn:first-child { margin-top: 0; }

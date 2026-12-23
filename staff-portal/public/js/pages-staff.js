@@ -6,7 +6,7 @@ import {
 import { icon } from './icons.js';
 import { get, post, put, del, api, act, askPin, uploadFile, pickFile, openFile, fileUrl, onLive, changePassword, strongPassword, authError, logout, syncPassword } from './api.js';
 import { profileForm } from './pages-profileform.js';
-import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
+import { money, countUp, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
 import { guarantorBox } from './countdown.js';
@@ -93,30 +93,59 @@ function payoutHero(mn, nextPay) {
       : moneyLine(`Full salary {${mn.salary_kobo}}. No deductions this month.`, 'div', { class: 'payout-note' }));
 }
 
+// When a payment notification arrives while earnings are on screen, redraw them so the new money moves the bar.
+let earnLiveOn = false;
+function watchEarnings() {
+  if (earnLiveOn) return; earnLiveOn = true;
+  onLive((d) => {
+    if (d.type !== 'notification' || !/payment|salary|wallet|earning|minimum|bonus|pay /i.test(`${d.title} ${d.body || ''}`)) return;
+    if (!/^#?\/?(wallet|revenue)?$/.test(location.hash.replace(/\?.*$/, '')) || document.querySelector('.modal-back')) return;
+    setTimeout(() => rerender(), 600);
+  });
+}
+
+// What the bar and the earnings figure showed last time on this phone, so a top-up is seen to move them.
+const seenKey = () => `rng-earn-seen-${state.me?.user?.id || 0}`;
+const lastSeen = () => { try { return JSON.parse(localStorage.getItem(seenKey()) || '{}'); } catch { return {}; } };
+
 function earningsProgress(mn, monthKobo, monthKey, nextPay, { link = true } = {}) {
+  watchEarnings();
   let pct, caption;
-  if (mn.type === 'performance') {
-    pct = mn.pct;
-    caption = h('div', { class: 'yt-min' }, moneyLine(`Payment minimum: {${mn.target_kobo}}`, 'span'),
+  const perf = mn.type === 'performance';
+  if (perf) {
+    pct = mn.main_kobo > 0 ? Math.max(1, Math.min(100, (mn.main_kobo / Math.max(1, mn.target_kobo)) * 100)) : 0;
+    caption = h('div', { class: 'yt-min' }, moneyLine(`{${mn.main_kobo}} of the {${mn.target_kobo}} payment minimum`, 'span'),
       h('button', { type: 'button', class: 'yt-info', 'aria-label': 'About the payment minimum', onclick: () => modal('Payment minimum', h('div', null,
-        h('p', null, 'Your approved earnings build up in your Main account. When they reach the payment minimum, Management are told and move them to your Wallet.'),
-        moneyLine(`In your Main account now: {${mn.main_kobo}}. ${mn.reached ? 'You have reached the minimum.' : `Still to go: {${mn.short_kobo}}.`}`, 'p'))) }, icon('info')));
+        h('p', null, 'Each time Management add pay for your approved work, it goes into your Main account and the bar moves forward. When the bar is full, you have reached the payment minimum: Management are told and move the money to your Wallet, and the bar starts again from zero.'),
+        moneyLine(mn.reached ? `In your Main account now: {${mn.main_kobo}}. You have reached the minimum.` : `In your Main account now: {${mn.main_kobo}}. Still to go: {${mn.short_kobo}}.`, 'p'))) }, icon('info')));
   } else {
     pct = 0;
     if (nextPay) { // time gone since the last payday, out of the gap to the next one
       const next = Date.parse(nextPay + 'T00:00:00Z'), nd = new Date(next);
       const prev = Date.UTC(nd.getUTCFullYear(), nd.getUTCMonth() - 1, nd.getUTCDate());
       const now = Date.parse(new Date(Date.now() + 3600e3).toISOString().slice(0, 10) + 'T00:00:00Z');
-      pct = Math.round(((now - prev) / (next - prev)) * 100);
+      pct = Math.max(0, Math.min(100, ((now - prev) / (next - prev)) * 100));
     }
     caption = h('div', { class: 'yt-min' }, h('span', null, nextPay ? `Next payday: ${fullDate(nextPay)}` : 'No payday set'));
   }
+  // Start from what was shown last time (same month), then move to today's figures.
+  const seen = lastSeen();
+  const sameMonth = seen.month === monthKey && seen.type === mn.type;
+  const fromPct = sameMonth && Number.isFinite(seen.pct) ? seen.pct : 0;
+  const fromKobo = sameMonth && Number.isFinite(seen.kobo) ? seen.kobo : 0;
+  try { localStorage.setItem(seenKey(), JSON.stringify({ month: monthKey, type: mn.type, pct, kobo: monthKobo })); } catch { /* private mode */ }
+  const reached = perf && mn.reached;
+  const fill = h('div', { class: 'yt-fill', style: { width: fromPct + '%' } });
+  setTimeout(() => requestAnimationFrame(() => { fill.style.width = pct + '%'; }), 350);
+  const value = countUp(money(monthKobo), fromKobo);
   return h('div', { class: 'yt-earn' },
     h('div', { class: 'yt-earn-label' }, `${MONTH(monthKey)} earnings`),
-    h('div', { class: 'yt-earn-value' }, money(monthKobo)),
-    h('div', { class: 'yt-bar' + (mn.type === 'performance' && mn.reached ? ' full' : ''), role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.max(0, pct)),
-      'aria-label': mn.type === 'performance' ? 'Main account towards the payment minimum' : 'Time until payday' }, h('div', { style: { width: Math.max(pct > 0 ? 2 : 0, Math.min(100, pct)) + '%' } })),
+    h('div', { class: 'yt-earn-value' }, value),
+    monthKobo > fromKobo && sameMonth ? moneyLine(`+{${monthKobo - fromKobo}} since you last looked`, 'div', { class: 'yt-new' }) : null,
+    h('div', { class: 'yt-bar' + (reached ? ' full' : ''), role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct)),
+      'aria-label': perf ? 'Main account towards the payment minimum' : 'Time until payday' }, fill),
     caption,
+    reached ? h('div', { class: 'main-reached' }, icon('check'), 'Payment minimum reached') : null,
     link ? h('a', { class: 'btn secondary block yt-activity', href: '#/wallet' }, 'View payment activity') : null);
 }
 
@@ -355,6 +384,53 @@ async function tasksPage() {
     ], r.items, { empty: 'No tasks assigned to you.' }));
 }
 
+// ---------------- revenue ----------------
+// Everything the person has earned since they joined: the total, a breakdown by type, estimates and every month.
+const TYPE_ICON = { salary: 'cash', performance: 'sparkle', bonus: 'star', task: 'tasks', commission: 'target', allowance: 'wallet', other: 'plus' };
+async function revenuePage() {
+  const [r] = await Promise.all([get('/api/revenue'), refreshFx()]);
+  const max = Math.max(1, ...r.by_type.map((t) => t.kobo));
+  const mmax = Math.max(1, ...r.by_month.map((x) => x.kobo));
+  const sinceLabel = new Date(r.since + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const SHORT_Y = (ym) => new Date(ym + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+  const info = (title, text) => h('button', { type: 'button', class: 'yt-info', 'aria-label': title, onclick: () => modal(title, h('p', null, text)) }, icon('info'));
+  return h('div', null,
+    pageHead('Revenue', nairaPeek(), hideMoneyButton(), currencyPicker()),
+    h('p', { class: 'small muted fx-note', 'data-fx-note': '' }, rateNote()),
+    h('section', { class: 'card rev-hero' },
+      h('div', { class: 'yt-earn-label' }, `Total earned since ${sinceLabel}`),
+      h('div', { class: 'rev-total' }, countUp(money(r.total_kobo), 0, 1400)),
+      h('div', { class: 'rev-sub' },
+        moneyLine(`Average {${r.average_month_kobo}} a month`, 'span'),
+        r.deductions_kobo > 0 ? moneyLine(`Deductions {${r.deductions_kobo}} · after deductions {${r.net_kobo}}`, 'span') : null)),
+    h('div', { class: 'grid grid-2 rev-est', style: { marginTop: '16px' } },
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, `Estimate for ${MONTH(r.estimate.month)} `, info('How the estimate works', r.pay_type === 'performance'
+          ? 'It follows your pace this month: what you have earned so far, divided by the days gone, times the days in the month. It is a guide, not a promise.'
+          : 'Your monthly salary plus any bonuses or other pay already approved this month. Deductions are not included. It is a guide, not a promise.')),
+        h('div', { class: 'value' }, money(r.estimate.month_kobo)), moneyLine(`{${r.estimate.month_earned_kobo}} earned so far`, 'div', { class: 'sub' })),
+      h('div', { class: 'stat' }, h('div', { class: 'label' }, `Estimate for ${r.estimate.year} `, info('The year estimate', r.pay_type === 'performance'
+          ? 'What you have earned this year, plus this month’s estimate, plus the rest of the year at your average of the last three months. It is a guide, not a promise.'
+          : 'What you have earned this year, plus this month’s estimate for each month left in the year. It is a guide, not a promise.')),
+        h('div', { class: 'value' }, money(r.estimate.year_kobo)), moneyLine(`{${r.estimate.year_earned_kobo}} earned so far this year`, 'div', { class: 'sub' }))),
+    h('section', { class: 'card', style: { marginTop: '16px' } },
+      h('h2', null, 'What you have earned, by type'),
+      h('ul', { class: 'rev-types' }, r.by_type.map((t) => h('li', null,
+        h('span', { class: 'rev-ico' }, icon(TYPE_ICON[t.key] || 'cash')),
+        h('div', { class: 'rev-type-main' },
+          h('div', { class: 'rev-type-top' }, h('b', null, t.label), h('strong', null, money(t.kobo, { naira: false }))),
+          h('div', { class: 'yt-bar' }, h('div', { class: 'yt-fill', style: { width: (t.kobo ? Math.max(2, (t.kobo / max) * 100) : 0) + '%' } })),
+          h('small', { class: 'muted' }, t.count ? `${t.count} payment${t.count === 1 ? '' : 's'} · ${r.total_kobo ? Math.round((t.kobo / r.total_kobo) * 100) : 0}% of your total` : 'Nothing yet'))))),
+      h('p', { class: 'small muted' }, 'Salary advances, loans and expense refunds are not earnings, so they are not counted here.')),
+    h('section', { class: 'card', style: { marginTop: '16px' } },
+      h('h2', null, 'Month by month'),
+      ((el) => { setTimeout(() => { el.scrollLeft = el.scrollWidth; }, 50); return el; })(h('div', { class: 'earn-chart rev-chart', role: 'img', 'aria-label': 'Earnings each month: ' + r.by_month.map((x) => `${MONTH(x.month)} ${moneyText(x.kobo)}`).join(', ') },
+        r.by_month.map((x, i) => h('div', { class: 'earn-col' + (i === r.by_month.length - 1 ? ' now' : ''), tabindex: '0' },
+          h('div', { class: 'earn-tip' }, h('strong', null, MONTH(x.month) + ' ' + x.month.slice(0, 4)), money(x.kobo, { naira: false })),
+          h('div', { class: 'earn-bar-wrap' }, h('div', { class: 'earn-bar', style: { height: (x.kobo ? Math.max(4, (x.kobo / mmax) * 100) : 0) + '%' } })),
+          h('span', { class: 'earn-m' }, SHORT_Y(x.month)))))),
+      h('a', { class: 'btn secondary block yt-activity', href: '#/wallet' }, 'View payment activity')));
+}
+
 // ---------------- wallet ----------------
 async function walletPage({ query } = {}) {
   const [w] = await Promise.all([get('/api/wallet'), refreshFx()]);
@@ -411,11 +487,8 @@ async function walletPage({ query } = {}) {
     !w.has_bank ? h('div', { class: 'alert warn' }, 'Add your bank details in ', h('a', { href: '#/profile' }, 'your profile'), ' before you can be paid (HR must approve them).') : null,
     openWd ? h('div', { class: 'alert info' }, 'A payment to your bank is in progress. You can request another once it is finished.') : null,
     windowNote,
-    payoutHero(mn, pd.next),
-    earningsProgress(mn, w.month_kobo || 0, new Date(Date.now() + 3600e3).toISOString().slice(0, 7), pd.next, { link: false }),
-    h('div', { class: 'grid accounts grid-2', style: { marginTop: '16px' } },
-      h('div', { class: 'stat account-card' }, h('div', { class: 'label' }, icon('lock'), ' Main account'), h('div', { class: 'value' }, money(mn.main_kobo)),
-        h('div', { class: 'sub' }, mn.type === 'performance' ? 'Your earnings build up here. Management move them to your Wallet once they reach the payment minimum.' : 'Your monthly salary, locked until payday. Then what is left moves to your Wallet.')),
+    h('div', { class: 'card' }, earningsProgress(mn, w.month_kobo || 0, new Date(Date.now() + 3600e3).toISOString().slice(0, 7), pd.next, { link: false })),
+    h('div', { class: 'grid accounts', style: { marginTop: '16px' } },
       h('div', { class: 'stat accent account-card' }, h('div', { class: 'label' }, icon('wallet'), ' Wallet'), h('div', { class: 'value' }, money(w.balance_kobo)),
         moneyLine(`Ready to withdraw to your bank, from {${w.min_withdrawal_kobo}}.`, 'div', { class: 'sub' }))),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
@@ -750,6 +823,7 @@ export const staffRoutes = [
   ['/reports/:id', reportEditor],
   ['/tasks', tasksPage],
   ['/wallet', walletPage],
+  ['/revenue', revenuePage],
   ['/payslips', payslipsPage],
   ['/id-card', idCardPage],
   ['/loans', loansPage],

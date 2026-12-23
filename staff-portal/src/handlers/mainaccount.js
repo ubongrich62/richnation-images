@@ -232,3 +232,68 @@ export async function decideDeduction(request, env, ctx) {
       : `Management reviewed your reply and kept the ${await moneyFor(env, d.staff_id, d.amount_kobo)} deduction. ${note}`, '#/wallet');
   return json({ ok: true, status: refund ? 'refunded' : 'kept', account });
 }
+
+// ---------- Revenue: everything a staff member has earned since they joined ----------
+// Counts pay that came in (salary, performance pay, bonuses, task pay, commission, allowances, other).
+// Advances, loans and expense refunds are not earnings and are left out; deductions are shown separately.
+const REVENUE_TYPES = [
+  ['salary', 'Salary'], ['performance', 'Performance pay'], ['bonus', 'Bonuses'], ['task', 'Task pay'],
+  ['commission', 'Commission'], ['allowance', 'Allowances'], ['other', 'Other pay'],
+];
+export async function myRevenue(request, env, ctx) {
+  const u = ctx.user, today = lagosToday(), month = today.slice(0, 7), year = today.slice(0, 4);
+  const lagosMonth = "strftime('%Y-%m', datetime(l.created_at, '+1 hour'))";
+  const [rows, ded, credited] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT ${lagosMonth} AS m,
+         CASE WHEN l.ref_type = 'salary_credit' THEN 'salary' ELSE COALESCE(p.category, 'other') END AS cat,
+         SUM(l.amount_kobo) AS k, COUNT(*) AS n
+       FROM ledger l LEFT JOIN payments p ON l.ref_type = 'payment' AND p.id = l.ref_id
+       WHERE l.staff_id = ? AND l.kind = 'payment' GROUP BY m, cat`).bind(u.id),
+    env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND kind IN ('deduction','deduction_refund')").bind(u.id),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM salary_credits WHERE staff_id = ? AND month = ?').bind(u.id, month),
+  ]);
+  const known = new Set(REVENUE_TYPES.map(([k]) => k));
+  const byType = Object.fromEntries(REVENUE_TYPES.map(([k]) => [k, { kobo: 0, count: 0 }]));
+  const byMonth = {};
+  for (const r of rows.results) {
+    if (r.cat === 'refund') continue; // money paid back for spending, not earnings
+    const cat = known.has(r.cat) ? r.cat : 'other';
+    byType[cat].kobo += r.k; byType[cat].count += r.n;
+    byMonth[r.m] = (byMonth[r.m] || 0) + r.k;
+  }
+  // Every month from the one they joined (or their first payment) to now, at most 36.
+  const joined = (u.date_joined || '').slice(0, 7);
+  const firstPaid = Object.keys(byMonth).sort()[0];
+  let start = [joined, firstPaid].filter(Boolean).sort()[0] || month;
+  const months = [];
+  for (let [y, m] = start.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= month; m === 12 ? (y++, m = 1) : m++) months.push(`${y}-${String(m).padStart(2, '0')}`);
+  const shownMonths = months.slice(-36);
+  const total = Object.values(byType).reduce((a, t) => a + t.kobo, 0);
+  const deductions = -ded.results[0].k; // positive number: what was taken and not given back
+  const { rates } = await currentRates(env);
+  const payType = u.pay_type || 'fixed';
+  const monthEarned = byMonth[month] || 0;
+  const monthEstimate = estimateMonth({ earned: monthEarned, payType, credited: credited.results[0].n > 0, salaryKobo: salaryKoboOf(u, rates), today });
+  // The rest of the year at the current rate: fixed salary = this month's estimate; performance = average of the last 3 months.
+  const remaining = 12 - Number(month.slice(5, 7));
+  const recent = [monthEstimate, ...months.slice(-4, -1).reverse().map((m) => byMonth[m] || 0)].slice(0, payType === 'performance' ? 3 : 1);
+  const rate = Math.round(recent.reduce((a, k) => a + k, 0) / Math.max(1, recent.length));
+  const earnedThisYear = Object.entries(byMonth).filter(([m]) => m.startsWith(year) && m !== month).reduce((a, [, k]) => a + k, 0);
+  const worked = months.filter((m) => m !== month || monthEarned > 0).length || 1;
+  return json({
+    pay_type: payType,
+    joined: u.date_joined || null,
+    since: start,
+    total_kobo: total,
+    deductions_kobo: deductions,
+    net_kobo: total - deductions,
+    average_month_kobo: Math.round(total / worked),
+    by_type: REVENUE_TYPES.map(([key, label]) => ({ key, label, kobo: byType[key].kobo, count: byType[key].count })).filter((t) => t.kobo > 0 || t.key === (payType === 'performance' ? 'performance' : 'salary')),
+    by_month: shownMonths.map((m) => ({ month: m, kobo: byMonth[m] || 0 })),
+    estimate: {
+      month: month, month_earned_kobo: monthEarned, month_kobo: monthEstimate,
+      year: year, year_earned_kobo: earnedThisYear + monthEarned, year_kobo: earnedThisYear + monthEstimate + rate * remaining,
+    },
+  });
+}

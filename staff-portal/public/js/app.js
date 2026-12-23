@@ -270,6 +270,7 @@ function staffNav() {
     navLink('#/reports', 'report', 'My reports'),
     navLink('#/tasks', 'tasks', 'Tasks'),
     navLink('#/wallet', 'wallet', 'Wallet'),
+    navLink('#/revenue', 'chart', 'Revenue'),
     navLink('#/payslips', 'file', 'Payslips'),
     navLink('#/loans', 'cash', 'Advance & loans'),
     navLink('#/expenses', 'clip', 'Expense claims'),

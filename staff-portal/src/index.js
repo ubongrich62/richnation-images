@@ -94,6 +94,7 @@ const R = [
 
   // wallet
   ['GET', '/api/wallet', wallet.myWallet],
+  ['GET', '/api/revenue', mainacct.myRevenue],
   ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
   ['GET', '/api/banks', wallet.listBanks],
   ['GET', '/api/banks/resolve', wallet.resolveBankAccount],

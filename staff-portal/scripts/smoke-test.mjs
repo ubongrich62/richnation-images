@@ -1020,6 +1020,11 @@ console.log('Main account and Wallet');
   ok(te && te.items.length > 0 && te.items.every((r, k, arr) => k === 0 || arr[k - 1].earned_kobo >= r.earned_kobo) && te.items.some((r) => r.id === fx1.id && r.estimate_kobo >= r.earned_kobo), 'Management see top earning staff, highest first, with an estimate', JSON.stringify(te && te.items.slice(0, 3)));
   ok(!te.items.some((r) => r.full_name === 'Owner Test' || r.role === 'super_admin') && !('salary_amount' in te.items[0]), 'the list leaves out the Super Admin and raw salary settings');
   x = await call(M, 'GET', '/api/admin/overview'); ok(x.j.top_earners, 'admins see it too');
+  x = await call(A, 'GET', '/api/revenue'); const rv = x.j;
+  ok(x.s === 200 && rv.total_kobo > 0 && rv.by_type.some((t) => t.key === 'salary' && t.kobo > 0) && rv.by_type.reduce((a, t) => a + t.kobo, 0) === rv.total_kobo, 'Ada sees her revenue since joining, by type', JSON.stringify(rv && rv.by_type));
+  ok(rv.by_month.length >= 1 && rv.by_month.reduce((a, m) => a + m.kobo, 0) === rv.total_kobo && rv.estimate.year_kobo >= rv.estimate.year_earned_kobo && rv.estimate.month_kobo >= rv.estimate.month_earned_kobo, 'month by month adds up, with month and year estimates', JSON.stringify(rv.estimate));
+  ok(!rv.by_type.some((t) => t.key === 'refund' || t.key === 'loan'), 'loans and expense refunds are not counted as earnings');
+  x = await call(F, 'GET', '/api/revenue'); ok(x.s === 200 && x.j.total_kobo !== rv.total_kobo, 'each person sees only their own revenue');
 }
 console.log('Stage 4: company items, rota, staff of the month, suggestion box, surveys, accounts file, leaving');
 {
