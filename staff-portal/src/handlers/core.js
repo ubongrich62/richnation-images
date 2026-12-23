@@ -1,7 +1,7 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
-import { payoutPlan } from './wallet.js';
+import { payoutPlan, resolveAccount, namesMatch, surnameOf } from './wallet.js';
 import { requirePin } from './security.js';
 import { fxForUser, SALARY_EDITORS, payNotice } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
@@ -155,11 +155,39 @@ export async function requestBankChange(request, env, ctx) {
     bank_account_name: str(b.bank_account_name, { max: 120, min: 3, name: 'Account name' }),
   };
   if (!/^\d{10}$/.test(data.bank_account_no)) throw bad('Account number must be 10 digits (NUBAN).');
+  // With Paystack connected, the account name comes from the bank itself and must match the name on the portal.
+  if (env.PAYSTACK_SECRET_KEY && data.bank_code) {
+    data.bank_account_name = await resolveAccount(env, data.bank_code, data.bank_account_no);
+    if (!namesMatch(ctx.user.full_name, data.bank_account_name)) {
+      throw bad(`This account belongs to “${data.bank_account_name}”. Your surname on the portal (${surnameOf(ctx.user.full_name)}) is not in this name. Use a bank account in your own name, or ask HR to correct your name on the portal.`);
+    }
+    data.verified = true;
+  }
   await env.DB.batch([
     env.DB.prepare('UPDATE staff SET bank_change_pending = ? WHERE id = ?').bind(JSON.stringify(data), ctx.user.id),
     auditStmt(env, ctx, 'bank.change_requested', 'staff', ctx.user.id, { bank: data.bank_name, last4: data.bank_account_no.slice(-4) }),
   ]);
   await notify(env, await staffIdsWithRoles(env, ['hr', 'super_admin']), 'Bank details change request', `${ctx.user.full_name} asked to change bank details.`, '#/admin/staff/' + ctx.user.id);
+  return json({ ok: true });
+}
+
+// Management removes wrong bank details. The staff member is asked to add them again before they can continue.
+export async function deleteStaffBank(request, env, ctx) {
+  need(ctx.user, 'manageStaff');
+  const id = int(ctx.params.id, { min: 1 });
+  await requirePin(env, ctx, request);
+  const s = await env.DB.prepare('SELECT id, full_name, bank_account_no, bank_change_pending, deleted_at FROM staff WHERE id = ?').bind(id).first();
+  if (!s || s.deleted_at) throw notFound();
+  if (!s.bank_account_no && !s.bank_change_pending) throw bad('This staff member has no bank details saved.');
+  const busy = await env.DB.prepare("SELECT id FROM withdrawals WHERE staff_id = ? AND status = 'processing' LIMIT 1").bind(id).first();
+  if (busy) throw bad(`Withdrawal #${busy.id} is being sent to this bank account right now. Wait until it is paid or failed.`);
+  const b = await readJson(request).catch(() => ({}));
+  const reason = String(b.reason || '').trim().slice(0, 300);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE staff SET bank_name = '', bank_code = '', bank_account_no = '', bank_account_name = '', bank_change_pending = NULL, paystack_recipient = NULL WHERE id = ?").bind(id),
+    auditStmt(env, ctx, 'bank.deleted_by_management', 'staff', id, { last4: (s.bank_account_no || '').slice(-4), reason }),
+  ]);
+  await notify(env, id, 'Please add your bank details again', `Management removed your bank details${reason ? ': ' + reason : '.'} Please add the correct bank account in your own name. The account name appears automatically while you type.`, '#/profile');
   return json({ ok: true });
 }
 
@@ -349,7 +377,7 @@ export async function directory(request, env, ctx) {
 export async function listStaff(request, env, ctx) {
   need(ctx.user, 'viewAllStaff');
   const q = ctx.query;
-  const where = [];
+  const where = ['s.deleted_at IS NULL'];
   const binds = [];
   if (ctx.user.role === 'supervisor') { where.push('s.department_id = ?'); binds.push(ctx.user.department_id ?? -1); }
   if (q.get('status')) { where.push('s.status = ?'); binds.push(q.get('status')); }
@@ -368,7 +396,7 @@ export async function getStaff(request, env, ctx) {
   need(ctx.user, 'viewAllStaff');
   const id = int(ctx.params.id, { min: 1 });
   const s = await env.DB.prepare('SELECT * FROM staff WHERE id = ?').bind(id).first();
-  if (!s || !inScope(ctx.user, s)) throw notFound();
+  if (!s || s.deleted_at || !inScope(ctx.user, s)) throw notFound();
   const out = publicUser(s);
   if (can(ctx.user, 'manageStaff') || (await canApproveMoney(env, ctx.user))) {
     out.bank_account_no = s.bank_account_no;

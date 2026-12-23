@@ -2,6 +2,7 @@
 import { lagosToday, lagosNow, addDays, notify } from './lib.js';
 import { prune } from './handlers/activity.js';
 import { runPayday } from './handlers/wallet.js';
+import { monthlySummaryCron } from './handlers/summary.js';
 
 const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
@@ -16,6 +17,7 @@ export async function runScheduled(event, env) {
     await expireStrikes(env);
     await runPayday(env).catch((e) => console.log('payday failed', e?.message));
     await prune(env).catch((e) => console.log('prune failed', e?.message));
+    await monthlySummaryCron(env).catch((e) => console.log('monthly summary failed', e?.message));
     await backup(env);
   } else {
     await remindDailyReports(env);

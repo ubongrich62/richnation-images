@@ -1,6 +1,7 @@
 // Verifies Firebase ID tokens inside the Worker (no Firebase Admin SDK needed),
 // then loads the staff member from D1. The role always comes from OUR database.
 import { profileIncomplete } from './handlers/profile.js';
+import { guarantorLockCheck } from './handlers/guarantors.js';
 import { LOCK_TEXT } from './guard.js';
 import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
 
@@ -69,11 +70,18 @@ function devPayload(token, request, env) {
 
 // Paths a staff member may use before accepting the current company policy.
 const PRE_MFA = new Set(['GET /api/me', 'POST /api/mfa/setup', 'POST /api/mfa/verify', 'POST /api/me/signout-all']);
+// Staff who have not set up the authenticator yet may open their dashboard first. After 5 seconds the app asks
+// them to install it, turn on notifications and set up the authenticator; nothing else works until that is done.
+const DASHBOARD_ONLY = new Set(['POST /api/session', 'GET /api/dashboard', 'GET /api/me/guarantors', 'GET /api/fx', 'GET /api/look',
+  'GET /api/notifications', 'POST /api/notifications/read', 'GET /api/unread', 'GET /api/inbox', 'POST /api/presence/ping',
+  'POST /api/push/subscribe', 'POST /api/push/unsubscribe', 'POST /api/push/test', 'PUT /api/me/currency']);
+// While the account is paused for missing guarantors, only these work.
+const PAUSED_OK = new Set(['GET /api/me', 'POST /api/me/signout-all', 'POST /api/push/unsubscribe']);
 const PRE_PASSWORD = new Set(['GET /api/me', 'POST /api/me/password-changed', 'POST /api/me/signout-all', 'POST /api/mfa/setup', 'POST /api/mfa/verify']);
 const PRE_POLICY = new Set([...PRE_PASSWORD, 'GET /api/policy', 'POST /api/policy/accept']);
 // While the staff profile is not finished, only what is needed to finish it works.
 const PRE_PROFILE = new Set([...PRE_POLICY, 'GET /api/me/profile-form', 'PUT /api/me/profile-form', 'POST /api/files', 'GET /api/files/:id/link',
-  'GET /api/banks', 'POST /api/me/bank', 'PUT /api/me/pin',
+  'GET /api/banks', 'GET /api/banks/resolve', 'POST /api/me/bank', 'PUT /api/me/pin',
   'POST /api/me/pin/reset', 'GET /api/look', 'GET /api/notifications']);
 
 // Proof that the authenticator code was entered (kept for older app versions): "<staffId>.<expiry>.<signature>".
@@ -157,7 +165,8 @@ export async function authenticate(request, env, ctx, routeKey) {
 
   // 3. The authenticator code is asked for only when something looks risky: a new phone or computer,
   //    a sign-in from another country, 3 wrong passwords or 3 wrong PINs. Everyone sets it up once.
-  if (!PRE_MFA.has(routeKey)) await checkTrust(request, env, ctx, user);
+  const firstSetup = !isMgmt && !user.totp_secret && (DASHBOARD_ONLY.has(routeKey) || PRE_PROFILE.has(routeKey));
+  if (!PRE_MFA.has(routeKey) && !firstSetup) await checkTrust(request, env, ctx, user);
 
   // 3. A temporary password from HR must be changed before anything else.
   if (user.must_change_password && !PRE_PASSWORD.has(routeKey)) {
@@ -172,6 +181,10 @@ export async function authenticate(request, env, ctx, routeKey) {
   }
   if (!PRE_PROFILE.has(routeKey) && (await profileIncomplete(env, user))) {
     throw new HttpError(428, 'Please complete your staff profile to continue.', 'profile_required');
+  }
+  // 4. Guarantor forms are due within 24 hours. After that the account is paused until Management reactivates it.
+  if (!isMgmt && !PAUSED_OK.has(routeKey) && user.guarantor_due_at && Date.now() / 1000 > user.guarantor_due_at) {
+    await guarantorLockCheck(env, ctx, user);
   }
   return user;
 }

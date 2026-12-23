@@ -5,7 +5,7 @@ import {
 import { profileAnswersCard, profileFieldsEditor } from './pages-profileform.js';
 import { guarantorsCard, guarantorFormEditor } from './pages-guarantors.js';
 import { icon } from './icons.js';
-import { get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
+import { api, get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
@@ -128,6 +128,35 @@ async function staffList({ query }) {
     ], r.items, { onRow: (s) => go('#/admin/staff/' + s.id), empty: 'No staff found.' }));
 }
 
+// Management removes wrong bank details; the staff member is asked to add them again.
+function deleteBankModal(s) {
+  const m = modal('Delete bank details', h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const reason = new FormData(e.target).get('reason');
+    if (await act(() => api('DELETE', `/api/admin/staff/${s.id}/bank`, { reason }), `Bank details deleted. ${s.full_name} has been asked to add them again.`)) { m.close(); rerender(); }
+  } },
+  h('p', null, `This removes ${s.full_name}’s bank details. They will be asked to add the correct account straight away, and they cannot use the portal until they do.`),
+  h('label', { class: 'field' }, h('span', null, 'Reason (they will see it)'), h('textarea', { name: 'reason', rows: 3, placeholder: 'For example: the account number is wrong.' })),
+  h('button', { class: 'btn danger block' }, icon('trash'), 'Delete bank details')));
+}
+
+// Permanently deletes a staff member. Only the money records stay, as "Former staff #id".
+function deleteStaffModal(s) {
+  const typed = h('input', { name: 'confirm_name', required: true, autocomplete: 'off', placeholder: s.full_name });
+  const btn = h('button', { class: 'btn danger block', disabled: true }, icon('trash'), 'Delete permanently');
+  typed.addEventListener('input', () => { btn.disabled = typed.value.trim().toLowerCase() !== s.full_name.trim().toLowerCase(); });
+  const m = modal('Delete staff member', h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    if (await act(() => api('DELETE', `/api/admin/staff/${s.id}`, { confirm_name: typed.value }), `${s.full_name} has been deleted.`)) { m.close(); location.hash = '#/admin/staff'; }
+  } },
+  h('div', { class: 'alert danger' }, h('strong', null, 'This cannot be undone. '),
+    `Everything about ${s.full_name} is deleted: profile, photo, documents, guarantors, chats, reports, tasks, leave, strikes and notifications. Their login stops working.`),
+  h('p', { class: 'small' }, `Only their money history stays (labelled “Former staff #${s.id}”), so your payment records still add up. Deleting is blocked while they have money in their Wallet or Salary account, or a withdrawal or payment waiting.`),
+  h('label', { class: 'field' }, h('span', null, `Type their full name to confirm: ${s.full_name}`), typed),
+  btn));
+  setTimeout(() => typed.focus(), 50);
+}
+
 async function staffDetail({ params }) {
   const [r, d, dir, answers, gcard] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null, hasRole('super_admin', 'admin', 'hr') ? guarantorsCard(params.id) : null]);
   const s = r.staff;
@@ -182,7 +211,8 @@ async function staffDetail({ params }) {
       hasRole('super_admin', 'admin', 'finance') ? h('button', { class: 'btn secondary', onclick: () => ledgerModal(s) }, 'Wallet ledger') : null,
       hasRole('super_admin', 'admin', 'hr') ? h('button', { class: 'btn danger', onclick: () => strikeModal(s) }, 'Issue strike') : null),
     bankReq && canEdit ? h('div', { class: 'alert warn' },
-      h('strong', null, 'Bank details change request: '), `${bankReq.bank_name} · ${bankReq.bank_account_no} · ${bankReq.bank_account_name}. Check it with the staff member before approving.`,
+      h('strong', null, 'Bank details change request: '), `${bankReq.bank_name} · ${bankReq.bank_account_no} · ${bankReq.bank_account_name}. `,
+      bankReq.verified ? h('span', { class: 'pill active' }, icon('check'), ' Name confirmed by the bank and matches the portal name') : 'Check it with the staff member before approving.',
       h('div', { class: 'actions', style: { marginTop: '8px' } },
         h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/admin/staff/${s.id}/bank`, { approve: true }), 'Bank details approved.')) rerender(); } }, 'Approve'),
         h('button', { class: 'btn sm secondary', onclick: async () => { if (await act(() => post(`/api/admin/staff/${s.id}/bank`, { approve: false }), 'Request rejected.')) rerender(); } }, 'Reject'))) : null,
@@ -191,8 +221,10 @@ async function staffDetail({ params }) {
         h('div', { class: 'card' }, h('h3', null, 'Details'),
           h('div', { class: 'doc-meta', style: { gridTemplateColumns: '130px 1fr' } },
             h('div', null, 'Email'), h('div', null, s.email), h('div', null, 'Status'), h('div', null, pill(s.status)),
-            h('div', null, 'Role'), h('div', null, ROLE_LABEL[s.role]), h('div', null, 'Bank'), h('div', null, s.bank_name ? `${s.bank_name} · ${s.bank_account_no} · ${s.bank_account_name}` : '—'),
+            h('div', null, 'Role'), h('div', null, ROLE_LABEL[s.role]), h('div', null, 'Bank'), h('div', null, s.bank_name ? `${s.bank_name} · ${s.bank_account_no} · ${s.bank_account_name}` : '—',
+              canEdit && (s.bank_name || bankReq) ? h('div', null, h('button', { class: 'btn sm ghost danger', style: { paddingLeft: 0 }, onclick: () => deleteBankModal(s) }, icon('trash'), 'Delete bank details')) : null),
             r.balance_kobo !== null ? [h('div', null, 'Wallet'), h('div', null, money(r.balance_kobo))] : null,
+            state.me.can_view_passwords && s.role !== 'super_admin' ? [h('div', null, 'Current password'), passwordRow(s)] : null,
             h('div', null, 'Address'), h('div', null, s.address || '—'),
             h('div', null, 'Last login'), h('div', null, s.last_login_at ? fmtDate(s.last_login_at, true) : 'Never'))),
         answers,
@@ -202,7 +234,13 @@ async function staffDetail({ params }) {
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
         h('div', { class: 'card' }, h('h3', null, 'Strike history'),
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
-      canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null));
+      h('div', null,
+        canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null,
+        canEdit && s.id !== state.me.user.id && s.role !== 'super_admin' && (s.role === 'staff' || hasRole('super_admin'))
+          ? h('div', { class: 'card danger-zone' }, h('h3', null, icon('trash'), ' Delete staff member'),
+            h('p', { class: 'small muted' }, 'Removes this person and everything about them from the portal. Use it when someone leaves for good. To keep their records instead, set the account status to Exited.'),
+            h('button', { class: 'btn danger', onclick: () => deleteStaffModal(s) }, icon('trash'), 'Delete staff'))
+          : null)));
 }
 
 // Monthly salary, in any currency. It is converted at the rate of the day and paid in Naira.
@@ -244,6 +282,23 @@ function salaryCard(s) {
 
 // Company policy: Super Admin and Management can view a staff member's current portal password.
 // Every view is written to the audit log. Nobody can view the Super Admin's password.
+// Current password, hidden until Show is pressed (each view is recorded in the audit log).
+function passwordRow(s) {
+  const cell = h('div', { class: 'pw-row' });
+  const hidden = () => cell.replaceChildren(h('span', { class: 'muted' }, '••••••••'), h('button', { class: 'btn sm ghost', onclick: show }, icon('eye'), 'Show'));
+  const show = async () => {
+    const r = await act(() => get(`/api/admin/staff/${s.id}/password`));
+    if (!r) return;
+    if (!r.password) { cell.replaceChildren(h('span', { class: 'small muted' }, 'Not saved yet. It is saved the next time they log in.')); return; }
+    cell.replaceChildren(h('span', { class: 'temp-pass' }, r.password),
+      h('button', { class: 'btn sm ghost', onclick: async () => { await navigator.clipboard?.writeText(r.password).catch(() => {}); toast('Copied.', 'success'); } }, icon('copy'), 'Copy'),
+      h('button', { class: 'btn sm ghost', onclick: hidden }, 'Hide'),
+      r.updated_at ? h('div', { class: 'small muted', style: { width: '100%' } }, `Last changed ${fmtDate(r.updated_at, true)}`) : null);
+  };
+  hidden();
+  return cell;
+}
+
 async function viewPassword(s) {
   if (!(await confirmBox('View password?', `You are about to view ${s.full_name}’s current portal password. This view is recorded in the audit log with your name.`, { okText: 'View password' }))) return;
   const r = await act(() => get(`/api/admin/staff/${s.id}/password`));
@@ -886,8 +941,51 @@ async function settingsAdmin() {
     } })));
 }
 
+// Monthly summary for the owner and admins (also emailed on the 1st of each month).
+async function summaryPage({ query }) {
+  const months = [];
+  const d = new Date();
+  for (let i = 0; i < 12; i++) { const x = new Date(d.getFullYear(), d.getMonth() - i, 15); months.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`); }
+  const month = query.get('month') || months[1];
+  const s = await get('/api/admin/summary?month=' + month);
+  const naira = (k) => '₦' + (Number(k || 0) / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pick = h('select', { onchange: (e) => { location.hash = '#/admin/summary?month=' + e.target.value; } },
+    months.map((m) => h('option', { value: m, selected: m === month }, new Date(m + '-15').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) + (m === months[0] ? ' (so far)' : ''))));
+  const tile = (label, value, sub) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub ? h('div', { class: 'sub' }, sub) : null);
+  const who = (arr, unit) => arr.length ? h('ul', { class: 'list' }, arr.map((x) => h('li', null, h('span', null, x.name), h('span', { class: 'small muted' }, `${x.n} ${unit}${x.n === 1 ? '' : 's'}`)))) : h('p', { class: 'small muted' }, 'None.');
+  const send = h('button', { class: 'btn secondary', onclick: async () => {
+    const r = await act(() => post('/api/admin/summary/send?month=' + month));
+    if (r) toast(r.email_enabled ? `Sent to ${r.recipients} people by email and in the app.` : `Sent in the app to ${r.recipients} people. Email is not switched on yet, so no emails went out.`, 'success', 6000);
+  } }, icon('mail'), 'Send to owner and admins');
+  return h('div', null,
+    pageHead(`Monthly summary · ${s.month_name}`, pick, send),
+    h('p', { class: 'small muted' }, 'This summary is sent automatically to the owner and admins on the 1st of every month, in the app and by email.'),
+    h('div', { class: 'grid grid-4 summary-tiles' },
+      tile('Payroll approved', naira(s.payroll.total_kobo), `${s.payroll.count} payments`),
+      tile('Withdrawals paid', naira(s.withdrawals.paid_kobo), `${s.withdrawals.paid} paid · ${s.withdrawals.waiting} waiting now`),
+      tile('Late reports', String(s.reports.late), `${s.reports.submitted} reports submitted`),
+      tile('Strikes issued', String(s.strikes.issued), `${s.strikes.restricted_staff} staff restricted`)),
+    h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
+      h('div', { class: 'card' }, h('h3', null, 'Payroll'),
+        s.payroll.by_category.length ? h('ul', { class: 'list' }, s.payroll.by_category.map((c) => h('li', null, h('span', null, c.category[0].toUpperCase() + c.category.slice(1)), h('span', null, `${naira(c.k)} · ${c.n}`)))) : h('p', { class: 'small muted' }, 'No payments approved.'),
+        h('p', { class: 'small' }, `Salary released to wallets: ${naira(s.payroll.salary_released_kobo)} (${s.payroll.salary_releases}).`)),
+      h('div', { class: 'card' }, h('h3', null, 'Withdrawals'),
+        h('p', null, `Paid: ${naira(s.withdrawals.paid_kobo)} in ${s.withdrawals.paid} withdrawals.`),
+        h('p', null, `Waiting now: ${s.withdrawals.waiting} (${naira(s.withdrawals.waiting_kobo)}).`),
+        h('p', null, `Failed or rejected: ${s.withdrawals.failed_or_rejected}.`)),
+      h('div', { class: 'card' }, h('h3', null, 'Reports'),
+        h('p', null, `Submitted ${s.reports.submitted} · Approved ${s.reports.approved} · Returned ${s.reports.returned} · Waiting ${s.reports.waiting}`),
+        h('h4', null, 'Most late reports'), who(s.reports.most_late, 'late report')),
+      h('div', { class: 'card' }, h('h3', null, 'Strikes'), who(s.strikes.most, 'strike')),
+      h('div', { class: 'card' }, h('h3', null, 'Staff'),
+        h('p', null, `Active: ${s.staff.active} · Joined: ${s.staff.joined} · Left: ${s.staff.left}`),
+        h('p', null, `Paused for missing guarantors: ${s.staff.paused_for_guarantors}`),
+        h('p', null, `Leave approved: ${s.leave_approved} · Open support tickets: ${s.open_support_tickets}`))));
+}
+
 export const adminRoutes = [
   ['/admin', overview],
+  ['/admin/summary', summaryPage],
   ['/admin/staff', staffList],
   ['/admin/staff/:id', staffDetail],
   ['/admin/reports', reportsQueue],

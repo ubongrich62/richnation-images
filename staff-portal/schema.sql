@@ -68,7 +68,10 @@ CREATE TABLE IF NOT EXISTS staff (
   can_see_naira INTEGER NOT NULL DEFAULT 0,
   profile_data TEXT NOT NULL DEFAULT '{}',
   profile_completed_at TEXT,
-  staff_sign_data TEXT
+  staff_sign_data TEXT,
+  guarantor_due_at INTEGER,
+  guarantor_locked_at TEXT,
+  deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);

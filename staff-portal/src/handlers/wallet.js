@@ -377,6 +377,38 @@ async function paystack(env, path, method = 'GET', body) {
   return data.data;
 }
 
+// ---------- account name check ----------
+const words = (t) => String(t || '').toUpperCase().replace(/[^A-Z ]+/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+// The bank account must be in the staff member's own name: at least their surname (the last name on the portal) must appear.
+export const surnameOf = (portalName) => words(portalName).pop() || '';
+export function namesMatch(portalName, accountName) {
+  const surname = surnameOf(portalName), theirs = new Set(words(accountName));
+  return !!surname && theirs.has(surname);
+}
+export async function resolveAccount(env, bankCode, accountNo) {
+  if (!/^\d{10}$/.test(String(accountNo))) throw bad('Account number must be 10 digits.');
+  if (!/^[0-9A-Za-z-]{2,10}$/.test(String(bankCode))) throw bad('Choose your bank first.');
+  try {
+    const d = await paystack(env, `/bank/resolve?account_number=${accountNo}&bank_code=${encodeURIComponent(bankCode)}`);
+    if (!d?.account_name) throw new Error('none');
+    return String(d.account_name).trim();
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 400) throw e;
+    throw bad('We could not find this account. Check the bank and the account number.');
+  }
+}
+// While a staff member types their account number, the account name appears so they can confirm it.
+export async function resolveBankAccount(request, env, ctx) {
+  if (!env.PAYSTACK_SECRET_KEY) return json({ available: false });
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE actor_id = ? AND action = 'bank.lookup' AND created_at > datetime('now', '-1 hour')").bind(ctx.user.id).first();
+  if ((recent?.n || 0) >= 20) throw new HttpError(429, 'Too many account checks. Please wait an hour and try again.', 'rate_limited');
+  const q = ctx.query;
+  const accountNo = String(q.get('account_number') || ''), bankCode = String(q.get('bank_code') || '');
+  await audit(env, ctx, 'bank.lookup', 'staff', ctx.user.id, `…${accountNo.slice(-4)}`);
+  const name = await resolveAccount(env, bankCode, accountNo);
+  return json({ available: true, account_name: name, matches: namesMatch(ctx.user.full_name, name), portal_name: ctx.user.full_name, surname: surnameOf(ctx.user.full_name) });
+}
+
 export async function listBanks(request, env) {
   if (!env.PAYSTACK_SECRET_KEY) return json({ items: [] });
   const cache = caches.default;

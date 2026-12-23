@@ -3,6 +3,7 @@ import { h, toast, modal, confirmBox, pill, fmtDate, pageHead, table, tabs } fro
 import { icon } from './icons.js';
 import { get, post, put, act, uploadFile, fileUrl } from './api.js';
 import { signaturePad } from './sign.js';
+import { guarantorBox } from './countdown.js';
 
 const STATUS = { invited: 'Link sent, waiting for them to sign', submitted: 'Signed, waiting for HR to check', approved: 'Approved by HR', rejected: 'Not accepted' };
 const asFile = (blob, name) => new File([blob], name, { type: blob.type || 'image/png' });
@@ -80,6 +81,7 @@ export async function guarantorsPage() {
     // Built with h() so empty parts are skipped (replaceChildren would print them as text).
     wrap.replaceChildren(h('div', null,
       pageHead('My guarantors'),
+      guarantorBox(d),
       h('div', { class: 'card' },
         h('h3', { style: { marginTop: 0 } }, 'Why we need guarantors'),
         h('p', { class: 'small' }, `RichNation staff handle company and customer money and goods, so every staff member needs ${d.required} guarantor${d.required === 1 ? '' : 's'}: respected adults outside the company who know you well (for example a civil servant, business owner, lawyer or religious leader). A guarantor confirms you are honest and helps the company if anything goes wrong.`),
@@ -104,6 +106,18 @@ export async function guarantorsCard(staffId) {
   const d = await get(`/api/admin/staff/${staffId}/guarantors`);
   const remind = h('button', { class: 'btn sm secondary', onclick: async () => { const r = await act(() => post(`/api/admin/staff/${staffId}/guarantors/remind`), 'Reminder sent in the app and by email.'); if (r) remind.disabled = true; } }, icon('bell'), 'Send a reminder');
   const card = h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, icon('users'), ' Guarantors and signature'), remind));
+  const dl = d.deadline;
+  if (dl) {
+    const reactivate = h('button', { class: 'btn sm', onclick: async () => {
+      if (await confirmBox('Reactivate this account?', `The staff member gets another 24 hours to complete their guarantor forms. If they still do not finish, the account is paused again.`, { okText: 'Reactivate for 24 hours' })
+        && (await act(() => post(`/api/admin/staff/${staffId}/guarantor-extend`), 'Account reactivated. They have 24 hours.'))) card.replaceWith(await guarantorsCard(staffId));
+    } }, icon('refresh'), dl.paused ? 'Reactivate (24 hours)' : 'Give 24 more hours');
+    const hrs = dl.seconds_left != null ? `${Math.floor(dl.seconds_left / 3600)}h ${Math.floor(dl.seconds_left / 60) % 60}m` : '';
+    if (dl.paused) card.append(h('div', { class: 'alert danger', style: { display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', alignItems: 'center' } },
+      h('span', null, h('strong', null, 'Account paused. '), 'The guarantor forms were not completed within 24 hours.'), reactivate));
+    else if (dl.due_at) card.append(h('div', { class: 'alert warn', style: { display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', alignItems: 'center' } },
+      h('span', null, h('strong', null, `${hrs} left `), 'to complete the guarantor forms before the account is paused.'), reactivate));
+  }
   const ms = d.my_sign;
   card.append(h('h4', null, 'Staff member’s own undertaking'),
     ms?.signed_at ? h('div', { class: 'g-sign-row' },

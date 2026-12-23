@@ -184,7 +184,7 @@ export class ApiError extends Error {
 // Called when the server needs something first: the policy, a new password, or the authenticator code.
 let onGate = () => {};
 export const setGateHandler = (fn) => (onGate = fn);
-const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required', 'profile_required'];
+const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'mfa_setup_required', 'profile_required', 'guarantor_locked'];
 
 export async function api(method, path, body, { retry = true, raw = false, gate = true, pin = null, pinTries = 0 } = {}) {
   const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal(), 'x-device': deviceId() };

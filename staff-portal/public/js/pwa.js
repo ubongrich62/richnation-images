@@ -105,6 +105,9 @@ export function crystals() {
 }
 
 function installStep(onLogout) {
+  return gateShell(1, MGMT_SITE ? 'Install the Management app' : 'Install the staff app', installBody(), onLogout);
+}
+function installBody() {
   const status = h('div', { class: 'alert success hidden' });
   const btn = h('button', { class: 'btn block shine', type: 'button' }, icon('download'), 'Install the RichNation app');
   const steps = platform === 'ios'
@@ -133,13 +136,16 @@ function installStep(onLogout) {
   });
   installListeners.add(refresh);
   refresh();
-  return gateShell(1, MGMT_SITE ? 'Install the Management app' : 'Install the staff app',
+  return (
     h('div', null,
       h('p', { class: 'muted', style: { textAlign: 'center' } }, MGMT_SITE ? 'Management use their own RichNation Management app, separate from the staff app, so approvals and messages reach you straight away. It is free and takes less than a minute.' : 'Everyone at RichNation uses the portal as an app on their phone or computer, so that messages and instructions from management reach you straight away. It is free and takes less than a minute.'),
-      status, btn, steps), onLogout);
+      status, btn, steps));
 }
 
 function notifyStep(publicKey, onDone, onLogout) {
+  return gateShell(2, 'Turn on notifications', notifyBody(publicKey, onDone), onLogout);
+}
+function notifyBody(publicKey, onDone) {
   const err = h('div', { class: 'alert danger hidden' });
   const blocked = Notification.permission === 'denied';
   const btn = h('button', { class: 'btn block shine', type: 'button' }, icon('bell'), 'Turn on notifications');
@@ -161,13 +167,13 @@ function notifyStep(publicKey, onDone, onLogout) {
     : platform === 'android'
       ? `Android: press and hold the ${APP_NAME} icon › App info › Notifications › turn on.`
       : 'Computer: click the icon on the left of the address bar › Site settings › Notifications › Allow. Also allow notifications for your browser in your computer settings.';
-  return gateShell(2, 'Turn on notifications',
+  return (
     h('div', null,
       h('p', { class: 'muted', style: { textAlign: 'center' } }, MGMT_SITE ? 'You will get approvals, reports, messages and reminders even when the app is closed.' : 'You will get instructions, messages, approvals and reminders even when the app is closed. This is required for all staff.'),
       err, blocked ? h('div', { class: 'alert warn' }, 'Notifications are blocked on this device. ', help) : null,
       btn,
       blocked ? null : h('p', { class: 'small muted', style: { textAlign: 'center', marginTop: '10px' } }, 'When your phone asks, choose ', h('b', null, 'Allow'), '.'),
-      blocked ? null : h('p', { class: 'small muted', style: { textAlign: 'center' } }, 'If it does not ask: ', help)), onLogout);
+      blocked ? null : h('p', { class: 'small muted', style: { textAlign: 'center' } }, 'If it does not ask: ', help)));
 }
 
 // Shows the install / notification screens when needed. Resolves once both are done (or not required).
@@ -191,4 +197,71 @@ export async function appGate({ me, show, onLogout }) {
     try { await subscribePush(key); return; } catch { /* show the button below */ }
   }
   await new Promise((resolve) => show(notifyStep(key, resolve, onLogout)));
+}
+
+// ---------------- staff: the three setup steps after the dashboard opens ----------------
+// Staff see their dashboard first. After a few seconds this popup asks them to install the app, turn on
+// notifications and set up the authenticator. It cannot be closed; nothing else works until all three are done.
+const appRequired = (me) => {
+  const forced = new URLSearchParams(location.search).has('appgate');
+  return !!me.settings?.require_app && (!DEV_MODE || forced);
+};
+const installedHere = () => isStandalone() || new URLSearchParams(location.search).has('installed');
+export function setupNeeded(me) {
+  if (appRequired(me) && !installedHere()) return true;
+  if (!me.mfa_enabled) return true;
+  if (appRequired(me) && me.push_public_key && (!pushSupported() || Notification.permission !== 'granted')) return true;
+  return false;
+}
+// Everything is done: keep this phone's notification subscription fresh.
+export function refreshPush(me) {
+  if (me.push_public_key && pushSupported() && Notification.permission === 'granted') subscribePush(me.push_public_key).catch(() => {});
+}
+let setupOpen = null;
+export function setupPopup({ me, mfaForm, onLogout, onDone }) {
+  if (setupOpen) return setupOpen;
+  const key = me.push_public_key;
+  const body = h('div', { class: 'setup-body' });
+  const marks = [h('span', null, '1 Install the app'), h('span', null, '2 Turn on notifications'), h('span', null, '3 Authenticator')];
+  const card = h('div', { class: 'setup-card glass', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'setup-title' },
+    h('div', { class: 'setup-head' }, brandLogo({ width: 150 }),
+      h('h2', { id: 'setup-title' }, 'Finish setting up your account'),
+      h('p', { class: 'muted small' }, 'Three quick steps keep your account safe and make sure messages from management reach you. You can use the portal as soon as they are done.')),
+    h('div', { class: 'gate-steps setup-steps' }, marks),
+    body,
+    h('div', { class: 'actions small', style: { justifyContent: 'center', marginTop: '14px' } },
+      h('a', { href: '#', onclick: (e) => { e.preventDefault(); onLogout(); } }, icon('back'), 'Log out')));
+  const el = h('div', { class: 'setup-overlay' }, card);
+  document.body.append(el);
+  document.body.classList.add('setup-lock');
+  const mark = (i, state) => { marks[i].className = state; if (state === 'done') marks[i].replaceChildren(icon('check'), ' ', marks[i].textContent.slice(2)); };
+  const show = (i, title, node) => { marks.forEach((m, j) => j >= i || m.className === 'done' || mark(j, 'done')); mark(i, 'on'); body.replaceChildren(h('h3', null, title), node); };
+  setupOpen = (async () => {
+    const need = appRequired(me);
+    // 1. The installed app.
+    if (need && !installedHere()) { show(0, MGMT_SITE ? 'Install the Management app' : 'Install the staff app', installBody()); await new Promise(() => {}); }
+    mark(0, 'done');
+    // 2. Notifications.
+    if (need && key) {
+      if (!pushSupported()) {
+        show(1, 'Update your phone', h('div', { class: 'alert warn' }, platform === 'ios'
+          ? 'Notifications need iOS 16.4 or newer. Please update your iPhone (Settings › General › Software Update), then open the app again.'
+          : 'This browser cannot show notifications. Please use Google Chrome or Microsoft Edge.'));
+        await new Promise(() => {});
+      }
+      let on = false;
+      if (Notification.permission === 'granted') { try { await subscribePush(key); on = true; } catch { /* ask below */ } }
+      if (!on) await new Promise((resolve) => show(1, 'Turn on notifications', notifyBody(key, resolve)));
+    } else if (key && pushSupported() && Notification.permission === 'granted') subscribePush(key).catch(() => {});
+    mark(1, 'done');
+    // 3. Authenticator.
+    if (!me.mfa_enabled) await new Promise(async (resolve) => show(2, 'Set up your authenticator app', await mfaForm(resolve)));
+    mark(2, 'done');
+    el.classList.add('out');
+    document.body.classList.remove('setup-lock');
+    setTimeout(() => el.remove(), 400);
+    setupOpen = null;
+    onDone?.();
+  })();
+  return setupOpen;
 }

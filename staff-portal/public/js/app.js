@@ -11,7 +11,7 @@ import {
   syncPassword, setBeforeLogout,
 } from './api.js';
 import { watchForUpdates } from './update.js';
-import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals } from './pwa.js';
+import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals, setupNeeded, setupPopup, refreshPush } from './pwa.js';
 import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
@@ -167,6 +167,18 @@ function codeInput() {
 
 // Management: enter (or set up) the 6-digit authenticator code.
 async function mfaPage(setupNeeded, reason = '') {
+  return authShell(setupNeeded ? 'Set up your authenticator app' : 'Enter your code',
+    h('p', { class: 'muted', style: { textAlign: 'center' } }, setupNeeded
+      ? 'Set this up once. After that you sign in with your password, and the code is only asked for on a new phone or computer, after 3 wrong passwords or PINs, or if a sign-in looks unusual.'
+      : (reason || 'Open your authenticator app and type the 6-digit code for RichNation Global.')),
+    await mfaForm(setupNeeded, restart),
+    h('div', { class: 'actions small', style: { justifyContent: 'space-between', marginTop: '14px' } },
+      h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out'),
+      setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask management to reset it.')));
+}
+
+// The authenticator form: used on its own page and inside the staff setup popup.
+async function mfaForm(setupNeeded, onSuccess) {
   const err = h('div', { class: 'alert danger hidden' });
   const code = codeInput();
   const btn = h('button', { class: 'btn block', type: 'submit' }, setupNeeded ? 'Finish setup' : 'Continue');
@@ -195,18 +207,11 @@ async function mfaPage(setupNeeded, reason = '') {
         const r = await api('POST', '/api/mfa/verify', { code: code.value, setup }, { gate: false });
         setMfaToken(r.mfa_token);
         toast(setupNeeded ? 'Authenticator app set up. Keep that phone safe.' : 'Code accepted.', 'success');
-        restart();
+        onSuccess();
       } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); code.value = ''; code.focus(); btn.disabled = false; }
     },
   }, err, setupBox, h('label', { class: 'field' }, h('span', null, '6-digit code'), code), btn);
-  return authShell(setupNeeded ? 'Set up your authenticator app' : 'Enter your code',
-    h('p', { class: 'muted', style: { textAlign: 'center' } }, setupNeeded
-      ? 'Set this up once. After that you sign in with your password, and the code is only asked for on a new phone or computer, after 3 wrong passwords or PINs, or if a sign-in looks unusual.'
-      : (reason || 'Open your authenticator app and type the 6-digit code for RichNation Global.')),
-    f,
-    h('div', { class: 'actions small', style: { justifyContent: 'space-between', marginTop: '14px' } },
-      h('a', { href: '#', onclick: (e) => { e.preventDefault(); logout(); } }, icon('back'), 'Log out'),
-      setupNeeded ? null : h('span', { class: 'muted' }, 'Lost your phone? Ask management to reset it.')));
+  return f;
 }
 
 // Security advice, shown wherever a password is chosen.
@@ -296,6 +301,7 @@ function adminNav(r) {
     navLink('#/admin/staff', 'users', 'Staff'),
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/guarantors', 'shield', 'Guarantors') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/activity', 'chart', 'Staff activity') : null,
+    any('super_admin', 'admin') ? navLink('#/admin/summary', 'clipboard', 'Monthly summary') : null,
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
     any('super_admin', 'admin', 'finance') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
     state.me.can_approve_money ? navLink('#/admin/withdrawals', 'bank', 'Withdrawals') : null,
@@ -577,13 +583,19 @@ async function start(user) {
   hideSplash();
   setFx(state.me.fx);
   applyChatLook();
-  // Required: the installed app with notifications switched on.
-  await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });
+  // Management: the installed app with notifications switched on, before anything else.
+  // Staff: the dashboard opens first; after 5 seconds a popup asks for the app, notifications and the authenticator.
+  const staffSite = getPortal() === 'staff';
+  if (!staffSite) await appGate({ me: state.me, show: (node) => mount(app, node), onLogout: logout });
   syncPassword();
   mainEl = null;
   layout();
   const welcome = !!sessionStorage.getItem('rng-welcome');
   if (welcome) { sessionStorage.removeItem('rng-welcome'); welcomeBurst(state.me.user.full_name.split(' ')[0]); }
+  if (staffSite) {
+    if (setupNeeded(state.me)) { setupAt = Date.now() + SETUP_DELAY_MS; setTimeout(openSetup, SETUP_DELAY_MS); }
+    else refreshPush(state.me);
+  }
   if (fxState().mustChoose && state.me.user.role === 'staff') {
     // Ask for the currency first; show any new messages once it is answered.
     setTimeout(askCurrencyIfNeeded, welcome ? 2200 : 700);
@@ -632,7 +644,24 @@ function heartbeat() {
 
 // Screens that must be completed before the portal opens. Returns true when one was shown.
 let gateShowing = false;
+// Staff setup popup (install, notifications, authenticator). Opens 5 seconds after the dashboard,
+// or straight away if they try to do anything else first.
+const SETUP_DELAY_MS = 5000;
+let setupAt = 0; // when the popup is due; a refused request before then waits for it
+function openSetup() {
+  if (!state.me) return;
+  setupPopup({ me: state.me, mfaForm: (done) => mfaForm(true, done), onLogout: logout, onDone: () => { state.me = null; restart(); } });
+}
+
 async function showGate(code, message = '') {
+  if (code === 'mfa_setup_required' && getPortal() === 'staff' && state.me && mainEl) { setTimeout(openSetup, Math.max(0, setupAt - Date.now())); return true; }
+  if (code === 'guarantor_locked') {
+    mainEl = null;
+    mount(app, authShell('Account paused', h('div', { class: 'alert danger' }, message),
+      h('p', { class: 'muted small', style: { textAlign: 'center' } }, 'Once management reactivates your account, log in again and complete My guarantors straight away.'),
+      h('button', { class: 'btn block secondary', onclick: logout }, 'Log out')));
+    return true;
+  }
   if (gateShowing && code !== 'policy_required') return true;
   try {
     gateShowing = true;

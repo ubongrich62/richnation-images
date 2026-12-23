@@ -423,9 +423,9 @@ body.loading .route-progress { opacity: 1; animation: progress 1s linear infinit
 /* ---------- app gate (install + notifications) ---------- */
 .gate-card { max-width: 460px; }
 .gate-steps { display: flex; gap: 8px; justify-content: center; margin: 4px 0 6px; flex-wrap: wrap; }
-.gate-steps span { font-size: 0.8rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 4px; }
-.gate-steps span.on { background: var(--orange); color: #fff; border-color: var(--orange); }
-.gate-steps span.done { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.gate-steps > span { font-size: 0.8rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 4px; }
+.gate-steps > span.on { background: var(--orange); color: #fff; border-color: var(--orange); }
+.gate-steps > span.done { background: var(--green-soft); color: var(--green); border-color: transparent; }
 .gate-card .steps .i { width: 1.1em; height: 1.1em; vertical-align: -0.15em; color: var(--orange); }
 
 /* ---------- inbox ---------- */
@@ -595,11 +595,11 @@ main img, main video, main canvas, main iframe { max-width: 100%; height: auto; 
 .sp-bar { position: relative; width: min(220px, 60vw); height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 18px; }
 .sp-bar span { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, #fd5a02, #ffb37f); border-radius: 4px; animation: spLoad 3.9s cubic-bezier(.4, 0, .2, 1) 0.2s forwards; box-shadow: 0 0 12px rgba(253, 90, 2, 0.9); }
 @keyframes spLoad { to { width: 100%; } }
-.sp-lines { position: relative; display: grid; gap: 4px; min-height: 9.5em; }
+.sp-lines { position: relative; display: grid; gap: 4px; min-height: 4.5em; }
 .sp-lines p { margin: 0; font-size: 1.02rem; font-weight: 600; opacity: 0; animation: spLine 0.6s ease both; }
 .sp-lines .l1 { font-size: clamp(1.15rem, 4.6vw, 1.5rem); font-weight: 800; margin-bottom: 6px; animation-delay: 0.7s; }
 .sp-lines .l2 { animation-delay: 1.4s; } .sp-lines .l3 { animation-delay: 1.9s; } .sp-lines .l4 { animation-delay: 2.4s; }
-.sp-lines .l5 { margin-top: 8px; color: #fd5a02; font-size: 1.12rem; font-weight: 800; letter-spacing: 0.02em; animation: spLine 0.6s ease 3s both, spGlowText 1.6s ease-in-out 3.6s infinite alternate; }
+.sp-lines .l5 { margin-top: 8px; color: #fd5a02; font-size: 1.12rem; font-weight: 800; letter-spacing: 0.02em; animation: spLine 0.6s ease 1.5s both, spGlowText 1.6s ease-in-out 2.1s infinite alternate; }
 @keyframes spLine { from { opacity: 0; transform: translateY(12px); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes spGlowText { to { text-shadow: 0 0 18px rgba(253, 90, 2, 0.75); } }
 .sp-skip { position: absolute; bottom: max(18px, env(safe-area-inset-bottom)); font-size: 0.75rem; color: rgba(255, 255, 255, 0.45); opacity: 0; animation: spLine 0.5s ease 2.5s both; }
@@ -1160,3 +1160,34 @@ main#main { padding-bottom: 96px; }
 .update-foot { margin: 12px 0 0 !important; }
 @keyframes upd-fade { from { opacity: 0; } }
 @keyframes upd-rise { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+
+/* Staff setup popup: install, notifications, authenticator (after the dashboard opens) */
+body.setup-lock { overflow: hidden; }
+.setup-overlay { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 16px; background: rgba(8, 8, 8, 0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: setupIn 0.35s ease both; }
+.setup-overlay.out { opacity: 0; transition: opacity 0.35s ease; }
+.setup-card { width: min(500px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 22px 20px; border-radius: 18px; background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+.setup-head { text-align: center; }
+.setup-head img { max-height: 64px; width: auto; }
+.setup-head h2 { margin: 10px 0 4px; font-size: 1.2rem; }
+.setup-steps { margin: 12px 0; }
+.setup-body h3 { margin: 6px 0 10px; text-align: center; font-size: 1.05rem; }
+.setup-body .qr-wrap svg { max-width: 190px; }
+@keyframes setupIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+
+/* Guarantor countdown on the dashboard */
+.g-countdown { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.g-countdown .g-time { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 1.15rem; color: var(--orange); white-space: nowrap; }
+.g-countdown.late .g-time { color: var(--red, #dc2626); }
+
+/* Bank account name check */
+.acct-check { min-height: 1.4em; margin: -4px 0 10px; font-size: 0.9rem; display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.acct-check.ok { color: var(--green); font-weight: 700; }
+.acct-check.bad { color: var(--red, #dc2626); font-weight: 600; }
+.acct-check.wait { color: var(--muted); }
+.acct-check .spinner.sm { width: 14px; height: 14px; border-width: 2px; margin: 0; flex: none; }
+.danger-zone { border-color: var(--red); } .danger-zone h3 { color: var(--red); }
+.pw-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+/* Popup header: the close button stays beside the title, however long it is */
+.modal > .card-head { flex-wrap: nowrap; align-items: flex-start; }
+.modal > .card-head h2 { flex: 1; min-width: 0; }
+.modal > .card-head .icon-btn { flex: none; }

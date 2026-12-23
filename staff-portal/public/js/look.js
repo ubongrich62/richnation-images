@@ -37,7 +37,7 @@ export async function loadLook() {
 // How long the opening animation stays on screen.
 export function splashMs() {
   if (motionOff() || current.splash === 'off') return 0;
-  return current.splash === 'short' ? 1800 : 5200;
+  return current.splash === 'short' ? 1800 : 3600;
 }
 
 // ---------------- welcome after logging in ----------------

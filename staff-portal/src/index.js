@@ -17,6 +17,8 @@ import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
 import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
+import * as staffdelete from './handlers/staffdelete.js';
+import * as summary from './handlers/summary.js';
 import * as guarantors from './handlers/guarantors.js';
 import { noteForbidden } from './guard.js';
 import * as release from './release.js';
@@ -81,6 +83,9 @@ const R = [
   ['GET', '/api/wallet', wallet.myWallet],
   ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
   ['GET', '/api/banks', wallet.listBanks],
+  ['GET', '/api/banks/resolve', wallet.resolveBankAccount],
+  ['GET', '/api/admin/summary', summary.getSummary],
+  ['POST', '/api/admin/summary/send', summary.sendSummaryNow],
   ['GET', '/api/admin/salary', wallet.salaryAccounts],
   ['POST', '/api/admin/salary/release', wallet.releaseSalary],
 
@@ -138,6 +143,9 @@ const R = [
   ['GET', '/api/admin/staff/:id', core.getStaff],
   ['PUT', '/api/admin/staff/:id', core.updateStaff],
   ['POST', '/api/admin/staff/:id/bank', core.decideBankChange],
+  ['DELETE', '/api/admin/staff/:id/bank', core.deleteStaffBank],
+  ['DELETE', '/api/admin/staff/:id', staffdelete.deleteStaff],
+  ['POST', '/api/admin/staff/:id/guarantor-extend', guarantors.extendGuarantorDeadline],
   ['GET', '/api/admin/staff/:id/ledger', wallet.staffLedger],
   ['POST', '/api/admin/staff/:id/reset-password', security.resetStaffPassword],
   ['POST', '/api/admin/staff/:id/reset-mfa', security.resetStaffMfa],

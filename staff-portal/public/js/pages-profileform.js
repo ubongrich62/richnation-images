@@ -2,6 +2,7 @@
 // Management choose the fields (System settings › Staff profile form).
 import { h, toast, initials, modal, confirmBox } from './ui.js';
 import { icon } from './icons.js';
+import { bankFormModal } from './bankform.js';
 import { get, put, post, act, uploadFile, pickFile, fileUrl } from './api.js';
 
 const TYPE_LABEL = { text: 'Text', textarea: 'Long text', date: 'Date (calendar)', select: 'Choice list', email: 'Email', tel: 'Phone number', file: 'File upload' };
@@ -80,24 +81,8 @@ export async function profileForm({ onDone, first = false } = {}) {
     formEl);
 }
 
-async function bankForm(done) {
-  // With Paystack connected, staff pick their bank from the list, so payments can later be sent automatically.
-  const banks = (await get('/api/banks').catch(() => ({ items: [] }))).items || [];
-  const bankField = banks.length
-    ? h('label', { class: 'field' }, h('span', null, 'Bank'), h('select', { name: 'bank_code', required: true }, h('option', { value: '' }, '— Choose bank —'), banks.map((b) => h('option', { value: b.code }, b.name))))
-    : h('label', { class: 'field' }, h('span', null, 'Bank name'), h('input', { name: 'bank_name', required: true }));
-  const m = modal('Add bank details', h('form', { onsubmit: async (e) => {
-    e.preventDefault();
-    const v = Object.fromEntries(new FormData(e.target));
-    if (banks.length) v.bank_name = banks.find((b) => b.code === v.bank_code)?.name || '';
-    if (!/^\d{10}$/.test(v.bank_account_no)) { toast('Account number must be 10 digits.', 'error'); return; }
-    if (await act(() => post('/api/me/bank', v))) { m.close(); done(); }
-  } },
-  bankField,
-  h('label', { class: 'field' }, h('span', null, 'Account number (10 digits)'), h('input', { name: 'bank_account_no', required: true, inputmode: 'numeric', maxlength: '10' })),
-  h('label', { class: 'field' }, h('span', null, 'Account name'), h('input', { name: 'bank_account_name', required: true })),
-  h('p', { class: 'small muted' }, 'The account name must match your name.'),
-  h('button', { class: 'btn block', type: 'submit' }, 'Send to HR for approval')));
+function bankForm(done) {
+  return bankFormModal({ title: 'Add bank details', onDone: done });
 }
 
 // Management: the answers on a staff page.

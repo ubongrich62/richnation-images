@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 // Full API test. Run with: npm test  (starts a fresh local copy; nothing touches the live site).
 // End-to-end API smoke test against local wrangler dev (dev token bypass).
 const B = 'http://127.0.0.1:8787';
@@ -34,6 +35,12 @@ const fake = createServer((req, res) => {
           .then((a) => { inbox.approval = [...(inbox.approval || []), a.status]; send({ status: a.status === 200 ? 'success' : 'rejected', reference: tr.reference }); })
           .catch(() => send({ status: 'blocked' }));
         return;
+      }
+      if (path === '/bank/resolve') { // the account name the bank has for each test account number
+        const no = new URL('http://x' + req.url).searchParams.get('account_number');
+        const names = { '0123456789': 'OBI ADA CHIOMA', '1111111111': 'LAWAL KEMI BLESSING', '0000000000': 'JOHN DOE', '2222222222': 'LAWAL MUSA', '3333333333': 'KEMI ADEYEMI' };
+        if (!names[no]) { res.writeHead(422, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: false, message: 'Could not resolve account name.' })); return; }
+        send({ account_number: no, account_name: names[no] }); return;
       }
       send(path === '/transferrecipient' ? { recipient_code: 'RCP_test' } : path === '/bank' ? [{ name: 'Test Bank', code: '999' }] : {});
       return;
@@ -77,7 +84,8 @@ async function code(who) {
 async function secureLogin(who, portal) {
   if (portal) PORTAL[who] = portal;
   let r = await call(who, 'POST', '/api/session');
-  if (r.j?.code === 'mfa_setup_required') {
+  // Staff can open the dashboard before the authenticator, so set it up straight away when there is none yet.
+  if (r.j?.code === 'mfa_setup_required' || (!SECRET[who] && r.j?.code !== 'mfa_required' && (await call(who, 'GET', '/api/me')).j?.mfa_enabled === false)) {
     const st = await call(who, 'POST', '/api/mfa/setup');
     SECRET[who] = new URL(st.j.uri).searchParams.get('secret');
     r = await call(who, 'POST', '/api/mfa/verify', { code: await code(who), setup: st.j.setup });
@@ -132,7 +140,8 @@ r = await call(O, 'POST', '/api/admin/staff', { email: A, full_name: 'Dup', role
 ok(a.temp_password === 'Welcome2026x', 'HR sees the temporary password once created');
 r = await call(O, 'GET', '/api/admin/staff/' + a.id); ok(r.j.staff.temp_password === 'Welcome2026x' && r.j.staff.must_change_password, 'temporary password visible to HR until changed');
 PORTAL[A] = 'admin'; r = await call(A, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'staff refused on Management login'); PORTAL[A] = 'staff';
-r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 401 && r.j.code === 'mfa_setup_required', 'staff set up the authenticator once too', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'password_change_required', 'staff are not asked for the authenticator before their dashboard', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/wallet'); ok(r.s === 401 && r.j.code === 'mfa_setup_required', 'but nothing else works until the authenticator is set up', JSON.stringify(r.j));
 await secureLogin(A, 'staff');
 r = await call(A, 'GET', '/api/dashboard'); ok(r.s === 428 && r.j.code === 'password_change_required', 'staff must change temporary password first', JSON.stringify(r.j));
 await mgmtLogin(F); await mgmtLogin(M);
@@ -710,6 +719,74 @@ console.log('Paystack OTP');
   ok(((await call(A, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Withdrawal paid'), 'Ada is told it was paid');
   inbox.otpMode = false;
   await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '8000000', message: 'Minimum back to normal.' });
+}
+console.log('First login, guarantor deadline, bank name check, deleting staff');
+{
+  const sh = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const K = 'kemi@test.local'; PORTAL[K] = 'staff';
+  const k = await mk(K, 'Kemi Lawal', 'staff'); ok(k.id, 'create Kemi');
+  let x = await call(K, 'POST', '/api/session'); ok(x.s === 428 && x.j.code === 'password_change_required', 'a new staff member starts with the password, not the authenticator', JSON.stringify(x.j));
+  await call(K, 'POST', '/api/me/password-changed');
+  x = await call(K, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true }); ok(x.s === 200, 'the policy can be accepted before the authenticator', JSON.stringify(x.j));
+  x = await call(K, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, personal_email: 'kemi@example.com' }, photo_file_id: await up(K, 'profile') }); ok(x.s === 200, 'the profile can be filled in', JSON.stringify(x.j));
+  await setPin(K, '481526');
+  x = await call(K, 'GET', '/api/banks/resolve?bank_code=999&account_number=1111111111'); ok(x.s === 200 && x.j.account_name === 'LAWAL KEMI BLESSING' && x.j.matches, 'the account name appears while typing and matches', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/banks/resolve?bank_code=999&account_number=0000000000'); ok(x.s === 200 && x.j.account_name === 'JOHN DOE' && !x.j.matches, 'someone else’s account is shown as not matching', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/banks/resolve?bank_code=999&account_number=9999999999'); ok(x.s === 400 && /could not find/.test(x.j.error), 'an unknown account is explained', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/banks/resolve?bank_code=999&account_number=2222222222'); ok(x.s === 200 && x.j.matches === true && x.j.surname === 'LAWAL', 'same surname, other first name: accepted', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/banks/resolve?bank_code=999&account_number=3333333333'); ok(x.s === 200 && x.j.matches === false, 'first name only, different surname: refused', JSON.stringify(x.j));
+  x = await call(K, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0000000000', bank_account_name: 'Kemi Lawal' }); ok(x.s === 400 && /is not in this name/.test(x.j.error), 'a bank account in another name is refused, whatever name is typed', JSON.stringify(x.j));
+  x = await call(K, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '1111111111', bank_account_name: 'typed name is ignored' }); ok(x.s === 200, 'her own account is accepted', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/staff/' + k.id); ok(x.j.staff.bank_change_request?.bank_account_name === 'LAWAL KEMI BLESSING' && x.j.staff.bank_change_request.verified, 'HR sees the name from the bank, marked as confirmed', JSON.stringify(x.j.staff.bank_change_request));
+  x = await call(K, 'GET', '/api/dashboard'); ok(x.s === 200, 'the dashboard opens before the authenticator is set up', x.s);
+  x = await call(K, 'POST', '/api/session'); ok(x.s === 200 && x.j.mfa_enabled === false, 'the app knows the authenticator is still to do', JSON.stringify(x.j?.mfa_enabled));
+  x = await call(K, 'GET', '/api/leave'); ok(x.s === 401 && x.j.code === 'mfa_setup_required', 'other pages wait for the authenticator', JSON.stringify(x.j));
+  await secureLogin(K, 'staff');
+  x = await call(K, 'GET', '/api/leave'); ok(x.s === 200, 'everything works once it is set up', x.s);
+  // 24 hours for the guarantor forms.
+  x = await call(K, 'GET', '/api/me/guarantors'); ok(x.j.due_at && x.j.seconds_left > 86000 && x.j.seconds_left <= 86400 && x.j.to_do.length >= 3, 'the 24-hour countdown starts', JSON.stringify([x.j.seconds_left, x.j.to_do]));
+  const due1 = x.j.due_at;
+  x = await call(K, 'GET', '/api/me/guarantors'); ok(x.j.due_at === due1, 'reloading does not restart the countdown');
+  x = await call(F, 'GET', '/api/me/guarantors'); ok(x.s !== 200 || !x.j.due_at, 'Management accounts have no countdown', JSON.stringify(x.j?.due_at));
+  sh(`UPDATE staff SET guarantor_due_at = 1000 WHERE id = ${k.id}`);
+  x = await call(K, 'GET', '/api/dashboard'); ok(x.s === 423 && x.j.code === 'guarantor_locked' && /contact management/i.test(x.j.error), 'after 24 hours the account is paused', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/me/guarantors'); ok(x.s === 423, 'even the guarantor page waits for management', x.s);
+  x = await call(K, 'GET', '/api/me'); ok(x.s === 200, 'they can still see who they are and log out', x.s);
+  ok(((await call(O, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Account paused: guarantors missing'), 'management are told the account was paused');
+  x = await call(O, 'GET', `/api/admin/staff/${k.id}/guarantors`); ok(x.j.deadline?.paused, 'the staff page shows it as paused', JSON.stringify(x.j.deadline));
+  x = await call(A, 'POST', `/api/admin/staff/${k.id}/guarantor-extend`); ok(x.s === 403, 'staff cannot reactivate accounts', x.s);
+  x = await call(O, 'POST', `/api/admin/staff/${k.id}/guarantor-extend`); ok(x.s === 200 && x.j.due_at > Date.now() / 1000 + 86000, 'management reactivate it for another 24 hours', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/dashboard'); ok(x.s === 200, 'the dashboard works again', x.s);
+  ok(((await call(K, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Your account is active again'), 'Kemi is told she has 24 hours');
+  // Management removes wrong bank details.
+  x = await call(A, 'DELETE', `/api/admin/staff/${k.id}/bank`); ok(x.s === 403 || x.s === 401, 'staff cannot delete bank details', x.s);
+  x = await call(O, 'DELETE', `/api/admin/staff/${k.id}/bank`, { reason: 'Wrong account number.' }); ok(x.s === 200, 'management delete the bank details', JSON.stringify(x.j));
+  x = await call(K, 'GET', '/api/dashboard'); ok(x.s === 428 && x.j.code === 'profile_required', 'Kemi must add her bank details again before continuing', JSON.stringify(x.j));
+  ok(((await call(K, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Please add your bank details again' && /Wrong account number/.test(n.body)), 'Kemi is told why');
+  // Deleting a staff member.
+  await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Delete test', items: [{ staff_id: k.id, amount: '50' }] });
+  x = await call(O, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: 'Kemi Lawal' }); ok(x.s === 400 && /waiting for approval/.test(x.j.error), 'deleting waits while a payment is pending', JSON.stringify(x.j));
+  const pid = (await call(O, 'GET', '/api/admin/payments?status=pending')).j.items.find((p) => p.staff_id === k.id)?.id;
+  await call(O, 'POST', `/api/admin/payments/${pid}/decide`, { approve: false, note: 'Test' });
+  x = await call(A, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: 'Kemi Lawal' }); ok(x.s === 403 || x.s === 401, 'staff cannot delete anyone', x.s);
+  x = await call(M, 'DELETE', `/api/admin/staff/${(await call(O, 'GET', '/api/me')).j.user.id}`, { confirm_name: 'x' }); ok(x.s === 403 || x.s === 400, 'nobody can delete the owner', x.s);
+  x = await call(O, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: 'Kemi' }); ok(x.s === 400 && /full name/.test(x.j.error), 'the full name must be typed to confirm', JSON.stringify(x.j));
+  x = await call(O, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: '  kemi   LAWAL ' }); ok(x.s === 200, 'management delete Kemi', JSON.stringify(x.j));
+  x = await call(K, 'POST', '/api/session'); ok(x.s === 403 && x.j.code === 'not_staff', 'her login no longer works', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/staff'); ok(!x.j.items.some((s) => s.id === k.id || /Kemi/.test(s.full_name)), 'she is gone from the staff list');
+  x = await call(O, 'GET', '/api/admin/staff/' + k.id); ok(x.s === 404, 'her staff page is gone', x.s);
+  x = await call(O, 'DELETE', `/api/admin/staff/${k.id}`, { confirm_name: 'Former staff #' + k.id }); ok(x.s === 404, 'she cannot be deleted twice', x.s);
+}
+console.log('Monthly summary');
+{
+  const month = today.slice(0, 7);
+  let x = await call(O, 'GET', '/api/admin/summary?month=' + month); ok(x.s === 200 && x.j.payroll.total_kobo > 0 && x.j.withdrawals.paid >= 1 && typeof x.j.reports.late === 'number' && /PAYROLL/.test(x.j.text), 'the owner sees this month’s summary', JSON.stringify(x.j).slice(0, 300));
+  x = await call(F, 'GET', '/api/admin/summary?month=' + month); ok(x.s === 403, 'finance cannot open it', x.s);
+  x = await call(O, 'GET', '/api/admin/summary?month=2026-13'); ok(x.s === 400, 'a wrong month is refused', x.s);
+  const before = inbox.email.length;
+  x = await call(O, 'POST', '/api/admin/summary/send?month=' + month); ok(x.s === 200 && x.j.recipients >= 2, 'sent to the owner and admins', JSON.stringify(x.j));
+  ok(inbox.email.slice(before).some((e) => /Monthly summary|at RichNation/.test(e.subject) && /Total approved pay/.test(e.text || e.html)), 'the email has the payroll total', JSON.stringify(inbox.email.slice(before).map((e) => e.subject)));
+  ok(((await call(M, 'GET', '/api/notifications')).j.items || []).some((n) => n.title.startsWith('Monthly summary')), 'admins get it in the app too');
 }
 fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);

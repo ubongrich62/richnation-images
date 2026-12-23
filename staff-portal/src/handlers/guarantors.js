@@ -2,7 +2,8 @@
 // private link, opens it on their own phone, fills in their details, uploads a photo and ID, and signs with their
 // finger on the screen. The staff member signs their own undertaking the same way. Management review and approve
 // or reject, and can remind staff who have not finished. Guarantors never block a staff member from the portal.
-import { json, bad, notFound, forbidden, int, str, readJson, audit, notify, randomId, sign, verifySig, signingSecret, HttpError } from '../lib.js';
+import { json, bad, notFound, forbidden, int, str, readJson, audit, notify, randomId, sign, verifySig, signingSecret, HttpError, MANAGEMENT, staffIdsWithRoles } from '../lib.js';
+import { requirePin } from './security.js';
 import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 import { looksDangerous } from '../guard.js';
 
@@ -80,12 +81,67 @@ export async function guarantorMissing(env, u) {
 const publicView = (g) => ({ id: g.id, slot: g.slot, full_name: g.full_name, phone: g.phone, email: g.email, status: g.status, note: g.note, submitted_at: g.submitted_at, decided_at: g.decided_at });
 
 // ---------- staff ----------
+// ---------- 24-hour deadline ----------
+export const GUARANTOR_HOURS = 24;
+const nowSec = () => Math.floor(Date.now() / 1000);
+// Done = every required guarantor has filled in their form, and the staff member signed their own undertaking.
+async function stillToDo(env, u) {
+  const missing = await guarantorMissing(env, u);
+  const { results } = await env.DB.prepare("SELECT full_name FROM guarantors WHERE staff_id = ? AND status = 'invited'").bind(u.id).all();
+  for (const g of results) missing.push(`${g.full_name} has not filled in the form yet`);
+  return missing;
+}
+// Starts the 24 hours the first time a staff member is seen without their guarantors, and stops it once they are done.
+async function deadlineFor(env, u, missing) {
+  if (MANAGEMENT.includes(u.role)) return null;
+  if (!missing.length) {
+    if (u.guarantor_due_at || u.guarantor_locked_at) await env.DB.prepare('UPDATE staff SET guarantor_due_at = NULL, guarantor_locked_at = NULL WHERE id = ?').bind(u.id).run();
+    return null;
+  }
+  if (u.guarantor_due_at) return u.guarantor_due_at;
+  const due = nowSec() + GUARANTOR_HOURS * 3600;
+  await env.DB.prepare('UPDATE staff SET guarantor_due_at = ? WHERE id = ? AND guarantor_due_at IS NULL').bind(due, u.id).run();
+  return due;
+}
+// Called on every request once the deadline has passed.
+export async function guarantorLockCheck(env, ctx, u) {
+  const missing = await stillToDo(env, u);
+  if (!missing.length) { await deadlineFor(env, u, missing); return; }
+  if (!u.guarantor_locked_at) {
+    const r = await env.DB.prepare("UPDATE staff SET guarantor_locked_at = datetime('now') WHERE id = ? AND guarantor_locked_at IS NULL").bind(u.id).run();
+    if (r.meta?.changes) {
+      await audit(env, ctx, 'guarantor.account_paused', 'staff', u.id, missing.join('; '));
+      await notify(env, await staffIdsWithRoles(env, GUARANTOR_EDITORS), 'Account paused: guarantors missing',
+        `${u.full_name}'s account was paused because the guarantor forms were not completed within ${GUARANTOR_HOURS} hours. Open their staff page to reactivate it for another ${GUARANTOR_HOURS} hours.`, '#/admin/staff/' + u.id).catch(() => {});
+    }
+  }
+  throw new HttpError(423, `Your account is paused because your guarantor forms were not completed within ${GUARANTOR_HOURS} hours. Please contact management to reactivate your account. You will then have another ${GUARANTOR_HOURS} hours to finish.`, 'guarantor_locked');
+}
+
+// Management: reactivate a paused account and give another 24 hours.
+export async function extendGuarantorDeadline(request, env, ctx) {
+  needEditor(ctx.user);
+  const id = int(ctx.params.id, { min: 1 });
+  await requirePin(env, ctx, request);
+  const s = await env.DB.prepare('SELECT id, full_name, role, deleted_at FROM staff WHERE id = ?').bind(id).first();
+  if (!s || s.deleted_at) throw notFound();
+  if (MANAGEMENT.includes(s.role)) throw bad('The guarantor deadline only applies to staff accounts.');
+  const due = nowSec() + GUARANTOR_HOURS * 3600;
+  await env.DB.prepare('UPDATE staff SET guarantor_due_at = ?, guarantor_locked_at = NULL WHERE id = ?').bind(due, id).run();
+  await audit(env, ctx, 'guarantor.deadline_extended', 'staff', id, '');
+  await notify(env, [id], 'Your account is active again', `Management reactivated your account. You have ${GUARANTOR_HOURS} hours to complete your guarantor forms in My guarantors.`, '#/guarantors');
+  return json({ ok: true, due_at: due });
+}
+
 export async function myGuarantors(request, env, ctx) {
   const u = ctx.user;
   const st = await settingsOf(env);
+  const todo = await stillToDo(env, u);
+  const due = await deadlineFor(env, u, todo);
   const { results } = await env.DB.prepare('SELECT * FROM guarantors WHERE staff_id = ? ORDER BY slot').bind(u.id).all();
   const s = parse(u.staff_sign_data);
-  return json({ required: st.required, items: results.map(publicView), missing: await guarantorMissing(env, u),
+  return json({ required: st.required, items: results.map(publicView), missing: await guarantorMissing(env, u), to_do: todo,
+    due_at: due, seconds_left: due ? Math.max(0, due - nowSec()) : null, hours: GUARANTOR_HOURS,
     declaration: fill(STAFF_DECLARATION, { staff: u.full_name, company: st.company }),
     my_sign: s.signed_at ? { signed_at: s.signed_at, signature_file_id: s.signature_file_id } : null });
 }
@@ -114,12 +170,12 @@ export async function inviteGuarantor(request, env, ctx) {
   await audit(env, ctx, 'guarantor.invite', 'guarantor', gid, { slot });
   let emailed = false;
   if (email && emailEnabled(env)) {
-    emailed = (await sendEmails(env, [{ email, full_name: name }], () => brandedEmail(env, {
+    emailed = (await sendEmails(env, [{ email, full_name: name }], () => ({ subject: `${u.full_name} has named you as their guarantor`, ...brandedEmail(env, {
       kicker: 'Guarantor request', title: `${u.full_name} has named you as their guarantor`,
       body: `${u.full_name} works with ${st.company} and has named you as a guarantor.\n\nPlease open the link on your phone, read the guarantor’s undertaking, fill in your details, and sign with your finger. It takes about 5 minutes. The link works for ${LINK_DAYS} days.\n\nIf you do not know ${u.full_name}, please ignore this email.`,
       url: link.base ? link.base + link.path : null, link: link.path.slice(1), buttonText: 'Open the guarantor form', recipientName: name.split(' ')[0],
       footer: `You received this because ${u.full_name} gave your email address as their guarantor at ${st.company}. Nobody from the company will ever ask you for a password or bank PIN.`,
-    }))) > 0;
+    }) }))) > 0;
   }
   return json({ ok: true, id: gid, path: link.path, expires: link.expires, emailed });
 }
@@ -209,11 +265,12 @@ function needEditor(u) { if (!GUARANTOR_EDITORS.includes(u.role)) throw forbidde
 export async function staffGuarantors(request, env, ctx) {
   needEditor(ctx.user);
   const id = int(ctx.params.id, { min: 1 });
-  const s = await env.DB.prepare('SELECT id, full_name, staff_sign_data FROM staff WHERE id = ?').bind(id).first();
+  const s = await env.DB.prepare('SELECT id, full_name, role, staff_sign_data, guarantor_due_at, guarantor_locked_at FROM staff WHERE id = ?').bind(id).first();
   if (!s) throw notFound();
+  const deadline = MANAGEMENT.includes(s.role) ? null : { due_at: s.guarantor_due_at, seconds_left: s.guarantor_due_at ? Math.max(0, s.guarantor_due_at - nowSec()) : null, paused: !!s.guarantor_locked_at || (!!s.guarantor_due_at && s.guarantor_due_at < nowSec()), paused_at: s.guarantor_locked_at };
   const { results } = await env.DB.prepare('SELECT g.*, d.full_name AS decided_by_name FROM guarantors g LEFT JOIN staff d ON d.id = g.decided_by WHERE g.staff_id = ? ORDER BY g.slot').bind(id).all();
   const st = await settingsOf(env);
-  return json({ required: st.required, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
+  return json({ required: st.required, deadline, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
     const d = parse(g.data);
     return { ...publicView(g), decided_by_name: g.decided_by_name, details: Object.fromEntries(DETAILS.map(([k, label]) => [label, k === 'full_name' ? g.full_name : k === 'phone' ? g.phone : k === 'email' ? g.email : d[k]])),
       files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), signed_ip: d.signed_ip || null };
@@ -281,11 +338,11 @@ async function sendReminder(env, ctx, o) {
   const text = `Please complete your guarantor setup in My guarantors. Still to do: ${o.missing.join('; ')}.`;
   await notify(env, [o.u.id], 'Reminder: complete your guarantors', text, '#/guarantors');
   if (o.u.email && emailEnabled(env)) {
-    await sendEmails(env, [{ email: o.u.email, full_name: o.u.full_name }], () => brandedEmail(env, {
+    await sendEmails(env, [{ email: o.u.email, full_name: o.u.full_name }], () => ({ subject: 'Reminder: complete your guarantors', ...brandedEmail(env, {
       kicker: 'Reminder', title: 'Please complete your guarantors', recipientName: o.u.full_name.split(' ')[0],
       body: `${text}\n\nOpen the portal, go to My guarantors, and send each guarantor their private link. They sign on their own phone in about 5 minutes. You also sign your own undertaking there.`,
       link: '#/guarantors', buttonText: 'Open My guarantors',
-    })).catch(() => 0);
+    }) })).catch(() => 0);
   }
   await audit(env, ctx, 'guarantor.reminder', 'staff', o.u.id, o.missing.join('; '));
 }

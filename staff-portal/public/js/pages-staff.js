@@ -9,6 +9,8 @@ import { profileForm } from './pages-profileform.js';
 import { money, moneyText, moneyLine, hideMoneyButton, nairaPeek, currencyPicker, converterCard, refreshFx, rateNote, fmt, myCurrency, canSeeNaira, cleanDesc, fromKobo, toNairaKobo } from './money.js';
 import { createEditor, docView, downloadWord, TEMPLATES } from './editor.js';
 import { state, setCounts, rerender, passwordNotice } from './app.js';
+import { guarantorBox } from './countdown.js';
+import { bankFormModal } from './bankform.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
 const go = (hash) => (location.hash = hash);
@@ -138,9 +140,7 @@ async function dashboard() {
         h('div', { class: 'muted' }, `${fmtDate(d.today)} · ${u.position_title || ROLE_LABEL[u.role]}${u.department_name ? ' · ' + u.department_name : ''}`)),
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
-    gu?.missing?.length ? h('div', { class: 'alert warn', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
-      h('span', null, h('strong', null, 'Please complete your guarantors. '), 'Still to do: ', gu.missing.join(', '), '.'),
-      h('a', { class: 'btn sm', href: '#/guarantors' }, 'Do it now')) : null,
+    guarantorBox(gu),
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
     earningsPanel(d),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
@@ -535,7 +535,6 @@ export function securityCard(info) {
 async function profilePage() {
   const meAll = await get('/api/me');
   const me = meAll.user;
-  const banks = state.me.paystack_enabled ? (await get('/api/banks')).items : [];
   const avatar = h('div', { class: 'avatar lg' }, initials(me.full_name));
   if (me.photo_file_id) fileUrl(me.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
   const changePhoto = async () => {
@@ -543,17 +542,7 @@ async function profilePage() {
     const up = await act(() => uploadFile(f, 'profile')); if (!up) return;
     if (await act(() => put('/api/me', { phone: me.phone, address: me.address, next_of_kin: me.next_of_kin, photo_file_id: up.id }), 'Photo updated.')) rerender();
   };
-  const bankForm = () => {
-    const m = modal('Request bank details change', form([
-      banks.length ? { name: 'bank_code', label: 'Bank', type: 'select', options: [['', '— Choose bank —'], ...banks.map((b) => [b.code, b.name])], required: true } : { name: 'bank_name', label: 'Bank name', required: true },
-      { name: 'bank_account_no', label: 'Account number (10 digits)', required: true, max: 10 },
-      { name: 'bank_account_name', label: 'Account name', required: true, help: 'Must match your name on the bank account.' },
-    ], { submitText: 'Send to HR for approval', onSubmit: async (v) => {
-      const body = { ...v };
-      if (banks.length) body.bank_name = banks.find((b) => b.code === v.bank_code)?.name || '';
-      if (await act(() => post('/api/me/bank', body), 'Request sent. HR will approve it.')) { m.close(); rerender(); }
-    } }));
-  };
+  const bankForm = () => bankFormModal({ title: 'Request bank details change', portalName: me.full_name, success: 'Request sent. HR will approve it.', onDone: rerender });
   const row = (k, v) => [h('div', { class: 'muted small' }, k), h('div', null, v || '—')];
   const editDetails = async () => { const m = modal('My details', await profileForm({ onDone: () => { m.close(); rerender(); } }), { wide: true }); };
   return h('div', null, pageHead('My profile', h('button', { class: 'btn secondary', onclick: editDetails }, icon('pencil'), 'Edit my details')),

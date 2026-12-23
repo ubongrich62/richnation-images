@@ -40,11 +40,11 @@ export async function autoLock(env, ctx, user, reason, details = '') {
   await notify(env, [user.id], t.title, `${t.why}\n\nWhat to do: ${t.todo}`, '#/');
   await notify(env, mgmt.map((m) => m.id), 'Account locked automatically', `${user.full_name} (${user.staff_no || user.email}) was locked: ${t.title.replace('Account locked: ', '')}. ${details ? 'Details: ' + String(details).slice(0, 160) : ''}`, `#/admin/staff/${user.id}`);
   if (emailEnabled(env)) {
-    const send = sendEmails(env, [{ email: user.email, full_name: user.full_name }], (p) => brandedEmail(env, {
+    const send = sendEmails(env, [{ email: user.email, full_name: user.full_name }], (p) => ({ subject: `Security notice: ${t.title}`, ...brandedEmail(env, {
       kicker: 'Security notice', title: t.title,
       body: `${t.why}\n\nTo protect you and the company, your portal account has been locked on every phone and computer.\n\nWhat to do: ${t.todo}\n\nIf this was not you, nobody can use your account without your authenticator code, and nobody at RichNation will ever ask you for your password, PIN or code.`,
       link: '#/', buttonText: 'Open the portal', recipientName: p.full_name.split(' ')[0],
-    })).catch(() => {});
+    }) })).catch(() => {});
     if (env.waitUntil) env.waitUntil(send); else await send;
   }
   return new HttpError(401, `${t.why} ${t.todo}`, 'mfa_required');
