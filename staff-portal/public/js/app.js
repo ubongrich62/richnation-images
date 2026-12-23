@@ -315,6 +315,7 @@ function adminNav(r) {
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
     any('super_admin', 'admin', 'finance') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
     state.me.can_approve_money ? [
+      navLink('#/admin/main', 'lock', 'Main accounts'),
       navLink('#/admin/withdrawals', 'bank', 'Withdrawals'),
       navLink('#/admin/loans', 'cash', 'Advances & loans'),
       navLink('#/admin/expenses', 'clip', 'Expense claims'),

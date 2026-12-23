@@ -123,7 +123,7 @@ export function suggestPanel(kind, { getDraft, apply }) {
 }
 
 // Job title box: saved titles to pick from, and a suggested job description as you type.
-export function attachJobHelper(titleInput, descInput) {
+export function attachJobHelper(titleInput, descInput, nameInput = titleInput?.form?.querySelector('[name=full_name]')) {
   if (!titleInput || !descInput) return;
   const listId = 'job-titles-' + Math.random().toString(36).slice(2, 8);
   const dl = h('datalist', { id: listId });
@@ -141,7 +141,7 @@ export function attachJobHelper(titleInput, descInput) {
     lastTitle = title;
     box.classList.remove('hidden');
     box.replaceChildren(h('div', { class: 'typing' }, h('i'), h('i'), h('i')));
-    const r = await post('/api/admin/suggest', { kind: 'job_description', title, ai: useAi }).catch(() => null);
+    const r = await post('/api/admin/suggest', { kind: 'job_description', title, name: nameInput?.value?.trim() || '', ai: useAi }).catch(() => null);
     if (!r?.text || titleInput.value.trim() !== lastTitle) { if (!r?.text) box.classList.add('hidden'); return; }
     box.replaceChildren(
       h('div', { class: 'jd-head' }, icon('bulb'), h('strong', null, `Suggested job description for “${title}”`)),
@@ -155,6 +155,7 @@ export function attachJobHelper(titleInput, descInput) {
         h('button', { type: 'button', class: 'btn sm ghost', onclick: () => box.classList.add('hidden') }, 'Hide')));
   };
   titleInput.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => show(false), 650); });
+  nameInput?.addEventListener('change', () => { if (titleInput.value.trim()) show(false); });
   titleInput.addEventListener('focus', () => { if (titleInput.value.trim() && box.classList.contains('hidden') && !descInput.value.trim()) show(false); });
 }
 

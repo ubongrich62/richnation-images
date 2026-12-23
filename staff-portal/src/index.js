@@ -11,6 +11,7 @@ import * as look from './handlers/look.js';
 import * as fx from './handlers/fx.js';
 import * as chatlook from './handlers/chatlook.js';
 import * as reports from './handlers/reports.js';
+import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
 import * as disc from './handlers/discipline.js';
 import * as people from './handlers/people.js';
@@ -176,6 +177,11 @@ const R = [
   ['POST', '/api/admin/summary/send', summary.sendSummaryNow],
   ['GET', '/api/admin/salary', wallet.salaryAccounts],
   ['POST', '/api/admin/salary/release', wallet.releaseSalary],
+  ['POST', '/api/admin/salary/credit', mainacct.creditSalariesRoute],
+  ['GET', '/api/admin/deductions', mainacct.listDeductions],
+  ['POST', '/api/admin/deductions', mainacct.createDeduction],
+  ['POST', '/api/admin/deductions/:id/decide', mainacct.decideDeduction],
+  ['POST', '/api/deductions/:id/appeal', mainacct.appealDeduction],
 
   // discipline
   ['GET', '/api/rules', disc.listRules],

@@ -2,6 +2,7 @@
 import { lagosToday, lagosNow, addDays, notify } from './lib.js';
 import { prune } from './handlers/activity.js';
 import { runPayday } from './handlers/wallet.js';
+import { creditSalaries } from './handlers/mainaccount.js';
 import { monthlySummaryCron } from './handlers/summary.js';
 import { celebrationEmails } from './handlers/celebrations.js';
 import { loanRepaymentsCron } from './handlers/loans.js';
@@ -18,6 +19,7 @@ export async function runScheduled(event, env) {
   if (event.cron === '0 1 * * *' || hour === 2) {
     await expireStrikes(env);
     await loanRepaymentsCron(env).catch((e) => console.log('loan repayments failed', e?.message));
+    await creditSalaries(env).catch((e) => console.log('salary credit failed', e?.message));
     await runPayday(env).catch((e) => console.log('payday failed', e?.message));
     await prune(env).catch((e) => console.log('prune failed', e?.message));
     await celebrationEmails(env).catch((e) => console.log('celebration emails failed', e?.message));

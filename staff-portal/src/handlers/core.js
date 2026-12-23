@@ -1,7 +1,8 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
 import { canApproveMoney } from './approvals.js';
-import { payoutPlan, resolveAccount, namesMatch, surnameOf } from './wallet.js';
+import { mainStatus } from './mainaccount.js';
+import { resolveAccount, namesMatch, surnameOf } from './wallet.js';
 import { requirePin } from './security.js';
 import { fxForUser, SALARY_EDITORS, payNotice, checkFixedSalary, currencyCode } from './fx.js';
 import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
@@ -290,7 +291,7 @@ export async function dashboard(request, env, ctx) {
       open_withdrawal: openWd.results[0] || null,
       activity: activity.results,
       bank: u.bank_account_no ? { name: u.bank_name, last4: String(u.bank_account_no).slice(-4) } : null,
-      payout: payoutPlan(settings, u, bal, byMonth[month] || 0, today),
+      main: await mainStatus(env, settings, u),
     },
   });
 }
@@ -615,6 +616,7 @@ export async function saveSettings(request, env, ctx) {
       await requirePin(env, ctx, request);
     }
     if (key === 'min_fixed_salary_kobo' && !(Number(v) >= 0 && Number(v) <= 100000000000)) throw bad('Lowest fixed salary is invalid.');
+    if (key === 'max_deduction_pct' && !(Number(v) >= 0 && Number(v) <= 100)) throw bad('The most that can be deducted must be from 0% to 100%.');
     if (key === 'idle_logout_minutes' && !(Number(v) >= 2 && Number(v) <= 120)) throw bad('Sign-out time must be between 2 and 120 minutes.');
     stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, v));
     changed[key] = v;
@@ -624,9 +626,10 @@ export async function saveSettings(request, env, ctx) {
   const naira = (k) => '₦' + (Number(k) / 100).toLocaleString('en-NG');
   const PAY = {
     payout_day: (v) => (v === '0' ? 'There is no monthly payday now.' : `Payday is now the ${v}${['th', 'st', 'nd', 'rd'][(v % 100 > 10 && v % 100 < 14) || v % 10 > 3 ? 0 : v % 10]} of each month.`),
-    withdraw_anytime: (v) => (v === '1' ? 'You can withdraw money in your wallet on any day.' : 'Withdrawals are now paid only on payday.'),
-    min_withdrawal_kobo: (v) => `The minimum payout for performance-based pay is now ${naira(v)}.`,
-    min_withdrawal_fixed_kobo: (v) => `The minimum withdrawal for fixed salary is now ${naira(v)}.`,
+    withdraw_anytime: (v) => (v === '1' ? 'You can withdraw from your Wallet on any day.' : 'Withdrawals are now open from payday until five days after it.'),
+    min_withdrawal_kobo: (v) => `Performance pay now moves to your Wallet once your Main account reaches ${naira(v)}.`,
+    min_withdrawal_fixed_kobo: (v) => `The smallest withdrawal from your Wallet is now ${naira(v)}.`,
+    max_deduction_pct: (v) => `At most ${v}% of a month's salary can now be deducted.`,
   };
   const payParts = Object.keys(PAY).filter((k) => k in changed && String(current[k]) !== changed[k]).map((k) => PAY[k](changed[k]));
   let payNote = null;

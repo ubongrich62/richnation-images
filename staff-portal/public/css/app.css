@@ -1322,3 +1322,20 @@ body.setup-lock { overflow: hidden; }
 .check-mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--red-soft); color: var(--red); }
 .check-mark.done { background: var(--green-soft); color: var(--green); }
 .check-mark svg { width: 14px; height: 14px; }
+
+/* Main account card (earnings progress / locked salary) and deductions */
+.main-progress { height: 10px; border-radius: 999px; background: var(--border); margin: 14px 0 10px; overflow: hidden; }
+.main-progress > div { height: 100%; border-radius: 999px; background: var(--orange); transition: width 0.8s var(--ease-pop, ease); }
+.main-card.reached { border-color: var(--green); }
+.main-card.reached .main-progress > div { background: var(--green); }
+.main-reached { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.main-reached svg { width: 20px; height: 20px; border: 2px solid currentColor; border-radius: 50%; padding: 2px; }
+.lock-ico svg { width: 16px; height: 16px; vertical-align: -2px; color: var(--orange); }
+.payout-note.warn { color: var(--red); }
+.list li.deduction { display: block; }
+.deduction > * + * { margin-top: 6px; }
+.ded-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ded-advice { background: var(--orange-soft); border-left: 3px solid var(--orange); padding: 8px 10px; border-radius: 8px; }
+.target-bar { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; min-width: 90px; margin-top: 4px; }
+.target-bar > div { height: 100%; background: var(--orange); }
+.target-bar.done > div { background: var(--green); }

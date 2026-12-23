@@ -28,7 +28,7 @@ async function payslipData(env, staffId, month) {
     env.DB.prepare(`SELECT COALESCE(SUM(amount_kobo),0) AS k, COUNT(*) AS n FROM withdrawals WHERE staff_id = ? AND status = 'paid' AND strftime('%Y-%m', datetime(paid_at, '+1 hour')) = ?`).bind(staffId, month),
     env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND account = 'wallet' AND created_at <= ?").bind(staffId, end),
     env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS k FROM ledger WHERE staff_id = ? AND account = 'salary' AND created_at <= ?").bind(staffId, end),
-    env.DB.prepare(`SELECT amount_kobo, description, created_at FROM ledger WHERE staff_id = ? AND kind = 'loan_repayment' AND ${LAGOS_MONTH} = ? ORDER BY id`).bind(staffId, month),
+    env.DB.prepare(`SELECT amount_kobo, description, created_at FROM ledger WHERE staff_id = ? AND kind IN ('loan_repayment','deduction','deduction_refund') AND ${LAGOS_MONTH} = ? ORDER BY id`).bind(staffId, month),
     env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN kind = 'loan' THEN amount_kobo END),0) AS lent, COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount_kobo END),0) AS refunded
       FROM ledger WHERE staff_id = ? AND kind IN ('loan','expense') AND ${LAGOS_MONTH} = ?`).bind(staffId, month),
   ]);
@@ -111,12 +111,12 @@ export function renderPayslip(d, cur, company = 'RichNation Global Ltd') {
   pdf.text(L, y, 'Your accounts this month', { size: 10.5, bold: true });
   y += 16;
   const mv = [
-    ['Salary released to your Wallet', money(d.released)],
+    ['Moved from your Main account to your Wallet', money(d.released)],
     ...(d.lent ? [['Salary advance or loan paid to your Wallet', money(d.lent)]] : []),
     ...(d.refunded ? [['Expenses paid back to your Wallet', money(d.refunded)]] : []),
     [`Withdrawn to your bank (${d.withdrawals})`, money(d.withdrawn)],
     ['Wallet balance at the end of the month', money(d.wallet_end)],
-    ['Salary account balance at the end of the month', money(d.salary_end)],
+    ['Main account balance at the end of the month', money(d.salary_end)],
   ];
   for (const [a, b] of mv) { pdf.text(L + 10, y, a, { size: 9.5, color: '#333333' }); pdf.text(R - 10, y, b, { size: 9.5, align: 'right' }); pdf.line(L, y + 7, R, y + 7, '#EEEEEE'); y += 19; }
   // Footer

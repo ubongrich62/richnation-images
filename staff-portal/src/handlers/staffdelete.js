@@ -20,7 +20,7 @@ export async function deleteStaff(request, env, ctx) {
 
   // Nobody loses money by mistake.
   const [wallet, salary] = await Promise.all([balanceOf(env, id), salaryBalanceOf(env, id)]);
-  if (wallet !== 0 || salary !== 0) throw bad('This staff member still has money in their Wallet or Salary account. Pay it out (or correct it) first, then delete.');
+  if (wallet !== 0 || salary !== 0) throw bad('This staff member still has money in their Wallet or Main account. Pay it out (or correct it) first, then delete.');
   const open = await env.DB.prepare("SELECT id, status FROM withdrawals WHERE staff_id = ? AND status IN ('pending','approved','processing') LIMIT 1").bind(id).first();
   if (open) throw bad(`Withdrawal #${open.id} is still ${open.status}. Finish or reject it first.`);
   const pay = await env.DB.prepare("SELECT id FROM payments WHERE staff_id = ? AND status = 'pending' LIMIT 1").bind(id).first();

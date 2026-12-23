@@ -212,14 +212,17 @@ export async function staffIdsWithRoles(env, roles) {
 }
 
 // Minimum withdrawal depends on how the person is paid.
-export const minWithdrawalFor = (settings, user) =>
-  Number(user?.pay_type === 'performance' ? settings.min_withdrawal_kobo : settings.min_withdrawal_fixed_kobo ?? 10000);
+// Everyone withdraws from their Wallet from the same minimum (₦100 by default).
+export const minWithdrawalFor = (settings) => Number(settings.min_withdrawal_fixed_kobo ?? 10000);
+// Performance pay builds up in the Main account until it reaches this amount; then Management move it to the Wallet.
+export const pushTargetFor = (settings) => Number(settings.min_withdrawal_kobo ?? 8000000);
 
 // ---------- settings ----------
 export const DEFAULT_SETTINGS = {
   company_name: 'RichNation Global Limited',
-  min_withdrawal_kobo: '8000000', // ₦80,000 — performance-based staff
-  min_withdrawal_fixed_kobo: '10000', // ₦100 — staff on a fixed salary
+  min_withdrawal_kobo: '8000000', // ₦80,000 — performance pay moves from the Main account to the Wallet once it reaches this
+  min_withdrawal_fixed_kobo: '10000', // ₦100 — smallest withdrawal from the Wallet (everyone)
+  max_deduction_pct: '50', // most of one month's fixed salary that can be deducted
   min_fixed_salary_kobo: '8000000', // ₦80,000 — lowest monthly fixed salary
   dual_approval_kobo: '50000000', // ₦500,000 needs two approvals
   auto_pay: '0', // 1 = once a withdrawal is fully approved, Paystack sends the money straight away
@@ -259,7 +262,7 @@ export async function getSettings(env) {
   return s;
 }
 
-// The Wallet: what the person can withdraw. (Salary waits in the Salary account until it is released.)
+// The Wallet: what the person can withdraw. (Salary waits in the Main account until it is released.)
 export async function salaryBalanceOf(env, staffId) {
   return (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS bal FROM ledger WHERE staff_id = ? AND account = 'salary'").bind(staffId).first()).bal;
 }

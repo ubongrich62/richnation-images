@@ -1,6 +1,6 @@
 // Salary advances and loans, and expense claims.
 // An advance or loan, once approved, is paid into the Wallet and paid back automatically each month:
-// the amount due is taken from the Salary account when salary is released, and from the Wallet
+// the amount due is taken from the Main account when salary is released, and from the Wallet
 // (on payday, before a withdrawal, and in the nightly job). Missed amounts carry over to the next month.
 // An expense claim with a receipt photo, once approved, is paid back into the Wallet.
 import {

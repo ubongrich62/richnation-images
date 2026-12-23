@@ -1,50 +1,21 @@
 // Wallet: payments (maker -> checker) land in an append-only ledger; withdrawals need Finance approval.
 import {
   json, readJson, str, int, oneOf, bad, forbidden, notFound, need, can, auditStmt, audit, notify,
-  getSettings, minWithdrawalFor, lagosToday, addDays, balanceOf, salaryBalanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
+  getSettings, minWithdrawalFor, pushTargetFor, lagosToday, addDays, balanceOf, salaryBalanceOf, nairaToKobo, koboToNaira, parseJsonArray, staffIdsWithRoles, randomId, HttpError,
 } from '../lib.js';
 import { requirePin } from './security.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
 import { currencyCode, currentRates, toKobo, moneyFor, canSeeNairaFor, fxForUser } from './fx.js';
 import { collectRepayment } from './loans.js';
+import { mainStatus, myDeductions, nextPayday } from './mainaccount.js';
 
 const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
 
 // ---------- staff side ----------
-const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
 // ---------- monthly payday ----------
-// Like a creator payout: money earned up to the end of a month is paid on the payday of the next month,
-// if it has reached the person's minimum. Below the minimum it simply carries over to the next month.
-const ymd = (y, m, d) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
-export function payoutPlan(settings, user, balance, earnedThisMonth, today) {
-  const day = Number(settings.payout_day) || 0;
-  const min = minWithdrawalFor(settings, user);
-  const base = { day, min_kobo: min, balance_kobo: balance, withdraw_anytime: settings.withdraw_anytime !== '0' };
-  if (!day) return { ...base, enabled: false };
-  const [y, m, d] = today.split('-').map(Number);
-  // Money from finished months is what the next payday pays; this month's earnings join the one after.
-  const closed = Math.max(0, balance - Math.max(0, earnedThisMonth));
-  const thisMonth = d < day;
-  const date = thisMonth ? ymd(y, m - 1, day) : ymd(y, m, day);
-  const amount = thisMonth ? closed : balance;
-  return {
-    ...base, enabled: true, date, window_end: addDays(date, 5),
-    amount_kobo: amount, reaches_min: amount >= min && amount > 0,
-    // Earnings this month are paid on the payday after this one when the next payday is still this month.
-    following_date: thisMonth ? ymd(y, m, day) : ymd(y, m + 1, day),
-    carry_kobo: thisMonth ? balance - closed : 0,
-    short_kobo: Math.max(0, min - amount),
-  };
-}
-
-async function earnedInMonth(env, staffId, month) {
-  const r = await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo),0) AS s FROM ledger WHERE staff_id = ? AND kind = 'payment' AND account = 'wallet' AND strftime('%Y-%m', datetime(created_at, '+1 hour')) = ?").bind(staffId, month).first();
-  return r.s;
-}
-
-// Runs on the payday (from the nightly job). Each person whose finished-month money reached their minimum
-// gets a withdrawal to their bank account, which then goes through the usual withdrawal approval.
+// On payday, what is left of each fixed-salary person's Main account moves to their Wallet (an advance or
+// loan due this month is taken first). Performance pay is moved by Management once it reaches the target.
 export async function runPayday(env, { force = false, by = null } = {}) {
   const settings = await getSettings(env);
   const day = Number(settings.payout_day) || 0;
@@ -54,32 +25,30 @@ export async function runPayday(env, { force = false, by = null } = {}) {
   const done = await env.DB.prepare("SELECT value FROM settings WHERE key = 'payout_last_run'").first();
   if (!force && done?.value === month) return { ran: false, reason: 'already ran this month' };
   const { results: people } = await env.DB.prepare(
-    "SELECT * FROM staff WHERE status = 'active' AND bank_account_no IS NOT NULL AND bank_account_no != '' AND bank_name IS NOT NULL AND bank_name != ''"
-  ).all();
-  const out = { ran: true, paid: [], carried: [] };
+    `SELECT s.id, s.pay_type FROM staff s WHERE s.status = 'active' AND s.deleted_at IS NULL AND (COALESCE(s.pay_type,'fixed') = 'fixed'
+       OR EXISTS (SELECT 1 FROM loans l WHERE l.staff_id = s.id AND l.status = 'active'))`).all();
+  const out = { ran: true, released: [] };
   for (const u of people) {
-    await collectRepayment(env, u.id, 'wallet', by); // a salary advance or loan due this month is paid back first
-    const bal = await balanceOf(env, u.id);
-    if (bal <= 0) continue;
-    const amount = Math.max(0, bal - (await earnedInMonth(env, u.id, month)));
-    const min = minWithdrawalFor(settings, u);
-    if (amount <= 0) continue;
-    if (amount < min) {
-      out.carried.push(u.id);
-      await notify(env, [u.id], 'Your earnings carry over', `You have ${await moneyFor(env, u.id, amount)} from earlier months. Payouts start at ${await moneyFor(env, u.id, min)}, so it carries over to next month.`, '#/wallet');
-      continue;
-    }
-    const wid = await openPayout(env, u, amount, 'Monthly payout', by);
-    if (!wid) continue; // a withdrawal is already open for them
-    out.paid.push({ staff_id: u.id, amount_kobo: amount, withdrawal_id: wid });
-    await notify(env, [u.id], 'A payment is headed your way', `Your payout of ${await moneyFor(env, u.id, amount)} is being sent to your ${u.bank_name} account.`, '#/wallet');
+    if ((u.pay_type || 'fixed') === 'performance') { await collectRepayment(env, u.id, 'wallet', by); continue; }
+    const amount = await releaseSalaryOf(env, u.id, by);
+    if (amount > 0) out.released.push({ staff_id: u.id, amount_kobo: amount });
   }
+  const total = out.released.reduce((a, x) => a + x.amount_kobo, 0);
   await env.DB.batch([
     env.DB.prepare("INSERT INTO settings (key, value) VALUES ('payout_last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(month),
-    env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, details) VALUES (?, 'payout.run', 'withdrawal', ?)").bind(by, JSON.stringify({ month, paid: out.paid.length, carried: out.carried.length, total_kobo: out.paid.reduce((a, x) => a + x.amount_kobo, 0) })),
+    env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, details) VALUES (?, 'payday.run', 'ledger', ?)").bind(by, JSON.stringify({ month, released: out.released.length, total_kobo: total })),
   ]);
-  if (out.paid.length) await notify(env, await approverIds(env), 'Monthly payouts to approve', `${out.paid.length} payout(s), ${koboToNaira(out.paid.reduce((a, x) => a + x.amount_kobo, 0))} in total, are waiting for approval.`, '#/admin/withdrawals');
+  if (out.released.length) await notify(env, await approverIds(env), 'Payday: salaries moved to Wallets', `${out.released.length} salary(ies), ${koboToNaira(total)} in total, moved from Main accounts to Wallets. Staff can now withdraw.`, '#/admin/withdrawals');
   return out;
+}
+
+// Withdrawals are allowed any day, or (if Management turned that off) from payday to five days after it.
+function withdrawWindow(settings, today = lagosToday()) {
+  if (settings.withdraw_anytime !== '0') return { open: true };
+  const day = Number(settings.payout_day) || 0;
+  const d = Number(today.slice(8));
+  if (day && d >= day && d <= day + 5) return { open: true };
+  return { open: false, next: nextPayday(settings, today) };
 }
 
 // Management can run the payday by hand (for example after fixing a missed day).
@@ -98,15 +67,18 @@ export async function myWallet(request, env, ctx) {
     env.DB.prepare('SELECT id, amount_kobo, status, method, paid_ref, note, created_at, decided_at, paid_at FROM withdrawals WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(id).all(),
     getSettings(env),
   ]);
+  const win = withdrawWindow(settings);
   return json({
     balance_kobo: bal,
     salary_kobo: await salaryBalanceOf(env, id),
+    main: await mainStatus(env, settings, ctx.user),
+    deductions: (ctx.user.pay_type || 'fixed') === 'fixed' ? await myDeductions(env, id) : [],
     pending_payments: pending.results,
     ledger: ledger.results,
     withdrawals: wds.results,
-    min_withdrawal_kobo: minWithdrawalFor(settings, ctx.user),
+    min_withdrawal_kobo: minWithdrawalFor(settings),
     pay_type: ctx.user.pay_type || 'fixed',
-    payout: payoutPlan(settings, ctx.user, bal, await earnedInMonth(env, id, lagosToday().slice(0, 7)), lagosToday()),
+    payday: { day: Number(settings.payout_day) || 0, next: nextPayday(settings), withdraw_open: win.open, withdraw_anytime: settings.withdraw_anytime !== '0', withdraw_next: win.next || null },
     frozen: ctx.user.status === 'restricted',
     has_bank: !!(ctx.user.bank_account_no && ctx.user.bank_name),
   });
@@ -135,8 +107,9 @@ export async function requestWithdrawal(request, env, ctx) {
     amount = Math.round(n * rates[cur] * 100);
   }
   const settings = await getSettings(env);
-  if (settings.withdraw_anytime === '0') throw bad(`Withdrawals are paid automatically on the ${ordinal(Number(settings.payout_day))} of each month.`);
-  const min = minWithdrawalFor(settings, u);
+  const win = withdrawWindow(settings);
+  if (!win.open) throw bad(`Withdrawals open on payday${win.next ? ` (${win.next})` : ''} and stay open for five days.`);
+  const min = minWithdrawalFor(settings);
   if (amount < min) throw bad(`The minimum withdrawal is ${await moneyFor(env, u.id, min)}.`);
   if (amount > bal) throw bad(`You can withdraw up to ${await moneyFor(env, u.id, bal)}.`);
   const snapshot = JSON.stringify({ bank_name: u.bank_name, bank_code: u.bank_code, account_no: u.bank_account_no, account_name: u.bank_account_name });
@@ -231,9 +204,12 @@ export async function decidePayment(request, env, ctx) {
   const b = await readJson(request);
   const approve = b.approve === true;
   const note = str(b.note, { max: 500 });
-  const p = await env.DB.prepare('SELECT * FROM payments WHERE id = ?').bind(id).first();
+  const p = await env.DB.prepare('SELECT p.*, s.pay_type, s.full_name AS staff_name FROM payments p JOIN staff s ON s.id = p.staff_id WHERE p.id = ?').bind(id).first();
   if (!p) throw notFound();
   if (p.status !== 'pending') throw bad('This payment has already been decided.');
+  // Salary, and all pay for performance-based staff (except money paid back for expenses), goes to the Main account.
+  const toMain = p.category === 'salary' || ((p.pay_type || 'fixed') === 'performance' && p.category !== 'refund');
+  const mainBefore = toMain ? await salaryBalanceOf(env, p.staff_id) : 0;
   if (p.staff_id === ctx.user.id) throw forbidden('You cannot approve a payment to yourself.');
   const settings = await getSettings(env);
   const selfOk = (settings.single_approver_mode === '1' || rules.who === 'owner_only') && ctx.user.role === 'super_admin';
@@ -259,16 +235,25 @@ export async function decidePayment(request, env, ctx) {
     stmts.push(env.DB.prepare(
       `INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account)
        SELECT staff_id, amount_kobo, 'payment', ? , 'payment', id, ?, ? FROM payments WHERE id = ? AND status = 'pending'`
-    ).bind(p.category === 'performance' ? `Performance earnings${p.period ? ' — ' + p.period : ''}` : `${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.fx_currency ? ` [${p.fx_currency} ${Number(p.fx_amount).toLocaleString('en-US')} at ₦${Number(p.fx_rate).toLocaleString('en-US')}]` : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, p.category === 'salary' ? 'salary' : 'wallet', id));
+    ).bind(p.category === 'performance' ? `Performance earnings${p.period ? ' — ' + p.period : ''}` : `${p.category[0].toUpperCase() + p.category.slice(1)}${p.period ? ' — ' + p.period : ''}${p.fx_currency ? ` [${p.fx_currency} ${Number(p.fx_amount).toLocaleString('en-US')} at ₦${Number(p.fx_rate).toLocaleString('en-US')}]` : ''}${p.note ? ' (' + p.note + ')' : ''}`.slice(0, 300), ctx.user.id, toMain ? 'salary' : 'wallet', id));
   }
   stmts.push(env.DB.prepare("UPDATE payments SET status = ?, approved_by = ?, approvals = ?, decision_note = ?, decided_at = datetime('now') WHERE id = ? AND status = 'pending'")
     .bind(approve ? 'approved' : 'rejected', ctx.user.id, JSON.stringify(approvals), note, id));
   stmts.push(auditStmt(env, ctx, approve ? 'payment.approve' : 'payment.reject', 'payment', id, { amount: p.amount_kobo, staff: p.staff_id, approvals: approvals.length, needed }));
   const res = await env.DB.batch(stmts);
   if (res[approve ? 1 : 0].meta.changes !== 1) throw bad('This payment has already been decided.');
-  const toSalary = p.category === 'salary';
-  if (p.category !== 'performance') await notify(env, p.staff_id, approve ? (toSalary ? 'Salary added to your Salary account' : 'Money added to your wallet') : 'Payment not approved',
-    approve ? (toSalary ? `${await moneyFor(env, p.staff_id, p.amount_kobo)} salary is in your Salary account. It moves to your Wallet when Management release salaries.` : `${await moneyFor(env, p.staff_id, p.amount_kobo)} (${p.category}) is now in your wallet.`) : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
+  if (approve && toMain && p.pay_type === 'performance') {
+    // Performance pay that has just reached the target: Management are asked to move it to the Wallet.
+    const target = pushTargetFor(await getSettings(env));
+    const after = mainBefore + p.amount_kobo;
+    if (mainBefore < target && after >= target) {
+      await notify(env, (await approverIds(env)).filter((x) => x !== p.staff_id), 'Ready to move to Wallet',
+        `${p.staff_name} has reached ${koboToNaira(target)} in their Main account (${koboToNaira(after)}). Move it to their Wallet so they can withdraw.`, '#/admin/main');
+      await notify(env, p.staff_id, 'Payment minimum reached', `Your Main account has reached ${await moneyFor(env, p.staff_id, target)}. Management will move it to your Wallet.`, '#/wallet');
+    }
+  }
+  if (p.category !== 'performance') await notify(env, p.staff_id, approve ? (toMain ? 'Money added to your Main account' : 'Money added to your wallet') : 'Payment not approved',
+    approve ? (toMain ? `${await moneyFor(env, p.staff_id, p.amount_kobo)} (${p.category}) is in your Main account. ${p.pay_type === 'performance' ? 'It moves to your Wallet once your Main account reaches the payment minimum.' : 'It moves to your Wallet on payday.'}` : `${await moneyFor(env, p.staff_id, p.amount_kobo)} (${p.category}) is now in your wallet.`) : `A ${p.category} payment was not approved.${note ? ' ' + note : ''}`, '#/wallet');
   return json({ ok: true, status: approve ? 'approved' : 'rejected', approvals: approvals.length, needed });
 }
 
@@ -605,22 +590,25 @@ export async function staffLedger(request, env, ctx) {
 }
 
 // ---------- salary release ----------
-// Approved salary waits in each person's Salary account. Management release it (for everyone, or chosen
+// Approved salary waits in each person's Main account. Management release it (for everyone, or chosen
 // people): it moves into the Wallet, where it can be withdrawn. Nobody can release their own salary.
 export async function salaryAccounts(request, env, ctx) {
   if (!(await canApproveMoney(env, ctx.user))) throw forbidden();
   const { results } = await env.DB.prepare(
-    `SELECT s.id, s.full_name, s.staff_no, SUM(l.amount_kobo) AS salary_kobo FROM ledger l JOIN staff s ON s.id = l.staff_id
+    `SELECT s.id, s.full_name, s.staff_no, COALESCE(s.pay_type, 'fixed') AS pay_type, SUM(l.amount_kobo) AS salary_kobo FROM ledger l JOIN staff s ON s.id = l.staff_id
      WHERE l.account = 'salary' GROUP BY s.id HAVING salary_kobo > 0 ORDER BY s.full_name`).all();
-  return json({ items: results, total_kobo: results.reduce((a, r) => a + r.salary_kobo, 0), me: ctx.user.id });
+  const settings = await getSettings(env);
+  const target = pushTargetFor(settings);
+  const items = results.map((r) => ({ ...r, target_kobo: r.pay_type === 'performance' ? target : null, reached: r.pay_type !== 'performance' || r.salary_kobo >= target }));
+  return json({ items, total_kobo: results.reduce((a, r) => a + r.salary_kobo, 0), target_kobo: target, payday: nextPayday(settings), ready: items.filter((r) => r.pay_type === 'performance' && r.reached).length, me: ctx.user.id });
 }
 
-// Moves one person's Salary account into their Wallet (an advance or loan due this month is taken first).
+// Moves one person's Main account into their Wallet (an advance or loan due this month is taken first).
 export async function releaseSalaryOf(env, sid, by, { quiet = false } = {}) {
   await collectRepayment(env, sid, 'salary', by);
   const amount = await salaryBalanceOf(env, sid);
   if (amount <= 0) return 0;
-  // Both rows only go in if the Salary account still holds this amount (so it cannot be released twice).
+  // Both rows only go in if the Main account still holds this amount (so it cannot be released twice).
   const res = await env.DB.batch([
     env.DB.prepare(`INSERT INTO ledger (staff_id, amount_kobo, kind, description, created_by, account)
       SELECT ?, ?, 'salary_release', 'Moved to your Wallet', ?, 'salary' WHERE (SELECT COALESCE(SUM(amount_kobo),0) FROM ledger WHERE staff_id = ? AND account = 'salary') = ?`).bind(sid, -amount, by, sid, amount),
@@ -628,7 +616,7 @@ export async function releaseSalaryOf(env, sid, by, { quiet = false } = {}) {
       SELECT ?, ?, 'salary_release', 'Salary released', ?, 'wallet' WHERE changes() = 1`).bind(sid, amount, by),
   ]);
   if (res[0].meta.changes !== 1) return 0;
-  if (!quiet) await notify(env, [sid], 'Salary released', `${await moneyFor(env, sid, amount)} salary has moved into your Wallet. You can withdraw it now.`, '#/wallet');
+  if (!quiet) await notify(env, [sid], 'Money moved to your Wallet', `${await moneyFor(env, sid, amount)} has moved from your Main account into your Wallet. You can withdraw it now.`, '#/wallet');
   return amount;
 }
 
@@ -655,15 +643,21 @@ export async function releaseSalary(request, env, ctx) {
   await requirePin(env, ctx, request);
   const b = await readJson(request);
   let ids;
-  if (b.all) ids = (await env.DB.prepare("SELECT staff_id FROM ledger WHERE account = 'salary' GROUP BY staff_id HAVING SUM(amount_kobo) > 0").all()).results.map((r) => r.staff_id);
+  const target = pushTargetFor(await getSettings(env));
+  const all = (await env.DB.prepare("SELECT l.staff_id, COALESCE(s.pay_type,'fixed') AS pay_type, SUM(l.amount_kobo) AS k FROM ledger l JOIN staff s ON s.id = l.staff_id WHERE l.account = 'salary' GROUP BY l.staff_id HAVING k > 0").all()).results;
+  const info = new Map(all.map((r) => [r.staff_id, r]));
+  if (b.all) ids = all.filter((r) => r.pay_type !== 'performance' || r.k >= target).map((r) => r.staff_id);
   else ids = (Array.isArray(b.staff_ids) ? b.staff_ids : []).map((x) => int(x, { min: 1 }));
-  if (!ids.length) throw bad('There is no salary waiting to be released.');
-  const released = [], skippedSelf = ids.includes(ctx.user.id);
+  if (!ids.length) throw bad('There is nothing ready to move to a Wallet.');
+  const released = [], skippedSelf = ids.includes(ctx.user.id), below = [];
   for (const sid of ids) {
     if (sid === ctx.user.id) continue;
+    const r = info.get(sid);
+    if (r && r.pay_type === 'performance' && r.k < target) { below.push(sid); continue; }
     const amount = await releaseSalaryOf(env, sid, ctx.user.id);
     if (amount > 0) released.push({ staff_id: sid, amount_kobo: amount });
   }
   await audit(env, ctx, 'salary.release', 'ledger', null, { count: released.length, total_kobo: released.reduce((a, r) => a + r.amount_kobo, 0) });
-  return json({ ok: true, released, skipped_self: skippedSelf });
+  if (!released.length && below.length) throw bad(`This performance pay has not reached ${koboToNaira(target)} yet.`);
+  return json({ ok: true, released, skipped_self: skippedSelf, below_target: below });
 }

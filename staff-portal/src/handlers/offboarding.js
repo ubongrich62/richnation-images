@@ -56,7 +56,7 @@ async function checklist(env, e) {
     { key: 'loan', label: 'Advance or loan settled', done: loanOwed === 0, detail: loanOwed ? `${koboToNaira(loanOwed)} still owed. Final pay takes it first; you can choose not to collect what is left.` : 'Nothing owed.' },
     { key: 'final_pay', label: 'Final pay sent to their bank', done: salary === 0 && wallet === 0 && !openWd,
       detail: openWd ? `Final pay of ${koboToNaira(openWd.amount_kobo)} is ${openWd.status === 'pending' ? 'waiting for withdrawal approval' : 'being paid'}.`
-        : salary || wallet ? `Salary account ${koboToNaira(salary)}, Wallet ${koboToNaira(wallet)}. Press “Settle final pay”.` : e.final_pay_kobo ? `${koboToNaira(e.final_pay_kobo)} paid.` : 'Nothing left to pay.' },
+        : salary || wallet ? `Main account ${koboToNaira(salary)}, Wallet ${koboToNaira(wallet)}. Press “Settle final pay”.` : e.final_pay_kobo ? `${koboToNaira(e.final_pay_kobo)} paid.` : 'Nothing left to pay.' },
   ];
   const manual = MANUAL.map(([key, label, required]) => ({ key, label, required, manual: true, done: !!e.manual[key], at: e.manual[key] || null }));
   const ready = auto.every((c) => c.done) && manual.every((c) => c.done || !c.required);
@@ -119,7 +119,7 @@ export async function tickExit(request, env, ctx) {
   return getExit(request, env, { ...ctx, params: { id: String(e.id) } });
 }
 
-// Final pay: release the Salary account, take what is owed on an advance or loan, then send the rest to their bank.
+// Final pay: release the Main account, take what is owed on an advance or loan, then send the rest to their bank.
 export async function settleExit(request, env, ctx) {
   await needMoneyApprover(env, ctx.user);
   const e = await loadExit(env, int(ctx.params.id, { min: 1 }));
@@ -130,7 +130,7 @@ export async function settleExit(request, env, ctx) {
   const before = await checklist(env, e);
   if (!before.auto.find((c) => c.key === 'waiting').done) throw bad('First approve or decline the payments, claims and requests still waiting for this person, so the final pay is complete.');
   if (before.money.open_withdrawal) throw bad('A payment to their bank is already in progress. Wait for it to finish.');
-  // What was in the Salary account and owed on a loan before settling, so the summary counts every step.
+  // What was in the Main account and owed on a loan before settling, so the summary counts every step.
   const released = before.money.salary;
   const owedBefore = before.money.loan_owed;
   await releaseSalaryOf(env, e.staff_id, ctx.user.id, { quiet: true });

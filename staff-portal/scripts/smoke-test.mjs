@@ -438,6 +438,7 @@ await wait(800); ok(r.s === 200 && inbox.email.length >= 2 && inbox.email[0].sub
 
 console.log('Writing suggestions');
 r = await call(O, 'POST', '/api/admin/suggest', { kind: 'job_description', title: 'Sales Executive' }); ok(r.j.text?.includes('Main duties') && /customers/i.test(r.j.text), 'job description suggested from title');
+r = await call(O, 'POST', '/api/admin/suggest', { kind: 'job_description', title: 'Content Creator', name: 'Mary Okon' }); ok(/^Welcome to RichNation Global Ltd, Mary!/.test(r.j.text) && /Mary is a Content Creator at RichNation Global Ltd. Mary creates/.test(r.j.text) && /YouTube/.test(r.j.text), 'the suggestion welcomes the person by name and says what they do', r.j.text?.slice(0, 200));
 r = await call(O, 'POST', '/api/admin/suggest', { kind: 'instruction' }); ok(r.j.ideas?.length >= 3, 'ideas always available');
 r = await call(A, 'POST', '/api/admin/suggest', { kind: 'message' }); ok(r.s === 403, 'staff cannot use management suggestions', r.s);
 r = await call(O, 'GET', '/api/admin/job-titles'); ok(r.j.items.length >= 1, 'saved job titles listed');
@@ -559,8 +560,8 @@ r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '50' }); ok(r.s === 
 r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '0.03', currency: 'USD' }); ok(r.s === 400 && /USD 0\.06/.test(r.j.error || r.j.message || JSON.stringify(r.j)), 'below ₦100 refused for fixed salary', JSON.stringify(r.j));
 r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'bonus', message: 'Changed for testing.' }); ok(r.s === 400, 'unknown pay type refused', r.s);
 r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'performance', message: 'Changed for testing.' }); ok(r.s === 200 && r.j.pay_type === 'performance', 'finance makes Ada performance-based', JSON.stringify(r.j));
-r = await call(A, 'GET', '/api/wallet'); ok(r.j.min_withdrawal_kobo === 9000000, 'performance-based staff need the performance minimum (₦90,000 after the earlier change)', r.j.min_withdrawal_kobo);
-r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '1', currency: 'USD' }); ok(r.s === 400 && /USD 56\.25/.test(JSON.stringify(r.j)), 'performance pay below the minimum cannot be withdrawn', JSON.stringify(r.j));
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.min_withdrawal_kobo === 10000 && r.j.main.type === 'performance' && r.j.main.target_kobo === 9000000, 'performance pay builds up to the payment minimum (₦90,000 after the earlier change); the Wallet minimum stays ₦100', JSON.stringify([r.j.min_withdrawal_kobo, r.j.main]));
+r = await call(A, 'POST', '/api/wallet/withdraw', { amount: '0.01', currency: 'USD' }); ok(r.s === 400 && /minimum withdrawal/.test(JSON.stringify(r.j)), 'below the Wallet minimum is refused', JSON.stringify(r.j));
 r = await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_fixed_kobo: '50000', message: 'Changed for testing.' }); ok(r.s === 200, 'management changes the fixed-salary minimum', r.s);
 r = await call(M, 'POST', '/api/admin/tasks', { assigned_to: a.id, title: 'Visit three new shops', reward: '7500' }); ok(r.s === 200, 'task with pay attached', JSON.stringify(r.j)); const tk = r.j.id;
 r = await call(A, 'GET', '/api/tasks'); ok(r.j.items?.some((t) => t.id === tk && t.reward_kobo === 750000), 'staff see the pay on their task');
@@ -597,16 +598,18 @@ r = await call(O, 'GET', '/api/admin/audit'); ok(['fx.policy', 'staff.currency_a
 console.log('Earnings panel and monthly payday');
 r = await call(A, 'GET', '/api/dashboard'); const E = r.j.earnings;
 ok(E && E.by_month.length === 6 && E.month_kobo > 0 && E.activity.length > 0, 'dashboard has earnings, six months and activity', JSON.stringify(E && [E.by_month.length, E.month_kobo, E.activity.length]));
-ok(E.payout.enabled && E.payout.day === 20 && /^\d{4}-\d{2}-20$/.test(E.payout.date), 'next payday is the 20th', JSON.stringify(E.payout));
+ok(E.main && E.main.type === 'performance' && E.main.target_kobo === 9000000 && typeof E.main.pct === 'number', 'the dashboard shows progress to the payment minimum', JSON.stringify(E.main));
 ok(E.bank && E.bank.last4 === '6789' && !JSON.stringify(E).includes('0123456789'), 'only the last 4 digits of the bank account are shown', JSON.stringify(E.bank));
 r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '31', message: 'Changed for testing.' }); ok(r.s === 400, 'a payday after the 28th is refused', r.s);
-r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '15', withdraw_anytime: '0', message: 'Changed for testing.' }); ok(r.s === 200, 'management sets payday to the 15th and turns off withdrawals between paydays', r.s);
-r = await call(A, 'GET', '/api/wallet'); ok(r.j.payout.day === 15 && r.j.payout.withdraw_anytime === false, 'staff see the new payday', JSON.stringify(r.j.payout));
-r = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); ok(r.s === 400 && /15th/.test(JSON.stringify(r.j)), 'withdrawing between paydays is refused when turned off', JSON.stringify(r.j));
+const pdTest = Number(today.slice(8)) >= 10 ? 3 : 20; // a payday whose five-day window does not include today
+r = await call(O, 'PUT', '/api/admin/settings', { payout_day: String(pdTest), withdraw_anytime: '0', message: 'Changed for testing.' }); ok(r.s === 200, 'management moves payday and limits withdrawals to payday week', r.s);
+r = await call(A, 'GET', '/api/wallet'); ok(r.j.payday.day === pdTest && r.j.payday.withdraw_anytime === false && r.j.payday.withdraw_open === false, 'staff see the new payday', JSON.stringify(r.j.payday));
+r = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); ok(r.s === 400 && /open on payday/.test(JSON.stringify(r.j)), 'withdrawing outside payday week is refused when limited', JSON.stringify(r.j));
 r = await call(M, 'POST', '/api/admin/payday/run'); ok(r.s === 403, 'admin cannot run payday (Super Admin and Finance only)', r.s);
-r = await call(F, 'POST', '/api/admin/payday/run'); ok(r.s === 200 && r.j.ran && !r.j.paid.some((x) => x.staff_id === a.id), "payday does not pay this month's earnings yet (they wait for next payday)", JSON.stringify(r.j));
-r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'payout.run'), 'payday run is in the audit log');
+r = await call(F, 'POST', '/api/admin/payday/run'); ok(r.s === 200 && r.j.ran && !r.j.released.some((x) => x.staff_id === a.id), 'payday does not move performance pay (Management do that at the minimum)', JSON.stringify(r.j));
+r = await call(O, 'GET', '/api/admin/audit'); ok(r.j.items.some((x) => x.action === 'payday.run'), 'payday run is in the audit log');
 r = await call(O, 'PUT', '/api/admin/settings', { payout_day: '20', withdraw_anytime: '1', message: 'Changed for testing.' }); ok(r.s === 200, 'settings restored', r.s);
+r = await call(F, 'PUT', `/api/admin/staff/${a.id}/salary`, { amount: 500, currency: 'USD', pay_type: 'fixed', message: 'Changed for testing.' }); ok(r.s === 200, 'Ada goes back to a fixed salary', r.s);
 
 console.log('Signed out after 10 minutes without use');
 const IDLE = { 'x-device': 'idle_test_device_000000000' };
@@ -685,7 +688,7 @@ console.log('Salary account and Wallet');
   w = (await call(A, 'GET', '/api/wallet')).j;
   ok(w.salary_kobo === 0 && w.balance_kobo - before.balance_kobo === 100000 + (before.salary_kobo || 0), 'released salary is now in the Wallet', JSON.stringify([w.salary_kobo, w.balance_kobo]));
   x = await call(O, 'POST', '/api/admin/salary/release', { staff_ids: [a.id] }); ok(x.s === 200 && x.j.released.length === 0, 'nothing is released twice', JSON.stringify(x.j));
-  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => n.title === 'Salary released'), 'staff told the salary is in their Wallet');
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => n.title === 'Money moved to your Wallet'), 'staff told the salary is in their Wallet');
 }
 console.log('Silent performance pay');
 {
@@ -955,6 +958,63 @@ console.log('Monthly summary');
   x = await call(O, 'POST', '/api/admin/summary/send?month=' + month); ok(x.s === 200 && x.j.recipients >= 2, 'sent to the owner and admins', JSON.stringify(x.j));
   ok(inbox.email.slice(before).some((e) => /Monthly summary|at RichNation/.test(e.subject) && /Total approved pay/.test(e.text || e.html)), 'the email has the payroll total', JSON.stringify(inbox.email.slice(before).map((e) => e.subject)));
   ok(((await call(M, 'GET', '/api/notifications')).j.items || []).some((n) => n.title.startsWith('Monthly summary')), 'admins get it in the app too');
+}
+console.log('Main account and Wallet');
+{
+  const shm = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const finId = (await call(F, 'GET', '/api/me')).j.user?.id ?? (await call(F, 'GET', '/api/me')).j.id;
+  const fx1 = await mk('fixed1@test.local', 'Fola Fixed', 'staff');
+  const pf1 = await mk('perf1@test.local', 'Pere Performance', 'staff');
+  shm(`UPDATE staff SET status = 'active', date_joined = '2025-01-01' WHERE id IN (${fx1.id}, ${pf1.id})`);
+  let x = await call(F, 'PUT', `/api/admin/staff/${pf1.id}/salary`, { amount: '', currency: 'NGN', pay_type: 'performance', message: 'You are now performance-based.' }); ok(x.s === 200, 'Pere is performance-based', JSON.stringify(x.j));
+  x = await call(M, 'POST', '/api/admin/salary/credit', { staff_ids: [fx1.id] }); ok(x.s === 403, 'only payment approvers add salaries by hand', x.s);
+  x = await call(F, 'POST', '/api/admin/salary/credit', { staff_ids: [fx1.id, pf1.id] }); ok(x.s === 200 && x.j.credited.length === 1 && x.j.credited[0].amount_kobo === 10000000, 'the month’s salary goes into the Main account (fixed staff only)', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/salary/credit', { staff_ids: [fx1.id] }); ok(x.s === 200 && x.j.credited.length === 0, 'a salary is added only once a month', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/salary'); const row = x.j.items.find((r) => r.id === fx1.id); ok(row && row.salary_kobo === 10000000 && row.pay_type === 'fixed', 'Management see it in Main accounts', JSON.stringify(row));
+  // deductions
+  x = await call(M, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '5000', reason: 'Weekly target of 20 orders not met.' }); ok(x.s === 403, 'only payment approvers can deduct', x.s);
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: finId, amount: '5000', reason: 'Trying to deduct from myself.' }); ok(x.s === 403, 'nobody deducts from their own salary', x.s);
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '5000', reason: 'Late' }); ok(x.s === 400, 'a proper reason is needed', x.s);
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '60000', reason: 'Weekly target of 20 orders not met.' }); ok(x.s === 400 && /50%/.test(x.j.error), 'at most half of the month’s salary', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: pf1.id, amount: '5000', reason: 'Weekly target of 20 orders not met.' }); ok(x.s === 400, 'no deductions for performance-based staff', x.s);
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '15000', reason: 'The weekly sales target of 20 orders was not met (12 orders).', advice: 'Follow up every customer enquiry the same day.' }); ok(x.s === 200, 'Finance deducts ₦15,000 with a reason and advice', JSON.stringify(x.j));
+  const dId = x.j.id;
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '40000', reason: 'A second deduction that goes over the limit.' }); ok(x.s === 400 && /₦35,000/.test(x.j.error), 'what is left to deduct is shown', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/salary'); ok(x.j.items.find((r) => r.id === fx1.id).salary_kobo === 8500000, 'the Main account goes down');
+  x = await call(F, 'GET', '/api/admin/deductions'); ok(x.j.items.some((d) => d.id === dId && d.status === 'applied' && d.full_name === 'Fola Fixed'), 'the deduction is listed', JSON.stringify(x.j.items[0]));
+  x = await call(A, 'POST', `/api/deductions/${dId}/appeal`, { text: 'This is not my deduction at all.' }); ok(x.s === 404, 'only the person can reply', x.s);
+  x = await call(O, 'POST', `/api/admin/deductions/${dId}/decide`, { refund: false, note: '' }); ok(x.s === 400, 'keeping a deduction needs a note', x.s);
+  x = await call(O, 'POST', `/api/admin/deductions/${dId}/decide`, { refund: false, note: 'The target was agreed in advance.' }); ok(x.s === 200 && x.j.status === 'kept', 'the owner keeps it', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '5000', reason: 'Came in late three times this week.' }); const d2 = x.j.id; ok(x.s === 200, 'a second deduction');
+  x = await call(F, 'POST', `/api/admin/deductions/${d2}/decide`, { refund: true }); ok(x.s === 200 && x.j.account === 'salary', 'given back to the Main account while the salary is still there', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/salary'); ok(x.j.items.find((r) => r.id === fx1.id).salary_kobo === 8500000, 'the money is back');
+  x = await call(F, 'POST', `/api/admin/deductions/${d2}/decide`, { refund: true }); ok(x.s === 400, 'it cannot be given back twice', x.s);
+  // Ada replies to a deduction
+  x = await call(F, 'POST', '/api/admin/salary/credit', { staff_ids: [a.id] }); ok(x.s === 200 && x.j.credited.length === 1, 'Ada’s salary (set in dollars) is converted and added', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: a.id, amount: '1000', reason: 'Daily report missing on Monday and Tuesday.', advice: 'Send the report before 6 pm.' }); const dA = x.j.id; ok(x.s === 200, 'a deduction for Ada');
+  x = await call(A, 'GET', '/api/wallet'); ok(x.j.main.type === 'fixed' && x.j.main.deducted_kobo === 100000 && x.j.deductions[0]?.advice === 'Send the report before 6 pm.', 'Ada sees the deduction, why and how to do better', JSON.stringify([x.j.main, x.j.deductions[0]]));
+  ok(((await call(A, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Money deducted from your salary' && /Why: Daily report/.test(n.body)), 'Ada is told straight away');
+  x = await call(A, 'POST', `/api/deductions/${dA}/appeal`, { text: 'No' }); ok(x.s === 400, 'a reply needs a few words', x.s);
+  x = await call(A, 'POST', `/api/deductions/${dA}/appeal`, { text: 'I sent both reports by email because the portal was down.' }); ok(x.s === 200, 'Ada replies', JSON.stringify(x.j));
+  x = await call(A, 'POST', `/api/deductions/${dA}/appeal`, { text: 'Replying a second time to the same deduction.' }); ok(x.s === 400, 'only one reply', x.s);
+  ok(((await call(F, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'A deduction was appealed'), 'approvers are told about the reply');
+  x = await call(O, 'POST', `/api/admin/deductions/${dA}/decide`, { refund: true, note: 'Confirmed: the portal was down.' }); ok(x.s === 200 && x.j.status === 'refunded', 'the owner gives it back');
+  x = await call(A, 'GET', '/api/wallet'); ok(x.j.main.deducted_kobo === 0 && x.j.deductions[0].status === 'refunded', 'Ada sees it was given back', JSON.stringify(x.j.main));
+  // payday: the fixed salary moves to the Wallet; performance pay does not
+  x = await call(F, 'POST', '/api/admin/payments', { category: 'performance', period: 'Test', items: [{ staff_id: pf1.id, amount: '50000' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  x = await call(F, 'GET', '/api/admin/salary'); const p1 = x.j.items.find((r) => r.id === pf1.id); ok(p1 && p1.salary_kobo === 5000000 && !p1.reached && p1.target_kobo === 8000000, 'performance pay builds up in the Main account', JSON.stringify(p1));
+  x = await call(F, 'POST', '/api/admin/salary/release', { staff_ids: [pf1.id] }); ok(x.s === 400 && /not reached/.test(x.j.error), 'it cannot move to the Wallet before the minimum', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Test', items: [{ staff_id: pf1.id, amount: '30000' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  ok(((await call(F, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Ready to move to Wallet' && /Pere Performance/.test(n.body)), 'approvers are told the minimum is reached');
+  x = await call(F, 'GET', '/api/admin/salary'); ok(x.j.items.find((r) => r.id === pf1.id).reached === true && x.j.ready >= 1, 'shown as ready', JSON.stringify(x.j.ready));
+  x = await call(F, 'POST', '/api/admin/payday/run'); ok(x.s === 200 && x.j.released.some((r) => r.staff_id === fx1.id && r.amount_kobo === 8500000) && !x.j.released.some((r) => r.staff_id === pf1.id), 'payday moves what is left of the fixed salary to the Wallet', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/deductions', { staff_id: fx1.id, amount: '1000', reason: 'Trying again after payday has passed.' }); ok(x.s === 400 && /not enough/.test(x.j.error), 'no deductions once the salary has moved', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/salary/release', { staff_ids: [pf1.id] }); ok(x.s === 200 && x.j.released[0]?.amount_kobo === 8000000, 'Finance moves the performance pay to the Wallet', JSON.stringify(x.j));
+  x = await call(F, 'GET', `/api/admin/staff/${pf1.id}/ledger`); ok((x.j.balance_kobo === 8000000 && x.j.salary_kobo === 0), 'it is now in the Wallet', JSON.stringify([x.s, x.j.balance_kobo, x.j.salary_kobo]));
+  x = await call(F, 'GET', `/api/admin/staff/${fx1.id}/ledger`); ok(x.j.items.some((l) => l.kind === 'deduction') && x.j.items.some((l) => l.kind === 'deduction_refund'), 'deductions and refunds are in the statement');
+  x = await call(O, 'PUT', '/api/admin/settings', { max_deduction_pct: '150', message: 'Testing.' }); ok(x.s === 400, 'the deduction limit is checked', x.s);
 }
 console.log('Stage 4: company items, rota, staff of the month, suggestion box, surveys, accounts file, leaving');
 {

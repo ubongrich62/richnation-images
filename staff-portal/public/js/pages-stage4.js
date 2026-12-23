@@ -222,7 +222,7 @@ export async function exitView({ params }) {
     h('div', null, h('b', null, x.label), x.at ? h('div', { class: 'small muted' }, 'Ticked ', x.at) : null))));
   const settle = async () => {
     const mo = c.money;
-    const lines = [`Salary account: ${naira(mo.salary)}`, `Wallet: ${naira(mo.wallet)}`, mo.loan_owed ? `Still owed on an advance or loan: ${naira(mo.loan_owed)} (taken first)` : null].filter(Boolean).join('. ');
+    const lines = [`Main account: ${naira(mo.salary)}`, `Wallet: ${naira(mo.wallet)}`, mo.loan_owed ? `Still owed on an advance or loan: ${naira(mo.loan_owed)} (taken first)` : null].filter(Boolean).join('. ');
     if (!(await confirmBox('Settle final pay?', `${lines}. Their salary is moved to their Wallet, anything owed is taken, and the rest is sent to their bank as a normal withdrawal (another approver may need to approve it).`, { okText: 'Settle final pay' }))) return;
     let res = await act(() => post(`/api/admin/exits/${e.id}/settle`, {}));
     if (res && res.ok === false && res.owed_kobo) {

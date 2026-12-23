@@ -5,6 +5,7 @@ import {
 import { profileAnswersCard, profileFieldsEditor } from './pages-profileform.js';
 import { guarantorsCard, guarantorFormEditor } from './pages-guarantors.js';
 import { icon } from './icons.js';
+import { mainAccountsPage } from './pages-main.js';
 import { api, get, post, put, del, act, uploadFile, pickFile, openFile } from './api.js';
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
@@ -506,28 +507,10 @@ function withdrawalDetails(w, actions) {
     h('div', { onclick: () => setTimeout(() => m.close(), 0) }, actions(w))));
 }
 
-// Salary accounts: approved salary waits here until an approver releases it into the person's Wallet.
-async function salaryAccountsView(tabRow, head) {
-  const r = await get('/api/admin/salary');
-  const release = async (body, what) => {
-    if (!(await confirmBox('Release salary', `Move ${what} into the Wallet? Staff can then withdraw it.`))) return;
-    const x = await act(() => post('/api/admin/salary/release', body));
-    if (x) { toast(`Salary released for ${x.released.length} staff member${x.released.length === 1 ? '' : 's'}.${x.skipped_self ? ' Your own salary must be released by another approver.' : ''}`, 'success'); rerender(); }
-  };
-  const others = r.items.filter((x) => x.id !== r.me);
-  return h('div', null, head(others.length ? h('button', { class: 'btn', onclick: () => release({ all: true }, `${naira(others.reduce((a, x) => a + x.salary_kobo, 0))} salary for ${others.length} staff member${others.length === 1 ? '' : 's'}`) }, icon('send'), 'Release all salaries') : null), tabRow,
-    h('div', { class: 'alert info' }, `Approved salary waits in each person’s Salary account. Release it to move it into their Wallet. Total waiting: ${naira(r.total_kobo)}.`),
-    table([
-      { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, x.staff_no)) },
-      { label: 'Salary account', right: true, render: (x) => h('strong', null, naira(x.salary_kobo)) },
-      { label: '', render: (x) => (x.id === r.me ? h('span', { class: 'small muted' }, 'Your own salary') : h('button', { class: 'btn sm', onclick: (e) => { e.stopPropagation(); release({ staff_ids: [x.id] }, `${naira(x.salary_kobo)} for ${x.full_name}`); } }, 'Release')) },
-    ], r.items, { empty: 'No salary is waiting to be released.' }));
-}
-
 async function withdrawalsPage({ query }) {
   const tab = query.get('tab') || 'open';
-  const tabRow = () => tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=salary', 'Salary accounts'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab);
-  if (tab === 'salary') return salaryAccountsView(tabRow(), (btn) => pageHead('Withdrawals', btn));
+  const tabRow = () => tabs([['#/admin/withdrawals', 'Open'], ['#/admin/withdrawals?tab=paid', 'Paid'], ['#/admin/withdrawals?tab=rejected', 'Rejected']], tab === 'open' ? '#/admin/withdrawals' : '#/admin/withdrawals?tab=' + tab);
+  if (tab === 'salary') { location.hash = '#/admin/main'; return h('div'); }
   const r = await get('/api/admin/withdrawals?status=' + tab);
   setTimeout(() => { const w = r.items.find((x) => String(x.id) === query.get('open')); if (w) withdrawalDetails(w, actions); }, 0);
   const paystack = state.me.paystack_enabled;
@@ -557,9 +540,9 @@ async function withdrawalsPage({ query }) {
     return h('div', { class: 'actions' }, list);
   };
   const runPayday = hasRole('super_admin', 'finance') ? h('button', { class: 'btn secondary', onclick: async () => {
-    if (!(await confirmBox('Run payday now', 'Pay out everyone whose earnings from earlier months have reached their minimum? Each payout appears here for approval. Anyone below the minimum carries over to next month.'))) return;
+    if (!(await confirmBox('Run payday now', 'Move what is left of every fixed salary from the Main account to the Wallet now? This normally happens automatically on payday. Performance pay is not moved; do that from Main accounts once it reaches the minimum.'))) return;
     const x = await act(() => post('/api/admin/payday/run'));
-    if (x) { toast(`${x.paid.length} payout(s) created${x.carried.length ? `, ${x.carried.length} carried over` : ''}.`, 'success'); rerender(); }
+    if (x) { toast(`${x.released.length} salary(ies) moved to Wallets.`, 'success'); rerender(); }
   } }, icon('bank'), 'Run payday now') : null;
   return h('div', null, pageHead('Withdrawals', runPayday),
     tabRow(),
@@ -913,13 +896,14 @@ async function settingsAdmin() {
     h('div', { class: 'card' }, form([
       { name: 'company_name', label: 'Company name', value: s.company_name },
       { type: 'row', fields: [
-        { name: 'min_withdrawal_fixed', label: 'Minimum withdrawal — fixed salary (₦)', type: 'number', value: k('min_withdrawal_fixed_kobo'), help: 'Staff on a fixed salary can withdraw any amount from this.' },
-        { name: 'min_withdrawal', label: 'Minimum withdrawal — performance-based (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Performance-based staff see their money grow on their dashboard and can withdraw once it reaches this.' },
+        { name: 'min_withdrawal_fixed', label: 'Smallest withdrawal from the Wallet (₦)', type: 'number', value: k('min_withdrawal_fixed_kobo'), help: 'Everyone can withdraw any amount from this, up to what is in their Wallet.' },
+        { name: 'min_withdrawal', label: 'Performance payment minimum (₦)', type: 'number', value: k('min_withdrawal_kobo'), help: 'Performance pay builds up in the Main account with a progress bar. Once it reaches this, you are notified and move it to the Wallet.' },
         { name: 'min_fixed_salary', label: 'Lowest fixed salary a month (₦)', type: 'number', value: k('min_fixed_salary_kobo'), help: 'A fixed salary cannot be set below this.' },
         { name: 'dual_approval', label: 'Big withdrawal from (₦)', type: 'number', value: k('dual_approval_kobo'), help: 'Withdrawals this big need the number of approvals set under “Who approves money”.' }] },
       { type: 'row', fields: [
-        { name: 'payout_day', label: 'Monthly payday (day of the month)', type: 'number', min: 0, max: 28, value: s.payout_day, help: 'On this day, everyone whose earnings from earlier months reached their minimum is paid out (the payout still needs withdrawal approval). Below the minimum, it carries over to next month. 0 = no payday.' },
-        { name: 'withdraw_anytime', label: 'Staff can also withdraw between paydays', type: 'checkbox', value: s.withdraw_anytime !== '0' }] },
+        { name: 'payout_day', label: 'Monthly payday (day of the month)', type: 'number', min: 0, max: 28, value: s.payout_day, help: 'On this day, what is left of each fixed salary moves from the Main account to the Wallet. Salaries are added to Main accounts on the 1st. 0 = no payday.' },
+        { name: 'max_deduction_pct', label: 'Most that can be deducted from a month’s salary (%)', type: 'number', min: 0, max: 100, value: s.max_deduction_pct ?? '50', help: 'Payment approvers can deduct from a fixed salary, with a written reason, up to this share of the month’s salary.' },
+        { name: 'withdraw_anytime', label: 'Staff can withdraw on any day', type: 'checkbox', value: s.withdraw_anytime !== '0', help: 'If off, withdrawals open on payday and stay open for five days.' }] },
       { type: 'row', fields: [
         { name: 'strike_limit', label: 'Strikes before management takeover', type: 'number', value: s.strike_limit },
         { name: 'strike_expiry_days', label: 'Strike expires after (days)', type: 'number', value: s.strike_expiry_days }] },
@@ -953,7 +937,7 @@ async function settingsAdmin() {
       const body = { ...v, min_withdrawal_kobo: Math.round(Number(v.min_withdrawal) * 100), min_withdrawal_fixed_kobo: Math.round(Number(v.min_withdrawal_fixed) * 100), min_fixed_salary_kobo: Math.round(Number(v.min_fixed_salary) * 100), dual_approval_kobo: Math.round(Number(v.dual_approval) * 100), single_approver_mode: v.single_approver_mode ? '1' : '0', require_app: v.require_app ? '1' : '0', celebrate_team: v.celebrate_team ? '1' : '0', loans_enabled: v.loans_enabled ? '1' : '0', expenses_enabled: v.expenses_enabled ? '1' : '0', loan_max_kobo: Math.round(Number(v.loan_max) * 100), withdraw_anytime: v.withdraw_anytime ? '1' : '0' };
       delete body.min_withdrawal; delete body.min_withdrawal_fixed; delete body.min_fixed_salary; delete body.dual_approval; delete body.loan_max;
       const payChanged = String(body.payout_day) !== String(s.payout_day) || (body.withdraw_anytime ? '1' : '0') !== String(s.withdraw_anytime)
-        || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo);
+        || String(body.min_withdrawal_kobo) !== String(s.min_withdrawal_kobo) || String(body.min_withdrawal_fixed_kobo) !== String(s.min_withdrawal_fixed_kobo) || String(body.max_deduction_pct) !== String(s.max_deduction_pct ?? '50');
       if (payChanged) { body.message = await askPayMessage('You changed pay rules', 'all staff'); if (!body.message) return; }
       if (await act(() => put('/api/admin/settings', body), payChanged ? 'Settings saved. Staff have been notified.' : 'Settings saved.')) rerender();
     } })));
@@ -1022,6 +1006,7 @@ export const adminRoutes = [
   ['/admin/surveys/:id', surveyResultsPage],
   ['/admin/export', exportPage],
   ['/admin/withdrawals', withdrawalsPage],
+  ['/admin/main', mainAccountsPage],
   ['/admin/discipline', disciplinePage],
   ['/admin/leave', leaveAdmin],
   ['/admin/attendance', attendanceAdmin],
