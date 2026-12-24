@@ -362,6 +362,57 @@ r = await call(A, 'POST', '/api/chat/ticket'); ok(r.s === 200 && r.j.ticket, 'we
   r = await call(A, 'GET', `/api/chat/presence?ids=${m.id}`); ok(r.s === 200 && r.j.items[0].id === m.id && 'online' in r.j.items[0] && r.j.items[0].last_seen_at, 'online / last seen', JSON.stringify(r.j));
   r = await call(A, 'GET', '/api/chat'); ok(r.j.items.find((x) => x.id === cid).last_body === 'Hello Ada', 'chat list shows latest message');
 }
+console.log('Designs');
+{
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  const up = async (name = 'flyer.png') => { const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), name); fd.append('purpose', 'design'); return call(A, 'POST', '/api/files', fd); };
+  let x = await call(A, 'GET', '/api/designs'); ok(x.s === 200 && x.j.brands.includes('RichNation WBPT Podcast') && x.j.brands.includes('UbongRich Foundation') && x.j.kinds.includes('Billboard'), 'designer sees every RichNation brand and design type', JSON.stringify(x.j.brands));
+  const fd0 = new FormData(); fd0.append('file', new Blob([Buffer.from('PK\x03\x04hello')], { type: 'application/zip' }), 'notes.docx'); fd0.append('purpose', 'design');
+  x = await call(A, 'POST', '/api/files', fd0); ok(x.s === 400, 'a Word file is not accepted as a design', x.s);
+  x = await up(); const f1 = x.j?.file?.id; ok(x.s === 200 && f1, 'designer uploads a design picture', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/designs', { brand: 'Not a brand', kind: 'Flyer', title: 'Concert flyer', file_id: f1 }); ok(x.s === 400, 'unknown brand refused', x.s);
+  x = await call(A, 'POST', '/api/designs', { brand: 'RichNation Music', kind: 'Flyer', title: 'December concert flyer', note: 'A4 and Instagram size', file_id: f1 }); const did = x.j?.id; ok(x.s === 200 && did, 'design sent for approval', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/designs', { brand: 'RichNation Music', kind: 'Flyer', title: 'Same file again', file_id: f1 }); ok(x.s === 400, 'the same file cannot be sent twice', x.s);
+  x = await call(O, 'GET', '/api/admin/designs?status=pending'); ok(x.j.items?.some((d) => d.id === did && d.designer_name && d.mime === 'image/png'), 'Management see the design waiting', JSON.stringify(x.j.items?.[0]));
+  x = await call(F, 'GET', '/api/admin/designs'); ok(x.s === 403, 'Finance cannot approve designs', x.s);
+  x = await call(M, 'POST', `/api/admin/designs/${did}/review`, { decision: 'changes', note: '' }); ok(x.s === 400, 'asking for changes needs a comment', x.s);
+  x = await call(M, 'POST', `/api/admin/designs/${did}/review`, { decision: 'changes', note: 'Make the date bigger and add the venue.' }); ok(x.s === 200 && x.j.status === 'changes', 'Admin asks for changes', JSON.stringify(x.j));
+  x = await call(A, 'GET', `/api/designs/${did}`); ok(x.j.design.status === 'changes' && x.j.design.review_note.includes('venue') && !x.j.can_review, 'designer sees what to change');
+  x = await call(M, 'POST', `/api/admin/designs/${did}/review`, { decision: 'approve' }); ok(x.s === 400, 'cannot approve before the new version comes', x.s);
+  x = await up('flyer-v2.png'); const f2 = x.j.file.id;
+  x = await call(A, 'POST', `/api/designs/${did}/versions`, { file_id: f2, note: 'Bigger date, venue added' }); ok(x.s === 200 && x.j.version === 2, 'designer sends version 2', JSON.stringify(x.j));
+  x = await call(O, 'GET', `/api/designs/${did}`); ok(x.j.versions.length === 2 && x.j.versions[1].status === 'changes' && x.j.versions[0].status === 'pending' && x.j.can_review, 'both versions are kept', JSON.stringify(x.j.versions));
+  x = await call(O, 'POST', `/api/admin/designs/${did}/review`, { decision: 'approve', note: 'Great work' }); ok(x.s === 200 && x.j.status === 'approved', 'Owner approves the design');
+  x = await call(A, 'POST', `/api/designs/${did}/versions`, { file_id: f2 }); ok(x.s === 400, 'an approved design cannot be changed', x.s);
+  x = await call(O, 'GET', '/api/admin/designs?status=approved&brand=' + encodeURIComponent('RichNation Music')); ok(x.j.items.some((d) => d.id === did) && x.j.designers.some((s) => s.approved >= 1), 'approved design is in the brand library and counts for the designer');
+  x = await call(A, 'GET', `/api/files/${f2}/link`); ok(x.s === 200, 'designer can open their design file');
+  x = await call(F, 'GET', `/api/designs/${did}`); ok(x.s === 404, 'other staff cannot see the design', x.s);
+  x = await call(O, 'PUT', '/api/admin/design-brands', { brands: ['RichNation Music', 'RichNation Kids'] }); ok(x.s === 200, 'Management edit the brand list');
+  x = await call(A, 'GET', '/api/designs'); ok(x.j.brands.includes('RichNation Kids'), 'designers see the new brand');
+  x = await call(O, 'GET', '/api/admin/design-brands'); await call(O, 'PUT', '/api/admin/design-brands', { brands: x.j.defaults });
+}
+console.log('Remove money');
+{
+  // A throw-away staff member with money in both accounts.
+  let x = await call(O, 'POST', '/api/admin/staff', { email: 'rm@test.local', full_name: 'Remo Money', role: 'staff', department_id: dept, date_joined: today, position_title: 'Sales Rep', temp_password: 'Welcome2026x', pay_type: 'fixed', salary_amount: '100000', salary_currency: 'NGN' });
+  const rid = x.j?.id; ok(x.s === 200 && rid, 'test staff created', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Dec 2026', items: [{ staff_id: rid, amount: '30000' }] }); const rp = x.j.ids?.[0];
+  x = await call(F, 'POST', `/api/admin/payments/${rp}/decide`, { approve: true }); ok(x.s === 200, 'test staff gets ₦30,000 in the Wallet');
+  x = await call(O, 'PUT', `/api/admin/staff/${rid}`, { status: 'active' }); ok(x.s === 200, 'test staff made active', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/salary/credit', { staff_ids: [rid] }); ok(x.s === 200, 'test staff gets the month’s salary in the Main account', JSON.stringify(x.j));
+  x = await call(O, 'GET', `/api/admin/staff/${rid}/money`); ok(x.s === 200 && 'wallet_kobo' in x.j && 'salary_kobo' in x.j, 'Management see Wallet and Main account before removing', JSON.stringify(x.j));
+  x = await call(F, 'GET', `/api/admin/staff/${rid}/money`); ok(x.s === 403, 'Finance cannot remove money', x.s);
+  x = await call(O, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'both', reason: 'short' }); ok(x.s === 400, 'a reason is required', x.s);
+  x = await call(O, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'both', reason: 'Theft of company goods from the store.' }, { 'x-test-auth-age': '600' }); ok(x.s === 401 && x.j.code === 'reauth_required', 'removing money asks for the password again', JSON.stringify(x.j));
+  x = await call(O, 'GET', `/api/admin/staff/${rid}/money`); const before = x.j; ok(before.wallet_kobo === 3000000 && before.salary_kobo > 0, 'nothing was removed without the password', JSON.stringify(before));
+  x = await call(O, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'wallet', amount: '50000', reason: 'Money paid by mistake (overpayment).' }); ok(x.s === 400, 'cannot remove more than they have', x.s);
+  x = await call(O, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'wallet', amount: '10000', reason: 'Money paid by mistake (overpayment).' }); ok(x.s === 200 && x.j.wallet_kobo === 2000000, 'part of the Wallet removed', JSON.stringify(x.j));
+  x = await call(M, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'both', reason: 'Theft or loss of company money or goods.' }); ok(x.s === 200 && x.j.wallet_kobo === 0 && x.j.salary_kobo === 0 && x.j.removed.length === 2, 'Admin removes everything, leaving ₦0', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/staff/${rid}/remove-money`, { account: 'both', reason: 'Theft or loss of company money or goods.' }); ok(x.s === 400, 'nothing left to remove', x.s);
+  x = await call(O, 'GET', '/api/admin/audit?action=money.remove'); ok(JSON.stringify(x.j).includes('money.remove'), 'every removal is in the audit log');
+  x = await call(O, 'DELETE', `/api/admin/staff/${rid}`, { confirm_name: 'Remo Money' }); ok(x.s === 200, 'with ₦0 left, the account can be deleted', JSON.stringify(x.j));
+  x = await call(M, 'GET', `/api/admin/staff/${f.id}/money`); ok(x.s === 403, 'an Admin cannot remove money from another Management account (Owner only)', x.s);
+}
 console.log('General group and Chat monitor');
 {
   r = await call(A, 'GET', '/api/chat'); const gen = r.j.items.find((x) => x.kind === 'general');

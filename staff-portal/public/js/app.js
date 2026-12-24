@@ -17,6 +17,7 @@ import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { monitorRoutes } from './pages-monitor.js';
+import { designRoutes } from './pages-designs.js';
 import { activityRoutes } from './pages-activity.js';
 import { lookRoutes } from './pages-look.js';
 import { fxRoutes } from './pages-fx.js';
@@ -270,6 +271,7 @@ function staffNav() {
     navLink('#/', 'home', 'Dashboard'),
     navLink('#/reports', 'report', 'My reports'),
     navLink('#/tasks', 'tasks', 'Tasks'),
+    /design|graphic/i.test(state.me.position_title || '') ? navLink('#/designs', 'image', 'My designs') : null,
     navLink('#/wallet', 'wallet', 'Wallet'),
     navLink('#/revenue', 'chart', 'Revenue'),
     navLink('#/payslips', 'file', 'Payslips'),
@@ -343,6 +345,7 @@ function adminNav(r) {
       navLink('#/admin/departments', 'building', 'Departments & jobs'),
     ] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
+    any('super_admin', 'admin') ? navLink('#/admin/designs', 'image', 'Design approvals') : null,
     r === 'super_admin' ? navLink('#/admin/chats', 'eye', 'Chat monitor') : null,
     any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestion box'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
@@ -445,7 +448,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...designRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

@@ -192,6 +192,70 @@ function deleteStaffModal(s) {
   setTimeout(() => typed.focus(), 50);
 }
 
+// Remove money from a staff member's Wallet and/or Main account (Owner and Admins), down to ₦0 if needed.
+// The server asks for the password again before it goes through. Afterwards: terminate or delete.
+const REMOVE_REASONS = [
+  'Theft or loss of company money or goods.',
+  'Fraud: fake reports, receipts or figures.',
+  'Money paid by mistake (overpayment) is being taken back.',
+  'Damage to or loss of company property.',
+  'Left the job without notice (abandoned the job).',
+  'Gross misconduct: dismissed from the company.',
+  'Unpaid salary advance or loan.',
+  'Breach of contract or confidentiality.',
+];
+async function removeMoneyModal(s) {
+  const info = await act(() => get(`/api/admin/staff/${s.id}/money`));
+  if (!info) return;
+  const bal = h('div', { class: 'rm-bal' });
+  const drawBal = (x) => mount(bal,
+    h('div', null, h('span', { class: 'small muted' }, 'Wallet'), h('strong', null, naira(x.wallet_kobo))),
+    h('div', null, h('span', { class: 'small muted' }, 'Main account'), h('strong', null, naira(x.salary_kobo))));
+  drawBal(info);
+  const account = h('select', { name: 'account' },
+    h('option', { value: 'both' }, 'Both: Wallet and Main account (everything, to ₦0)'),
+    h('option', { value: 'wallet' }, 'Wallet only'),
+    h('option', { value: 'salary' }, 'Main account only'));
+  const allBox = h('input', { type: 'checkbox', checked: true });
+  const amount = h('input', { type: 'number', min: '1', step: '0.01', inputmode: 'decimal', placeholder: 'Amount in Naira (₦)', disabled: true });
+  const amountRow = h('div', { class: 'field rm-amount', hidden: true },
+    h('label', { class: 'check' }, allBox, h('span', null, 'Remove everything (leave ₦0)')), amount);
+  const sync = () => { const both = account.value === 'both'; amountRow.hidden = both; amount.disabled = both || allBox.checked; };
+  account.addEventListener('change', sync); allBox.addEventListener('change', sync); sync();
+  const reason = h('textarea', { rows: 3, maxlength: 1000, required: true, placeholder: 'Why is this money being removed? The staff member will see this.' });
+  const chips = h('div', { class: 'rm-chips' }, REMOVE_REASONS.map((t) => h('button', { type: 'button', class: 'chip', onclick: () => { reason.value = reason.value.trim() ? reason.value.trim() + ' ' + t : t; reason.focus(); } }, t)));
+  const warn = [...info.open_withdrawals.map((w) => `Withdrawal #${w.id} (${naira(w.amount_kobo)}) is still ${w.status}. Reject it in Withdrawals${w.status === 'processing' ? ' if the bank has not paid it yet' : ''}.`),
+    ...info.pending_payments.map((p) => `Payment #${p.id} (${naira(p.amount_kobo)}) is waiting for approval. Reject it in Payments so it does not land later.`)];
+  const m = modal(`Remove money · ${s.full_name}`, h('form', { class: 'stack', onsubmit: async (e) => {
+    e.preventDefault();
+    if (reason.value.trim().length < 10) { toast('Write the reason (at least 10 characters).', 'error'); return; }
+    const all = account.value === 'both' || allBox.checked;
+    if (!all && !(Number(amount.value) > 0)) { toast('Enter the amount to remove.', 'error'); return; }
+    if (!(await confirmBox('Remove this money?', `${all ? 'All the money' : naira(Math.round(Number(amount.value) * 100))} will be removed from ${s.full_name}'s ${account.value === 'both' ? 'Wallet and Main account' : account.value === 'wallet' ? 'Wallet' : 'Main account'}. They will be told the reason. You will be asked for your password.`, { okText: 'Remove money', danger: true }))) return;
+    const r = await act(() => post(`/api/admin/staff/${s.id}/remove-money`, { account: account.value, all, amount: all ? undefined : amount.value, reason: reason.value.trim() }), 'Money removed.');
+    if (!r) return;
+    m.close();
+    const left = r.wallet_kobo + r.salary_kobo;
+    const blockers = r.open_withdrawals.length + r.pending_payments.length;
+    const next = modal('Money removed', h('div', { class: 'stack' },
+      h('p', null, r.removed.map((x) => `${naira(x.amount_kobo)} from the ${x.account === 'wallet' ? 'Wallet' : 'Main account'}`).join(' and ') + ` was removed. ${s.full_name} has been told the reason.`),
+      h('div', { class: 'rm-bal' }, h('div', null, h('span', { class: 'small muted' }, 'Wallet now'), h('strong', null, naira(r.wallet_kobo))), h('div', null, h('span', { class: 'small muted' }, 'Main account now'), h('strong', null, naira(r.salary_kobo)))),
+      blockers ? h('div', { class: 'alert warn small' }, 'Before deleting: ', ...warn) : null,
+      h('p', { class: 'small muted' }, 'What next?'),
+      h('div', { class: 'actions rm-next' },
+        !['exited', 'invited'].includes(s.status) ? h('button', { class: 'btn secondary', onclick: () => { next.close(); startExitModal(s); } }, icon('logout'), 'Terminate (start exit)') : null,
+        hasRole('super_admin', 'admin') && (s.role === 'staff' || hasRole('super_admin')) ? h('button', { class: 'btn danger', disabled: left !== 0 || blockers > 0, title: left !== 0 ? 'There is still money in an account' : '', onclick: () => { next.close(); deleteStaffModal(s); } }, icon('trash'), 'Delete account') : null,
+        h('button', { class: 'btn ghost', onclick: () => { next.close(); rerender(); } }, 'Done'))));
+  } },
+  h('div', { class: 'alert danger small' }, h('strong', null, 'Use this only with a clear reason. '), 'The money leaves their account and cannot be withdrawn. They are told why, and it is written in the audit log.'),
+  bal,
+  warn.length ? h('div', { class: 'alert warn small' }, warn.map((t) => h('div', null, t))) : null,
+  h('label', { class: 'field' }, h('span', null, 'From'), account),
+  amountRow,
+  h('div', { class: 'field' }, h('span', null, 'Reason (the staff member will see it)'), chips, reason),
+  h('button', { class: 'btn danger block', type: 'submit' }, icon('lock'), 'Remove money')), { wide: true });
+}
+
 async function staffDetail({ params }) {
   const [r, d, dir, answers, gcard] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null, hasRole('super_admin', 'admin', 'hr') ? guarantorsCard(params.id) : null]);
   const s = r.staff;
@@ -274,6 +338,11 @@ async function staffDetail({ params }) {
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),
       h('div', null,
         canEdit ? h('div', { class: 'card' }, h('h3', null, 'Edit staff'), edit) : null,
+        hasRole('super_admin', 'admin') && s.id !== state.me.user.id && s.role !== 'super_admin' && (s.role === 'staff' || hasRole('super_admin'))
+          ? h('div', { class: 'card danger-zone' }, h('h3', null, icon('cash'), ' Remove money'),
+            h('p', { class: 'small muted' }, 'Take money out of their Wallet or Main account, down to ₦0 if needed (for example after theft, fraud or an overpayment). You must give a reason and confirm with your password. Then you can terminate or delete the account.'),
+            h('button', { class: 'btn danger', onclick: () => removeMoneyModal(s) }, icon('cash'), 'Remove money'))
+          : null,
         canEdit && s.id !== state.me.user.id && s.role !== 'super_admin' && (s.role === 'staff' || hasRole('super_admin'))
           ? h('div', { class: 'card danger-zone' }, h('h3', null, icon('trash'), ' Delete staff member'),
             h('p', { class: 'small muted' }, 'Removes this person and everything about them from the portal. Use it when someone leaves for good. To keep their records instead, set the account status to Exited.'),

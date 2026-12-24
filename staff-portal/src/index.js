@@ -11,6 +11,8 @@ import * as look from './handlers/look.js';
 import * as fx from './handlers/fx.js';
 import * as chatlook from './handlers/chatlook.js';
 import * as chatmonitor from './handlers/chatmonitor.js';
+import * as designs from './handlers/designs.js';
+import * as removemoney from './handlers/removemoney.js';
 import * as reports from './handlers/reports.js';
 import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
@@ -218,6 +220,16 @@ const R = [
   ['GET', '/api/chat/look', chatlook.getChatLook],
   ['PUT', '/api/chat/look', chatlook.saveMyChatLook],
   ['PUT', '/api/admin/chat-look', chatlook.saveCompanyChatLook],
+  ['GET', '/api/admin/staff/:id/money', removemoney.moneySummary],
+  ['POST', '/api/admin/staff/:id/remove-money', removemoney.removeMoney],
+  ['GET', '/api/designs', designs.myDesigns],
+  ['POST', '/api/designs', designs.submitDesign],
+  ['GET', '/api/designs/:id', designs.getDesign],
+  ['POST', '/api/designs/:id/versions', designs.newVersion],
+  ['GET', '/api/admin/designs', designs.listDesigns],
+  ['POST', '/api/admin/designs/:id/review', designs.reviewDesign],
+  ['GET', '/api/admin/design-brands', designs.getBrands],
+  ['PUT', '/api/admin/design-brands', designs.saveBrands],
   ['GET', '/api/admin/chats', chatmonitor.listChats],
   ['GET', '/api/admin/chats/:id', chatmonitor.readChat],
   ['POST', '/api/admin/chats/:id/messages/:mid/purge', chatmonitor.purgeMessage],

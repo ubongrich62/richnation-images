@@ -1437,3 +1437,50 @@ body.setup-lock { overflow: hidden; }
 .monitor-photo img { max-width: min(260px, 100%); border-radius: 10px; display: block; }
 .monitor-flag { color: var(--red); font-size: .85rem; display: flex; gap: 6px; align-items: flex-start; }
 .monitor-purge { justify-self: start; }
+/* Designs */
+.ds-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.ds-count { display: grid; gap: 2px; padding: 10px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); color: inherit; text-decoration: none; }
+.ds-count strong { font-size: 1.4rem; }
+.ds-count span { font-size: .78rem; color: var(--muted); }
+.ds-count.amber strong { color: var(--amber); } .ds-count.orange strong { color: var(--orange); }
+.ds-count.green strong { color: var(--green); } .ds-count.red strong { color: var(--red); }
+.ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
+.ds-card { display: grid; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; color: inherit; text-decoration: none; }
+.ds-card:hover { border-color: var(--orange); }
+.ds-thumb { aspect-ratio: 4 / 3; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; color: var(--muted); border: 0; width: 100%; font: inherit; }
+.ds-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ds-thumb.pdf { gap: 6px; align-content: center; cursor: pointer; color: var(--orange); }
+.ds-thumb.pdf span { font-size: .8rem; color: var(--muted); }
+.ds-thumb.big { aspect-ratio: auto; min-height: 260px; max-height: 70vh; border-radius: 16px; border: 1px solid var(--border); cursor: zoom-in; }
+.ds-thumb.big img { max-height: 70vh; }
+.ds-meta { padding: 10px 12px 12px; display: grid; gap: 4px; min-width: 0; }
+.ds-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ds-note { margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--orange-soft); color: var(--text); font-size: .85rem; overflow-wrap: anywhere; }
+.ds-note.big { font-size: .95rem; }
+.ds-detail { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+.ds-detail > div { display: grid; gap: 12px; }
+@media (max-width: 800px) { .ds-detail { grid-template-columns: 1fr; } }
+.ds-dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 10px 0 0; }
+.ds-dl dt { color: var(--muted); font-size: .85rem; }
+.ds-dl dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ds-decide { flex-wrap: wrap; margin-top: 10px; }
+.ds-filter { margin: 10px 0; }
+.ds-filter select { max-width: 280px; }
+.ds-slot { margin: 6px 0; }
+.ds-picked { display: flex; gap: 10px; align-items: center; font-size: .85rem; }
+.ds-picked .ds-thumb { width: 72px; aspect-ratio: 1; border-radius: 10px; }
+.ds-versions li { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.ds-versions li:last-child { border-bottom: 0; }
+@media (max-width: 520px) { .ds-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.empty-state { display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--muted); padding: 28px 16px; }
+.empty-state svg { width: 36px; height: 36px; color: var(--orange); }
+/* Remove money */
+.rm-bal { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rm-bal > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+.rm-bal strong { font-size: 1.15rem; }
+.rm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.rm-chips .chip { cursor: pointer; color: var(--text); text-align: left; font: inherit; font-size: .8rem; }
+.rm-chips .chip:hover { border-color: var(--orange); color: var(--orange); }
+.rm-amount .check { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.rm-next { flex-wrap: wrap; }

@@ -55,7 +55,7 @@ export const DEFAULT_DEPARTMENTS = [
     name: 'Media & Content',
     positions: [
       ['Content Creator', 'Produces photos, videos and written content for the brand, following the content calendar.'],
-      ['Graphic Designer', 'Designs flyers, social media graphics and brand materials to company standards.'],
+      ['Graphic Designer', 'Designs the publicity for every RichNation brand: flyers, billboards, social media posts, YouTube thumbnails, banners, posters and book covers for RichNation Music, RichNation Mall, RichNation Academy, RichNation WBPT Podcast, RichNation Animation, RichNation Stories, UbongRich Foundation and the Founder’s books. Uploads each finished design in the portal for Management to approve.'],
     ],
   },
 ];

@@ -184,6 +184,21 @@ Super Admin, Management and HR see **Staff activity** in the Management menu: wh
 
 **Legal note:** Nigeria's Data Protection Act 2023 expects employees to be told, in general terms, that work systems are logged. A short line in the staff handbook or contract (for example "use of company systems is logged for security and attendance") covers this without showing details in the portal.
 
+## Designs (Graphic Designers)
+
+- Designers open **My designs** (shown to staff whose job title contains "Design" or "Graphic") and upload a finished design: brand, type (flyer, billboard, social media post, YouTube thumbnail, banner, poster, book cover, logo, other), title, note and the file (JPG, PNG, WebP or PDF, up to 25 MB, not compressed).
+- Brands by default: RichNation Global Ltd, RichNation Music, RichNation Mall, RichNation Academy, RichNation WBPT Podcast, RichNation Animation, RichNation Stories, UbongRich Foundation, Founder’s books. Management change the list with **Brands** on the Design approvals page.
+- **Design approvals** (Management app, Owner and Admins): Approve, Ask for changes or Reject (a comment is needed for the last two). Nobody can approve their own design. The designer is notified either way.
+- When changes are asked for, the designer sends a new version. Every version and comment is kept. Approved designs form the brand library (filter by brand), and the Designers table shows how many each person had approved this month and in total.
+
+## Remove money (Owner and Admins)
+
+- On a staff member's page, **Remove money** takes money out of their Wallet, Main account or both, down to ₦0 if needed (for example after theft, fraud or an overpayment).
+- A written reason is required (suggested reasons can be tapped in). The person removing it must type their password again. Nothing can go below ₦0.
+- The staff member is notified with the reason, and every removal is written in the audit log (`money.remove`).
+- Only the Owner can remove money from another Management account. Nobody can remove money from their own account or the Owner's.
+- Afterwards the window offers **Terminate (start exit)** or **Delete account**. Delete works once both balances are ₦0 and no withdrawal or payment is still open. It warns about any open withdrawal or payment, which should be rejected first.
+
 ## Chat
 
 Messages works like a modern phone chat app:

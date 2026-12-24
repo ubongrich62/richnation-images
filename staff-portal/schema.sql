@@ -823,3 +823,36 @@ CREATE TABLE IF NOT EXISTS fp_checks (
   data TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_fp_checks_owner ON fp_checks(owner, verified_at);
+
+-- Designs: graphic designers upload their work for Management to approve. Every version is kept.
+CREATE TABLE IF NOT EXISTS designs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  brand TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',        -- pending | changes | approved | rejected
+  version INTEGER NOT NULL DEFAULT 1,
+  file_id INTEGER REFERENCES files(id),           -- the latest version's file
+  reviewed_by INTEGER REFERENCES staff(id),
+  review_note TEXT NOT NULL DEFAULT '',
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_designs_status ON designs(status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_designs_staff ON designs(staff_id, updated_at);
+CREATE TABLE IF NOT EXISTS design_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  design_id INTEGER NOT NULL REFERENCES designs(id),
+  version INTEGER NOT NULL,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  review_note TEXT NOT NULL DEFAULT '',
+  reviewed_by INTEGER REFERENCES staff(id),
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (design_id, version)
+);

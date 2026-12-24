@@ -273,9 +273,11 @@ async function compressImage(file) {
 }
 
 export async function uploadFile(file, purpose, extra = {}) {
+  // Designs are uploaded exactly as made (no shrinking), up to 25 MB.
+  if (purpose === 'design' && file.size > 25 * 1024 * 1024) throw new ApiError('Design file is too large (max 25 MB). Export it as a JPG or a smaller PDF.', 400);
   if (file.size > 25 * 1024 * 1024) throw new ApiError('File is too large (max 10 MB).', 400);
-  const f = await compressImage(file);
-  if (f.size > 10 * 1024 * 1024) throw new ApiError('File is too large (max 10 MB).', 400);
+  const f = purpose === 'design' ? file : await compressImage(file);
+  if (purpose !== 'design' && f.size > 10 * 1024 * 1024) throw new ApiError('File is too large (max 10 MB).', 400);
   const fd = new FormData();
   fd.append('file', f);
   fd.append('purpose', purpose);

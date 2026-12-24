@@ -5,7 +5,8 @@ import { canApproveMoney } from './approvals.js';
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint', 'receipt', 'training'];
+const DESIGN_MAX_BYTES = 25 * 1024 * 1024; // finished designs (billboards, book covers) can be large
+const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint', 'receipt', 'training', 'design'];
 
 // Check the real file type from its first bytes (do not trust the browser).
 function sniff(bytes) {
@@ -30,13 +31,13 @@ function officeMime(name) {
 
 export async function uploadFile(request, env, ctx) {
   const len = Number(request.headers.get('content-length') || 0);
-  if (len > MAX_BYTES + 100_000) throw bad('File is too large (max 10 MB).');
+  if (len > DESIGN_MAX_BYTES + 100_000) throw bad('File is too large (max 25 MB).');
   const form = await request.formData().catch(() => null);
   if (!form) throw bad('Upload failed.');
   const file = form.get('file');
   const purpose = oneOf(form.get('purpose'), PURPOSES, 'Purpose');
   if (!file || typeof file === 'string') throw bad('No file was sent.');
-  if (file.size > MAX_BYTES) throw bad('File is too large (max 10 MB).');
+  if (purpose === 'design' ? file.size > DESIGN_MAX_BYTES : file.size > MAX_BYTES) throw bad(purpose === 'design' ? 'Design file is too large (max 25 MB). Export it as a JPG or a smaller PDF.' : 'File is too large (max 10 MB).');
   if (purpose === 'document' && !can(ctx.user, 'manageStaff')) throw forbidden();
   if (purpose === 'training' && !can(ctx.user, 'managePolicies')) throw forbidden();
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -47,6 +48,7 @@ export async function uploadFile(request, env, ctx) {
   if (!type) await rejectedUpload(env, ctx, file.name || '');
   if (!type) throw bad('Only PDF, Word (.doc/.docx), Excel (.xlsx), PowerPoint (.pptx), JPG, PNG and WebP files are allowed.');
   if (purpose === 'profile' && !type.mime.startsWith('image/')) throw bad('Profile photo must be an image.');
+  if (purpose === 'design' && !(type.mime.startsWith('image/') || type.mime === 'application/pdf')) throw bad('Upload the design as a JPG, PNG, WebP picture or a PDF.');
   if ((purpose === 'signature' || purpose === 'thumbprint') && !type.mime.startsWith('image/')) throw bad('Signatures and thumbprints must be pictures.');
   if (purpose === 'wallpaper' && !type.mime.startsWith('image/')) throw bad('Chat wallpaper must be a picture (JPG, PNG or WebP).');
   if (purpose === 'receipt' && !type.mime.startsWith('image/') && type.mime !== 'application/pdf') throw bad('A receipt must be a photo (JPG, PNG or WebP) or a PDF.');
