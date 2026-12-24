@@ -300,7 +300,7 @@ export async function approveWithdrawal(request, env, ctx) {
     auditStmt(env, ctx, 'withdrawal.approve', 'withdrawal', id, { approvals: approvals.length, needed }),
   ]);
   if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
-  if (done) await notify(env, w.staff_id, 'Withdrawal approved', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} was approved and will be paid soon.`, '#/wallet');
+  if (done) await notify(env, w.staff_id, 'Your payment has been sent', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} has been approved and released from RichNation to your bank account. It can take 1 to 3 working days to reach you. If you have not received it after 3 working days, please contact your bank first: the money has left our end. If your bank cannot find it, contact Support.`, '#/wallet');
   else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals?open=' + id);
   const auto = done ? await autoPay(env, ctx, id) : null;
   return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed, auto });
