@@ -300,7 +300,17 @@ export async function approveWithdrawal(request, env, ctx) {
     auditStmt(env, ctx, 'withdrawal.approve', 'withdrawal', id, { approvals: approvals.length, needed }),
   ]);
   if (res[0].meta.changes !== 1) throw bad('This withdrawal changed. Please reload.');
-  if (done) await notify(env, w.staff_id, 'Your payment has been sent', `Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} has been approved and released from RichNation to your bank account. It can take 1 to 3 working days to reach you. If you have not received it after 3 working days, please contact your bank first: the money has left our end. If your bank cannot find it, contact Support.`, '#/wallet');
+  if (done) {
+    let bank = {};
+    try { bank = JSON.parse(w.bank_snapshot || '{}'); } catch {}
+    const acct = String(bank.account_no || '');
+    const where = bank.bank_name ? ` (${bank.bank_name}${acct ? `, ending ${acct.slice(-4)}` : ''})` : '';
+    await notify(env, w.staff_id, 'Your payment has been sent',
+      `Good news! Your withdrawal of ${await moneyFor(env, w.staff_id, w.amount_kobo)} has been approved and has left RichNation's portal on its way to your bank account${where}.\n\n` +
+      'Please expect the money in your account within 2 to 3 working days. Weekends and public holidays are not counted.\n\n' +
+      'If you have not received it after 3 working days:\n1. Please contact your bank first, as the money has already left our end.\n2. If your bank cannot find it, get in touch with your admin through Support in the portal, and we will help you trace it.\n\n' +
+      'Thank you for your hard work.\nRichNation Global Ltd', '#/wallet');
+  }
   else await notify(env, (await approverIds(env, rules)).filter((x) => !approvals.includes(x) && x !== w.staff_id), 'Another approval needed', `Withdrawal #${id} (${koboToNaira(w.amount_kobo)}) has ${approvals.length} of ${needed} approvals.`, '#/admin/withdrawals?open=' + id);
   const auto = done ? await autoPay(env, ctx, id) : null;
   return json({ ok: true, status: done ? 'approved' : 'pending', approvals: approvals.length, needed, auto });

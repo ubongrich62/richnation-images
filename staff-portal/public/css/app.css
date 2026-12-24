@@ -703,6 +703,10 @@ main img, main video, main canvas, main iframe { max-width: 100%; height: auto; 
 .bubble .quote strong { display: block; color: var(--chat-accent); }
 .mrow.me .bubble .quote strong { color: inherit; }
 .bubble .quote span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
+/* A long quoted line must never make the bubble wider than the screen. */
+.bubble .quote { max-width: 100%; box-sizing: border-box; }
+.bubble .quote span, .bubble .quote strong { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .stack > .bubble { max-width: 100%; box-sizing: border-box; }
 .bubble.media { padding: 3px; }
 .bubble.media .meta { position: absolute; right: 8px; bottom: 7px; margin: 0; background: rgba(0, 0, 0, 0.45); color: #fff; border-radius: 10px; padding: 1px 7px; opacity: 1; }
 .pic-btn { border: 0; padding: 0; background: none; display: block; cursor: zoom-in; }
