@@ -10,6 +10,7 @@ import * as activity from './handlers/activity.js';
 import * as look from './handlers/look.js';
 import * as fx from './handlers/fx.js';
 import * as chatlook from './handlers/chatlook.js';
+import * as chatmonitor from './handlers/chatmonitor.js';
 import * as reports from './handlers/reports.js';
 import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
@@ -217,6 +218,9 @@ const R = [
   ['GET', '/api/chat/look', chatlook.getChatLook],
   ['PUT', '/api/chat/look', chatlook.saveMyChatLook],
   ['PUT', '/api/admin/chat-look', chatlook.saveCompanyChatLook],
+  ['GET', '/api/admin/chats', chatmonitor.listChats],
+  ['GET', '/api/admin/chats/:id', chatmonitor.readChat],
+  ['POST', '/api/admin/chats/:id/messages/:mid/purge', chatmonitor.purgeMessage],
   ['GET', '/api/announcements', comms.listAnnouncements],
   ['POST', '/api/announcements/:id/read', comms.readAnnouncement],
   ['GET', '/api/tickets', comms.listTickets],

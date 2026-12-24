@@ -68,7 +68,7 @@ async function canView(env, ctx, f) {
   if (f.purpose === 'profile' || f.purpose === 'wallpaper') return true; // photos and chat wallpapers are visible to colleagues
   if (f.purpose === 'chat') {
     const m = await env.DB.prepare(
-      'SELECT 1 FROM messages x JOIN conversation_members m ON m.conversation_id = x.conversation_id WHERE x.file_id = ? AND m.staff_id = ? LIMIT 1'
+      'SELECT 1 FROM messages x JOIN conversation_members m ON m.conversation_id = x.conversation_id WHERE x.file_id = ? AND x.deleted_at IS NULL AND m.staff_id = ? LIMIT 1'
     ).bind(f.id, u.id).first();
     return !!m;
   }

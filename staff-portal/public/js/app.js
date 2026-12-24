@@ -16,6 +16,7 @@ import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { chatRoutes, applyChatLook } from './pages-chat.js';
 import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
+import { monitorRoutes } from './pages-monitor.js';
 import { activityRoutes } from './pages-activity.js';
 import { lookRoutes } from './pages-look.js';
 import { fxRoutes } from './pages-fx.js';
@@ -342,6 +343,7 @@ function adminNav(r) {
       navLink('#/admin/departments', 'building', 'Departments & jobs'),
     ] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
+    r === 'super_admin' ? navLink('#/admin/chats', 'eye', 'Chat monitor') : null,
     any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestion box'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
     any('super_admin', 'admin', 'finance', 'hr') ? navLink('#/admin/fx', 'swap', 'Currencies & salaries') : null,
@@ -443,7 +445,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

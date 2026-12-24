@@ -23,7 +23,7 @@ export async function listConversations(request, env, ctx) {
        (SELECT s.full_name FROM conversation_members o JOIN staff s ON s.id = o.staff_id WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_name,
        (SELECT o.staff_id FROM conversation_members o WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_id
      FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id
-     WHERE m.staff_id = ? ORDER BY c.kind = 'company' DESC, c.last_message_at DESC NULLS LAST LIMIT 200`
+     WHERE m.staff_id = ? ORDER BY c.kind = 'company' DESC, c.kind = 'general' DESC, c.last_message_at DESC NULLS LAST LIMIT 200`
   ).bind(ctx.user.id, ctx.user.id, ctx.user.id, ctx.user.id, ctx.user.id).all();
   return json({ items: results.map((c) => ({ ...c, title: c.kind === 'direct' ? c.other_name || 'Direct chat' : c.name, last_body: (c.last_body || '').slice(0, 80) })) });
 }
@@ -153,7 +153,7 @@ export async function deleteMessage(request, env, ctx) {
   const mgmt = ['super_admin', 'admin', 'hr'].includes(ctx.user.role);
   if (!mgmt && (msg.sender_id !== ctx.user.id || !msg.recent)) throw forbidden('You can only delete your own messages, within 24 hours.');
   await env.DB.batch([
-    env.DB.prepare("UPDATE messages SET deleted_at = datetime('now') WHERE id = ?").bind(mid),
+    env.DB.prepare("UPDATE messages SET deleted_at = datetime('now'), deleted_by = ? WHERE id = ?").bind(ctx.user.id, mid),
     env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(mid),
     auditStmt(env, ctx, 'chat.delete', 'message', mid, msg.sender_id === ctx.user.id ? 'own message' : 'removed by management'),
   ]);

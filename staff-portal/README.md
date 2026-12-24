@@ -191,6 +191,9 @@ Messages works like a modern phone chat app:
 - Bubbles grouped by person, day labels, ticks (one = sent, two coloured = read), "typing…", "online" and "last seen".
 - Reactions (like, love, laugh, wow, fire, clap, done, star), replies with a quote, copy, and delete for everyone (your own message within 24 hours; Management can remove any message, and it is recorded in the audit log).
 - Press and hold, swipe right to reply, or right-click on a computer. Photos open full screen.
+- **RichNation General:** one group for all staff. Everyone is added automatically (new staff too) and anyone can post. The company channel stays for Management announcements.
+- **Chat monitor** (Management app, Owner only): read any private chat or group, including deleted messages (shown in red with who deleted them and when). Opening it needs the Owner's password again (valid for 10 minutes). Staff are not shown a notice and chats are not marked as read. **Delete for good** (needs the PIN) wipes a message and its photo or file permanently; each chat opened and each permanent delete goes in the audit log.
+- **Guarantor links:** "Get the link to send" makes a fresh private link (the old one stops working), with WhatsApp, SMS and copy buttons. The guarantor's email is required. After signing with their finger, the guarantor (and the staff member signing their own undertaking) confirms with the phone's fingerprint or face lock; Management see "Fingerprint confirmed on their phone".
 - **Customise** (palette button): any colour, eight wallpapers or your own picture, round / sharp / glass bubbles, pop / drop / slide / bounce animations, text size and sound, with a live preview. Management sets the company look under "Everyone" and can stop staff from using their own.
 
 ## Messages, instructions and the staff app

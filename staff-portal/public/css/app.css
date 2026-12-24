@@ -1418,3 +1418,22 @@ body.setup-lock { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .fp-ring.scanning::after { animation: none; border-color: var(--orange); } .fp-back { animation: none; } }
 .fp-note { display: flex; gap: 8px; align-items: center; font-size: .88rem; }
 .fp-note.ok { color: var(--green); } .fp-note.no { color: var(--orange); }
+/* Chat monitor */
+.monitor-search { display: flex; gap: 8px; margin: 12px 0; }
+.monitor-search input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); }
+.monitor-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.monitor-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: inherit; text-decoration: none; }
+.monitor-row:hover { border-color: var(--orange); }
+.monitor-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--orange-soft); color: var(--orange); }
+.monitor-main { display: grid; gap: 2px; min-width: 0; }
+.monitor-main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-msgs { display: grid; gap: 10px; margin-top: 12px; }
+.monitor-msg { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; display: grid; gap: 6px; }
+.monitor-msg.deleted { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
+.monitor-msg.purged { opacity: .7; }
+.monitor-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.avatar.xs { width: 26px; height: 26px; font-size: .7rem; }
+.monitor-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.monitor-photo img { max-width: min(260px, 100%); border-radius: 10px; display: block; }
+.monitor-flag { color: var(--red); font-size: .85rem; display: flex; gap: 6px; align-items: flex-start; }
+.monitor-purge { justify-self: start; }

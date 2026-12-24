@@ -362,6 +362,30 @@ r = await call(A, 'POST', '/api/chat/ticket'); ok(r.s === 200 && r.j.ticket, 'we
   r = await call(A, 'GET', `/api/chat/presence?ids=${m.id}`); ok(r.s === 200 && r.j.items[0].id === m.id && 'online' in r.j.items[0] && r.j.items[0].last_seen_at, 'online / last seen', JSON.stringify(r.j));
   r = await call(A, 'GET', '/api/chat'); ok(r.j.items.find((x) => x.id === cid).last_body === 'Hello Ada', 'chat list shows latest message');
 }
+console.log('General group and Chat monitor');
+{
+  r = await call(A, 'GET', '/api/chat'); const gen = r.j.items.find((x) => x.kind === 'general');
+  ok(gen && gen.title === 'RichNation General' && !gen.admin_only_post, 'every staff member is in the RichNation General group', JSON.stringify(r.j.items.map((x) => x.kind)));
+  r = await call(A, 'POST', `/api/chat/${gen.id}/messages`, { body: 'Good morning everyone' }); ok(r.s === 200, 'staff can chat in the General group', JSON.stringify(r.j));
+  r = await call(M, 'GET', `/api/chat/${gen.id}/messages`); ok(r.j?.items?.some((x) => x.body === 'Good morning everyone'), 'other staff see General group messages');
+  const first = (await call(O, 'GET', `/api/admin/chats/${cid}`)).j;
+  ok(first.conversation?.kind === 'direct' && first.people?.length === 2, 'Owner opens a private chat in Chat monitor', JSON.stringify(first).slice(0, 300));
+  const del = first.items?.find((x) => x.body === 'Hello manager');
+  ok(del && del.deleted_at && del.deleted_by_sender && del.deleted_by_name, 'Chat monitor shows a deleted message and who deleted it', JSON.stringify(del));
+  r = await call(O, 'GET', '/api/admin/chats?kind=direct'); ok(r.j.items?.some((x) => x.id === cid && x.title.includes('&')), 'private chats listed with both names', JSON.stringify(r.j.items?.[0]));
+  r = await call(O, 'GET', '/api/admin/chats?kind=deleted'); ok(r.j.items?.some((x) => x.id === cid && x.deleted >= 1), 'chats with deleted messages listed');
+  r = await call(O, 'GET', '/api/admin/chats?kind=groups'); ok(r.j.items?.some((x) => x.kind === 'general'), 'groups listed in Chat monitor');
+  r = await call(F, 'GET', '/api/admin/chats'); ok(r.s === 403, 'Finance cannot open Chat monitor', r.s);
+  r = await call(M, 'GET', `/api/admin/chats/${cid}`); ok(r.s === 403, 'an Admin cannot read private chats (Owner only)', r.s);
+  r = await call(O, 'GET', `/api/admin/chats/${cid}`, undefined, { 'x-test-auth-age': '900' }); ok(r.s === 401 && r.j.code === 'reauth_required', 'the Owner must confirm the password before reading chats', JSON.stringify(r.j));
+  r = await call(O, 'POST', `/api/admin/chats/${cid}/messages/${del.id}/purge`, {}, { 'x-pin': '' }); ok(r.s === 428, 'delete for good needs the PIN', r.s);
+  r = await call(O, 'POST', `/api/admin/chats/${cid}/messages/${del.id}/purge`, {}); ok(r.s === 200, 'Owner deletes a message for good', JSON.stringify(r.j));
+  r = await call(O, 'GET', `/api/admin/chats/${cid}`); const p = r.j.items.find((x) => x.id === del.id);
+  ok(p.purged_at && p.body === '' && !p.file_id && p.purged_by_name, 'the text is wiped for good, with who did it', JSON.stringify(p));
+  r = await call(O, 'POST', `/api/admin/chats/${cid}/messages/${del.id}/purge`, {}); ok(r.s === 404, 'cannot delete for good twice', r.s);
+  r = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(r.j.items.find((x) => x.id === del.id)?.deleted_at, 'staff still see “Message deleted”');
+  r = await call(O, 'GET', '/api/admin/audit?action=chat.purge'); ok(r.s === 200 && JSON.stringify(r.j).includes('chat.purge'), 'delete for good is in the audit log', r.s);
+}
 console.log('Chat look');
 r = await call(A, 'GET', '/api/me'); ok(r.j.chat_look?.company?.accent === '#FD5A02' && r.j.chat_look.mine === null, 'default chat look is RichNation orange');
 r = await call(A, 'PUT', '/api/chat/look', { accent: '#2563eb', wallpaper: 'ocean', bubble: 'glass', anim: 'drop', text: 'lg', sound: false }); ok(r.s === 200 && r.j.mine.accent === '#2563EB', 'staff choose their own chat colour and wallpaper', JSON.stringify(r.j));

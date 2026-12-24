@@ -274,7 +274,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assigned_to, status);
 
 CREATE TABLE IF NOT EXISTS conversations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL,                    -- direct | group | company
+  kind TEXT NOT NULL,                    -- direct | group | company | general
   name TEXT NOT NULL DEFAULT '',
   direct_key TEXT UNIQUE,                -- "smallId:bigId" for direct chats
   department_id INTEGER,
@@ -299,7 +299,10 @@ CREATE TABLE IF NOT EXISTS messages (
   file_id INTEGER,
   reply_to_id INTEGER,
   deleted_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  deleted_by INTEGER,
+  purged_at TEXT,
+  purged_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
 

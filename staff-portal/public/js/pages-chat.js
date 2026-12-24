@@ -169,7 +169,8 @@ async function messagesPage({ params }) {
     h('div', { class: 'list-head' }, h('strong', null, 'Chats'),
       h('button', { class: 'icon-btn', title: 'Chat colours and wallpaper', 'aria-label': 'Customise chat', onclick: () => customiseChat(() => go(location.hash)) }, icon('palette')),
       h('button', { class: 'btn sm', onclick: newChat }, icon('plus'), 'New')),
-    h('div', { class: 'list-search' }, icon('search'), search), itemsEl);
+    h('div', { class: 'list-search' }, icon('search'), search),
+    itemsEl);
   drawList();
 
   const directIds = [...new Set(convs.items.filter((c) => c.kind === 'direct').map((c) => c.other_id).filter(Boolean))];
