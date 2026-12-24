@@ -352,7 +352,12 @@ async function paystack(env, path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.status === false) throw new HttpError(502, 'Paystack: ' + (data.message || 'request failed'), 'paystack');
+  if (!res.ok || data.status === false) {
+    const msg = String(data.message || 'request failed');
+    // Paystack's own block on the account: transfers to other people are not switched on yet.
+    if (/third party payouts?/i.test(msg)) throw new HttpError(502, 'Paystack has not switched on payouts to staff for the company account yet. Finish the business verification in the Paystack dashboard, or ask Paystack support to enable Transfers. Until then, pay by bank and use “Mark paid (manual)”.', 'paystack');
+    throw new HttpError(502, 'Paystack: ' + msg, 'paystack');
+  }
   return data.data;
 }
 
