@@ -1,5 +1,6 @@
 // The guarantor's page. Opened from the private link (the key is after # so it is never sent in web logs).
 import { signaturePad } from './sign.js';
+import { fingerprintPopup } from './fingerprint.js';
 
 const app = document.getElementById('g-app');
 const token = new URLSearchParams(location.hash.slice(1)).get('t') || '';
@@ -84,10 +85,13 @@ async function start() {
     if (!picked.id) return fail('Please add a copy of your ID.');
     if (!pad.isSigned()) return fail('Please sign in the box with your finger.');
     if (!agree.checked) return fail('Please tick that you agree to the undertaking.');
+    // Second signature: the phone's own fingerprint (or face) check. The fingerprint never leaves the phone.
+    const fp = await fingerprintPopup({ getChallenge: () => call('GET', '/api/g/fp'), sendResult: (r) => call('POST', '/api/g/fp', r) });
+    if (!fp) return;
     btn.disabled = true; btn.textContent = 'Sending…';
     try {
       await upload('signature', await pad.blob(), 'signature.png');
-      await call('PUT', '/api/g', { values, agree: true });
+      await call('PUT', '/api/g', { values, agree: true, no_fingerprint: fp === 'unavailable' });
       message('Thank you', `Your guarantor form for ${d.staff_name} has been sent to ${d.company}. HR will check it, and may call you to confirm.`);
     } catch (e) { btn.disabled = false; btn.textContent = 'Sign and send'; fail(e.message); }
   });
@@ -97,13 +101,17 @@ async function start() {
       el('p', null, `${d.staff_name} (${d.position}) has named you as a guarantor at ${d.company}. Please read the undertaking, fill in your details, and sign. It takes about 5 minutes.`),
       d.status === 'submitted' ? el('div', { class: 'alert info small' }, 'You have already sent this form. You can correct it and send it again until HR approves it.') : null,
       d.note ? el('div', { class: 'alert warn small' }, d.note) : null),
+    el('div', { class: 'card' },
+      el('h3', null, 'Why we ask for guarantors'),
+      el('p', { class: 'small' }, `RichNation staff look after the company’s and investors’ money, our YouTube channels and social media accounts, customers’ money and goods, and other company property. So every staff member needs ${d.required || 2} guarantor${d.required === 1 ? '' : 's'}: respected adults outside the company who know them well (for example a civil servant, business owner, lawyer or religious leader). As a guarantor, you confirm that ${d.staff_name} is honest, and you agree to help the company if anything goes wrong.`),
+      el('p', { class: 'small' }, 'How it works: fill in your details, add your photo and ID, read the undertaking, sign with your finger, then confirm with your phone’s fingerprint (or face unlock). Your fingerprint stays on your phone; we only receive a “confirmed”. A guarantor cannot be a member of RichNation staff.')),
     el('div', { class: 'card' }, el('h3', null, '1. Your details'), d.details.map(field)),
     el('div', { class: 'card' }, el('h3', null, '2. Photo and ID'),
       filePick('photo', 'Passport photo of you', 'image/*', d.files.photo, 'A clear, recent photo of your face.'),
       filePick('id', 'Copy of your ID', 'image/*,application/pdf', d.files.id, 'National ID (NIN), international passport, driver’s licence or voter’s card.')),
     el('div', { class: 'card' }, el('h3', null, '3. The undertaking'), el('pre', { class: 'agreement' }, d.agreement),
       el('label', { class: 'check' }, agree, ' I have read and agree to this undertaking.')),
-    el('div', { class: 'card' }, el('h3', null, '4. Sign with your finger'), pad.node),
+    el('div', { class: 'card' }, el('h3', null, '4. Sign with your finger'), pad.node, el('p', { class: 'small muted' }, 'After you tap “Sign and send”, your phone will ask for your fingerprint as your second signature.')),
     err, btn,
     el('p', { class: 'small muted', style: 'text-align:center' }, `Your details are private and only seen by ${d.company} HR. Nobody from the company will ever ask you for a password or bank PIN.`));
 }

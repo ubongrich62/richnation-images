@@ -3,6 +3,19 @@ import { writeFileSync } from 'node:fs';
 // Full API test. Run with: npm test  (starts a fresh local copy; nothing touches the live site).
 // End-to-end API smoke test against local wrangler dev (dev token bypass).
 const B = 'http://127.0.0.1:8787';
+// A phone's answer to the fingerprint check, built the way a real phone builds it (WebAuthn "none" attestation).
+const { createHash: _h } = await import('node:crypto');
+const _b64u = (b) => Buffer.from(b).toString('base64url');
+function _cborHead(major, n) { return n < 24 ? Buffer.from([(major << 5) | n]) : n < 256 ? Buffer.from([(major << 5) | 24, n]) : Buffer.from([(major << 5) | 25, n >> 8, n & 255]); }
+function _cbor(v) {
+  if (Buffer.isBuffer(v)) return Buffer.concat([_cborHead(2, v.length), v]);
+  if (typeof v === 'string') { const b = Buffer.from(v); return Buffer.concat([_cborHead(3, b.length), b]); }
+  const keys = Object.keys(v); return Buffer.concat([_cborHead(5, keys.length), ...keys.flatMap((k) => [_cbor(k), _cbor(v[k])])]);
+}
+function phoneAnswer(challenge, { uv = true, origin = B, host = '127.0.0.1', type = 'webauthn.create' } = {}) {
+  const authData = Buffer.concat([_h('sha256').update(host).digest(), Buffer.from([uv ? 0x05 : 0x01]), Buffer.from([0, 0, 0, 0])]);
+  return { id: 'test-credential', client_data: _b64u(JSON.stringify({ type, challenge, origin })), attestation: _b64u(_cbor({ fmt: 'none', attStmt: {}, authData })) };
+}
 let pass = 0, fail = 0;
 const ok = (c, m, extra = '') => { if (c) { pass++; console.log('  ✔', m); } else { fail++; console.log('  ✘', m, extra); } };
 import { createHmac } from 'node:crypto';
@@ -195,7 +208,15 @@ let gid2Last = 0;
 ok(inbox.email.some((e) => e.to[0] === 'bello@example.com' && /guarantor\.html#t=/.test(e.html)), 'the guarantor is emailed their private link');
 const sigId = await up(A, 'signature');
 r = await call(A, 'POST', '/api/me/undertaking', {}); ok(r.s === 400, 'the undertaking needs a signature', r.s);
-r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId }); ok(r.s === 200, 'Ada signs her undertaking with her hand', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId }); ok(r.s === 400 && /fingerprint/i.test(r.j.error), 'the undertaking needs the fingerprint step first', JSON.stringify(r.j));
+{ let c = await call(A, 'GET', '/api/me/fp'); ok(c.s === 200 && c.j.challenge && c.j.rp_name === 'RichNation Global Ltd', 'the fingerprint check starts', JSON.stringify(c.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer(c.j.challenge, { uv: false })); ok(r.s === 400 && /did not confirm/.test(r.j.error), 'a phone answer without fingerprint/face confirmation is refused', JSON.stringify(r.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer(c.j.challenge, { origin: 'https://evil.example' })); ok(r.s === 400 && /wrong website/.test(r.j.error), 'an answer from another website is refused', JSON.stringify(r.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer(c.j.challenge, { host: 'evil.example' })); ok(r.s === 400 && /wrong website/.test(r.j.error), 'a passkey made for another website is refused', JSON.stringify(r.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer('made-up-challenge-made-up-challenge')); ok(r.s === 400 && /expired/.test(r.j.error), 'a made-up challenge is refused', JSON.stringify(r.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer(c.j.challenge)); ok(r.s === 200 && r.j.verified_at, 'a real fingerprint confirmation is accepted', JSON.stringify(r.j));
+  r = await call(A, 'POST', '/api/me/fp', phoneAnswer(c.j.challenge)); ok(r.s === 400, 'the same confirmation cannot be used twice', r.s); }
+r = await call(A, 'POST', '/api/me/undertaking', { signature_file_id: sigId }); ok(r.s === 200, 'Ada signs her undertaking with her hand and her fingerprint', JSON.stringify(r.j));
 r = await call(A, 'GET', '/api/me/guarantors'); ok(r.j.missing.length === 0, 'nothing left to do once guarantors are named and the undertaking is signed', JSON.stringify(r.j.missing));
 // The guarantor's own page (no login).
 const G = async (tok, method, path, body) => { const isForm = body instanceof FormData; const res = await fetch(B + path, { method, headers: { 'x-guarantor-token': tok, ...(body && !isForm ? { 'content-type': 'application/json' } : {}) }, body: isForm ? body : body ? JSON.stringify(body) : undefined }); return { s: res.status, j: await res.json().catch(() => ({})) }; };
@@ -207,9 +228,14 @@ for (const kind of ['photo', 'id', 'signature']) { const fd = new FormData(); fd
 { const fd = new FormData(); fd.append('file', new Blob([Uint8Array.from([0x4d, 0x5a, 0x90, 0])], { type: 'image/png' }), 'x.png'); fd.append('kind', 'photo'); r = await G(g1, 'POST', '/api/g/file', fd); ok(r.s === 400, 'a program file is blocked on the guarantor page', r.s); }
 r = await G(g1, 'PUT', '/api/g', { values: { ...gv, years_known: 'many' }, agree: true }); ok(r.s === 400, 'years known must be a number', r.s);
 r = await G(g1, 'PUT', '/api/g', { values: gv }); ok(r.s === 400 && /agree/.test(r.j.error), 'the guarantor must agree to the undertaking', r.s);
+r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true }); ok(r.s === 400 && /fingerprint/i.test(r.j.error), 'the guarantor must do the fingerprint step', JSON.stringify(r.j));
+{ const c = await G(g1, 'GET', '/api/g/fp'); ok(c.s === 200 && c.j.challenge, 'the guarantor’s fingerprint check starts', c.s);
+  r = await G('wrong-token-wrong-token-wrong-token', 'GET', '/api/g/fp'); ok(r.s === 401, 'no fingerprint check without the private link', r.s);
+  r = await G(g1, 'POST', '/api/g/fp', phoneAnswer(c.j.challenge)); ok(r.s === 200, 'the guarantor confirms with their phone fingerprint', JSON.stringify(r.j)); }
 r = await G(g1, 'PUT', '/api/g', { values: gv, agree: true }); ok(r.s === 200, 'the guarantor signs and sends', JSON.stringify(r.j));
 r = await call(O, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Guarantor form signed'), 'HR is told the guarantor signed');
 r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); ok(r.s === 200 && r.j.items[0].status === 'submitted' && r.j.items[0].files.signature && r.j.items[0].details['Occupation'] === 'Civil servant' && r.j.my_sign.signature_file_id, 'management see details, the guarantor’s signature and the staff signature', JSON.stringify(r.j).slice(0, 200));
+ok(r.j.items[0].fingerprint?.verified_at && r.j.items[0].fingerprint.method === 'Phone fingerprint or face lock' && r.j.my_sign.fingerprint?.verified_at, 'management see both fingerprint confirmations (guarantor and staff)', JSON.stringify(r.j.items[0].fingerprint));
 const gThumb = r.j.items[0].files.signature;
 r = await call(O, 'GET', `/api/files/${gThumb}/link`); ok(r.s === 200, 'management can open the guarantor’s signature', r.s);
 r = await call(A, 'GET', `/api/files/${gThumb}/link`); ok(r.s === 404, 'the staff member cannot open their guarantor’s files', r.s);

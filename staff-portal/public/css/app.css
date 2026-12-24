@@ -1404,3 +1404,17 @@ body.setup-lock { overflow: hidden; }
 .g-linkbox { display: grid; gap: 8px; margin: 8px 0; }
 .g-url { width: 100%; font-size: 0.8rem; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--bg)); color: var(--text); }
 .g-change summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; margin: 6px 0; }
+/* Fingerprint pop-up */
+.fp-back { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 20px; animation: fp-in .2s ease both; }
+.fp-box { background: var(--surface); color: var(--text); width: min(400px, 100%); border-radius: 20px; padding: 24px 20px 18px; text-align: center; display: grid; gap: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.fp-box h2 { margin: 4px 0 0; font-size: 1.25rem; }
+.fp-box p { margin: 0; color: var(--muted); font-size: .92rem; line-height: 1.45; }
+.fp-ring { width: 96px; height: 96px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; color: var(--orange); background: var(--orange-soft, rgba(253,90,2,.12)); position: relative; }
+.fp-ring svg { width: 56px; height: 56px; }
+.fp-ring.scanning::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 3px solid transparent; border-top-color: var(--orange); animation: fp-spin 1s linear infinite; }
+.fp-ring.done { color: #fff; background: var(--green); }
+@keyframes fp-spin { to { transform: rotate(360deg); } }
+@keyframes fp-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fp-ring.scanning::after { animation: none; border-color: var(--orange); } .fp-back { animation: none; } }
+.fp-note { display: flex; gap: 8px; align-items: center; font-size: .88rem; }
+.fp-note.ok { color: var(--green); } .fp-note.no { color: var(--orange); }

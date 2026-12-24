@@ -6,6 +6,7 @@ import { json, bad, notFound, forbidden, int, str, readJson, audit, notify, rand
 import { requirePin } from './security.js';
 import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 import { looksDangerous } from '../guard.js';
+import { fpChallenge, fpVerify, fpLatest } from '../fingerprint.js';
 
 const LINK_DAYS = 14;
 const MAX_UPLOADS = 40;
@@ -205,6 +206,21 @@ async function nameGuarantor(env, ctx, u, slotParam, b, byManagement) {
   return json({ ok: true, id: gid, path: link.path, expires: link.expires, emailed, staff_name: u.full_name });
 }
 
+
+// What to keep about the phone fingerprint check when a form is signed.
+async function fingerprintFor(env, owner, b) {
+  const fp = await fpLatest(env, owner);
+  if (fp) return fp;
+  if (b.no_fingerprint === true) return { method: 'Not available', note: 'Their phone has no fingerprint or face lock, or it could not be used.', verified_at: null };
+  throw bad('Please confirm with your fingerprint first.');
+}
+
+// ---------- phone fingerprint ----------
+export async function myFpChallenge(request, env, ctx) { return fpChallenge(env, 's:' + ctx.user.id, ctx.user.full_name); }
+export async function myFpVerify(request, env, ctx) { const data = await fpVerify(request, env, 's:' + ctx.user.id, await readJson(request, 20_000)); return json({ ok: true, verified_at: data.verified_at }); }
+export async function guarantorFpChallenge(request, env) { const g = await byToken(env, request); return fpChallenge(env, 'g:' + g.id, g.full_name); }
+export async function guarantorFpVerify(request, env) { const g = await byToken(env, request); const data = await fpVerify(request, env, 'g:' + g.id, await readJson(request, 20_000)); return json({ ok: true, verified_at: data.verified_at }); }
+
 export async function signMyUndertaking(request, env, ctx) {
   const u = ctx.user;
   const b = await readJson(request, 20_000);
@@ -216,6 +232,7 @@ export async function signMyUndertaking(request, env, ctx) {
   const data = {
     signature_file_id: await fileOf(b.signature_file_id, 'signature', 'Your signature'),
     signed_at: new Date().toISOString(),
+    fingerprint: await fingerprintFor(env, 's:' + u.id, b),
   };
   await env.DB.prepare('UPDATE staff SET staff_sign_data = ? WHERE id = ?').bind(JSON.stringify(data), u.id).run();
   await audit(env, ctx, 'staff.signed_undertaking', 'staff', u.id, '');
@@ -227,7 +244,7 @@ export async function guarantorForm(request, env) {
   const g = await byToken(env, request);
   const st = await settingsOf(env);
   const d = parse(g.data);
-  return json({ status: g.status, note: g.note, staff_name: g.staff_name, position: g.position_title || 'Staff', company: st.company,
+  return json({ status: g.status, note: g.note, staff_name: g.staff_name, position: g.position_title || 'Staff', company: st.company, required: st.required,
     agreement: fill(st.agreement, { guarantor: g.full_name, staff: g.staff_name, position: g.position_title || 'staff member', company: st.company }),
     details: DETAILS.map(([key, label, min]) => ({ key, label, required: min > 0, value: key === 'full_name' ? g.full_name : key === 'phone' ? g.phone : key === 'email' ? g.email || '' : d[key] || '' })),
     files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, !!d['file_' + k]])), id_types: ['National ID card (NIN)', 'International passport', "Driver's licence", "Voter's card"] });
@@ -274,9 +291,10 @@ export async function guarantorSubmit(request, env) {
   if (!/^\d{1,2}$/.test(d.years_known)) throw bad('Enter how many years you have known them as a number.');
   for (const [k, label] of Object.entries(KINDS)) if (!d['file_' + k]) throw bad(`Please add: ${label}.`);
   if (!b.agree) throw bad('Please tick that you agree to the undertaking.');
+  const fp = await fingerprintFor(env, 'g:' + g.id, b);
   d.signed_ip = request.headers.get('cf-connecting-ip') || '';
-  await env.DB.prepare("UPDATE guarantors SET full_name = ?, phone = ?, email = ?, data = ?, status = 'submitted', note = NULL, submitted_at = datetime('now') WHERE id = ?")
-    .bind(d.full_name, d.phone, d.email || null, JSON.stringify(d), g.id).run();
+  await env.DB.prepare("UPDATE guarantors SET full_name = ?, phone = ?, email = ?, data = ?, fingerprint = ?, status = 'submitted', note = NULL, submitted_at = datetime('now') WHERE id = ?")
+    .bind(d.full_name, d.phone, d.email || null, JSON.stringify(d), JSON.stringify(fp), g.id).run();
   await audit(env, { user: null, ip: d.signed_ip, ua: 'guarantor link' }, 'guarantor.submitted', 'guarantor', g.id, { staff: g.staff_id });
   const hr = (await env.DB.prepare("SELECT id FROM staff WHERE role IN ('super_admin','admin','hr') AND status = 'active'").all()).results.map((x) => x.id);
   await notify(env, hr, 'Guarantor form signed', `${d.full_name} signed as guarantor ${g.slot} for ${g.staff_name}. Please check and approve it.`, `#/admin/staff/${g.staff_id}`);
@@ -298,7 +316,7 @@ export async function staffGuarantors(request, env, ctx) {
   return json({ required: st.required, staff_name: s.full_name, deadline, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
     const d = parse(g.data);
     return { ...publicView(g), decided_by_name: g.decided_by_name, details: Object.fromEntries(DETAILS.map(([k, label]) => [label, k === 'full_name' ? g.full_name : k === 'phone' ? g.phone : k === 'email' ? g.email : d[k]])),
-      files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), signed_ip: d.signed_ip || null };
+      files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), signed_ip: d.signed_ip || null, fingerprint: parse(g.fingerprint, null) };
   }) });
 }
 

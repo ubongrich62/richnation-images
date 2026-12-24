@@ -4,8 +4,15 @@ import { icon } from './icons.js';
 import { get, post, put, act, uploadFile, fileUrl } from './api.js';
 import { signaturePad } from './sign.js';
 import { guarantorBox } from './countdown.js';
+import { fingerprintPopup } from './fingerprint.js';
 
 const STATUS = { invited: 'Link sent, waiting for them to sign', submitted: 'Signed, waiting for HR to check', approved: 'Approved by HR', rejected: 'Not accepted' };
+// One line saying whether the phone fingerprint check was done.
+function fpNote(fp) {
+  if (fp?.verified_at) return h('div', { class: 'fp-note ok' }, icon('check'), `Fingerprint confirmed on their phone, ${fmtDate(fp.verified_at, true)}`);
+  if (fp?.method === 'Not available') return h('div', { class: 'fp-note no' }, icon('info'), 'No fingerprint: their phone has no fingerprint or face lock, or it could not be used.');
+  return h('div', { class: 'fp-note no' }, icon('info'), 'Fingerprint not confirmed (signed before the fingerprint step was added).');
+}
 const asFile = (blob, name) => new File([blob], name, { type: blob.type || 'image/png' });
 
 function shareLinks(url, name, staffName = '') {
@@ -79,10 +86,13 @@ function undertakingCard(data, onDone) {
       h('h4', null, 'Your signature'), pad.node,
       h('button', { class: 'btn block', style: { marginTop: '14px' }, onclick: async (e) => {
         if (!pad.isSigned()) return toast('Please sign in the box with your finger.', 'error');
+        // Second signature: the phone's own fingerprint (or face) check.
+        const fp = await fingerprintPopup({ getChallenge: () => get('/api/me/fp'), sendResult: (r) => post('/api/me/fp', r) });
+        if (!fp) return;
         e.target.disabled = true;
         const ok = await act(async () => {
           const s = await uploadFile(asFile(await pad.blob(), 'signature.png'), 'signature');
-          return post('/api/me/undertaking', { signature_file_id: s.id });
+          return post('/api/me/undertaking', { signature_file_id: s.id, no_fingerprint: fp === 'unavailable' });
         }, 'Signed. Thank you.');
         e.target.disabled = false;
         if (ok) onDone?.();
@@ -91,6 +101,7 @@ function undertakingCard(data, onDone) {
   if (done) {
     box.append(h('div', { class: 'card-head' }, h('h3', null, icon('check'), ' Your undertaking')),
       h('p', null, `Signed ${fmtDate(done.signed_at, true)}.`),
+      fpNote(done.fingerprint),
       h('button', { class: 'btn sm ghost', onclick: show }, 'Sign again'));
   } else show();
   return box;
@@ -109,8 +120,8 @@ export async function guarantorsPage() {
       guarantorBox(d),
       h('div', { class: 'card' },
         h('h3', { style: { marginTop: 0 } }, 'Why we need guarantors'),
-        h('p', { class: 'small' }, `RichNation staff handle company and customer money and goods, so every staff member needs ${d.required} guarantor${d.required === 1 ? '' : 's'}: respected adults outside the company who know you well (for example a civil servant, business owner, lawyer or religious leader). A guarantor confirms you are honest and helps the company if anything goes wrong.`),
-        h('p', { class: 'small' }, 'Create a private link for each one and send it to them. They open it on their own phone, fill in their details, add their photo and ID, and sign with their finger. A guarantor cannot be a member of staff, and they must be two different people.'),
+        h('p', { class: 'small' }, `RichNation staff look after the company’s and investors’ money, our YouTube channels and social media accounts, customers’ money and goods, and other company property. So every staff member needs ${d.required} guarantor${d.required === 1 ? '' : 's'}: respected adults outside the company who know you well (for example a civil servant, business owner, lawyer or religious leader). A guarantor confirms you are honest and helps the company if anything goes wrong.`),
+        h('p', { class: 'small' }, `Create a private link for each one and send it to them. They open it on their own phone, fill in their details, add their photo and ID, sign with their finger, and confirm with their phone’s fingerprint. A guarantor cannot be a member of staff${d.required > 1 ? ', and they must be different people' : ''}. You also sign your own undertaking below the same way.`),
         d.missing.length ? h('div', { class: 'alert warn small' }, 'Still to do: ', d.missing.join(', '), '.') : h('div', { class: 'alert success small' }, 'All done. HR will check your guarantors.')),
       slots,
       undertakingCard(d, load)));
@@ -147,7 +158,7 @@ export async function guarantorsCard(staffId) {
   card.append(h('h4', null, 'Staff member’s own undertaking'),
     ms?.signed_at ? h('div', { class: 'g-sign-row' },
       h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(ms.signature_file_id, 'Signature')),
-      h('div', { class: 'small' }, `Signed ${fmtDate(ms.signed_at, true)}`))
+      h('div', { class: 'small' }, `Signed ${fmtDate(ms.signed_at, true)}`, fpNote(ms.fingerprint)))
       : h('p', { class: 'small muted' }, 'Not signed yet.'));
   const named = d.items.filter((g) => g.status !== 'rejected').length;
   card.append(h('div', { class: 'alert ' + (named >= d.required ? 'success' : 'warn') + ' small' }, `${Math.min(named, d.required)} of ${d.required} guarantors named · ${d.items.filter((g) => g.status === 'submitted' || g.status === 'approved').length} signed`));
@@ -186,6 +197,7 @@ export async function guarantorsCard(staffId) {
           h('div', null, h('div', { class: 'small muted' }, 'ID'), await img(g.files.id, 'ID')),
           h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(g.files.signature, 'Signature'))),
         g.submitted_at ? h('p', { class: 'small' }, `Signed ${fmtDate(g.submitted_at, true)}.`) : null,
+        g.submitted_at ? fpNote(g.fingerprint) : null,
         g.note ? h('div', { class: 'alert warn small' }, 'Not accepted: ', g.note) : null,
         g.decided_by_name ? h('p', { class: 'small muted' }, `${g.status === 'approved' ? 'Approved' : 'Decided'} by ${g.decided_by_name}, ${fmtDate(g.decided_at, true)}`) : null),
       actions));
