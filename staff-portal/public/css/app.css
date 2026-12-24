@@ -1400,3 +1400,7 @@ body.setup-lock { overflow: hidden; }
 .rev-chart { display: flex; overflow-x: auto; overflow-y: visible; height: 170px; padding-top: 24px; scroll-behavior: smooth; }
 .rev-chart .earn-col { flex: 1 0 44px; }
 .card > .yt-earn:first-child { margin-top: 0; }
+/* Guarantor link box */
+.g-linkbox { display: grid; gap: 8px; margin: 8px 0; }
+.g-url { width: 100%; font-size: 0.8rem; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--bg)); color: var(--text); }
+.g-change summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; margin: 6px 0; }

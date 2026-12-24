@@ -8,13 +8,36 @@ import { guarantorBox } from './countdown.js';
 const STATUS = { invited: 'Link sent, waiting for them to sign', submitted: 'Signed, waiting for HR to check', approved: 'Approved by HR', rejected: 'Not accepted' };
 const asFile = (blob, name) => new File([blob], name, { type: blob.type || 'image/png' });
 
-function shareLinks(url, name) {
-  const msg = `Hello ${name.split(' ')[0]}, I have named you as my guarantor at RichNation Global Ltd. Please open this link on your phone to read the guarantor form and sign it (about 5 minutes): ${url}`;
+function shareLinks(url, name, staffName = '') {
+  const msg = staffName
+    ? `Hello ${name.split(' ')[0]}, ${staffName} has named you as their guarantor at RichNation Global Ltd. Please open this link on your phone to read the guarantor form and sign it with your finger (about 5 minutes): ${url}`
+    : `Hello ${name.split(' ')[0]}, I have named you as my guarantor at RichNation Global Ltd. Please open this link on your phone to read the guarantor form and sign it (about 5 minutes): ${url}`;
   return h('div', { class: 'actions', style: { flexWrap: 'wrap' } },
     h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.', 'success', 1500); } catch { toast('Could not copy on this device.'); } } }, icon('copy'), 'Copy link'),
     h('a', { class: 'btn sm secondary', href: 'https://wa.me/?text=' + encodeURIComponent(msg), target: '_blank', rel: 'noopener' }, icon('send'), 'Send on WhatsApp'),
     h('a', { class: 'btn sm secondary', href: 'sms:?&body=' + encodeURIComponent(msg) }, icon('message'), 'Send by SMS'),
+    h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(msg); toast('Message copied.', 'success', 1500); } catch { toast('Could not copy on this device.'); } } }, icon('copy'), 'Copy message'),
     navigator.share ? h('button', { class: 'btn sm secondary', type: 'button', onclick: () => navigator.share({ title: 'Guarantor form', text: msg }).catch(() => {}) }, icon('share'), 'Share') : null);
+}
+
+// "Get the link to send": makes a fresh link for a guarantor who has not signed, and shows the ways to send it.
+function linkBox(endpoint, g, staffName = '') {
+  const box = h('div', { class: 'g-linkbox' });
+  const show = () => box.replaceChildren(
+    h('p', { class: 'small' }, `${g.full_name} has not opened the form yet. Send them their private link, then they sign on their own phone.`),
+    h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+      if (box.dataset.issued && !(await confirmBox('Make a new link?', 'The link sent before will stop working. Send the new one.', { okText: 'Make a new link' }))) return;
+      const r = await act(() => post(endpoint));
+      if (!r) return;
+      box.dataset.issued = '1';
+      const url = location.origin + r.path;
+      box.replaceChildren(
+        h('div', { class: 'alert info small' }, `Send this link to ${g.full_name}${g.phone ? ` (${g.phone})` : ''}. It works for 14 days. Any link sent before no longer works.`),
+        h('input', { class: 'g-url', readonly: true, value: url, onclick: (e) => e.target.select() }),
+        shareLinks(url, g.full_name, staffName));
+    } }, icon('send'), 'Get the link to send'));
+  show();
+  return box;
 }
 
 function guarantorSlot(slot, g, onChange) {
@@ -39,7 +62,9 @@ function guarantorSlot(slot, g, onChange) {
   box.append(head,
     g?.status === 'rejected' && g.note ? h('div', { class: 'alert warn small' }, 'HR did not accept this guarantor: ', g.note, ' Please name a guarantor again.') : null,
     g && g.status !== 'rejected' ? h('p', { class: 'small' }, h('strong', null, g.full_name), ` · ${g.phone} · ${STATUS[g.status]}`) : null,
-    canChange ? form : h('p', { class: 'small muted' }, g.status === 'approved' ? 'Approved. To change this guarantor, ask HR.' : 'They have signed. HR will check it.'));
+    g?.status === 'invited' ? linkBox(`/api/me/guarantors/${slot}/link`, g) : null,
+    g?.status === 'invited' ? h('details', { class: 'g-change' }, h('summary', null, 'Change this guarantor'), form)
+      : canChange ? form : h('p', { class: 'small muted' }, g.status === 'approved' ? 'Approved. To change this guarantor, ask HR.' : 'They have signed. HR will check it.'));
   return box;
 }
 
@@ -124,7 +149,27 @@ export async function guarantorsCard(staffId) {
       h('div', null, h('div', { class: 'small muted' }, 'Signature'), await img(ms.signature_file_id, 'Signature')),
       h('div', { class: 'small' }, `Signed ${fmtDate(ms.signed_at, true)}`))
       : h('p', { class: 'small muted' }, 'Not signed yet.'));
-  if (!d.items.length) card.append(h('p', { class: 'small muted' }, 'No guarantors named yet.'));
+  const named = d.items.filter((g) => g.status !== 'rejected').length;
+  card.append(h('div', { class: 'alert ' + (named >= d.required ? 'success' : 'warn') + ' small' }, `${Math.min(named, d.required)} of ${d.required} guarantors named · ${d.items.filter((g) => g.status === 'submitted' || g.status === 'approved').length} signed`));
+  for (let slot = 1; slot <= d.required; slot++) {
+    if (d.items.some((g) => g.slot === slot)) continue;
+    const f = h('form', { class: 'g-form', onsubmit: async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(e.target));
+      const r = await act(() => post(`/api/admin/staff/${staffId}/guarantors/${slot}`, v), 'Guarantor named. Now send them the link.');
+      if (!r) return;
+      const url = location.origin + r.path;
+      f.replaceWith(h('div', null, h('div', { class: 'alert info small' }, `Send this link to ${v.full_name} (${v.phone}). It works for 14 days.`),
+        h('input', { class: 'g-url', readonly: true, value: url, onclick: (ev) => ev.target.select() }), shareLinks(url, v.full_name, r.staff_name)));
+    } },
+      h('p', { class: 'small muted' }, 'The staff member has not named this guarantor. You can enter them here, then send them the link.'),
+      h('label', { class: 'field' }, h('span', null, 'Guarantor’s full name'), h('input', { name: 'full_name', required: true, autocomplete: 'off' })),
+      h('div', { class: 'form-row' },
+        h('label', { class: 'field' }, h('span', null, 'Phone number'), h('input', { name: 'phone', type: 'tel', required: true })),
+        h('label', { class: 'field' }, h('span', null, 'Email (optional)'), h('input', { name: 'email', type: 'email' }))),
+      h('button', { class: 'btn sm', type: 'submit' }, icon('send'), 'Name guarantor and get link'));
+    card.append(h('div', { class: 'g-admin', 'data-slot': String(slot) }, h('div', { class: 'card-head' }, h('h4', { style: { margin: 0 } }, `Guarantor ${slot}`), pill('draft', 'Not named yet')), f));
+  }
   for (const g of d.items) {
     const actions = g.status === 'submitted' ? h('div', { class: 'actions' },
       h('button', { class: 'btn sm success', onclick: async () => { if (await act(() => post(`/api/admin/guarantors/${g.id}/decide`, { approve: true }), 'Guarantor approved.')) card.replaceWith(await guarantorsCard(staffId)); } }, 'Approve'),
@@ -132,9 +177,9 @@ export async function guarantorsCard(staffId) {
         const m = modal('Do not accept this guarantor', h('form', { onsubmit: async (e) => { e.preventDefault(); const note = new FormData(e.target).get('note'); if (await act(() => post(`/api/admin/guarantors/${g.id}/decide`, { approve: false, note }), 'The staff member has been told.')) { m.close(); card.replaceWith(await guarantorsCard(staffId)); } } },
           h('label', { class: 'field' }, h('span', null, 'Reason (the staff member sees it)'), h('textarea', { name: 'note', required: true, rows: 3 })), h('button', { class: 'btn danger block' }, 'Do not accept')));
       } }, 'Do not accept')) : null;
-    card.append(h('div', { class: 'g-admin' },
+    card.append(h('div', { class: 'g-admin', 'data-slot': String(g.slot) },
       h('div', { class: 'card-head' }, h('h4', { style: { margin: 0 } }, `Guarantor ${g.slot}: ${g.full_name}`), pill(g.status === 'invited' ? 'pending' : g.status)),
-      g.status === 'invited' ? h('p', { class: 'small muted' }, `Link sent. Waiting for ${g.full_name} (${g.phone}) to sign.`) : h('div', null,
+      g.status === 'invited' ? linkBox(`/api/admin/guarantors/${g.id}/link`, g, d.staff_name || '') : h('div', null,
         h('dl', { class: 'g-details' }, Object.entries(g.details).map(([k, v]) => [h('dt', null, k), h('dd', null, v || '—')])),
         h('div', { class: 'g-sign-row' },
           h('div', null, h('div', { class: 'small muted' }, 'Photo'), await img(g.files.photo, 'Photo')),
@@ -145,6 +190,7 @@ export async function guarantorsCard(staffId) {
         g.decided_by_name ? h('p', { class: 'small muted' }, `${g.status === 'approved' ? 'Approved' : 'Decided'} by ${g.decided_by_name}, ${fmtDate(g.decided_at, true)}`) : null),
       actions));
   }
+  [...card.querySelectorAll(':scope > .g-admin')].sort((a, b) => a.dataset.slot - b.dataset.slot).forEach((n) => card.append(n));
   return card;
 }
 

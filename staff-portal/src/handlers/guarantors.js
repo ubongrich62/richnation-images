@@ -147,18 +147,42 @@ export async function myGuarantors(request, env, ctx) {
 }
 
 export async function inviteGuarantor(request, env, ctx) {
-  const u = ctx.user;
+  return nameGuarantor(env, ctx, ctx.user, ctx.params.slot, await readJson(request), false);
+}
+
+// Management name a guarantor for a staff member (for example when the staff member is stuck).
+export async function adminInviteGuarantor(request, env, ctx) {
+  needEditor(ctx.user);
+  const u = await env.DB.prepare('SELECT id, full_name, email FROM staff WHERE id = ?').bind(int(ctx.params.id, { min: 1 })).first();
+  if (!u) throw notFound();
+  return nameGuarantor(env, ctx, u, ctx.params.slot, await readJson(request), true);
+}
+
+// A fresh link for a guarantor who has not signed yet (the old link stops working).
+export async function guarantorLink(request, env, ctx) {
+  const mine = !ctx.params.id;
+  if (!mine) needEditor(ctx.user);
+  const g = mine
+    ? await env.DB.prepare('SELECT g.*, s.full_name AS staff_name FROM guarantors g JOIN staff s ON s.id = g.staff_id WHERE g.staff_id = ? AND g.slot = ?').bind(ctx.user.id, int(ctx.params.slot, { min: 1, max: 3 })).first()
+    : await env.DB.prepare('SELECT g.*, s.full_name AS staff_name FROM guarantors g JOIN staff s ON s.id = g.staff_id WHERE g.id = ?').bind(int(ctx.params.id, { min: 1 })).first();
+  if (!g) throw notFound();
+  if (g.status !== 'invited') throw bad('This guarantor has already signed, so no new link is needed.');
+  const link = await issueLink(env, g.id);
+  await audit(env, ctx, 'guarantor.link', 'guarantor', g.id, { slot: g.slot, by_management: !mine });
+  return json({ ok: true, path: link.path, expires: link.expires, full_name: g.full_name, phone: g.phone, staff_name: g.staff_name });
+}
+
+async function nameGuarantor(env, ctx, u, slotParam, b, byManagement) {
   const st = await settingsOf(env);
-  const slot = int(ctx.params.slot, { min: 1, max: Math.max(1, st.required || 1) });
-  const b = await readJson(request);
+  const slot = int(slotParam, { min: 1, max: Math.max(1, st.required || 1) });
   const name = str(b.full_name, { min: 3, max: 120, name: 'Guarantor’s full name' });
   const phone = str(b.phone, { min: 7, max: 30, name: 'Guarantor’s phone number' });
   if (!/^[+\d][\d\s-]{6,}$/.test(phone)) throw bad('Enter a valid phone number for the guarantor.');
   const email = str(b.email, { max: 160 }).toLowerCase();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('The guarantor’s email address is not valid.');
-  if (email && email === String(u.email).toLowerCase()) throw bad('Your guarantor must be another person.');
+  if (email && email === String(u.email).toLowerCase()) throw bad(byManagement ? 'The guarantor must be another person, not the staff member.' : 'Your guarantor must be another person.');
   const other = await env.DB.prepare("SELECT 1 FROM guarantors WHERE staff_id = ? AND slot != ? AND status != 'rejected' AND (replace(phone,' ','') = replace(?,' ','') OR lower(full_name) = lower(?))").bind(u.id, slot, phone, name).first();
-  if (other) throw bad('Your guarantors must be two different people.');
+  if (other) throw bad(byManagement ? 'The two guarantors must be different people.' : 'Your guarantors must be two different people.');
   const colleague = await env.DB.prepare("SELECT 1 FROM staff WHERE status != 'exited' AND id != ? AND (replace(phone,' ','') = replace(?,' ','') OR (? != '' AND lower(email) = ?))").bind(u.id, phone, email, email).first();
   if (colleague) throw bad('A guarantor cannot be a member of staff. Please choose someone outside the company.');
   const cur = await env.DB.prepare('SELECT * FROM guarantors WHERE staff_id = ? AND slot = ?').bind(u.id, slot).first();
@@ -167,7 +191,7 @@ export async function inviteGuarantor(request, env, ctx) {
   if (cur) await env.DB.prepare("UPDATE guarantors SET full_name = ?, phone = ?, email = ?, status = 'invited', note = NULL, data = '{}', fingerprint = NULL, submitted_at = NULL, decided_by = NULL, decided_at = NULL WHERE id = ?").bind(name, phone, email || null, gid).run();
   else gid = (await env.DB.prepare('INSERT INTO guarantors (staff_id, slot, full_name, phone, email) VALUES (?,?,?,?,?)').bind(u.id, slot, name, phone, email || null).run()).meta.last_row_id;
   const link = await issueLink(env, gid);
-  await audit(env, ctx, 'guarantor.invite', 'guarantor', gid, { slot });
+  await audit(env, ctx, 'guarantor.invite', 'guarantor', gid, { slot, staff: u.id, by_management: byManagement });
   let emailed = false;
   if (email && emailEnabled(env)) {
     emailed = (await sendEmails(env, [{ email, full_name: name }], () => ({ subject: `${u.full_name} has named you as their guarantor`, ...brandedEmail(env, {
@@ -177,7 +201,7 @@ export async function inviteGuarantor(request, env, ctx) {
       footer: `You received this because ${u.full_name} gave your email address as their guarantor at ${st.company}. Nobody from the company will ever ask you for a password or bank PIN.`,
     }) }))) > 0;
   }
-  return json({ ok: true, id: gid, path: link.path, expires: link.expires, emailed });
+  return json({ ok: true, id: gid, path: link.path, expires: link.expires, emailed, staff_name: u.full_name });
 }
 
 export async function signMyUndertaking(request, env, ctx) {
@@ -270,7 +294,7 @@ export async function staffGuarantors(request, env, ctx) {
   const deadline = MANAGEMENT.includes(s.role) ? null : { due_at: s.guarantor_due_at, seconds_left: s.guarantor_due_at ? Math.max(0, s.guarantor_due_at - nowSec()) : null, paused: !!s.guarantor_locked_at || (!!s.guarantor_due_at && s.guarantor_due_at < nowSec()), paused_at: s.guarantor_locked_at };
   const { results } = await env.DB.prepare('SELECT g.*, d.full_name AS decided_by_name FROM guarantors g LEFT JOIN staff d ON d.id = g.decided_by WHERE g.staff_id = ? ORDER BY g.slot').bind(id).all();
   const st = await settingsOf(env);
-  return json({ required: st.required, deadline, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
+  return json({ required: st.required, staff_name: s.full_name, deadline, my_sign: parse(s.staff_sign_data, null), items: results.map((g) => {
     const d = parse(g.data);
     return { ...publicView(g), decided_by_name: g.decided_by_name, details: Object.fromEntries(DETAILS.map(([k, label]) => [label, k === 'full_name' ? g.full_name : k === 'phone' ? g.phone : k === 'email' ? g.email : d[k]])),
       files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, d['file_' + k] || null])), signed_ip: d.signed_ip || null };

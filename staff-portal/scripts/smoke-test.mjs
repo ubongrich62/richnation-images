@@ -180,8 +180,17 @@ r = await call(A, 'POST', '/api/me/guarantors/1', { full_name: 'Femi Finance', p
 r = await call(A, 'POST', '/api/me/guarantors/1', { full_name: 'Chief Bello Musa', phone: '08031112222', email: 'bello@example.com' }); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t='), 'guarantor 1 link created', JSON.stringify(r.j));
 const g1 = r.j.path.split('#t=')[1];
 r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Chief Bello Musa', phone: '08031112222' }); ok(r.s === 400 && /different/.test(r.j.error), 'the two guarantors must be different people', JSON.stringify(r.j));
-r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200, 'guarantor 2 link created', r.s); const g2 = r.j.path.split('#t=')[1];
+r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200, 'guarantor 2 link created', r.s); let g2 = r.j.path.split('#t=')[1];
 r = await call(A, 'POST', '/api/me/guarantors/3', { full_name: 'Third Person', phone: '08037778888' }); ok(r.s === 400, 'no third guarantor when two are required', r.s);
+let gid2Last = 0;
+{ let g2new;
+  r = await call(A, 'POST', '/api/me/guarantors/2/link'); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t=') && r.j.full_name === 'Mrs Grace Eze', 'staff can get the link again to send it', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
+  r = await fetch(B + '/api/g', { headers: { 'x-guarantor-token': g2 } }); ok(r.status === 401, 'the old link stops working once a new one is made', r.status);
+  r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); gid2Last = r.j.items.find((g) => g.slot === 2).id; const gid2 = r.j.items.find((g) => g.slot === 2).id; ok(r.j.staff_name === 'Ada Obi', 'management see whose guarantors they are');
+  r = await call(O, 'POST', `/api/admin/guarantors/${gid2}/link`); ok(r.s === 200 && r.j.staff_name === 'Ada Obi', 'management can get a pending guarantor’s link to send', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
+  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t='), 'management can name a guarantor for a staff member', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
+  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Chief Bello Musa', phone: '08031112222' }); ok(r.s === 400 && /different/.test(r.j.error), 'management also cannot name the same person twice', JSON.stringify(r.j));
+  g2 = g2new; }
 ok(inbox.email.some((e) => e.to[0] === 'bello@example.com' && /guarantor\.html#t=/.test(e.html)), 'the guarantor is emailed their private link');
 const sigId = await up(A, 'signature');
 r = await call(A, 'POST', '/api/me/undertaking', {}); ok(r.s === 400, 'the undertaking needs a signature', r.s);
@@ -1156,6 +1165,7 @@ console.log('Stage 4: company items, rota, staff of the month, suggestion box, s
   // Last, because refused pages count towards Ada's automatic lock.
   x = await call(A, 'GET', '/api/admin/assets'); ok(x.s === 403 || x.s === 401, 'staff cannot open the items register', x.s);
   x = await raw(A, '/api/admin/export?month=' + month); ok(x.s === 403 || x.s === 401, 'staff cannot download the accounts', x.s);
+r = await call(A, 'POST', `/api/admin/guarantors/${gid2Last}/link`); ok(r.s === 403 || r.s === 401, 'staff cannot use the management guarantor-link route', r.s);
   x = await call(A, 'GET', '/api/admin/overview'); ok(x.s === 403 || x.s === 401, 'staff cannot see other people’s earnings', x.s);
 }
 fake.close();

@@ -319,6 +319,7 @@ const R = [
   // guarantors: staff, the guarantor's private link (no login), and management
   ['GET', '/api/me/guarantors', guarantors.myGuarantors],
   ['POST', '/api/me/guarantors/:slot', guarantors.inviteGuarantor],
+  ['POST', '/api/me/guarantors/:slot/link', guarantors.guarantorLink],
   ['POST', '/api/me/undertaking', guarantors.signMyUndertaking],
   ['GET', '/api/g', guarantors.guarantorForm, { public: true }],
   ['POST', '/api/g/file', guarantors.guarantorUpload, { public: true }],
@@ -328,6 +329,8 @@ const R = [
   ['POST', '/api/admin/guarantors/remind-all', guarantors.remindAll],
   ['POST', '/api/admin/staff/:id/guarantors/remind', guarantors.remindStaff],
   ['GET', '/api/admin/staff/:id/guarantors', guarantors.staffGuarantors],
+  ['POST', '/api/admin/staff/:id/guarantors/:slot', guarantors.adminInviteGuarantor],
+  ['POST', '/api/admin/guarantors/:id/link', guarantors.guarantorLink],
   ['POST', '/api/admin/guarantors/:id/decide', guarantors.decideGuarantor],
   ['GET', '/api/admin/guarantor-form', guarantors.getGuarantorForm],
   ['PUT', '/api/admin/guarantor-form', guarantors.saveGuarantorForm],
