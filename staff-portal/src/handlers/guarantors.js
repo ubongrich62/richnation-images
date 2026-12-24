@@ -12,7 +12,7 @@ const MAX_UPLOADS = 40;
 export const GUARANTOR_EDITORS = ['super_admin', 'admin', 'hr'];
 const KINDS = { photo: 'Passport photo', id: 'Copy of ID', signature: 'Signature' };
 const DETAILS = [
-  ['full_name', 'Full name', 3], ['phone', 'Phone number', 7], ['email', 'Email address', 0], ['address', 'Home address', 8],
+  ['full_name', 'Full name', 3], ['phone', 'Phone number', 7], ['email', 'Email address', 6], ['address', 'Home address', 8],
   ['occupation', 'Occupation', 2], ['workplace', 'Place of work or business address', 3], ['relationship', 'Relationship to the staff member', 2],
   ['years_known', 'How many years you have known them', 1], ['id_type', 'Type of ID', 2], ['id_number', 'ID number', 4],
 ];
@@ -179,7 +179,8 @@ async function nameGuarantor(env, ctx, u, slotParam, b, byManagement) {
   const phone = str(b.phone, { min: 7, max: 30, name: 'Guarantor’s phone number' });
   if (!/^[+\d][\d\s-]{6,}$/.test(phone)) throw bad('Enter a valid phone number for the guarantor.');
   const email = str(b.email, { max: 160 }).toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('The guarantor’s email address is not valid.');
+  if (!email) throw bad('Enter the guarantor’s email address.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('The guarantor’s email address is not valid.');
   if (email && email === String(u.email).toLowerCase()) throw bad(byManagement ? 'The guarantor must be another person, not the staff member.' : 'Your guarantor must be another person.');
   const other = await env.DB.prepare("SELECT 1 FROM guarantors WHERE staff_id = ? AND slot != ? AND status != 'rejected' AND (replace(phone,' ','') = replace(?,' ','') OR lower(full_name) = lower(?))").bind(u.id, slot, phone, name).first();
   if (other) throw bad(byManagement ? 'The two guarantors must be different people.' : 'Your guarantors must be two different people.');
@@ -228,7 +229,7 @@ export async function guarantorForm(request, env) {
   const d = parse(g.data);
   return json({ status: g.status, note: g.note, staff_name: g.staff_name, position: g.position_title || 'Staff', company: st.company,
     agreement: fill(st.agreement, { guarantor: g.full_name, staff: g.staff_name, position: g.position_title || 'staff member', company: st.company }),
-    details: DETAILS.map(([key, label, min]) => ({ key, label, required: min > 0 || key === 'email' ? min > 0 : false, value: key === 'full_name' ? g.full_name : key === 'phone' ? g.phone : key === 'email' ? g.email || '' : d[key] || '' })),
+    details: DETAILS.map(([key, label, min]) => ({ key, label, required: min > 0, value: key === 'full_name' ? g.full_name : key === 'phone' ? g.phone : key === 'email' ? g.email || '' : d[key] || '' })),
     files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, !!d['file_' + k]])), id_types: ['National ID card (NIN)', 'International passport', "Driver's licence", "Voter's card"] });
 }
 

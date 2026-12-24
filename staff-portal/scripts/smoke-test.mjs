@@ -177,19 +177,20 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const up = async (who, purpose) => { const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), purpose + '.png'); fd.append('purpose', purpose); return (await call(who, 'POST', '/api/files', fd)).j.file?.id; };
 r = await call(A, 'GET', '/api/me/guarantors'); ok(r.s === 200 && r.j.required === 2 && r.j.missing.length === 3, 'two guarantors and a signature are required', JSON.stringify(r.j.missing));
 r = await call(A, 'POST', '/api/me/guarantors/1', { full_name: 'Femi Finance', phone: '0800', email: F }); ok(r.s === 400, 'a bad phone number is refused', r.s);
+r = await call(A, 'POST', '/api/me/guarantors/1', { full_name: 'Chief Bello Musa', phone: '08031112222' }); ok(r.s === 400 && /email/i.test(r.j.error), 'the guarantor’s email address is required', JSON.stringify(r.j));
 r = await call(A, 'POST', '/api/me/guarantors/1', { full_name: 'Chief Bello Musa', phone: '08031112222', email: 'bello@example.com' }); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t='), 'guarantor 1 link created', JSON.stringify(r.j));
 const g1 = r.j.path.split('#t=')[1];
-r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Chief Bello Musa', phone: '08031112222' }); ok(r.s === 400 && /different/.test(r.j.error), 'the two guarantors must be different people', JSON.stringify(r.j));
-r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200, 'guarantor 2 link created', r.s); let g2 = r.j.path.split('#t=')[1];
-r = await call(A, 'POST', '/api/me/guarantors/3', { full_name: 'Third Person', phone: '08037778888' }); ok(r.s === 400, 'no third guarantor when two are required', r.s);
+r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Chief Bello Musa', phone: '08031112222', email: 'bello2@example.com' }); ok(r.s === 400 && /different/.test(r.j.error), 'the two guarantors must be different people', JSON.stringify(r.j));
+r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mrs Grace Eze', phone: '08035556666', email: 'grace@example.com' }); ok(r.s === 200, 'guarantor 2 link created', r.s); let g2 = r.j.path.split('#t=')[1];
+r = await call(A, 'POST', '/api/me/guarantors/3', { full_name: 'Third Person', phone: '08037778888', email: 'third@example.com' }); ok(r.s === 400, 'no third guarantor when two are required', r.s);
 let gid2Last = 0;
 { let g2new;
   r = await call(A, 'POST', '/api/me/guarantors/2/link'); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t=') && r.j.full_name === 'Mrs Grace Eze', 'staff can get the link again to send it', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
   r = await fetch(B + '/api/g', { headers: { 'x-guarantor-token': g2 } }); ok(r.status === 401, 'the old link stops working once a new one is made', r.status);
   r = await call(O, 'GET', `/api/admin/staff/${a.id}/guarantors`); gid2Last = r.j.items.find((g) => g.slot === 2).id; const gid2 = r.j.items.find((g) => g.slot === 2).id; ok(r.j.staff_name === 'Ada Obi', 'management see whose guarantors they are');
   r = await call(O, 'POST', `/api/admin/guarantors/${gid2}/link`); ok(r.s === 200 && r.j.staff_name === 'Ada Obi', 'management can get a pending guarantor’s link to send', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
-  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Mrs Grace Eze', phone: '08035556666' }); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t='), 'management can name a guarantor for a staff member', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
-  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Chief Bello Musa', phone: '08031112222' }); ok(r.s === 400 && /different/.test(r.j.error), 'management also cannot name the same person twice', JSON.stringify(r.j));
+  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Mrs Grace Eze', phone: '08035556666', email: 'grace@example.com' }); ok(r.s === 200 && r.j.path.startsWith('/guarantor.html#t='), 'management can name a guarantor for a staff member', JSON.stringify(r.j)); g2new = r.j.path.split('#t=')[1];
+  r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/2`, { full_name: 'Chief Bello Musa', phone: '08031112222', email: 'bello2@example.com' }); ok(r.s === 400 && /different/.test(r.j.error), 'management also cannot name the same person twice', JSON.stringify(r.j));
   g2 = g2new; }
 ok(inbox.email.some((e) => e.to[0] === 'bello@example.com' && /guarantor\.html#t=/.test(e.html)), 'the guarantor is emailed their private link');
 const sigId = await up(A, 'signature');
@@ -223,7 +224,7 @@ r = await call(O, 'GET', '/api/admin/guarantors/not-finished'); ok(r.j.items.som
 r = await call(O, 'POST', `/api/admin/staff/${a.id}/guarantors/remind`); ok(r.s === 200, 'HR reminds Ada', JSON.stringify(r.j));
 r = await call(A, 'GET', '/api/notifications'); ok((r.j.items || r.j).some((x) => x.title === 'Reminder: complete your guarantors'), 'Ada gets the reminder');
 r = await call(O, 'POST', '/api/admin/guarantors/remind-all'); ok(r.s === 200 && r.j.reminded >= 1, 'remind everyone', JSON.stringify(r.j));
-r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mr Tunde Ade', phone: '08039990000' }); ok(r.s === 200, 'Ada names a new guarantor', r.s);
+r = await call(A, 'POST', '/api/me/guarantors/2', { full_name: 'Mr Tunde Ade', phone: '08039990000', email: 'tunde@example.com' }); ok(r.s === 200, 'Ada names a new guarantor', r.s);
 r = await call(A, 'GET', '/api/me/guarantors'); ok(r.j.missing.length === 0, 'all done again', JSON.stringify(r.j.missing));
 r = await call(F, 'PUT', '/api/admin/guarantor-form', { required: 1, agreement: 'x'.repeat(60) }); ok(r.s === 403, 'finance cannot change the guarantor form', r.s);
 r = await call(O, 'PUT', '/api/admin/guarantor-form', { required: 2, agreement: 'I, {guarantor}, guarantee {staff} at {company}. ' + 'Agreed terms. '.repeat(5) }); ok(r.s === 200 && /\{guarantor\}/.test(r.j.agreement), 'admin edits the undertaking', r.s);

@@ -57,14 +57,14 @@ function guarantorSlot(slot, g, onChange) {
   h('label', { class: 'field' }, h('span', null, 'Guarantor’s full name'), h('input', { name: 'full_name', required: true, value: g?.full_name || '', autocomplete: 'off' })),
   h('div', { class: 'form-row' },
     h('label', { class: 'field' }, h('span', null, 'Phone number'), h('input', { name: 'phone', type: 'tel', required: true, value: g?.phone || '' })),
-    h('label', { class: 'field' }, h('span', null, 'Email (optional)'), h('input', { name: 'email', type: 'email', value: g?.email || '' }))),
+    h('label', { class: 'field' }, h('span', null, 'Email address'), h('input', { name: 'email', type: 'email', required: true, value: g?.email || '' }))),
   h('button', { class: 'btn', type: 'submit' }, icon('send'), g?.status === 'invited' ? 'Send a new link' : 'Create their link'));
-  box.append(head,
+  box.append(...[head,
     g?.status === 'rejected' && g.note ? h('div', { class: 'alert warn small' }, 'HR did not accept this guarantor: ', g.note, ' Please name a guarantor again.') : null,
     g && g.status !== 'rejected' ? h('p', { class: 'small' }, h('strong', null, g.full_name), ` · ${g.phone} · ${STATUS[g.status]}`) : null,
     g?.status === 'invited' ? linkBox(`/api/me/guarantors/${slot}/link`, g) : null,
     g?.status === 'invited' ? h('details', { class: 'g-change' }, h('summary', null, 'Change this guarantor'), form)
-      : canChange ? form : h('p', { class: 'small muted' }, g.status === 'approved' ? 'Approved. To change this guarantor, ask HR.' : 'They have signed. HR will check it.'));
+      : canChange ? form : h('p', { class: 'small muted' }, g.status === 'approved' ? 'Approved. To change this guarantor, ask HR.' : 'They have signed. HR will check it.')].filter(Boolean)); // native append prints null as text
   return box;
 }
 
@@ -166,7 +166,7 @@ export async function guarantorsCard(staffId) {
       h('label', { class: 'field' }, h('span', null, 'Guarantor’s full name'), h('input', { name: 'full_name', required: true, autocomplete: 'off' })),
       h('div', { class: 'form-row' },
         h('label', { class: 'field' }, h('span', null, 'Phone number'), h('input', { name: 'phone', type: 'tel', required: true })),
-        h('label', { class: 'field' }, h('span', null, 'Email (optional)'), h('input', { name: 'email', type: 'email' }))),
+        h('label', { class: 'field' }, h('span', null, 'Email address'), h('input', { name: 'email', type: 'email', required: true }))),
       h('button', { class: 'btn sm', type: 'submit' }, icon('send'), 'Name guarantor and get link'));
     card.append(h('div', { class: 'g-admin', 'data-slot': String(slot) }, h('div', { class: 'card-head' }, h('h4', { style: { margin: 0 } }, `Guarantor ${slot}`), pill('draft', 'Not named yet')), f));
   }
