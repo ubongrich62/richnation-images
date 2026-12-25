@@ -43,8 +43,16 @@ self.addEventListener('push', (e) => {
     data: { link, mid: d.mid || '' },
   };
   if (n.image) opts.image = n.image;
-  e.waitUntil(
-    self.registration.showNotification(title, opts)
+  // Community messages: stay quiet for my own message, or when that room is open and on the screen right now.
+  // (The browser insists that a push shows something, so a quiet one is shown silently and closed at once.)
+  const quiet = d.cm !== '1' ? Promise.resolve(false) : Promise.all([
+    caches.open('ub-cm').then((c) => c.match('/__ub_cm_uid')).then((r) => (r ? r.text() : '')).catch(() => ''),
+    clients.matchAll({ type: 'window', includeUncontrolled: true }),
+  ]).then(([me, list]) => (!!me && me === d.from) || list.some((c) => c.visibilityState === 'visible' && c.focused && new URL(c.url).hash === '#community/' + d.room)).catch(() => false);
+  if (d.cm === '1') opts.tag = d.tag || opts.tag;
+  e.waitUntil(quiet.then((q) => q
+    ? self.registration.showNotification(title, { ...opts, silent: true, renotify: false, vibrate: [], tag: 'cm-quiet' }).then(() => self.registration.getNotifications({ tag: 'cm-quiet' })).then((L) => L.forEach((x) => x.close()))
+    : self.registration.showNotification(title, opts))
       .then(() => clients.matchAll({ type: 'window', includeUncontrolled: true }))
       .then((list) => list.forEach((c) => c.postMessage({ type: 'ub-push', title, body: opts.body, link, admin })))
       .catch(() => {})

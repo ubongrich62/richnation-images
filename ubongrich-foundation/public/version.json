@@ -1,15 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.20.8",
+    "v": "2026.12.25.1",
     "notes": [
-      "New My books page: sign in with your email to play your audiobook and download your e-book and audio chapters."
+      "New UbongRich Community: our own group chat. Join with your email and a password and chat with us.",
+      "Turn on notifications in the Community so you never miss a message."
     ]
   },
   "admin": {
-    "v": "2026.12.20.7",
+    "v": "2026.12.25.1",
     "notes": [
-      "Email updates now leave room each day for book and receipt emails. Failed book emails are retried by themselves."
+      "New Community page: members, who is online, all messages, reports, join requests and rules."
     ]
   }
 }

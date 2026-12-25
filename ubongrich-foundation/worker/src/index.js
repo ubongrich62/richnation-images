@@ -4,6 +4,8 @@ import * as LIB from './lib.js';
 import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rateLimit, refFromKey, supporterId, REF_RE, hmacSha512Hex, timingEq, sha256, hex, psInit, psVerify, payMode, sendEmail, emailShell, esc, money } from './lib.js';
 import { receiptPdf, b64 } from './receipt.js';
 import { makeNews } from './news.js';
+import { makeCommunity } from './community.js';
+export { CommunityHub } from './community.js';
 
 const DEFAULTS = {
   amounts: { NGN: [5000, 10000, 25000, 50000, 100000] },
@@ -711,7 +713,7 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'newsletter', 'donset', 'alerts', 'security', 'team', 'audit'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'newsletter', 'community', 'donset', 'alerts', 'security', 'team', 'audit'];
 const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
@@ -726,6 +728,7 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/volunteers')) return ['volunteers'];
   if (p.startsWith('/api/admin/followup/')) return ['followups'];
   if (p.startsWith('/api/admin/news/')) return ['newsletter'];
+  if (p.startsWith('/api/admin/community/')) return ['community'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
@@ -981,7 +984,7 @@ async function adminNotifyTest(req, env) {
 async function health(env) {
   let firestore = 'not_configured';
   if (env.FIREBASE_SERVICE_ACCOUNT) { try { await getDoc(env, 'donationSettings/main'); firestore = 'ok'; } catch (e) { console.error('health', e.message); firestore = 'failed'; } }
-  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), storage: !!env.MEDIA, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'security1', time: new Date().toISOString() };
+  return { ok: true, worker: true, firestore, payments: payMode(env) || 'off', email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), storage: !!env.MEDIA, community: { db: !!env.DB, live: !!env.HUB }, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_IDS), pushDatabase: !!env.FIREBASE_DATABASE_URL, version: 'security1', time: new Date().toISOString() };
 }
 // A visitor sent a contact message (stored by the website itself). This only pings the team; it carries no message text.
 let lastPing = 0;
@@ -2471,6 +2474,11 @@ async function adminAudioSave(req, env) {
 // Email updates (worker/src/news.js): subscribers, sending and tracking.
 const NEWS = makeNews({ who, json: null, headers, siteUrl, EDIT_ROLES, emailKey, place, rnd, notifyFoundation, audit, listWhere, rateLimit, readJson, HttpError, esc, sendEmail, timingEq, lastEmailError: () => LIB.lastEmailError });
 
+// Community (worker/src/community.js): our own group chat. Reports and join requests alert the team by phone and
+// Telegram only (no email, so the small daily email allowance stays free for book and donation emails).
+const COMMUNITY = makeCommunity({ who, EDIT_ROLES, verifyIdToken, getDoc, rateLimit, readJson, HttpError, rnd, gToken, PUSH_ICON, PUSH_BADGE, sha256, hex, timingEq,
+  alertTeam: (env, title, body) => Promise.all([pushNotify(env, title, body), telegram(env, '\u{1F514} ' + title + '\n' + body)]).catch((e) => console.error('community alert', e.message)) });
+
 export default {
   // Cron trigger (every minute, wrangler.jsonc): sends waiting and scheduled email updates in batches.
   async scheduled(event, env, ctx) {
@@ -2485,6 +2493,10 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/media/')) return await mediaGet(req, env, ctx, decodeURIComponent(url.pathname.slice(11)));
       if (url.pathname.startsWith('/api/news/') || url.pathname.startsWith('/api/admin/news/')) {
         const r = await NEWS.route(req, env, ctx, url, (d, extra) => json(req, env, d, 200, extra));
+        if (r) return r;
+      }
+      if (url.pathname.startsWith('/api/community/') || url.pathname.startsWith('/api/admin/community/')) {
+        const r = await COMMUNITY.route(req, env, ctx, url, (d) => json(req, env, d, 200, { 'cache-control': 'no-store' }));
         if (r) return r;
       }
       const k = req.method + ' ' + url.pathname;

@@ -1,0 +1,157 @@
+// Tests for the community (worker/src/community.js): run with  node worker/test-community.mjs
+import { DatabaseSync } from 'node:sqlite';
+import { generateKeyPairSync, createSign } from 'node:crypto';
+import worker from './src/index.js';
+
+const sa = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+const idk = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...idk.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const tok = (uid, over = {}) => { const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' })), p = b64u(JSON.stringify({ aud: 'p', iss: 'https://securetoken.google.com/p', sub: uid, email: uid + '@example.org', email_verified: true, auth_time: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600, ...over })); return h + '.' + p + '.' + b64u(createSign('RSA-SHA256').update(h + '.' + p).sign(idk.privateKey)); };
+const A = (uid, over) => ({ authorization: 'Bearer ' + tok(uid, over) });
+
+// Firestore: admins/<uid> for team members; FCM, Instance ID and Telegram are recorded
+const ADMINS = { boss1: { role: 'owner' }, view1: { role: 'viewer' } };
+const fcm = [], iid = [], tg = [];
+globalThis.fetch = async (url, init = {}) => {
+  url = String(url); const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
+  if (url.includes('securetoken@system.gserviceaccount.com')) return R({ keys: [jwk] });
+  if (url.startsWith('https://oauth2.googleapis.com')) return R({ access_token: 'T', expires_in: 3600 });
+  if (url.startsWith('https://fcm.googleapis.com/')) { const b = JSON.parse(init.body); fcm.push(b.message); return b.message.token === 'd'.repeat(80) ? R({ error: { details: [{ errorCode: 'UNREGISTERED' }] } }, 404) : R({ name: 'm' }); }
+  if (url.startsWith('https://iid.googleapis.com/')) { const b = JSON.parse(init.body); iid.push([url.endsWith('batchAdd') ? 'add' : 'remove', b.to, b.registration_tokens]); return R({ results: b.registration_tokens.map(() => ({})) }); }
+  if (url.startsWith('https://api.telegram.org/')) { tg.push(JSON.parse(init.body)); return R({ ok: true }); }
+  if (url.includes('/documents/admins/')) { const id = url.split('/documents/admins/')[1].split('?')[0]; const a = ADMINS[id]; return a ? R({ name: 'x/admins/' + id, fields: { role: { stringValue: a.role } }, updateTime: 't' }) : R({}, 404); }
+  if (url.includes('/documents/pushTokens') || url.includes('pushTokens.json')) return R({});
+  return R({}, 404);
+};
+// D1 on node:sqlite
+const db = new DatabaseSync(':memory:');
+const st = (sql, args = []) => ({ bind: (...a) => st(sql, a), run: async () => { const x = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(x.changes) } }; }, first: async () => { const r = db.prepare(sql).get(...args); return r ? { ...r } : null; }, all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }) });
+const DB = { prepare: (sql) => st(sql), batch: async (L) => { const out = []; for (const s of L) out.push(await s.run()); return out; } };
+// R2 and the hub (Durable Object) are recorded
+const r2 = new Map(), hubCalls = []; let online = [];
+const MEDIA = { put: async (k, v, o) => { r2.set(k, { v: new Uint8Array(v), o }); }, get: async (k) => { const x = r2.get(k); return x ? { body: x.v, httpMetadata: x.o.httpMetadata } : null; } };
+const HUB = { idFromName: () => 'id', get: () => ({ fetch: async (u, init) => { const req = u instanceof Request ? u : new Request(u, init); const p = new URL(req.url).pathname; const b = p === '/ws' ? null : await req.json(); hubCalls.push([p, b, p === '/ws' ? Object.fromEntries(req.headers) : null]); if (p === '/online') return Response.json({ list: online }); if (p === '/ws') return new Response('ws-ok', { status: 200 }); return Response.json({ ok: true }); } }) };
+const env = { FIREBASE_PROJECT_ID: 'p', FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ client_email: 'a@b', private_key: sa.privateKey }), SITE_URL: 'https://site.test', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_IDS: '1', DB, MEDIA, HUB };
+const pend = []; const ctx = { waitUntil: (p) => pend.push(p) };
+let ip = 1;
+const call = async (method, path, body, headers = {}) => { const r = await worker.fetch(new Request('https://site.test' + path, { method, body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body), headers: { 'cf-connecting-ip': '10.0.' + (ip++ % 250) + '.1', ...headers } }), env, ctx); await Promise.all(pend.splice(0)); return r; };
+const J = async (...a) => { const r = await call(...a); return [r.status, await r.json().catch(() => ({}))]; };
+let fails = 0; const ok = (n, c, d) => { console.log((c ? 'PASS ' : 'FAIL ') + n + (!c && d !== undefined ? ' ' + JSON.stringify(d).slice(0, 400) : '')); if (!c) fails++; };
+
+// ---- joining
+let [s, j] = await J('GET', '/api/community/me'); ok('community: signing in is required', s === 401);
+[s, j] = await J('GET', '/api/community/me', undefined, A('ada001', { email_verified: false })); ok('community: an unconfirmed email is refused', s === 403 && /confirm your email/.test(j.error));
+[s, j] = await J('GET', '/api/community/me', undefined, A('ada001')); ok('community: a new person sees the rules and is not joined yet', s === 200 && j.joined === false && /Be kind/.test(j.rules) && j.minAge === 16, j);
+[s, j] = await J('POST', '/api/community/join', { name: 'Ada', rules: true, age: false }, A('ada001')); ok('community: joining needs the age tick', s === 422 && /16 and over/.test(j.error));
+[s, j] = await J('POST', '/api/community/join', { name: 'Ada', rules: false, age: true }, A('ada001')); ok('community: joining needs the rules accepted', s === 422);
+[s, j] = await J('POST', '/api/community/join', { name: 'Ada Obi', town: 'Uyo', rules: true, age: true }, A('ada001'));
+ok('community: joining puts the person in Announcements and General, not Volunteers', s === 200 && j.joined && j.me.name === 'Ada Obi' && j.rooms.find((r) => r.id === 'announcements').state === 'member' && j.rooms.find((r) => r.id === 'general').state === 'member' && j.rooms.find((r) => r.id === 'volunteers').state === 'none' && /^ada001\.\d+\.[0-9a-f]{40}$/.test(j.ticket), j);
+const adaTicket = j.ticket;
+await J('POST', '/api/community/join', { name: 'Ben', rules: true, age: true }, A('ben002'));
+await J('POST', '/api/community/join', { name: 'Chi', rules: true, age: true }, A('chi003'));
+[s, j] = await J('POST', '/api/community/join', { name: 'Boss', rules: true, age: true }, A('boss1')); ok('community: a team member gets the Team badge', j.me.team === true);
+
+// ---- sending
+[s, j] = await J('POST', '/api/community/send', { room: 'announcements', text: 'hi' }, A('ada001')); ok('community: only the team posts in Announcements', s === 403);
+hubCalls.length = 0; fcm.length = 0;
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: 'Hello everyone!' }, A('ada001'));
+ok('community: a member sends a message', s === 200 && j.msg.text === 'Hello everyone!' && j.msg.name === 'Ada Obi');
+const m1 = j.msg.id;
+ok('community: the hub passes the new message to the room at once', hubCalls.some(([p, b]) => p === '/broadcast' && b.room === 'general' && b.ev.t === 'msg' && b.ev.m.id === m1));
+ok('community: phones that follow General get one notification (topic)', fcm.some((m) => m.topic === 'cm_general' && m.notification.body === 'Ada Obi: Hello everyone!' && m.data.from === 'ada001' && m.data.link === 'https://site.test/#community/general'));
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: 'Visit www.scam-site.xyz now' }, A('ben002')); ok('community: links to other websites are blocked', s === 422 && /Links/.test(j.error));
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: 'Read https://ubongrichfoundation.com/#stories' }, A('ben002')); ok('community: links to our own website are fine', s === 200);
+[s, j] = await J('POST', '/api/community/send', { room: 'volunteers', text: 'hi' }, A('ben002')); ok('community: you cannot send to a room you are not in', s === 403);
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: '   ' }, A('ben002')); ok('community: an empty message is refused', s === 400);
+// replies and mentions reach people who chose "only mentions"
+[s, j] = await J('POST', '/api/community/room/notify', { room: 'general', notify: 'mentions' }, A('ada001')); ok('community: notifications can be set to only mentions', s === 200 && j.notify === 'mentions');
+db.prepare("INSERT INTO comm_tokens (token, member, at) VALUES (?, 'ada001', 1)").run('a'.repeat(80)); fcm.length = 0;
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: '@Ada welcome back', mentions: ['ada001', 'nobody99'], reply: m1 }, A('chi003'));
+ok('community: a reply keeps the quoted message', s === 200 && j.msg.reply && j.msg.reply.id === m1 && j.msg.reply.name === 'Ada Obi' && j.msg.mentions.join() === 'ada001', j.msg);
+ok('community: the person mentioned gets a direct notification', fcm.some((m) => m.token === 'a'.repeat(80) && /mentioned/.test(m.notification.title)));
+// edit, delete, react
+[s, j] = await J('POST', '/api/community/edit', { id: m1, text: 'Hello everyone! (edited)' }, A('ada001')); ok('community: you can change your own message', s === 200 && j.msg.edited && j.msg.text.endsWith('(edited)'));
+[s, j] = await J('POST', '/api/community/edit', { id: m1, text: 'hack' }, A('ben002')); ok('community: you cannot change someone else\'s message', s === 403);
+db.prepare('UPDATE comm_msgs SET at = ? WHERE id = ?').run(Date.now() - 20 * 60e3, m1);
+[s, j] = await J('POST', '/api/community/edit', { id: m1, text: 'late' }, A('ada001')); ok('community: changes are allowed for 15 minutes only', s === 403 && /15 minutes/.test(j.error));
+[s, j] = await J('POST', '/api/community/react', { id: m1, kind: 'pray' }, A('ben002')); ok('community: reactions are counted', s === 200 && j.msg.reacts.pray === 1 && j.msg.mine.includes('pray'));
+[s, j] = await J('POST', '/api/community/react', { id: m1, kind: 'pray' }, A('ben002')); ok('community: tapping a reaction again takes it back', !j.msg.reacts.pray && !j.msg.mine.length);
+[s, j] = await J('POST', '/api/community/react', { id: m1, kind: 'bomb' }, A('ben002')); ok('community: unknown reactions are refused', s === 400);
+// reading messages
+[s, j] = await J('GET', '/api/community/msgs?room=general', undefined, A('ben002')); ok('community: members read the room', s === 200 && j.msgs.length === 3 && j.msgs[0].id === m1);
+[s, j] = await J('GET', '/api/community/msgs?room=general&after=' + m1, undefined, A('ben002')); ok('community: only newer messages can be asked for', j.msgs.length === 2 && j.msgs.every((x) => x.id > m1));
+[s, j] = await J('POST', '/api/community/delete', { id: m1 }, A('ada001')); ok('community: you can delete your own message', s === 200 && j.msg.deleted && j.msg.text === '');
+[s, j] = await J('GET', '/api/community/msgs?room=general', undefined, A('ben002')); ok('community: members do not see a deleted message\'s words', j.msgs[0].deleted && j.msgs[0].text === '');
+// unread numbers
+[s, j] = await J('GET', '/api/community/me', undefined, A('ben002')); const g = j.rooms.find((r) => r.id === 'general'); ok('community: unread numbers count other people\'s messages', g.unread >= 1, g);
+await J('POST', '/api/community/read', { room: 'general', id: 999999 }, A('ben002'));
+[s, j] = await J('GET', '/api/community/me', undefined, A('ben002')); ok('community: reading the room clears the number', j.rooms.find((r) => r.id === 'general').unread === 0);
+
+// ---- rooms that need approval
+tg.length = 0;
+[s, j] = await J('POST', '/api/community/room/join', { room: 'volunteers' }, A('ben002')); ok('community: Volunteers needs the team to approve', s === 200 && j.state === 'pending');
+ok('community: the team gets an alert about the request (Telegram/phone, not email)', tg.some((x) => /request to join Volunteers/.test(x.text)));
+[s, j] = await J('GET', '/api/community/msgs?room=volunteers', undefined, A('ben002')); ok('community: a waiting person cannot read the room yet', s === 403 && /waiting/.test(j.error));
+[s, j] = await J('POST', '/api/community/room/leave', { room: 'announcements' }, A('ben002')); ok('community: nobody leaves Announcements', s === 400);
+
+// ---- online status
+online = [{ uid: 'chi003', hide: false, room: 'general' }];
+[s, j] = await J('GET', '/api/community/members?room=general', undefined, A('ada001')); ok('community: the members list shows who is online now', s === 200 && j.members.find((x) => x.uid === 'chi003').online && !j.members.find((x) => x.uid === 'ben002').online && j.online === 1, j);
+await J('POST', '/api/community/profile', { hideOnline: true }, A('chi003'));
+[s, j] = await J('GET', '/api/community/members?room=general', undefined, A('ada001')); const chi = j.members.find((x) => x.uid === 'chi003');
+ok('community: a person can hide their online status from others', !chi.online && chi.hidden && chi.lastSeen === null);
+ok('community: the hub is told when someone hides their status', hubCalls.some(([p, b]) => p === '/member' && b.uid === 'chi003' && b.hide === true));
+
+// ---- live connection pass
+[s, j] = await J('GET', '/api/community/ws?t=' + adaTicket); ok('community: the live connection needs a WebSocket', s === 426);
+let r = await call('GET', '/api/community/ws?t=' + adaTicket, undefined, { upgrade: 'websocket' }); const wsc = hubCalls.filter((x) => x[0] === '/ws').pop();
+ok('community: a valid pass reaches the hub with the member\'s rooms', r.status === 200 && wsc && wsc[2]['x-uid'] === 'ada001' && wsc[2]['x-rooms'].split(',').includes('general'), wsc && wsc[2]);
+r = await call('GET', '/api/community/ws?t=' + adaTicket.replace(/.$/, (c) => (c === '0' ? '1' : '0')), undefined, { upgrade: 'websocket' }); ok('community: a forged pass is refused', r.status === 401);
+r = await call('GET', '/api/community/ws?t=ben002.' + (Date.now() + 9e5) + '.' + adaTicket.split('.')[2], undefined, { upgrade: 'websocket' }); ok('community: a pass cannot be moved to another person', r.status === 401);
+
+// ---- photos
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+[s, j] = await J('POST', '/api/community/upload', png, { ...A('ada001'), 'content-type': 'image/png' }); ok('community: photos are saved in R2', s === 200 && /^[0-9A-Z]{24}$/.test(j.img) && r2.has('comm/' + j.img));
+const img = j.img;
+[s, j] = await J('POST', '/api/community/upload', new Uint8Array([60, 115, 99, 114, 105, 112, 116, 62]), { ...A('ada001'), 'content-type': 'image/png' }); ok('community: something that is not a photo is refused', s === 415);
+r = await call('GET', '/api/community/img/' + img); ok('community: a photo is served with its real type and a long cache', r.status === 200 && r.headers.get('content-type') === 'image/png' && /immutable/.test(r.headers.get('cache-control')));
+[s, j] = await J('POST', '/api/community/send', { room: 'general', img }, A('ada001')); ok('community: a photo can be sent without words', s === 200 && j.msg.img === img);
+
+// ---- reports, slow mode, admin
+[s, j] = await J('POST', '/api/community/report', { id: j.msg.id, reason: 'rude', note: 'not nice' }, A('ben002')); ok('community: a message can be reported', s === 200);
+const reported = db.prepare('SELECT msg FROM comm_reports').get().msg;
+[s, j] = await J('POST', '/api/admin/community/overview', {}, A('ada001')); ok('community admin: ordinary members cannot open it', s === 403);
+[s, j] = await J('POST', '/api/admin/community/overview', {}, A('view1')); ok('community admin: a viewer can look', s === 200 && j.members === 4 && j.reports === 1 && j.requests === 1 && j.online === 1, j);
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'approve', room: 'volunteers' }, A('view1')); ok('community admin: a viewer cannot change anything', s === 403);
+[s, j] = await J('POST', '/api/admin/community/requests', {}, A('boss1')); ok('community admin: requests list', j.requests.length === 1 && j.requests[0].id === 'ben002');
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'approve', room: 'volunteers' }, A('boss1')); ok('community admin: approving a request', s === 200 && db.prepare("SELECT state FROM comm_room_members WHERE room = 'volunteers' AND member = 'ben002'").get().state === 'member');
+ok('community admin: the person\'s page is told to refresh its rooms', hubCalls.some(([p, b]) => p === '/broadcast' && b.ev.t === 'rooms' && b.to && b.to.includes('ben002')));
+[s, j] = await J('POST', '/api/admin/community/msgs', { room: 'general' }, A('boss1')); ok('community admin: the team can read deleted messages', s === 200 && j.msgs.find((x) => x.id === m1).text.startsWith('Hello everyone') && j.msgs.find((x) => x.id === m1).deleted, j.msgs[0]);
+[s, j] = await J('POST', '/api/admin/community/reports', {}, A('boss1')); ok('community admin: reports list with the message', j.reports.length === 1 && j.reports[0].msg.id === reported && j.reports[0].reason === 'rude');
+[s, j] = await J('POST', '/api/admin/community/report', { id: j.reports[0].id, action: 'delete' }, A('boss1')); ok('community admin: a reported message can be deleted', s === 200 && db.prepare('SELECT deleted FROM comm_msgs WHERE id = ?').get(reported).deleted === 1);
+[s, j] = await J('POST', '/api/admin/community/msg', { id: m1, action: 'restore' }, A('boss1'));
+[s, j] = await J('POST', '/api/admin/community/msg', { id: m1, action: 'pin' }, A('boss1'));
+[s, j] = await J('GET', '/api/community/msgs?room=general', undefined, A('ben002')); ok('community: pinned messages show at the top of the room', j.pins.length === 1 && j.pins[0].id === m1);
+[s, j] = await J('POST', '/api/admin/community/room', { id: 'general', name: 'General', about: 'Chat', kind: 'open', slow: 60, sort: 1, auto: true }, A('boss1')); ok('community admin: slow mode can be set', s === 200);
+await J('POST', '/api/community/send', { room: 'general', text: 'one' }, A('chi003'));
+[s, j] = await J('POST', '/api/community/send', { room: 'general', text: 'two' }, A('chi003')); ok('community: slow mode stops a second message too soon', s === 429 && /Slow mode/.test(j.error));
+[s, j] = await J('POST', '/api/admin/community/post', { room: 'announcements', text: 'Outreach on Saturday!', name: 'UbongRich Foundation' }, A('boss1')); ok('community admin: the team posts an announcement', s === 200 && j.msg.team);
+ok('community admin: announcements reach every member\'s phone (topic)', fcm.some((m) => m.topic === 'cm_announcements' && /Outreach on Saturday/.test(m.notification.body)));
+[s, j] = await J('POST', '/api/admin/community/settings', { save: true, badwords: 'stupid, idiot', links: 'block', minAge: 16, rules: 'Be kind.' }, A('boss1')); ok('community admin: settings are saved', s === 200 && j.settings.badwords.includes('idiot'));
+[s, j] = await J('POST', '/api/community/send', { room: 'volunteers', text: 'You IDIOT!' }, A('ben002')); ok('community: words on the blocked list are refused', s === 422 && /not allowed/.test(j.error));
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'mute', minutes: 30 }, A('boss1'));
+[s, j] = await J('POST', '/api/community/send', { room: 'volunteers', text: 'hello' }, A('ben002')); ok('community: a paused person cannot send', s === 403 && /paused/.test(j.error));
+db.prepare("INSERT INTO comm_tokens (token, member, at) VALUES (?, 'ben002', 1)").run('b'.repeat(80)); iid.length = 0;
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'ban', reason: 'spam' }, A('boss1'));
+ok('community admin: removing someone takes their phones off every room', iid.some(([a, t, L]) => a === 'remove' && t === '/topics/cm_general' && L.includes('b'.repeat(80))) && !db.prepare("SELECT 1 FROM comm_tokens WHERE member = 'ben002'").get());
+ok('community admin: a removed person\'s open page is closed', hubCalls.some(([p, b]) => p === '/member' && b.uid === 'ben002' && b.kick));
+[s, j] = await J('GET', '/api/community/msgs?room=general', undefined, A('ben002')); ok('community: a removed person is refused', s === 403 && /suspended/.test(j.error));
+[s, j] = await J('POST', '/api/admin/community/members', { q: 'ada' }, A('boss1')); ok('community admin: members can be searched', j.members.length === 1 && j.members[0].uid === 'ada001');
+[s, j] = await J('POST', '/api/admin/community/audit', {}, A('boss1')); ok('community admin: every team action is logged', j.log.some((x) => x.action === 'member_removed') && j.log.some((x) => x.action === 'room_approve'));
+// notifications sign-up for a phone
+iid.length = 0;
+[s, j] = await J('POST', '/api/community/push', { token: 'c'.repeat(80) }, A('chi003')); ok('community: a phone joins the topics of its rooms', s === 200 && iid.some(([a, t]) => a === 'add' && t === '/topics/cm_general') && iid.some(([a, t]) => a === 'add' && t === '/topics/cm_announcements'));
+[s, j] = await J('POST', '/api/community/push', { token: 'c'.repeat(80), on: false }, A('chi003')); ok('community: turning it off takes the phone off the topics', iid.some(([a, t]) => a === 'remove' && t === '/topics/cm_general'));
+
+console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

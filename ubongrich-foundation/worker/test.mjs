@@ -970,4 +970,8 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   st = await L.sendEmail(E, { to: 'x@example.com', subject: 's', html: 'h' }); ok('email: a used-up daily allowance is not hammered (the retry list handles it later)', st === 'failed' && n === 1 && /daily email sending quota/.test(L.lastEmailError));
   globalThis.fetch = rf2;
 }
+{ // the community has its own test file (worker/test-community.mjs)
+  const { execFileSync } = await import('node:child_process');
+  try { execFileSync(process.execPath, ['--no-warnings', new URL('./test-community.mjs', import.meta.url).pathname], { stdio: 'inherit' }); } catch { fails++; console.log('FAIL community tests'); }
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

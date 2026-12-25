@@ -1,0 +1,745 @@
+// ================= UbongRich Community (approved by the owner Dec 2026; data in Cloudflare D1) =================
+// Our own group chat on the website, instead of WhatsApp. People sign up with an email and a password (Firebase
+// Authentication), confirm their email, accept the rules and say they are 16 or older. Rooms:
+//   announce  only the team posts; every member is in it and always gets its notifications
+//   open      anyone who joined the community can come in and chat (e.g. General)
+//   request   people ask to join and the team approves them (e.g. Volunteers)
+//   invite    only people the team adds
+// Live: one Durable Object ("hub") holds every open chat window's WebSocket. When a message is saved in D1, the Worker
+// tells the hub, and the hub passes it to the people in that room at once. The hub also knows who is online now.
+// Without the hub (local tests) pages fall back to asking for new messages every 15 seconds.
+// Notifications: each room has an FCM topic (cm_<room>). A phone joins a room's topic when that member chose "every
+// message" for the room; @mentions and replies go straight to the person's phones when they chose "only mentions".
+// Private messages between members are off on purpose. Admins see and moderate everything (Admin > Community).
+
+const ROOM_RE = /^[a-z0-9-]{2,30}$/, IMG_RE = /^[0-9A-Z]{24}$/, UID_RE = /^[A-Za-z0-9]{6,128}$/;
+const KINDS = ['announce', 'open', 'request', 'invite'], NOTIFY = ['all', 'mentions', 'off'];
+const REACTS = ['like', 'love', 'pray', 'clap', 'smile', 'sad'];
+const PAGE = 40, MAX_TEXT = 2000, EDIT_MS = 15 * 60e3, ONLINE_MS = 2 * 60e3;
+const PUSH_TOK = /^[A-Za-z0-9_:-]{60,400}$/;
+const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/g;
+export const COMM_RULES = [
+  'Be kind and respectful. No insults, bullying, hate or rude jokes.',
+  'No spam, adverts, chain messages or selling.',
+  'Keep private things private: never share another person\'s phone number, address or photos without their permission.',
+  'Never ask members for money. Gifts to the foundation go only through the Donate page on this website.',
+  'If something worries you, press Report on the message. The team reads every report.',
+  'The UbongRich Foundation team may remove messages, or remove people who break these rules.',
+].join('\n');
+const DEF_SET = { rules: COMM_RULES, badwords: [], links: 'block', minAge: 16, welcome: 'Welcome to the UbongRich Foundation community! Say hello in General.' };
+const SEED = [
+  ['announcements', 'Announcements', 'News, outreach dates and appeals from the UbongRich Foundation team.', 'announce', 0, 1],
+  ['general', 'General', 'Chat with everyone in the community. Say hello!', 'open', 1, 1],
+  ['volunteers', 'Volunteers', 'For our volunteers: plans, shifts and outreach teams. Ask to join and the team will approve you.', 'request', 2, 0],
+];
+const clean = (s, n) => String(s == null ? '' : s).replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/\n{4,}/g, '\n\n\n').trim().slice(0, n);
+const oneLine = (s, n) => clean(s, n).replace(/\s+/g, ' ');
+const LINK_RE = /(https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]{2,}\.(com|net|org|ng|io|co|info|biz|xyz|me|app|link|ly|uk|online|site|shop|top|club|live|tk|gl)\b(\/[^\s]*)?/gi;
+
+export function makeCommunity(H) {
+  const { who, EDIT_ROLES, verifyIdToken, getDoc, rateLimit, readJson, HttpError, rnd, gToken, alertTeam, PUSH_ICON, PUSH_BADGE, sha256, hex } = H;
+  const VIEW = [...EDIT_ROLES, 'viewer'];
+  const site = (env) => (env.SITE_URL || '').replace(/\/$/, '') || 'https://ubongrichfoundation.com';
+  const now = () => Date.now();
+
+  // ---------- database
+  let schemaOk = false;
+  async function schema(env) {
+    if (!env.DB) throw new HttpError(503, 'The community is not switched on yet. Please try again later.');
+    if (schemaOk) return;
+    const t = now();
+    await env.DB.batch([
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_members (id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, photo TEXT, bio TEXT, town TEXT, team INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT \'active\', ban_reason TEXT, muted_until INTEGER, hide_online INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, last_seen INTEGER, msgs INTEGER NOT NULL DEFAULT 0, rules_at INTEGER, age_ok INTEGER NOT NULL DEFAULT 0)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_members_seen ON comm_members (last_seen)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_members_created ON comm_members (created)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, about TEXT, kind TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 9, auto INTEGER NOT NULL DEFAULT 0, slow INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, last_id INTEGER NOT NULL DEFAULT 0, last_at INTEGER, msgs INTEGER NOT NULL DEFAULT 0)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_room_members (room TEXT NOT NULL, member TEXT NOT NULL, state TEXT NOT NULL, notify TEXT NOT NULL DEFAULT \'all\', last_read INTEGER NOT NULL DEFAULT 0, joined INTEGER NOT NULL, PRIMARY KEY (room, member))'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_rm_member ON comm_room_members (member)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_rm_state ON comm_room_members (state, room)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, member TEXT NOT NULL, text TEXT NOT NULL, img TEXT, reply_to INTEGER, mentions TEXT, at INTEGER NOT NULL, edited INTEGER, deleted INTEGER NOT NULL DEFAULT 0, deleted_by TEXT, pinned INTEGER NOT NULL DEFAULT 0, reacts TEXT)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_msgs_room ON comm_msgs (room, id)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_msgs_member ON comm_msgs (member, at)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_msgs_pin ON comm_msgs (room, pinned, id)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_msgs_at ON comm_msgs (at)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_reacts (msg INTEGER NOT NULL, member TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (msg, member, kind))'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_reacts_member ON comm_reacts (member, msg)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, msg INTEGER NOT NULL, room TEXT, by_member TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT \'open\', done_by TEXT, done_at INTEGER, UNIQUE (msg, by_member))'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_reports_status ON comm_reports (status, at)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_tokens (token TEXT PRIMARY KEY, member TEXT NOT NULL, at INTEGER NOT NULL)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_tokens_member ON comm_tokens (member)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_who TEXT, action TEXT NOT NULL, target TEXT, note TEXT)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_audit_at ON comm_audit (at)'),
+      env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_kv (k TEXT PRIMARY KEY, v TEXT)'),
+      ...SEED.map((s) => env.DB.prepare('INSERT OR IGNORE INTO comm_rooms (id, name, about, kind, sort, auto, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)').bind(...s, t)),
+    ]);
+    schemaOk = true;
+  }
+  const one = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).first()) || null;
+  const all = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results || [];
+  const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
+
+  let setMem = { t: 0, v: null };
+  async function settings(env) {
+    if (setMem.v && now() - setMem.t < 30e3) return setMem.v;
+    const r = await one(env, "SELECT v FROM comm_kv WHERE k = 'settings'");
+    let v = {}; try { v = r ? JSON.parse(r.v) : {}; } catch { v = {}; }
+    setMem = { t: now(), v: { ...DEF_SET, ...v } };
+    return setMem.v;
+  }
+  async function log(env, by, action, target, note) {
+    try { await run(env, 'INSERT INTO comm_audit (at, by_who, action, target, note) VALUES (?1, ?2, ?3, ?4, ?5)', now(), by || '', action, target || '', String(note || '').slice(0, 300)); } catch (e) { console.error('comm audit', e.message); }
+  }
+
+  // ---------- the live hub (Durable Object). Every call is best effort: chat still works without it.
+  const hub = (env) => (env.HUB ? env.HUB.get(env.HUB.idFromName('community')) : null);
+  async function hubCall(env, path, body) {
+    const h = hub(env); if (!h) return null;
+    try { const r = await h.fetch('https://hub' + path, { method: 'POST', body: JSON.stringify(body || {}) }); return r.ok ? await r.json().catch(() => null) : null; }
+    catch (e) { console.error('hub', path, e.message); return null; }
+  }
+  const tell = (env, ctx, room, ev, to) => { const p = hubCall(env, '/broadcast', { room, ev, to }); if (ctx && ctx.waitUntil) ctx.waitUntil(p); return p; };
+  let onMem = { t: 0, v: null };
+  async function onlineNow(env) {
+    if (onMem.v && now() - onMem.t < 5e3) return onMem.v;
+    const j = await hubCall(env, '/online');
+    let v;
+    if (j && Array.isArray(j.list)) v = new Map(j.list.map((x) => [x.uid, x]));
+    else v = new Map((await all(env, 'SELECT id AS uid, hide_online AS hide FROM comm_members WHERE last_seen > ?1 LIMIT 2000', now() - ONLINE_MS)).map((x) => [x.uid, { uid: x.uid, hide: !!x.hide }]));
+    onMem = { t: now(), v };
+    return v;
+  }
+  async function memberRooms(env, uid) { return (await all(env, "SELECT room FROM comm_room_members WHERE member = ?1 AND state = 'member'", uid)).map((x) => x.room); }
+  async function hubMember(env, ctx, uid, extra) {
+    const p = (async () => { const m = await one(env, 'SELECT hide_online, status FROM comm_members WHERE id = ?1', uid); return hubCall(env, '/member', { uid, rooms: await memberRooms(env, uid), hide: !!(m && m.hide_online), kick: !m || m.status !== 'active', ...(extra || {}) }); })();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p.catch(() => {})); return p;
+  }
+  // a short signed pass so the WebSocket (which cannot send a sign-in header) knows who is connecting
+  let secret = null;
+  async function wsKey(env) { if (!secret) secret = hex(await sha256('comm-ws:' + (env.COMMUNITY_SECRET || env.FIREBASE_SERVICE_ACCOUNT || env.PAYSTACK_SECRET_KEY || 'dev'))); return secret; }
+  async function ticket(env, uid) { const exp = now() + 2 * 3600e3, k = await wsKey(env); return uid + '.' + exp + '.' + hex(await sha256(k + '|' + uid + '|' + exp)).slice(0, 40); }
+  async function ticketOk(env, t) {
+    const [uid, exp, sig] = String(t || '').split('.');
+    if (!UID_RE.test(uid || '') || !(Number(exp) > now()) || !sig) return null;
+    const want = hex(await sha256((await wsKey(env)) + '|' + uid + '|' + exp)).slice(0, 40);
+    return want.length === sig.length && H.timingEq(want, sig) ? uid : null;
+  }
+
+  // ---------- phone notifications
+  async function iid(env, add, topic, tokens) {
+    if (!tokens.length) return;
+    try {
+      const r = await fetch('https://iid.googleapis.com/iid/v1:' + (add ? 'batchAdd' : 'batchRemove'), { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), access_token_auth: 'true', 'content-type': 'application/json' }, body: JSON.stringify({ to: '/topics/' + topic, registration_tokens: tokens.slice(0, 100) }) });
+      const j = await r.json().catch(() => ({}));
+      const bad = (j.results || []).map((x, i) => (x && /NOT_FOUND|INVALID_ARGUMENT/.test(x.error || '') ? tokens[i] : null)).filter(Boolean);
+      for (const t of bad) await run(env, 'DELETE FROM comm_tokens WHERE token = ?1', t).catch(() => {});
+    } catch (e) { console.error('comm topic', e.message); }
+  }
+  const topic = (room) => 'cm_' + room;
+  const tokensOf = async (env, uid) => (await all(env, 'SELECT token FROM comm_tokens WHERE member = ?1 LIMIT 10', uid)).map((x) => x.token);
+  // makes this member's phones follow exactly the rooms set to "every message" (announcements always)
+  async function syncTopics(env, uid, rooms) {
+    const toks = await tokensOf(env, uid); if (!toks.length) return;
+    const L = rooms || await all(env, "SELECT rm.room, rm.notify, rm.state, r.kind FROM comm_room_members rm JOIN comm_rooms r ON r.id = rm.room WHERE rm.member = ?1", uid);
+    for (const x of L) await iid(env, x.state === 'member' && (x.kind === 'announce' || x.notify === 'all'), topic(x.room), toks);
+  }
+  async function fcm(env, target, title, body, room, from) {
+    if (!env.FIREBASE_PROJECT_ID) return 'none';
+    const link = site(env) + '/#community/' + room;
+    const message = { ...target, notification: { title: title.slice(0, 120), body: body.slice(0, 300) }, data: { cm: '1', room, from, link, tag: 'cm-' + room }, webpush: { headers: { Urgency: 'high' }, notification: { tag: 'cm-' + room, renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } };
+    try {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`, { method: 'POST', headers: { authorization: 'Bearer ' + (await gToken(env)), 'content-type': 'application/json' }, body: JSON.stringify({ message }) });
+      if (r.ok) return 'sent';
+      const j = await r.json().catch(() => ({}));
+      if (target.token && (r.status === 404 || r.status === 400) && /UNREGISTERED|not a valid FCM|INVALID_ARGUMENT/i.test(JSON.stringify(j))) await run(env, 'DELETE FROM comm_tokens WHERE token = ?1', target.token).catch(() => {});
+      return 'failed';
+    } catch (e) { console.error('comm push', e.message); return 'failed'; }
+  }
+  async function notifyNew(env, room, m, author, targets) {
+    const body = (author.name || 'Someone') + ': ' + (m.text ? oneLine(m.text, 160) : 'sent a photo');
+    await fcm(env, { topic: topic(room.id) }, room.name, body, room.id, author.id);
+    // @mentions and replies reach people who chose "only mentions" for this room
+    if (targets.length) {
+      const L = await all(env, `SELECT member FROM comm_room_members WHERE room = ?1 AND state = 'member' AND notify = 'mentions' AND member IN (${targets.map((_, i) => '?' + (i + 2)).join(',')})`, room.id, ...targets);
+      for (const x of L.slice(0, 10)) for (const t of await tokensOf(env, x.member)) await fcm(env, { token: t }, room.name + ' (you were mentioned)', body, room.id, author.id);
+    }
+  }
+
+  // ---------- who is asking
+  const teamMem = new Map();
+  async function isTeam(env, uid) {
+    const c = teamMem.get(uid); if (c && now() - c.t < 600e3) return c.v;
+    let v = false; try { const d = await getDoc(env, 'admins/' + uid); v = !!(d && d.data.disabled !== true && EDIT_ROLES.includes(d.data.role)); } catch { v = false; }
+    teamMem.set(uid, { t: now(), v }); if (teamMem.size > 2000) teamMem.clear();
+    return v;
+  }
+  async function signedIn(req, env) {
+    const m = /^Bearer (.+)$/.exec(req.headers.get('authorization') || '');
+    if (!m) throw new HttpError(401, 'Please sign in.');
+    const u = await verifyIdToken(env, m[1]);
+    if (!u.email || !u.emailVerified) throw new HttpError(403, 'Please confirm your email address first. Open the email we sent you and tap the link inside.');
+    return { ...u, email: u.email.toLowerCase() };
+  }
+  async function member(req, env) {
+    await schema(env);
+    const u = await signedIn(req, env);
+    const m = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', u.uid);
+    if (!m) throw new HttpError(403, 'Please join the community first.');
+    if (m.status === 'banned') throw new HttpError(403, 'Your community account has been suspended. If you think this is a mistake, please contact us.');
+    return { u, m };
+  }
+  async function roomFor(env, id, uid) {
+    if (!ROOM_RE.test(id || '')) throw new HttpError(404, 'This room was not found.');
+    const r = await one(env, 'SELECT r.*, rm.state, rm.notify, rm.last_read FROM comm_rooms r LEFT JOIN comm_room_members rm ON rm.room = r.id AND rm.member = ?2 WHERE r.id = ?1', id, uid);
+    if (!r || r.archived) throw new HttpError(404, 'This room was not found.');
+    return r;
+  }
+  const inRoom = (r) => r.state === 'member';
+
+  // ---------- messages
+  const parseJ = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+  async function shape(env, rows, uid, admin) {
+    if (!rows.length) return [];
+    const ids = rows.map((x) => x.id), replyIds = [...new Set(rows.map((x) => x.reply_to).filter(Boolean))];
+    const mine = uid ? await all(env, `SELECT msg, kind FROM comm_reacts WHERE member = ?1 AND msg IN (${ids.map((_, i) => '?' + (i + 2)).join(',')})`, uid, ...ids) : [];
+    const reps = replyIds.length ? await all(env, `SELECT m.id, m.text, m.img, m.deleted, u.name FROM comm_msgs m LEFT JOIN comm_members u ON u.id = m.member WHERE m.id IN (${replyIds.map((_, i) => '?' + (i + 1)).join(',')})`, ...replyIds) : [];
+    const R = new Map(reps.map((x) => [x.id, { id: x.id, name: x.name || 'Member', text: x.deleted && !admin ? '' : oneLine(x.text, 120), img: !!x.img, deleted: !!x.deleted }]));
+    return rows.map((x) => ({
+      id: x.id, room: x.room, uid: x.member, name: x.name || 'Member', photo: x.photo || '', team: !!x.team,
+      text: x.deleted && !admin ? '' : x.text, img: x.deleted && !admin ? '' : (x.img || ''), at: x.at, edited: x.edited || null,
+      deleted: !!x.deleted, deletedBy: admin ? x.deleted_by || null : undefined, pinned: !!x.pinned,
+      reply: x.reply_to ? R.get(x.reply_to) || { id: x.reply_to, name: '', text: '', deleted: true } : null,
+      mentions: x.mentions ? x.mentions.split(',') : [], reacts: parseJ(x.reacts, {}),
+      mine: mine.filter((y) => y.msg === x.id).map((y) => y.kind),
+    }));
+  }
+  const MSG_SQL = 'SELECT m.*, u.name, u.photo, u.team FROM comm_msgs m LEFT JOIN comm_members u ON u.id = m.member';
+  async function listMsgs(env, room, q, uid, admin) {
+    const before = Number(q.get('before')) || 0, after = Number(q.get('after')) || 0;
+    let rows;
+    if (after) rows = await all(env, MSG_SQL + ' WHERE m.room = ?1 AND m.id > ?2 ORDER BY m.id ASC LIMIT ?3', room, after, 100);
+    else { rows = await all(env, MSG_SQL + ' WHERE m.room = ?1' + (before ? ' AND m.id < ?3' : '') + ' ORDER BY m.id DESC LIMIT ?2', room, PAGE, ...(before ? [before] : [])); rows.reverse(); }
+    const pins = await all(env, MSG_SQL + ' WHERE m.room = ?1 AND m.pinned = 1 AND m.deleted = 0 ORDER BY m.id DESC LIMIT 3', room);
+    return { msgs: await shape(env, rows, uid, admin), pins: await shape(env, pins, uid, admin), more: !after && rows.length === PAGE };
+  }
+  async function msgById(env, id) { const n = Number(id); if (!Number.isInteger(n) || n < 1) throw new HttpError(404, 'This message was not found.'); const m = await one(env, MSG_SQL + ' WHERE m.id = ?1', n); if (!m) throw new HttpError(404, 'This message was not found.'); return m; }
+
+  // checks a new or edited message against the community settings
+  function screen(set, text, team) {
+    if (!team) {
+      const bw = (set.badwords || []).map((w) => String(w).trim().toLowerCase()).filter(Boolean);
+      const low = ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
+      if (bw.some((w) => low.includes(' ' + w.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '))) throw new HttpError(422, 'Your message has a word that is not allowed here. Please change it and send again.');
+      if (set.links !== 'allow') {
+        const L = text.match(LINK_RE) || [];
+        if (L.some((l) => !/(^|\/\/|\.|^www\.)ubongrichfoundation\.com/i.test(l))) throw new HttpError(422, 'Links to other websites are not allowed in the community, to keep everyone safe from spam and scams.');
+      }
+    }
+    return text;
+  }
+
+  async function send(req, env, ctx) {
+    await rateLimit(env, req, 'cmsend', 40, 60);
+    const { m } = await member(req, env), b = await readJson(req, 8000);
+    const room = await roomFor(env, b.room, m.id);
+    if (!inRoom(room)) throw new HttpError(403, 'Please join this room first.');
+    if (room.kind === 'announce' && !m.team) throw new HttpError(403, 'Only the UbongRich Foundation team posts in Announcements. You can react to the posts.');
+    if (m.muted_until && m.muted_until > now()) throw new HttpError(403, 'You have been paused from sending messages until ' + new Date(m.muted_until).toUTCString().replace(' GMT', ' (UTC)') + '.');
+    const set = await settings(env), text = screen(set, clean(b.text, MAX_TEXT), m.team);
+    const img = IMG_RE.test(b.img || '') ? b.img : null;
+    if (!text && !img) throw new HttpError(400, 'Please type a message.');
+    const t = now();
+    if (!m.team) {
+      const c = await one(env, 'SELECT COUNT(*) AS n FROM comm_msgs WHERE member = ?1 AND at > ?2', m.id, t - 60e3);
+      if (c && c.n >= 15) throw new HttpError(429, 'You are sending messages very fast. Please wait a minute.');
+      if (room.slow) {
+        const l = await one(env, 'SELECT MAX(at) AS at FROM comm_msgs WHERE member = ?1 AND room = ?2 AND at > ?3', m.id, room.id, t - room.slow * 1000);
+        if (l && l.at) throw new HttpError(429, 'Slow mode is on in this room: one message every ' + room.slow + ' seconds. Please wait ' + Math.max(1, Math.ceil((room.slow * 1000 - (t - l.at)) / 1000)) + ' seconds.');
+      }
+    }
+    let reply = null;
+    if (b.reply) { reply = await one(env, 'SELECT id, member FROM comm_msgs WHERE id = ?1 AND room = ?2', Number(b.reply) || 0, room.id); }
+    let mentions = [...new Set((Array.isArray(b.mentions) ? b.mentions : []).filter((x) => UID_RE.test(String(x)) && x !== m.id))].slice(0, 10);
+    if (mentions.length) mentions = (await all(env, `SELECT member FROM comm_room_members WHERE room = ?1 AND state = 'member' AND member IN (${mentions.map((_, i) => '?' + (i + 2)).join(',')})`, room.id, ...mentions)).map((x) => x.member);
+    await run(env, 'INSERT INTO comm_msgs (room, member, text, img, reply_to, mentions, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)', room.id, m.id, text, img, reply ? reply.id : null, mentions.join(',') || null, t);
+    const row = await one(env, MSG_SQL + ' WHERE m.member = ?1 AND m.at = ?2 ORDER BY m.id DESC LIMIT 1', m.id, t);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE comm_rooms SET last_id = ?2, last_at = ?3, msgs = msgs + 1 WHERE id = ?1').bind(room.id, row.id, t),
+      env.DB.prepare('UPDATE comm_members SET msgs = msgs + 1, last_seen = ?2 WHERE id = ?1').bind(m.id, t),
+      env.DB.prepare('UPDATE comm_room_members SET last_read = ?3 WHERE room = ?1 AND member = ?2').bind(room.id, m.id, row.id),
+    ]);
+    const [msg] = await shape(env, [row], null, false);
+    tell(env, ctx, room.id, { t: 'msg', room: room.id, m: msg });
+    const targets = [...new Set([...mentions, ...(reply && reply.member !== m.id ? [reply.member] : [])])];
+    const p = notifyNew(env, room, row, m, targets).catch((e) => console.error('comm notify', e.message));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+    return { ok: true, msg: { ...msg, mine: [] } };
+  }
+  async function edit(req, env, ctx) {
+    await rateLimit(env, req, 'cmedit', 30, 60);
+    const { m } = await member(req, env), b = await readJson(req, 8000), x = await msgById(env, b.id);
+    if (x.member !== m.id || x.deleted) throw new HttpError(403, 'You can only change your own messages.');
+    if (now() - x.at > EDIT_MS) throw new HttpError(403, 'Messages can be changed for 15 minutes after sending.');
+    const text = screen(await settings(env), clean(b.text, MAX_TEXT), m.team);
+    if (!text && !x.img) throw new HttpError(400, 'Please type a message.');
+    await run(env, 'UPDATE comm_msgs SET text = ?2, edited = ?3 WHERE id = ?1', x.id, text, now());
+    return upd(env, ctx, x.id, m.id);
+  }
+  async function upd(env, ctx, id, uid) {
+    const [msg] = await shape(env, [await msgById(env, id)], null, false);
+    tell(env, ctx, msg.room, { t: 'upd', room: msg.room, m: msg });
+    if (!uid) return { ok: true, msg };
+    const [mine] = await shape(env, [await msgById(env, id)], uid, false);
+    return { ok: true, msg: mine };
+  }
+  async function del(req, env, ctx) {
+    const { m } = await member(req, env), b = await readJson(req, 500), x = await msgById(env, b.id);
+    if (x.member !== m.id) throw new HttpError(403, 'You can only delete your own messages.');
+    await run(env, 'UPDATE comm_msgs SET deleted = 1, deleted_by = ?2, pinned = 0 WHERE id = ?1', x.id, 'self');
+    return upd(env, ctx, x.id, m.id);
+  }
+  async function react(req, env, ctx) {
+    await rateLimit(env, req, 'cmreact', 60, 60);
+    const { m } = await member(req, env), b = await readJson(req, 500), x = await msgById(env, b.id);
+    if (!REACTS.includes(b.kind)) throw new HttpError(400, 'Invalid request.');
+    const r = await roomFor(env, x.room, m.id); if (!inRoom(r) || x.deleted) throw new HttpError(403, 'You cannot react to this message.');
+    const had = await one(env, 'SELECT 1 AS y FROM comm_reacts WHERE msg = ?1 AND member = ?2 AND kind = ?3', x.id, m.id, b.kind);
+    if (had) await run(env, 'DELETE FROM comm_reacts WHERE msg = ?1 AND member = ?2 AND kind = ?3', x.id, m.id, b.kind);
+    else await run(env, 'INSERT OR IGNORE INTO comm_reacts (msg, member, kind) VALUES (?1, ?2, ?3)', x.id, m.id, b.kind);
+    const c = {}; (await all(env, 'SELECT kind, COUNT(*) AS n FROM comm_reacts WHERE msg = ?1 GROUP BY kind', x.id)).forEach((y) => { c[y.kind] = y.n; });
+    await run(env, 'UPDATE comm_msgs SET reacts = ?2 WHERE id = ?1', x.id, JSON.stringify(c));
+    return upd(env, ctx, x.id, m.id);
+  }
+  async function report(req, env) {
+    await rateLimit(env, req, 'cmreport', 10, 600);
+    const { m } = await member(req, env), b = await readJson(req, 1500), x = await msgById(env, b.id);
+    const reason = ['spam', 'rude', 'unsafe', 'scam', 'other'].includes(b.reason) ? b.reason : 'other';
+    if (x.member === m.id) throw new HttpError(400, 'You cannot report your own message.');
+    await run(env, 'INSERT OR IGNORE INTO comm_reports (msg, room, by_member, reason, note, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)', x.id, x.room, m.id, reason, oneLine(b.note, 300), now());
+    const p = alertTeam(env, 'Community: a message was reported', `${m.name} reported a message by ${x.name || 'a member'} in ${x.room} (${reason}). Open Admin > Community > Reports.`);
+    if (p && p.catch) p.catch(() => {});
+    return { ok: true };
+  }
+  async function markRead(req, env) {
+    const { m } = await member(req, env), b = await readJson(req, 300);
+    if (!ROOM_RE.test(b.room || '')) throw new HttpError(400, 'Invalid request.');
+    await run(env, 'UPDATE comm_room_members SET last_read = MAX(last_read, ?3) WHERE room = ?1 AND member = ?2', b.room, m.id, Math.max(0, Number(b.id) || 0));
+    return { ok: true };
+  }
+
+  // ---------- joining, rooms and profile
+  async function roomsFor(env, uid) {
+    const L = await all(env, `SELECT r.id, r.name, r.about, r.kind, r.slow, r.last_id, r.last_at, rm.state, rm.notify, rm.last_read,
+      (SELECT COUNT(*) FROM (SELECT 1 FROM comm_msgs m WHERE m.room = r.id AND m.id > COALESCE(rm.last_read, 0) AND m.deleted = 0 AND m.member <> ?1 LIMIT 99)) AS unread,
+      (SELECT COUNT(*) FROM comm_room_members x WHERE x.room = r.id AND x.state = 'member') AS members
+      FROM comm_rooms r LEFT JOIN comm_room_members rm ON rm.room = r.id AND rm.member = ?1 WHERE r.archived = 0 ORDER BY r.sort, r.created`, uid);
+    return L.filter((r) => r.kind !== 'invite' || r.state === 'member').map((r) => ({ id: r.id, name: r.name, about: r.about || '', kind: r.kind, slow: r.slow || 0, lastAt: r.last_at || null, state: r.state === 'removed' ? 'removed' : r.state || 'none', notify: r.kind === 'announce' ? 'all' : r.notify || 'all', unread: r.state === 'member' ? r.unread || 0 : 0, members: r.members || 0 }));
+  }
+  function meOut(m) { return { uid: m.id, email: m.email, name: m.name, photo: m.photo || '', bio: m.bio || '', town: m.town || '', team: !!m.team, hideOnline: !!m.hide_online, mutedUntil: m.muted_until && m.muted_until > now() ? m.muted_until : null, since: m.created }; }
+  async function me(req, env) {
+    await rateLimit(env, req, 'cmme', 60, 60);
+    await schema(env);
+    const u = await signedIn(req, env), set = await settings(env);
+    let m = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', u.uid);
+    const base = { rules: set.rules, minAge: set.minAge, welcome: set.welcome, reacts: REACTS, live: !!env.HUB };
+    if (!m) return { ...base, joined: false, email: u.email };
+    if (m.status === 'banned') return { ...base, joined: true, banned: true, reason: m.ban_reason || '' };
+    const team = (await isTeam(env, u.uid)) ? 1 : 0;
+    if (team !== m.team || m.email !== u.email) { await run(env, 'UPDATE comm_members SET team = ?2, email = ?3 WHERE id = ?1', m.id, team, u.email); m = { ...m, team, email: u.email }; }
+    await run(env, 'UPDATE comm_members SET last_seen = ?2 WHERE id = ?1', m.id, now());
+    return { ...base, joined: true, me: meOut(m), rooms: await roomsFor(env, m.id), ticket: env.HUB ? await ticket(env, m.id) : null };
+  }
+  async function join(req, env, ctx) {
+    await rateLimit(env, req, 'cmjoin', 6, 600);
+    await schema(env);
+    const u = await signedIn(req, env), b = await readJson(req, 3000), set = await settings(env);
+    if (b.rules !== true) throw new HttpError(422, 'Please read and accept the community rules.');
+    if (b.age !== true) throw new HttpError(422, 'The community is for people aged ' + set.minAge + ' and over.');
+    const name = oneLine(b.name, 40);
+    if (name.length < 2) throw new HttpError(422, 'Please type your name (at least 2 letters).');
+    const old = await one(env, 'SELECT status FROM comm_members WHERE id = ?1', u.uid);
+    if (old) { if (old.status === 'banned') throw new HttpError(403, 'Your community account has been suspended.'); return me(req, env); }
+    const t = now(), team = (await isTeam(env, u.uid)) ? 1 : 0;
+    await run(env, 'INSERT INTO comm_members (id, email, name, bio, town, team, created, last_seen, rules_at, age_ok) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7, 1)', u.uid, u.email, name, clean(b.bio, 200), oneLine(b.town, 40), team, t);
+    const auto = await all(env, "SELECT id, last_id FROM comm_rooms WHERE archived = 0 AND (auto = 1 OR kind = 'announce')");
+    if (auto.length) await env.DB.batch(auto.map((r) => env.DB.prepare("INSERT OR IGNORE INTO comm_room_members (room, member, state, notify, last_read, joined) VALUES (?1, ?2, 'member', 'all', ?3, ?4)").bind(r.id, u.uid, Math.max(0, r.last_id - 20), t)));
+    await log(env, u.email, 'joined', u.uid, name);
+    return me(req, env);
+  }
+  async function profile(req, env, ctx) {
+    await rateLimit(env, req, 'cmprof', 20, 600);
+    const { m } = await member(req, env), b = await readJson(req, 3000);
+    const name = b.name === undefined ? m.name : oneLine(b.name, 40);
+    if (name.length < 2) throw new HttpError(422, 'Please type your name (at least 2 letters).');
+    const photo = b.photo === undefined ? m.photo : IMG_RE.test(b.photo || '') ? b.photo : null;
+    const hide = b.hideOnline === undefined ? m.hide_online : b.hideOnline ? 1 : 0;
+    await run(env, 'UPDATE comm_members SET name = ?2, photo = ?3, bio = ?4, town = ?5, hide_online = ?6 WHERE id = ?1', m.id, name, photo, b.bio === undefined ? m.bio : clean(b.bio, 200), b.town === undefined ? m.town : oneLine(b.town, 40), hide);
+    if (hide !== m.hide_online) await hubMember(env, ctx, m.id);
+    return { ok: true, me: meOut(await one(env, 'SELECT * FROM comm_members WHERE id = ?1', m.id)) };
+  }
+  async function roomJoin(req, env, ctx) {
+    await rateLimit(env, req, 'cmroom', 20, 600);
+    const { m } = await member(req, env), b = await readJson(req, 300), r = await roomFor(env, b.room, m.id);
+    if (r.state === 'member') return { ok: true, state: 'member' };
+    if (r.state === 'removed') throw new HttpError(403, 'The team has removed you from this room. Please contact us if you think this is a mistake.');
+    if (r.kind === 'invite') throw new HttpError(403, 'This room is by invitation only.');
+    const state = r.kind === 'request' ? 'pending' : 'member';
+    await run(env, 'INSERT INTO comm_room_members (room, member, state, notify, last_read, joined) VALUES (?1, ?2, ?3, \'all\', ?4, ?5) ON CONFLICT(room, member) DO UPDATE SET state = ?3', r.id, m.id, state, r.last_id, now());
+    if (state === 'member') { await hubMember(env, ctx, m.id); await syncTopics(env, m.id); }
+    else { const p = alertTeam(env, 'Community: request to join ' + r.name, `${m.name} asked to join ${r.name}. Approve or decline in Admin > Community > Requests.`); if (p && p.catch) p.catch(() => {}); }
+    await log(env, m.email, state === 'member' ? 'room_joined' : 'room_requested', r.id, m.name);
+    return { ok: true, state };
+  }
+  async function roomLeave(req, env, ctx) {
+    const { m } = await member(req, env), b = await readJson(req, 300), r = await roomFor(env, b.room, m.id);
+    if (r.kind === 'announce') throw new HttpError(400, 'Everyone stays in Announcements, so nobody misses important news. You can turn off notifications on your phone if you need to.');
+    if (r.state !== 'member' && r.state !== 'pending') return { ok: true };
+    await run(env, 'DELETE FROM comm_room_members WHERE room = ?1 AND member = ?2', r.id, m.id);
+    await iid(env, false, topic(r.id), await tokensOf(env, m.id));
+    await hubMember(env, ctx, m.id);
+    return { ok: true };
+  }
+  async function roomNotify(req, env) {
+    const { m } = await member(req, env), b = await readJson(req, 300), r = await roomFor(env, b.room, m.id);
+    if (!NOTIFY.includes(b.notify) || !inRoom(r)) throw new HttpError(400, 'Invalid request.');
+    if (r.kind === 'announce') return { ok: true, notify: 'all' };
+    await run(env, 'UPDATE comm_room_members SET notify = ?3 WHERE room = ?1 AND member = ?2', r.id, m.id, b.notify);
+    await iid(env, b.notify === 'all', topic(r.id), await tokensOf(env, m.id));
+    return { ok: true, notify: b.notify };
+  }
+  async function pushReg(req, env) {
+    await rateLimit(env, req, 'cmpush', 10, 60);
+    const { m } = await member(req, env), b = await readJson(req, 1500), tok = String(b.token || '');
+    if (!PUSH_TOK.test(tok)) throw new HttpError(400, 'Invalid request.');
+    if (b.on === false) {
+      const rooms = (await all(env, 'SELECT room FROM comm_room_members WHERE member = ?1', m.id)).map((x) => x.room);
+      for (const r of rooms) await iid(env, false, topic(r), [tok]);
+      await run(env, 'DELETE FROM comm_tokens WHERE token = ?1 AND member = ?2', tok, m.id);
+      return { ok: true, on: false };
+    }
+    await run(env, 'INSERT INTO comm_tokens (token, member, at) VALUES (?1, ?2, ?3) ON CONFLICT(token) DO UPDATE SET member = ?2, at = ?3', tok, m.id, now());
+    const extra = await all(env, 'SELECT token FROM comm_tokens WHERE member = ?1 ORDER BY at DESC LIMIT 20 OFFSET 10', m.id);
+    for (const x of extra) await run(env, 'DELETE FROM comm_tokens WHERE token = ?1', x.token);
+    const L = await all(env, 'SELECT rm.room, rm.notify, rm.state, r.kind FROM comm_room_members rm JOIN comm_rooms r ON r.id = rm.room WHERE rm.member = ?1', m.id);
+    for (const x of L) await iid(env, x.state === 'member' && (x.kind === 'announce' || x.notify === 'all'), topic(x.room), [tok]);
+    return { ok: true, on: true };
+  }
+  async function members(req, env, q) {
+    await rateLimit(env, req, 'cmmem', 30, 60);
+    const { m } = await member(req, env), r = await roomFor(env, q.get('room'), m.id);
+    if (!inRoom(r)) throw new HttpError(403, 'Please join this room first.');
+    const L = await all(env, "SELECT u.id, u.name, u.photo, u.town, u.bio, u.team, u.hide_online, u.last_seen, u.created FROM comm_room_members rm JOIN comm_members u ON u.id = rm.member WHERE rm.room = ?1 AND rm.state = 'member' AND u.status = 'active' ORDER BY u.last_seen DESC LIMIT 300", r.id);
+    const on = await onlineNow(env);
+    const out = L.map((x) => { const hidden = !!x.hide_online && x.id !== m.id; return { uid: x.id, name: x.name, photo: x.photo || '', town: x.town || '', bio: x.bio || '', team: !!x.team, online: !hidden && on.has(x.id), lastSeen: hidden ? null : x.last_seen, since: x.created, hidden }; });
+    out.sort((a, b) => (b.online - a.online) || (b.team - a.team) || ((b.lastSeen || 0) - (a.lastSeen || 0)));
+    return { members: out, total: out.length, online: out.filter((x) => x.online).length };
+  }
+  async function msgs(req, env, q) {
+    await rateLimit(env, req, 'cmmsgs', 90, 60);
+    const { m } = await member(req, env), r = await roomFor(env, q.get('room'), m.id);
+    if (!inRoom(r)) throw new HttpError(403, r.state === 'pending' ? 'Your request to join is waiting for the team to approve it.' : 'Please join this room first.');
+    return { ...(await listMsgs(env, r.id, q, m.id, false)), lastRead: r.last_read || 0 };
+  }
+  // fallback when the live connection is not available: new messages in the open room, plus unread numbers
+  async function sync(req, env, q) {
+    await rateLimit(env, req, 'cmsync', 20, 60);
+    const { m } = await member(req, env);
+    if (!m.last_seen || now() - m.last_seen > 45e3) await run(env, 'UPDATE comm_members SET last_seen = ?2 WHERE id = ?1', m.id, now());
+    const room = q.get('room');
+    let out = {};
+    if (room && Number(q.get('after'))) { const r = await roomFor(env, room, m.id); if (inRoom(r)) out = await listMsgs(env, r.id, q, m.id, false); }
+    return { ...out, rooms: await roomsFor(env, m.id) };
+  }
+
+  // ---------- photos (community pictures live in R2 under comm/<id>, under hard-to-guess names)
+  function imgType(u8) {
+    if (u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) return 'image/jpeg';
+    if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) return 'image/png';
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 && u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) return 'image/webp';
+    if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46) return 'image/gif';
+    return '';
+  }
+  async function upload(req, env, uidOverride) {
+    await rateLimit(env, req, 'cmimg', 15, 600);
+    const uid = uidOverride || (await member(req, env)).m.id;
+    if (!env.MEDIA) throw new HttpError(503, 'Photos are not switched on yet.');
+    const len = Number(req.headers.get('content-length') || 0);
+    if (len > 3 * 1024 * 1024) throw new HttpError(413, 'This photo is too big. Please choose one under 3 MB.');
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (buf.length > 3 * 1024 * 1024) throw new HttpError(413, 'This photo is too big. Please choose one under 3 MB.');
+    const type = imgType(buf);
+    if (!type) throw new HttpError(415, 'Please choose a photo (JPEG, PNG, WebP or GIF).');
+    const id = rnd(15).slice(0, 24);
+    await env.MEDIA.put('comm/' + id, buf, { httpMetadata: { contentType: type }, customMetadata: { by: uid } });
+    return { ok: true, img: id };
+  }
+  async function image(req, env, id) {
+    if (!IMG_RE.test(id || '') || !env.MEDIA) return new Response('Not found', { status: 404 });
+    const o = await env.MEDIA.get('comm/' + id);
+    if (!o) return new Response('Not found', { status: 404 });
+    return new Response(o.body, { headers: { 'content-type': (o.httpMetadata && o.httpMetadata.contentType) || 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+  }
+  async function ws(req, env, q) {
+    if (req.headers.get('upgrade') !== 'websocket') throw new HttpError(426, 'Expected a WebSocket.');
+    const h = hub(env); if (!h) throw new HttpError(503, 'Live updates are not available.');
+    await schema(env);
+    const uid = await ticketOk(env, q.get('t'));
+    if (!uid) throw new HttpError(401, 'Please sign in again.');
+    const m = await one(env, 'SELECT id, name, hide_online, status FROM comm_members WHERE id = ?1', uid);
+    if (!m || m.status !== 'active') throw new HttpError(403, 'Your community account is not active.');
+    await run(env, 'UPDATE comm_members SET last_seen = ?2 WHERE id = ?1', uid, now());
+    const hd = new Headers(req.headers);
+    hd.set('x-uid', uid); hd.set('x-name', encodeURIComponent(m.name)); hd.set('x-hide', m.hide_online ? '1' : '0'); hd.set('x-rooms', (await memberRooms(env, uid)).join(','));
+    return h.fetch(new Request('https://hub/ws', { headers: hd }));
+  }
+
+  // ================= admin (Admin > Community) =================
+  async function adm(req, env, roles) { const u = await who(req, env, roles || VIEW); await schema(env); return u; }
+  async function aOverview(req, env) {
+    await adm(req, env);
+    const day = now() - 864e5, on = await onlineNow(env);
+    const [c] = await all(env, `SELECT (SELECT COUNT(*) FROM comm_members) AS members, (SELECT COUNT(*) FROM comm_members WHERE created > ?1) AS new7,
+      (SELECT COUNT(*) FROM comm_msgs WHERE at > ?2) AS msgs24, (SELECT COUNT(*) FROM comm_reports WHERE status = 'open') AS reports,
+      (SELECT COUNT(*) FROM comm_room_members WHERE state = 'pending') AS requests, (SELECT COUNT(*) FROM comm_members WHERE status = 'banned') AS banned`, now() - 7 * 864e5, day);
+    return { ...c, online: on.size, live: !!env.HUB, rooms: await all(env, "SELECT r.*, (SELECT COUNT(*) FROM comm_room_members x WHERE x.room = r.id AND x.state = 'member') AS members, (SELECT COUNT(*) FROM comm_room_members x WHERE x.room = r.id AND x.state = 'pending') AS pending FROM comm_rooms r ORDER BY r.archived, r.sort, r.created") };
+  }
+  async function aMembers(req, env) {
+    await adm(req, env);
+    const b = await readJson(req, 1000), q = oneLine(b.q, 80).toLowerCase(), page = Math.max(0, Math.min(500, Number(b.page) || 0)), on = await onlineNow(env);
+    const where = [], args = [];
+    if (q) { args.push('%' + q.replace(/[%_]/g, '') + '%'); where.push('(LOWER(name) LIKE ?1 OR email LIKE ?1 OR LOWER(town) LIKE ?1)'); }
+    if (b.filter === 'online') { const ids = [...on.keys()].slice(0, 300); if (!ids.length) return { members: [], more: false, online: 0 }; where.push('id IN (' + ids.map((_, i) => '?' + (args.length + i + 1)).join(',') + ')'); args.push(...ids); }
+    if (b.filter === 'banned') where.push("status = 'banned'");
+    if (b.filter === 'muted') { where.push('muted_until > ?' + (args.length + 1)); args.push(now()); }
+    const L = await all(env, 'SELECT * FROM comm_members' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY COALESCE(last_seen, created) DESC LIMIT 51 OFFSET ' + page * 50, ...args);
+    return { members: L.slice(0, 50).map((x) => ({ ...meOut(x), status: x.status, banReason: x.ban_reason || '', lastSeen: x.last_seen, msgs: x.msgs, online: on.has(x.id), hiddenOnline: !!x.hide_online, mutedUntil: x.muted_until && x.muted_until > now() ? x.muted_until : null })), more: L.length > 50, online: on.size };
+  }
+  async function aMember(req, env) {
+    await adm(req, env);
+    const b = await readJson(req, 500), x = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', String(b.id || ''));
+    if (!x) throw new HttpError(404, 'This member was not found.');
+    const rooms = await all(env, 'SELECT rm.room, rm.state, rm.notify, rm.joined, r.name FROM comm_room_members rm JOIN comm_rooms r ON r.id = rm.room WHERE rm.member = ?1 ORDER BY r.sort', x.id);
+    const recent = await shape(env, await all(env, MSG_SQL + ' WHERE m.member = ?1 ORDER BY m.id DESC LIMIT 20', x.id), null, true);
+    const on = await onlineNow(env), devices = (await one(env, 'SELECT COUNT(*) AS n FROM comm_tokens WHERE member = ?1', x.id)).n;
+    return { member: { ...meOut(x), status: x.status, banReason: x.ban_reason || '', lastSeen: x.last_seen, msgs: x.msgs, online: on.has(x.id), hiddenOnline: !!x.hide_online, phones: devices, room: on.get(x.id) ? on.get(x.id).room || '' : '' }, rooms, recent };
+  }
+  async function aAction(req, env, ctx) {
+    const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 2000), x = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', String(b.id || ''));
+    if (!x) throw new HttpError(404, 'This member was not found.');
+    const a = b.action, room = b.room && ROOM_RE.test(b.room) ? b.room : null, note = oneLine(b.reason, 200);
+    if (a === 'mute') { const mins = Math.max(5, Math.min(60 * 24 * 30, Number(b.minutes) || 60)); await run(env, 'UPDATE comm_members SET muted_until = ?2 WHERE id = ?1', x.id, now() + mins * 60e3); await log(env, u.email, 'member_paused', x.id, x.name + ' for ' + mins + ' minutes' + (note ? ': ' + note : '')); }
+    else if (a === 'unmute') { await run(env, 'UPDATE comm_members SET muted_until = NULL WHERE id = ?1', x.id); await log(env, u.email, 'member_unpaused', x.id, x.name); }
+    else if (a === 'ban') {
+      await run(env, "UPDATE comm_members SET status = 'banned', ban_reason = ?2 WHERE id = ?1", x.id, note);
+      const toks = await tokensOf(env, x.id); for (const r of await memberRooms(env, x.id)) await iid(env, false, topic(r), toks);
+      await run(env, 'DELETE FROM comm_tokens WHERE member = ?1', x.id);
+      await hubMember(env, ctx, x.id); await log(env, u.email, 'member_removed', x.id, x.name + (note ? ': ' + note : ''));
+    } else if (a === 'unban') { await run(env, "UPDATE comm_members SET status = 'active', ban_reason = NULL WHERE id = ?1", x.id); await log(env, u.email, 'member_restored', x.id, x.name); }
+    else if (['approve', 'add', 'decline', 'remove'].includes(a)) {
+      if (!room) throw new HttpError(400, 'Please choose a room.');
+      const r = await one(env, 'SELECT * FROM comm_rooms WHERE id = ?1', room); if (!r) throw new HttpError(404, 'This room was not found.');
+      if (a === 'approve' || a === 'add') await run(env, "INSERT INTO comm_room_members (room, member, state, notify, last_read, joined) VALUES (?1, ?2, 'member', 'all', ?3, ?4) ON CONFLICT(room, member) DO UPDATE SET state = 'member'", room, x.id, Math.max(0, r.last_id - 20), now());
+      else if (a === 'decline') await run(env, "DELETE FROM comm_room_members WHERE room = ?1 AND member = ?2 AND state = 'pending'", room, x.id);
+      else { if (r.kind === 'announce') throw new HttpError(400, 'Everyone stays in Announcements. Remove the person from the community instead.'); await run(env, "INSERT INTO comm_room_members (room, member, state, notify, last_read, joined) VALUES (?1, ?2, 'removed', 'off', 0, ?3) ON CONFLICT(room, member) DO UPDATE SET state = 'removed'", room, x.id, now()); }
+      await syncTopics(env, x.id); await hubMember(env, ctx, x.id, { refresh: true });
+      tell(env, ctx, '*', { t: 'rooms' }, [x.id]);
+      await log(env, u.email, 'room_' + a, room, x.name);
+    } else throw new HttpError(400, 'Invalid request.');
+    return { ok: true };
+  }
+  async function aRoomSave(req, env, ctx) {
+    const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 3000);
+    const name = oneLine(b.name, 40), about = clean(b.about, 300), kind = KINDS.includes(b.kind) ? b.kind : 'open';
+    if (name.length < 2) throw new HttpError(422, 'Please give the room a name.');
+    const slow = Math.max(0, Math.min(3600, Math.round(Number(b.slow) || 0))), sort = Math.max(0, Math.min(99, Math.round(Number(b.sort) || 9)));
+    let id = b.id && ROOM_RE.test(b.id) ? b.id : null;
+    if (id) {
+      const cur = await one(env, 'SELECT * FROM comm_rooms WHERE id = ?1', id); if (!cur) throw new HttpError(404, 'This room was not found.');
+      if (cur.kind === 'announce' && kind !== 'announce' && cur.id === 'announcements') throw new HttpError(400, 'The Announcements room must stay an announcements room.');
+      await run(env, 'UPDATE comm_rooms SET name = ?2, about = ?3, kind = ?4, slow = ?5, sort = ?6, auto = ?7, archived = ?8 WHERE id = ?1', id, name, about, kind, slow, sort, b.auto ? 1 : 0, b.archived && id !== 'announcements' && id !== 'general' ? 1 : 0);
+      await log(env, u.email, 'room_changed', id, name);
+    } else {
+      id = (name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'room');
+      if (id.length < 2) id += '-room';
+      if (await one(env, 'SELECT 1 AS y FROM comm_rooms WHERE id = ?1', id)) id = id.slice(0, 22) + '-' + rnd(3).slice(0, 4).toLowerCase();
+      await run(env, 'INSERT INTO comm_rooms (id, name, about, kind, sort, auto, slow, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)', id, name, about, kind, sort, b.auto ? 1 : 0, slow, now());
+      // everyone is put in a new announcements room, and in a new open room marked "everyone joins"
+      if (kind === 'announce' || b.auto) await run(env, "INSERT OR IGNORE INTO comm_room_members (room, member, state, notify, last_read, joined) SELECT ?1, id, 'member', 'all', 0, ?2 FROM comm_members WHERE status = 'active'", id, now());
+      await log(env, u.email, 'room_created', id, name);
+    }
+    tell(env, ctx, '*', { t: 'rooms' });
+    return { ok: true, id };
+  }
+  async function aMsgs(req, env) {
+    await adm(req, env);
+    const b = await readJson(req, 500);
+    if (!ROOM_RE.test(b.room || '')) throw new HttpError(400, 'Please choose a room.');
+    const q = new URLSearchParams(); if (b.before) q.set('before', String(b.before)); if (b.after) q.set('after', String(b.after));
+    return listMsgs(env, b.room, q, null, true);
+  }
+  async function aMsgAction(req, env, ctx) {
+    const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 500), x = await msgById(env, b.id);
+    if (b.action === 'delete') await run(env, 'UPDATE comm_msgs SET deleted = 1, deleted_by = ?2, pinned = 0 WHERE id = ?1', x.id, 'team:' + (u.email || u.uid));
+    else if (b.action === 'restore') await run(env, 'UPDATE comm_msgs SET deleted = 0, deleted_by = NULL WHERE id = ?1', x.id);
+    else if (b.action === 'pin' || b.action === 'unpin') await run(env, 'UPDATE comm_msgs SET pinned = ?2 WHERE id = ?1', x.id, b.action === 'pin' && !x.deleted ? 1 : 0);
+    else throw new HttpError(400, 'Invalid request.');
+    await log(env, u.email, 'message_' + b.action, String(x.id), (x.name || '') + ': ' + oneLine(x.text, 80));
+    if (b.action === 'delete') await run(env, "UPDATE comm_reports SET status = 'done', done_by = ?2, done_at = ?3 WHERE msg = ?1 AND status = 'open'", x.id, u.email || u.uid, now());
+    await upd(env, ctx, x.id, null);
+    tell(env, ctx, x.room, { t: 'pins', room: x.room });
+    return { ok: true };
+  }
+  async function aPost(req, env, ctx) {
+    const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 8000);
+    const room = await one(env, 'SELECT * FROM comm_rooms WHERE id = ?1 AND archived = 0', ROOM_RE.test(b.room || '') ? b.room : '');
+    if (!room) throw new HttpError(404, 'This room was not found.');
+    const text = clean(b.text, MAX_TEXT), img = IMG_RE.test(b.img || '') ? b.img : null;
+    if (!text && !img) throw new HttpError(400, 'Please type a message.');
+    // the team posts under their own name with a Team badge (one community profile per team account)
+    const name = oneLine(b.name, 40) || 'UbongRich Foundation';
+    const ex = await one(env, 'SELECT id FROM comm_members WHERE id = ?1', u.uid), t = now();
+    if (ex) await run(env, 'UPDATE comm_members SET team = 1, name = ?2 WHERE id = ?1', u.uid, name);
+    else await run(env, "INSERT INTO comm_members (id, email, name, team, created, last_seen, rules_at, age_ok) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?4, 1)", u.uid, (u.email || '').toLowerCase(), name, t);
+    await run(env, "INSERT INTO comm_room_members (room, member, state, notify, last_read, joined) VALUES (?1, ?2, 'member', 'mentions', 0, ?3) ON CONFLICT(room, member) DO UPDATE SET state = 'member'", room.id, u.uid, t);
+    teamMem.set(u.uid, { t, v: true });
+    await run(env, 'INSERT INTO comm_msgs (room, member, text, img, reply_to, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)', room.id, u.uid, text, img, Number(b.reply) || null, t);
+    const row = await one(env, MSG_SQL + ' WHERE m.member = ?1 AND m.at = ?2 ORDER BY m.id DESC LIMIT 1', u.uid, t);
+    await env.DB.batch([env.DB.prepare('UPDATE comm_rooms SET last_id = ?2, last_at = ?3, msgs = msgs + 1 WHERE id = ?1').bind(room.id, row.id, t), env.DB.prepare('UPDATE comm_members SET msgs = msgs + 1 WHERE id = ?1').bind(u.uid)]);
+    const [msg] = await shape(env, [row], null, true);
+    tell(env, ctx, room.id, { t: 'msg', room: room.id, m: msg });
+    const p = notifyNew(env, room, row, { id: u.uid, name }, []).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+    if (b.pin) await run(env, 'UPDATE comm_msgs SET pinned = 1 WHERE id = ?1', row.id);
+    await log(env, u.email, 'team_post', room.id, oneLine(text, 80));
+    return { ok: true, msg };
+  }
+  async function aReports(req, env) {
+    await adm(req, env);
+    const b = await readJson(req, 300), st = b.status === 'done' ? 'done' : 'open';
+    const L = await all(env, 'SELECT r.*, u.name AS by_name FROM comm_reports r LEFT JOIN comm_members u ON u.id = r.by_member WHERE r.status = ?1 ORDER BY r.at DESC LIMIT 100', st);
+    const M = await shape(env, L.length ? await all(env, MSG_SQL + ` WHERE m.id IN (${L.map((_, i) => '?' + (i + 1)).join(',')})`, ...L.map((x) => x.msg)) : [], null, true);
+    return { reports: L.map((x) => ({ id: x.id, reason: x.reason, note: x.note || '', at: x.at, by: x.by_name || 'Member', byId: x.by_member, room: x.room, status: x.status, doneBy: x.done_by || '', msg: M.find((y) => y.id === x.msg) || null })) };
+  }
+  async function aReportDone(req, env, ctx) {
+    const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 300), r = await one(env, 'SELECT * FROM comm_reports WHERE id = ?1', Number(b.id) || 0);
+    if (!r) throw new HttpError(404, 'This report was not found.');
+    if (b.action === 'delete') { await run(env, 'UPDATE comm_msgs SET deleted = 1, deleted_by = ?2, pinned = 0 WHERE id = ?1', r.msg, 'team:' + (u.email || u.uid)); await upd(env, ctx, r.msg, null).catch(() => {}); }
+    await run(env, "UPDATE comm_reports SET status = 'done', done_by = ?2, done_at = ?3 WHERE msg = ?1 AND status = 'open'", r.msg, u.email || u.uid, now());
+    await log(env, u.email, b.action === 'delete' ? 'report_message_deleted' : 'report_dismissed', String(r.msg), r.reason);
+    return { ok: true };
+  }
+  async function aRequests(req, env) {
+    await adm(req, env);
+    return { requests: await all(env, "SELECT rm.room, rm.joined AS at, r.name AS roomName, u.id, u.name, u.email, u.town, u.bio, u.created, u.msgs FROM comm_room_members rm JOIN comm_rooms r ON r.id = rm.room JOIN comm_members u ON u.id = rm.member WHERE rm.state = 'pending' ORDER BY rm.joined LIMIT 200") };
+  }
+  async function aSettings(req, env) {
+    const b = await readJson(req, 12000);
+    if (b.save) {
+      const u = await adm(req, env, EDIT_ROLES);
+      const v = { rules: clean(b.rules, 3000) || COMM_RULES, welcome: clean(b.welcome, 300), links: b.links === 'allow' ? 'allow' : 'block', minAge: Math.max(13, Math.min(21, Math.round(Number(b.minAge) || 16))), badwords: String(Array.isArray(b.badwords) ? b.badwords.join(',') : b.badwords || '').split(/[,\n]/).map((w) => oneLine(w, 40).toLowerCase()).filter(Boolean).slice(0, 300) };
+      await run(env, "INSERT INTO comm_kv (k, v) VALUES ('settings', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1", JSON.stringify(v));
+      setMem = { t: 0, v: null };
+      await log(env, u.email, 'settings_saved', '', '');
+      return { ok: true, settings: await settings(env) };
+    }
+    await adm(req, env);
+    return { settings: await settings(env) };
+  }
+  async function aAudit(req, env) {
+    await adm(req, env);
+    return { log: await all(env, 'SELECT * FROM comm_audit ORDER BY id DESC LIMIT 200') };
+  }
+
+  // ---------- routes
+  async function route(req, env, ctx, url, out) {
+    const p = url.pathname, k = req.method + ' ' + p, q = url.searchParams;
+    if (req.method === 'GET' && p.startsWith('/api/community/img/')) return image(req, env, p.slice(19));
+    if (k === 'GET /api/community/ws') return ws(req, env, q);
+    const map = {
+      'GET /api/community/info': async () => { await rateLimit(env, req, 'cminfo', 60, 60); await schema(env); const set = await settings(env); return { rules: set.rules, minAge: set.minAge, welcome: set.welcome }; },
+      'GET /api/community/me': () => me(req, env), 'POST /api/community/join': () => join(req, env, ctx), 'POST /api/community/profile': () => profile(req, env, ctx),
+      'GET /api/community/msgs': () => msgs(req, env, q), 'GET /api/community/sync': () => sync(req, env, q), 'GET /api/community/members': () => members(req, env, q),
+      'POST /api/community/send': () => send(req, env, ctx), 'POST /api/community/edit': () => edit(req, env, ctx), 'POST /api/community/delete': () => del(req, env, ctx),
+      'POST /api/community/react': () => react(req, env, ctx), 'POST /api/community/report': () => report(req, env), 'POST /api/community/read': () => markRead(req, env),
+      'POST /api/community/room/join': () => roomJoin(req, env, ctx), 'POST /api/community/room/leave': () => roomLeave(req, env, ctx), 'POST /api/community/room/notify': () => roomNotify(req, env),
+      'POST /api/community/push': () => pushReg(req, env), 'POST /api/community/upload': () => upload(req, env),
+      'POST /api/admin/community/overview': () => aOverview(req, env), 'POST /api/admin/community/members': () => aMembers(req, env), 'POST /api/admin/community/member': () => aMember(req, env),
+      'POST /api/admin/community/action': () => aAction(req, env, ctx), 'POST /api/admin/community/room': () => aRoomSave(req, env, ctx), 'POST /api/admin/community/msgs': () => aMsgs(req, env),
+      'POST /api/admin/community/msg': () => aMsgAction(req, env, ctx), 'POST /api/admin/community/post': () => aPost(req, env, ctx), 'POST /api/admin/community/reports': () => aReports(req, env),
+      'POST /api/admin/community/report': () => aReportDone(req, env, ctx), 'POST /api/admin/community/requests': () => aRequests(req, env), 'POST /api/admin/community/settings': () => aSettings(req, env),
+      'POST /api/admin/community/audit': () => aAudit(req, env),
+      'POST /api/admin/community/upload': async () => { const u = await adm(req, env, EDIT_ROLES); return upload(req, env, u.uid); },
+    };
+    const f = map[k];
+    if (!f) return null;
+    return out(await f());
+  }
+  return { route, schema };
+}
+
+// ================= the live hub (one Durable Object for the whole community) =================
+// Each open community page keeps one WebSocket here. The hub sleeps between messages (hibernation), so an idle
+// connection costs nothing. It only passes events on; every message is saved in D1 by the Worker first.
+export class CommunityHub {
+  constructor(ctx, env) {
+    this.ctx = ctx; this.env = env;
+    try { ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); } catch { /* older runtime */ }
+  }
+  socks(uid) { return this.ctx.getWebSockets(uid).filter((w) => w.readyState === 1); }
+  send(w, ev) { try { w.send(typeof ev === 'string' ? ev : JSON.stringify(ev)); } catch { /* closed */ } }
+  each(fn) { for (const w of this.ctx.getWebSockets()) { if (w.readyState !== 1) continue; let a = null; try { a = w.deserializeAttachment(); } catch { a = null; } if (a) fn(w, a); } }
+  presence(uid, on, hide) { if (hide) return; const ev = JSON.stringify({ t: on ? 'on' : 'off', uid }); this.each((w, a) => { if (a.uid !== uid) this.send(w, ev); }); }
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === '/ws') {
+      const uid = req.headers.get('x-uid') || '';
+      if (!uid || req.headers.get('upgrade') !== 'websocket') return new Response('Bad request', { status: 400 });
+      const first = this.socks(uid).length === 0, hide = req.headers.get('x-hide') === '1';
+      const pair = new WebSocketPair(), [c, s] = Object.values(pair);
+      this.ctx.acceptWebSocket(s, [uid]);
+      s.serializeAttachment({ uid, name: decodeURIComponent(req.headers.get('x-name') || ''), hide, rooms: (req.headers.get('x-rooms') || '').split(',').filter(Boolean), room: '', ty: 0 });
+      if (first) this.presence(uid, true, hide);
+      return new Response(null, { status: 101, webSocket: c });
+    }
+    const b = await req.json().catch(() => ({}));
+    if (u.pathname === '/broadcast') {
+      const ev = JSON.stringify(b.ev || {}), to = Array.isArray(b.to) ? new Set(b.to) : null;
+      let n = 0; this.each((w, a) => { if ((b.room === '*' || a.rooms.includes(b.room)) && (!to || to.has(a.uid))) { this.send(w, ev); n++; } });
+      return Response.json({ ok: true, n });
+    }
+    if (u.pathname === '/member') {
+      for (const w of this.socks(b.uid)) {
+        if (b.kick) { try { w.close(4003, 'removed'); } catch { /* gone */ } continue; }
+        const a = w.deserializeAttachment(); const wasHide = a.hide; a.rooms = b.rooms || a.rooms; a.hide = !!b.hide; w.serializeAttachment(a);
+        if (wasHide !== a.hide) this.presence(b.uid, !a.hide, false);
+        if (b.refresh) this.send(w, { t: 'rooms' });
+      }
+      return Response.json({ ok: true });
+    }
+    if (u.pathname === '/online') {
+      const m = new Map(); this.each((w, a) => { const x = m.get(a.uid) || { uid: a.uid, hide: a.hide, room: '' }; if (a.room) x.room = a.room; m.set(a.uid, x); });
+      return Response.json({ list: [...m.values()] });
+    }
+    return new Response('Not found', { status: 404 });
+  }
+  async webSocketMessage(w, msg) {
+    if (typeof msg !== 'string' || msg.length > 300) return;
+    let j = null; try { j = JSON.parse(msg); } catch { return; }
+    const a = w.deserializeAttachment(); if (!a) return;
+    if (j.t === 'room') { a.room = typeof j.room === 'string' && a.rooms.includes(j.room) ? j.room : ''; w.serializeAttachment(a); return; }
+    if (j.t === 'typing' && a.rooms.includes(j.room)) {
+      const t = Date.now(); if (t - (a.ty || 0) < 2500) return; a.ty = t; w.serializeAttachment(a);
+      const ev = JSON.stringify({ t: 'typing', room: j.room, uid: a.uid, name: a.name });
+      this.each((x, b) => { if (b.uid !== a.uid && b.room === j.room) this.send(x, ev); });
+    }
+  }
+  async closed(w) {
+    let a = null; try { a = w.deserializeAttachment(); } catch { a = null; }
+    if (!a) return;
+    const left = this.ctx.getWebSockets(a.uid).filter((x) => x !== w && x.readyState === 1);
+    if (!left.length) {
+      this.presence(a.uid, false, a.hide);
+      try { if (this.env.DB) await this.env.DB.prepare('UPDATE comm_members SET last_seen = ?2 WHERE id = ?1').bind(a.uid, Date.now()).run(); } catch { /* table not made yet */ }
+    }
+  }
+  async webSocketClose(w, code) { try { w.close(code === 1005 || code === 1006 ? 1000 : code, 'bye'); } catch { /* already closed */ } await this.closed(w); }
+  async webSocketError(w) { await this.closed(w); }
+}
