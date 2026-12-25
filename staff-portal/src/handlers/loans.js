@@ -203,7 +203,7 @@ async function borrower(env, id) {
 async function eligibility(env, u, settings, me) {
   if (settings.loans_enabled === '0') return 'Salary advances and loans are switched off at the moment.';
   if (u.status !== 'active') return 'Your account must be active to ask for an advance or a loan.';
-  if (!me?.loan_eligible || me.loan_limit_kobo < 100000) return 'Borrowing is not open for you yet. Management looks at each person’s work and record and decides who can borrow and how much. Keep up the good work.';
+  if (!me?.loan_eligible || me.loan_limit_kobo < 100000) return 'Borrowing is not open for you yet. At RichNation, staff loans are a reward for consistent excellence. Management reviews each person’s performance, commitment and conduct, and opens borrowing for those who qualify. Keep giving your best. Management will let you know as soon as you are eligible.';
   const open = await env.DB.prepare("SELECT status FROM loans WHERE staff_id = ? AND status IN ('pending','active') LIMIT 1").bind(u.id).first();
   if (open) return open.status === 'pending' ? 'You already have a request waiting for a decision.' : 'Pay back your current advance or loan before you ask for another one.';
   return '';
@@ -335,6 +335,7 @@ export async function setLoanPerson(request, env, ctx) {
   const cap = blank(b.cap) ? 0 : nairaToKobo(b.cap, 'Highest limit');
   if (cap && cap < limit) throw bad('The highest the limit can grow to cannot be below the limit itself.');
   const note = str(b.note, { max: 500, name: 'Note' });
+  const message = str(b.message, { max: 1500, name: 'Message' });
   await env.DB.batch([
     env.DB.prepare('UPDATE staff SET loan_eligible = ?, loan_limit_kobo = ?, loan_max_months = ?, loan_cap_kobo = ?, loan_note = ?, loan_late_streak = CASE WHEN ? = 1 AND loan_eligible = 0 THEN 0 ELSE loan_late_streak END WHERE id = ?')
       .bind(eligible, limit, months, cap, note, eligible, id),
@@ -342,8 +343,10 @@ export async function setLoanPerson(request, env, ctx) {
   ]);
   const better = eligible && (!s.loan_eligible || limit > s.loan_limit_kobo || months > s.loan_max_months);
   if (better) {
-    await notify(env, [id], s.loan_eligible ? 'Your borrowing limit was updated' : 'You can now borrow from the company',
-      `You can borrow up to ${await moneyFor(env, id, limit)}${months > 1 ? `, paid back over up to ${months} months` : ', paid back from your next salary'}. There is no interest. Pay back on time and your limit will grow.`, '#/loans');
+    const def = s.loan_eligible
+      ? `Good news! Management has increased your borrowing. You can now borrow up to ${await moneyFor(env, id, limit)}${months > 1 ? `, paid back over up to ${months} months` : ', paid back from your next salary'}. There is no interest. Thank you for your excellent work.`
+      : `Congratulations! Because of your hard work and commitment, Management has opened staff loans for you. You can now borrow up to ${await moneyFor(env, id, limit)}${months > 1 ? `, paid back over up to ${months} months` : ', paid back from your next salary'}, with no interest. Open Advance & loans to apply. Pay back on time and your limit will grow.`;
+    await notify(env, [id], s.loan_eligible ? 'Your borrowing limit has gone up' : 'You are now eligible for a staff loan', message.length >= 10 ? message : def, '#/loans');
   }
   return json({ ok: true });
 }

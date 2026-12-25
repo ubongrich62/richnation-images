@@ -280,19 +280,52 @@ async function loanPeopleView() {
     ], r.items, { empty: 'No staff yet.' }));
 }
 
+// Suggested messages for the staff member when borrowing is opened or their limit goes up (Management can edit them).
+const OPEN_MSGS = [
+  (n, l, m) => `Congratulations, ${n}! Because of your hard work and commitment, Management has opened staff loans for you. You can now borrow up to ${l}, ${m}, with no interest. Open Advance & loans in the portal to apply. Pay back on time and your limit will grow. Thank you for your excellence.`,
+  (n, l, m) => `Dear ${n}, your dedication has not gone unnoticed. You are now eligible for a staff loan of up to ${l}, ${m}. There is no interest. Borrow wisely, pay back on time, and your limit will increase. Keep up the excellent work.`,
+  (n, l, m) => `Good news, ${n}! Management has reviewed your performance and approved you for staff loans. Your limit is ${l}, ${m}, interest-free. You can apply at any time under Advance & loans. We are proud to have you on the team.`,
+];
+const RAISE_MSGS = [
+  (n, l, m) => `Well done, ${n}! Because of your excellent work and your good repayment record, Management has increased your borrowing. You can now borrow up to ${l}, ${m}, with no interest. Thank you, and keep it up.`,
+  (n, l, m) => `Dear ${n}, Management has reviewed your performance and raised your loan limit to ${l}, ${m}. There is no interest. Thank you for your commitment to excellence.`,
+];
+
 function loanPersonModal(x) {
+  const first = x.full_name.split(' ')[0];
+  let pick = 0, edited = false;
+  const msg = h('textarea', { rows: 5, maxlength: 1500 });
+  msg.addEventListener('input', () => { edited = true; });
+  const msgField = h('label', { class: 'field' }, h('span', null, `Message to ${first}`), msg,
+    h('div', { class: 'small muted' }, 'Sent to them when you open borrowing or raise their limit. Edit it as you like.'),
+    h('button', { type: 'button', class: 'btn sm secondary', style: { marginTop: '6px' }, onclick: () => { pick++; edited = false; fill(); } }, icon('bot'), 'Suggest another'));
+  const f = form([
+    { name: 'eligible', label: `${first} can borrow`, type: 'checkbox', value: !!x.loan_eligible },
+    { type: 'row', fields: [
+      { name: 'limit', label: 'Loan limit (₦)', type: 'number', inputmode: 'decimal', value: x.loan_limit_kobo ? x.loan_limit_kobo / 100 : '', help: 'The most they can borrow at one time.' },
+      { name: 'max_months', label: 'Longest repayment time', type: 'select', value: String(x.loan_max_months || 1), options: Array.from({ length: 12 }, (_, i) => [String(i + 1), i === 0 ? '1 month (advances only)' : `${i + 1} months`]) }] },
+    { name: 'cap', label: 'Highest the limit can grow to (₦, optional)', type: 'number', inputmode: 'decimal', value: x.loan_cap_kobo ? x.loan_cap_kobo / 100 : '', help: 'Leave empty for no ceiling.' },
+    { name: 'note', label: 'Private note (staff do not see it)', type: 'textarea', rows: 2, max: 500, value: x.loan_note || '' },
+  ], { submitText: 'Save', onSubmit: async (v) => {
+    const body = { eligible: !!v.eligible, limit: v.limit, max_months: Number(v.max_months), cap: v.cap, note: v.note };
+    if (!msgField.hidden) body.message = msg.value.trim();
+    if (await act(() => put(`/api/admin/loan-people/${x.id}`, body), 'Saved.')) { m.close(); rerender(); }
+  } });
+  const el = (n) => f.querySelector(`[name=${n}]`);
+  // Show the message box only when this save would tell the person good news.
+  function fill() {
+    const on = el('eligible').checked, limit = Math.round(Number(el('limit').value || 0) * 100), months = Number(el('max_months').value);
+    const opening = on && !x.loan_eligible, raising = on && x.loan_eligible && (limit > x.loan_limit_kobo || months > x.loan_max_months);
+    msgField.hidden = !(opening || raising) || limit < 100000;
+    if (msgField.hidden || edited) return;
+    const list = opening ? OPEN_MSGS : RAISE_MSGS;
+    msg.value = list[pick % list.length](first, fmt(limit / 100, 'NGN'), months > 1 ? `paid back over up to ${months} months` : 'paid back from your next salary');
+  }
+  ['eligible', 'limit', 'max_months'].forEach((n) => { el(n).addEventListener('input', fill); el(n).addEventListener('change', fill); });
+  f.querySelector('button[type=submit]').parentElement.before(msgField);
+  fill();
   const m = modal(`Borrowing for ${x.full_name}`, h('div', null,
-    h('p', { class: 'small muted' }, `Record: ${x.loan_on_time} loan${x.loan_on_time === 1 ? '' : 's'} paid on time, ${x.loan_late} late.`),
-    form([
-      { name: 'eligible', label: `${x.full_name.split(' ')[0]} can borrow`, type: 'checkbox', value: !!x.loan_eligible },
-      { type: 'row', fields: [
-        { name: 'limit', label: 'Loan limit (₦)', type: 'number', inputmode: 'decimal', value: x.loan_limit_kobo ? x.loan_limit_kobo / 100 : '', help: 'The most they can borrow at one time.' },
-        { name: 'max_months', label: 'Longest repayment time', type: 'select', value: String(x.loan_max_months || 1), options: Array.from({ length: 12 }, (_, i) => [String(i + 1), i === 0 ? '1 month (advances only)' : `${i + 1} months`]) }] },
-      { name: 'cap', label: 'Highest the limit can grow to (₦, optional)', type: 'number', inputmode: 'decimal', value: x.loan_cap_kobo ? x.loan_cap_kobo / 100 : '', help: 'Leave empty for no ceiling.' },
-      { name: 'note', label: 'Private note (staff do not see it)', type: 'textarea', rows: 2, max: 500, value: x.loan_note || '' },
-    ], { submitText: 'Save', onSubmit: async (v) => {
-      if (await act(() => put(`/api/admin/loan-people/${x.id}`, { eligible: !!v.eligible, limit: v.limit, max_months: Number(v.max_months), cap: v.cap, note: v.note }), 'Saved.')) { m.close(); rerender(); }
-    } })));
+    h('p', { class: 'small muted' }, `Record: ${x.loan_on_time} loan${x.loan_on_time === 1 ? '' : 's'} paid on time, ${x.loan_late} late.`), f));
 }
 
 // ======================= Management: expenses =======================

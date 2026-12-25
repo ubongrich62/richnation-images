@@ -139,7 +139,7 @@ label.field > span { display: block; font-weight: 600; font-size: 0.88rem; margi
 label.field > small { display: block; color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
 input, select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
-textarea { min-height: 100px; resize: vertical; }
+textarea { min-height: 100px; resize: none !important; }
 input[type='checkbox'] { width: auto; }
 .check { display: flex; align-items: flex-start; gap: 10px; font-weight: 500; cursor: pointer; }
 .check input { margin-top: 4px; }
