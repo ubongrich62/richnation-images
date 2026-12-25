@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.25.3",
+    "v": "2026.12.25.4",
     "notes": [
-      "Community: Volunteers is now a private room. Apply with a short form, or join with an invite link from the team.",
-      "Fixed the room list and profile bar being cut off."
+      "Community: polls, programme cards (Going / Maybe / Can't come) and a new Men's Outreach room.",
+      "Volunteers: a safer application with WhatsApp, date of birth, emergency contact, a face photo and an ID card."
     ]
   },
   "admin": {
-    "v": "2026.12.25.3",
+    "v": "2026.12.25.4",
     "notes": [
-      "Community: read volunteer applications, make invite links, private rooms with the member number shown or hidden."
+      "Community: volunteer ID check (owner and admin only, logged), men-only rooms, polls with names, flyer QR codes."
     ]
   }
 }

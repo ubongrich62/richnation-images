@@ -2484,6 +2484,7 @@ export default {
   async scheduled(event, env, ctx) {
     // book emails that could not be sent go first, so they are not crowded out by email updates
     ctx.waitUntil(mailRetryRun(env).catch((e) => console.error('mail retry run', e.message)).then(() => NEWS.pump(env, 5)).catch((e) => console.error('news pump', e.message)));
+    ctx.waitUntil(COMMUNITY.sweep(env));
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
