@@ -1,3 +1,4 @@
+import { runAI } from './assistant.js';
 // Writing suggestions for management: job descriptions from a job title, and drafts / ideas for
 // messages, instructions and announcements. Uses Workers AI when available, otherwise built-in templates.
 import { json, readJson, str, oneOf, forbidden, can, getSettings } from '../lib.js';
@@ -66,13 +67,7 @@ const IDEAS = {
 
 async function ai(env, system, user, maxTokens = 500) {
   if (!env.AI) return null;
-  try {
-    const out = await env.AI.run(env.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct', { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens });
-    return (out?.response || '').trim() || null;
-  } catch (e) {
-    console.log('suggest AI error', e?.message);
-    return null;
-  }
+  return runAI(env, [{ role: 'system', content: system }, { role: 'user', content: user }], maxTokens);
 }
 
 export async function suggest(request, env, ctx) {

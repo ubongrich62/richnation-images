@@ -106,6 +106,7 @@ function faqAnswer(message) {
     const score = f.k.reduce((s, k) => s + (m.includes(k) ? k.length : 0), 0);
     if (score > bestScore) { best = f; bestScore = score; }
   }
+  if (best && bestScore < 4) best = null;
   return best ? best.a : 'I am not sure about that. You can open a Support ticket and HR or management will help you. Try asking about reports, wallet, withdrawals, leave, strikes, rules or chat.';
 }
 
@@ -136,6 +137,63 @@ Latest messages from management (also sent by email when management chose email)
 ${inboxText}`;
 }
 
+// ---------- built-in answers (used when the AI writer cannot answer) ----------
+const first = (n) => String(n || '').split(' ')[0] || 'there';
+async function planMyDay(env, u) {
+  const today = lagosToday();
+  const [att, daily, todo, kpis] = await Promise.all([
+    env.DB.prepare('SELECT clock_in FROM attendance WHERE staff_id = ? AND day = ?').bind(u.id, today).first(),
+    env.DB.prepare("SELECT status FROM reports WHERE staff_id = ? AND type = 'daily' AND period = ? AND status != 'rejected'").bind(u.id, today).first(),
+    env.DB.prepare(`SELECT d.title, d.due_date FROM directive_recipients r JOIN directives d ON d.id = r.directive_id
+      WHERE r.staff_id = ? AND d.kind = 'instruction' AND r.done_at IS NULL ORDER BY d.due_date IS NULL, d.due_date, d.id DESC LIMIT 3`).bind(u.id).all(),
+    env.DB.prepare("SELECT title, target, actual, unit FROM kpis WHERE staff_id = ? AND month = ? AND status = 'open' LIMIT 3").bind(u.id, today.slice(0, 7)).all(),
+  ]);
+  const steps = [];
+  steps.push(att?.clock_in ? 'You have clocked in. Well done.' : 'Clock in first (Attendance on your dashboard).');
+  steps.push('Take 5 minutes to pray and commit your day to God. Read today’s Daily Word on your dashboard.');
+  if (todo.results.length) steps.push('Finish the instructions from management first: ' + todo.results.map((t) => `“${t.title}”${t.due_date ? ` (due ${t.due_date})` : ''}`).join(', ') + '.');
+  if (kpis.results.length) steps.push('Work on your targets for this month: ' + kpis.results.map((k) => `${k.title} (${k.actual ?? 0} of ${k.target}${k.unit ? ' ' + k.unit : ''})`).join(', ') + '.');
+  steps.push(`Write down your 3 most important tasks for today as ${u.position_title || 'a member of the team'}, and do the hardest one first, before noon.`);
+  steps.push('Work in focused blocks of about 90 minutes, with a short break in between. Keep your phone away while you focus.');
+  steps.push('Reply to customers and colleagues quickly and politely. Ask for help early if you are stuck.');
+  steps.push(daily ? 'Your daily report for today is already in. Thank you.' : 'Before you close, submit your daily report: what you did, your results, any challenge, and your plan for tomorrow.');
+  return `Here is a simple plan for your day, ${first(u.full_name)}:\n\n` + steps.map((x, i) => `${i + 1}. ${x}`).join('\n');
+}
+function improveWork(u) {
+  return `Good question, ${first(u.full_name)}! Here are practical ways to grow in your work${u.position_title ? ' as ' + u.position_title : ''}:\n\n` + [
+    'Know your targets: check your KPIs and job description, and ask your manager what “excellent” looks like.',
+    'Plan every morning: list your 3 most important tasks and do them first.',
+    'Do every task with excellence, as if for God (Colossians 3:23). Check your work before you send it.',
+    'Write clear daily reports with results (numbers), not only activities.',
+    'Learn one new skill each week: watch a short training, read, or learn from a colleague.',
+    'Take good care of customers: be polite, quick and follow up until the problem is solved.',
+    'Be on time, keep your promises and communicate early when something goes wrong.',
+    'Ask for feedback from your manager every month and act on it.',
+  ].map((x, i) => `${i + 1}. ${x}`).join('\n');
+}
+function builtin(message, u) {
+  if (/plan (my|the|today|for)|my day|plan.*day|schedule my|to-?do/i.test(message)) return 'plan';
+  if (/improve|better at|grow|productiv|perform better|tips?/i.test(message)) return 'improve';
+  return null;
+}
+const MODELS = ['@cf/meta/llama-3.1-8b-instruct', '@cf/meta/llama-3.1-8b-instruct-fast', '@cf/meta/llama-3.2-3b-instruct', '@cf/mistral/mistral-7b-instruct-v0.2'];
+// Runs the AI writer, trying back-up models in turn. Records the last error (no personal data) so it can be checked.
+export async function runAI(env, messages, max_tokens) {
+  const models = [...new Set([env.AI_MODEL, ...MODELS].filter(Boolean))];
+  let lastErr = '';
+  for (const model of models) {
+    try {
+      const out = await env.AI.run(model, { messages, max_tokens });
+      const text = String(out?.response ?? out?.result?.response ?? '').trim();
+      if (text) return text;
+      lastErr = `${model}: empty reply`;
+    } catch (e) { lastErr = `${model}: ${String(e?.message || e).slice(0, 200)}`; }
+  }
+  try { await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('ai_last_error', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(`${new Date().toISOString()} ${lastErr}`).run(); } catch {}
+  console.log('AI error', lastErr);
+  return null;
+}
+
 export async function assistant(request, env, ctx) {
   const b = await readJson(request, 30_000);
   const mode = b.mode === 'draft' ? 'draft' : 'chat';
@@ -158,9 +216,15 @@ export async function assistant(request, env, ctx) {
     ).bind(ctx.user.id).first();
     return json({ reply: withFollowUp(r ? `Your latest ${r.kind} is from ${r.author}: "${r.title}". ${r.body.slice(0, 400)} You can see all of them under Inbox.` : 'You have no messages from management yet. They will appear under Inbox, and as a notification.'), source: 'inbox' });
   }
+  const fallback = async () => {
+    const kind = builtin(message, ctx.user);
+    if (kind === 'plan') return json({ reply: withFollowUp(await planMyDay(env, ctx.user)), source: 'builtin' });
+    if (kind === 'improve') return json({ reply: withFollowUp(improveWork(ctx.user)), source: 'builtin' });
+    return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
+  };
   if (!env.AI) {
     if (mode === 'draft') throw bad('The AI writing helper is not switched on yet. Use the report template instead.');
-    return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
+    return fallback();
   }
 
   const recent = mode === 'chat' ? history.filter((h) => h.role === 'user').slice(-2).map((h) => String(h.content || '')).join(' ') : '';
@@ -193,14 +257,8 @@ ${snapshot}`;
   }
   messages.push({ role: 'user', content: mode === 'draft' ? `Report type: ${str(b.report_type, { max: 20 }) || 'daily'}\nMy notes:\n${message}` : message });
 
-  try {
-    const out = await env.AI.run(env.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct', { messages, max_tokens: mode === 'draft' ? 700 : 400 });
-    const reply = (out?.response || '').trim();
-    if (!reply) throw new Error('empty');
-    return json({ reply: mode === 'chat' ? withFollowUp(reply) : reply, source: 'ai' });
-  } catch (e) {
-    console.log('AI error', e?.message);
-    if (mode === 'draft') throw new HttpError(503, 'The writing helper is busy. Please try again in a minute.', 'ai_unavailable');
-    return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
-  }
+  const reply = await runAI(env, messages, mode === 'draft' ? 700 : 400);
+  if (reply) return json({ reply: mode === 'chat' ? withFollowUp(reply) : reply, source: 'ai' });
+  if (mode === 'draft') throw new HttpError(503, 'The writing helper is busy. Please try again in a minute.', 'ai_unavailable');
+  return fallback();
 }

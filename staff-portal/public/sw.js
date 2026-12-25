@@ -2,7 +2,7 @@
 // - Lets the portal be installed as an app and open quickly (the app shell is kept for offline use).
 // - Shows phone / computer notifications even when the app is closed.
 // Portal data (/api/...) is never stored here.
-const CACHE = 'rng-shell-v36';
+const CACHE = 'rng-shell-v37';
 const SHELL = ['/', '/manage/', '/css/app.css', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/icons.js', '/js/config.js', '/js/theme.js', '/js/look.js', '/js/money.js', '/js/update.js', '/img/logo-full.webp', '/img/icon-192.png?v=2'];
 
 self.addEventListener('install', (e) => {

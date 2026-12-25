@@ -12,6 +12,7 @@ import { DEFAULTS, KINDS, GNB_NOTICE } from '../word-content.js';
 import { postToGeneral } from './comms.js';
 import { pushLive } from '../lib.js';
 import { sendPushEach } from '../push.js';
+import { runAI } from './assistant.js';
 
 const MANAGERS = ['super_admin', 'admin', 'hr'];
 const BROADCAST = ['daily', 'monday', 'wednesday', 'friday', 'saturday', 'sunday', 'christmas', 'newyear_eve', 'newyear', 'good_friday', 'easter', 'workers_day', 'independence'];
@@ -173,16 +174,24 @@ async function aiWrite(env, kind, company) {
   const verse = await env.DB.prepare("SELECT ref, verse FROM word_items WHERE ref != '' AND verse != '' AND status = 'active' AND kind IN ('daily', ?) ORDER BY RANDOM() LIMIT 1").bind(kind).first();
   if (!verse) return null;
   const what = { daily: 'a one- or two-sentence morning encouragement for work', monday: 'a Monday "happy new week" message with a short prayer committing the week to God', wednesday: 'a Wednesday midweek reminder about prayer life and fasting', friday: 'a Friday evening weekend greeting thanking God for the week', saturday: 'a Saturday evening reminder about church tomorrow: the meaning of Sunday and how to behave in God’s house (punctual, decent dress, phone silent, attentive, worship, give cheerfully, greet others)', sunday: 'a Sunday morning greeting encouraging worship' }[kind];
-  const system = `You write short, warm, inspiring Christian messages for staff of ${company}, a Nigerian company built on faith in God. Use simple, clear English. Never quote or invent Bible verses yourself: a verse is added separately. Never mention money, politics or other religions negatively. Use {name} for the staff member's first name. Reply ONLY with JSON: {"title": "...", "body": "..."}. Title at most 60 characters, may end with one emoji. Body at most 600 characters.`;
-  try {
-    const out = await env.AI.run(env.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct', { messages: [{ role: 'system', content: system }, { role: 'user', content: `Write ${what}. It goes with this verse: ${verse.ref} — "${verse.verse}"` }], max_tokens: 400 });
-    const m = String(out?.response || '').match(/\{[\s\S]*\}/);
-    if (!m) return null;
-    const j = JSON.parse(m[0]);
-    const title = String(j.title || '').trim().slice(0, 80), body = String(j.body || '').trim().slice(0, 900);
-    if (title.length < 4 || body.length < 20 || /https?:|www\.|<|>/i.test(title + body)) return null;
-    return { title, body, ref: verse.ref, verse: verse.verse };
-  } catch (e) { console.log('word AI', e?.message); return null; }
+  const system = `You write short, warm, inspiring Christian messages for staff of ${company}, a Nigerian company built on faith in God. Use simple, clear English. Never quote or invent Bible verses yourself: a verse is added separately. Never mention money or politics. Use {name} for the staff member's first name.
+Reply in exactly this format and nothing else:
+TITLE: (at most 60 characters, may end with one emoji)
+MESSAGE: (2 to 5 short sentences)`;
+  const out = await runAI(env, [{ role: 'system', content: system }, { role: 'user', content: `Write ${what}. It goes with this verse: ${verse.ref} — "${verse.verse}"` }], 400);
+  if (!out) return null;
+  // Read the reply loosely: the small AI model does not always keep to the format.
+  const clean = out.replace(/\*\*/g, '').replace(/\r/g, '');
+  let title = (clean.match(/TITLE:\s*(.+)/i) || [])[1] || '';
+  let body = (clean.match(/MESSAGE:\s*([\s\S]+)/i) || [])[1] || '';
+  if (!title || !body) {
+    const lines = clean.split('\n').map((x) => x.trim()).filter(Boolean);
+    title = title || lines[0] || ''; body = body || lines.slice(1).join('\n');
+  }
+  title = title.replace(/^["“]|["”]$/g, '').trim().slice(0, 80);
+  body = body.replace(/^["“]|["”]$/g, '').trim().slice(0, 900);
+  if (title.length < 4 || body.length < 20 || /https?:|www\.|<|>/i.test(title + body)) return null;
+  return { title, body, ref: verse.ref, verse: verse.verse };
 }
 async function saveSuggestion(env, kind, s) {
   const r = await env.DB.prepare("INSERT INTO word_items (kind, ref, verse, title, body, status, source) VALUES (?,?,?,?,?, 'suggested', 'ai')").bind(kind, s.ref, s.verse, s.title, s.body).run();
@@ -326,7 +335,11 @@ export async function suggestNow(request, env, ctx) {
   const kind = oneOf(b.kind, AI_KINDS, 'Type');
   if (!env.AI) throw bad('The AI writer is not available right now. You can still write a message yourself.');
   const s = await aiWrite(env, kind, await companyName(env));
-  if (!s) throw bad('The AI writer could not write a good message just now. Please try again.');
+  if (!s) {
+    const err = await env.DB.prepare("SELECT value FROM settings WHERE key = 'ai_last_error'").first();
+    const recent = err && Date.now() - Date.parse(err.value.slice(0, 24)) < 60_000;
+    throw bad(recent ? `The AI service did not answer (${err.value.slice(25, 200)}). You can write a message yourself with “Add message”.` : 'The AI wrote something unclear. Please press the button again.');
+  }
   const id = await saveSuggestion(env, kind, s);
   return json({ ok: true, id, ...s });
 }

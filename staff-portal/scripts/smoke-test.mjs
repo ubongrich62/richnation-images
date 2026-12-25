@@ -522,6 +522,8 @@ r = await call(A, 'POST', '/api/suggestions', { category: 'Suggestion', body: 'P
 r = await call(O, 'GET', '/api/admin/suggestions'); ok(r.j.items.length && !('staff_id' in r.j.items[0]), 'suggestion stores no sender');
 r = await call(A, 'POST', '/api/feedback', { topic: 'portal', rating: 5, body: 'Easy to use portal.' }); ok(r.s === 200, 'review left');
 r = await call(A, 'POST', '/api/assistant', { message: 'How do I withdraw money?' }); ok(r.s === 200 && (r.j.reply || r.j.answer), 'assistant answers (FAQ): ' + String(r.j?.reply || r.j?.answer || JSON.stringify(r.j)).slice(0, 80));
+r = await call(A, 'POST', '/api/assistant', { message: 'Help me plan my day' }); ok(r.s === 200 && /plan for your day, Ada/.test(r.j.reply) && /daily report/.test(r.j.reply) && !/Support › New ticket/.test(r.j.reply), 'the assistant plans the day from her own tasks', r.j.reply?.slice(0, 120));
+r = await call(A, 'POST', '/api/assistant', { message: 'How can I improve my work?' }); ok(r.s === 200 && /grow in your work/.test(r.j.reply), 'the assistant gives tips to improve work', r.j.reply?.slice(0, 120));
 
 console.log('Files');
 const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
