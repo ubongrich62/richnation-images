@@ -10,7 +10,7 @@
   "admin": {
     "v": "2026.12.25.5",
     "notes": [
-      "Community: only the owner and admins can pause a member now."
+      "Community: the Pause option has been removed. Nobody can be paused."
     ]
   }
 }
