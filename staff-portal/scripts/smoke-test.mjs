@@ -1410,5 +1410,42 @@ fake.close();
   x = await call(O, 'POST', '/api/admin/messages', { kind: 'message', title: 'Long welcome', body: long, audience: 'staff', staff_ids: [3], delivery: 'portal' }); ok(x.s === 200, 'a long message (10,000 characters) is sent whole', JSON.stringify(x.j));
   const lid = x.j.id; x = await call(O, 'GET', `/api/admin/messages/${lid}`); const got = x.j.item || x.j.directive || x.j; ok(got && got.body === long.trim(), 'nothing is cut off', String(got?.body?.length) + ' vs ' + long.trim().length); }
 }
+{ let x;
+  // ---- Did you know? & fun cards ----
+  x = await call(O, 'GET', '/api/admin/fun'); ok(x.s === 200 && x.j.cards.length >= 100 && x.j.cards.every((c) => c.status === 'ready'), 'about 100 ready-made fun cards are in the library', x.j.cards?.length);
+  ok(['company', 'joke', 'curiosity'].every((k) => x.j.cards.some((c) => c.kind === k)), 'there are company facts, jokes and curiosity cards', '');
+  x = await call(F, 'GET', '/api/admin/fun'); ok(x.s === 403, 'Finance does not manage fun cards', x.s);
+  x = await call(O, 'POST', '/api/admin/fun/cards', { kind: 'joke', question: 'Hi', answer: 'x' }); ok(x.s === 400, 'a too-short question is refused', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/fun/cards', { kind: 'company', question: 'Did you know you can test notifications?', answer: 'Yes, in Settings.', link: 'https://evil.example' }); ok(x.s === 400, 'only portal pages can be linked', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/fun/cards', { kind: 'joke', topic: 'Office', emoji: '🖨️', style: 'green', question: 'Why did the printer stay calm?', answer: 'It knew how to handle pressure! 😄' }); const fc = x.j.id; ok(x.s === 200 && fc, 'Management add their own card', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/fun'); const before = x.j.unseen; ok(x.s === 200, 'staff can open the fun feed', x.s);
+  x = await call(O, 'POST', `/api/admin/fun/cards/${fc}/send`, {}); const sid = x.j.send_id; ok(x.s === 200 && x.j.recipients >= 2, 'a card is sent to everyone now', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => n.title === '😂 Joke time!' && /printer/.test(n.body) && !/pressure/.test(n.body)), 'staff get a notification that keeps the answer hidden', '');
+  x = await call(F, 'GET', '/api/fun'); const top = x.j.items[0];
+  ok(top.send_id === sid && top.style === 'green' && top.is_new && x.j.unseen === before + 1, 'the card is first in the feed and counted as new', JSON.stringify({ unseen: x.j.unseen, before, top }));
+  x = await call(F, 'POST', `/api/fun/${sid}/react`, { emoji: '😂' }); ok(x.s === 200 && x.j.mine === '😂' && x.j.counts['😂'] === 1, 'staff react with an emoji', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/fun/${sid}/react`, { emoji: '😂' }); ok(x.j.counts['😂'] === 2, 'reactions are counted', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/fun/${sid}/react`, { emoji: '❤️' }); ok(x.j.mine === '❤️' && x.j.counts['😂'] === 1 && x.j.counts['❤️'] === 1, 'changing a reaction moves it', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/fun/${sid}/react`, { emoji: '❤️' }); ok(x.j.mine === null && !x.j.counts['❤️'], 'the same emoji again takes it back', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/fun/${sid}/react`, { emoji: '💩' }); ok(x.s === 400, 'only the five reactions are allowed', x.s);
+  x = await call(F, 'GET', '/api/fun?seen=1'); ok(x.j.unseen === 0, 'opening the page marks the cards as seen', x.j.unseen);
+  x = await call(F, 'GET', '/api/fun'); ok(x.j.unseen === 0 && !x.j.items[0].is_new, 'and they stay seen', x.j.unseen);
+  x = await call(O, 'GET', '/api/admin/fun'); ok(x.j.log.some((l) => l.id === sid && l.reactions === 1 && /😂 1/.test(l.breakdown)), 'Management see the reactions', JSON.stringify(x.j.log[0]));
+  // The 12 noon job: a joke on Friday, nothing at the weekend, and only once a day.
+  const dayOf = (want) => { const d = new Date(); while (d.getUTCDay() !== want) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+  x = await call(O, 'POST', '/api/admin/fun/run', { date: dayOf(5) }); ok(x.s === 200 && x.j.sent && x.j.sent.recipients >= 2, 'the Friday noon card goes out', JSON.stringify(x.j));
+  const friCard = x.j.sent?.card_id;
+  x = await call(O, 'GET', '/api/admin/fun'); ok(x.j.cards.find((c) => c.id === friCard)?.kind === 'joke', 'Friday’s card is a joke', x.j.cards.find((c) => c.id === friCard)?.kind);
+  x = await call(O, 'POST', '/api/admin/fun/run', { date: dayOf(5) }); ok(x.j.sent === null, 'it is sent only once that day', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/fun/run', { date: dayOf(6) }); ok(x.j.sent === null, 'nothing is sent on Saturday', JSON.stringify(x.j));
+  x = await call(M, 'POST', '/api/admin/fun/run', {}); ok(x.s === 403, 'only the Owner runs the job by hand', x.s);
+  x = await call(O, 'PUT', '/api/admin/fun/settings', { auto: false }); ok(x.s === 200 && x.j.settings.auto === false, 'automatic cards can be switched off', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/fun/run', { date: dayOf(2) }); ok(x.j.sent === null, 'then nothing goes out automatically', JSON.stringify(x.j));
+  await call(O, 'PUT', '/api/admin/fun/settings', { auto: true });
+  x = await call(O, 'PUT', `/api/admin/fun/cards/${fc}`, { status: 'off' }); ok(x.s === 200, 'a card can be switched off', x.s);
+  x = await call(O, 'DELETE', `/api/admin/fun/cards/${fc}`); ok(x.s === 200, 'a card can be deleted', x.s);
+  x = await call(F, 'GET', '/api/fun'); ok(!x.j.items.some((i) => i.send_id === sid), 'a deleted card leaves the feed', '');
+  x = await call(A, 'GET', '/api/admin/fun'); ok(x.s === 403 || x.s === 401, 'staff cannot manage fun cards', x.s);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

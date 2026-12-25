@@ -14,6 +14,7 @@ import { payslipsPage, idCardPage, celebrationsBlock } from './pages-extra.js';
 import { loansPage, expensesPage, trainingList, trainingView, kpisPage, trainingReminder } from './pages-stage3.js';
 import { stage4Dashboard, rotaPage, itemsPage, awardsPage, suggestionPage, surveysPage, surveyView } from './pages-stage4.js';
 import { bankFormModal } from './bankform.js';
+import { funBlock } from './pages-fun.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
 const go = (hash) => (location.hash = hash);
@@ -206,7 +207,7 @@ const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st',
 
 async function dashboard() {
   const u = user();
-  const [d, gu, party, learn, extras] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), trainingReminder(), stage4Dashboard(), refreshFx()]);
+  const [d, gu, party, learn, extras, fun] = await Promise.all([get('/api/dashboard'), u.role === 'super_admin' ? null : get('/api/me/guarantors').catch(() => null), celebrationsBlock(), trainingReminder(), stage4Dashboard(), funBlock(), refreshFx()]);
   const reportBox = {
     missing: ['warn', 'You have not submitted today’s daily report yet. It is due by 11:59 pm.', 'Write today’s report', '#/reports/new?type=daily'],
     draft: ['warn', 'Your daily report is still a draft. Remember to submit it.', 'Open my reports', '#/reports'],
@@ -224,6 +225,7 @@ async function dashboard() {
       clockWrap),
     d.status === 'restricted' ? h('div', { class: 'alert danger' }, h('strong', null, 'Your account is restricted. '), 'You have reached 3 strikes and management has taken over your case. Your wallet is frozen until a decision is made.') : null,
     party,
+    fun,
     extras,
     learn,
     guarantorBox(gu),

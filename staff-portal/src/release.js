@@ -6,11 +6,10 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-22',
+  id: '2026-12-25',
   notes: [
-    'Your Wallet and Salary account are now shown separately.',
-    'Before you confirm a withdrawal, you see exactly how much reaches your bank.',
-    'Notifications are more reliable on phones with more than one RichNation app.',
+    'New: “Did you know?” cards with fun facts, jokes and curious questions. Tap to see the answer and react!',
+    'Look for the orange “?” bubble on your dashboard when new cards arrive.',
   ],
 };
 

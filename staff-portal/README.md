@@ -308,3 +308,13 @@ This starts a **fresh local copy** (nothing touches the live site), then runs ov
 - Rules: **Management → Discipline → Rulebook**.
 - Company handbook: **Management → Policy & acceptance → Publish new version**. Every staff member must accept the new version before continuing.
 - Assistant answers: `src/handlers/assistant.js` (the `FAQ` list). Update it whenever a feature changes.
+
+
+## Did you know? & Fun cards
+
+Management (Owner, Admin, HR) send cards that make staff smile and show them what the portal can do: true facts about RichNation and the portal, clean jokes and curiosity questions (world facts, leadership, business, love & life). About 100 ready-made cards are included.
+
+- **Staff** get a notification (the answer stays hidden), see the newest card on the dashboard with an orange “?” bubble counting new cards, tap to reveal the answer and react with 😂 ❤️ 🤯 👍 🙏. *Did you know?* in the menu lists every card.
+- **Management → Did You Know? & Fun cards**: Library (send now, edit, switch off, delete), New card (type, topic, emoji or sticker, colour, question, answer and, for company facts, a “Show me how” page, with a live preview), Write with AI, Suggested by AI, Schedule, and Sent & reactions.
+- **Schedule** (12 noon Nigeria time, cron `0 11 * * *`): Monday and Wednesday a company fact, Tuesday and Thursday a curiosity question, Friday a joke. The card sent least often goes next. Every Monday the AI writes 3 suggestions; none is sent until Management approve it. AI company cards only reword the true facts in `src/fun-content.js`.
+- Company facts must be true for every staff member: no amounts or per-person limits. Jokes avoid tribe, religion, politics, gender and looks.

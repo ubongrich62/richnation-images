@@ -7,6 +7,7 @@ import { monthlySummaryCron } from './handlers/summary.js';
 import { celebrationEmails } from './handlers/celebrations.js';
 import { loanRepaymentsCron } from './handlers/loans.js';
 import { morningJob, eveningJob } from './handlers/word.js';
+import { funJob } from './handlers/fun.js';
 
 const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
@@ -20,6 +21,11 @@ export async function runScheduled(event, env) {
   // 6 am Nigeria time: Daily Word, birthdays and work milestones.
   if (event.cron === '0 5 * * *' || hour === 6) {
     await morningJob(env).catch((e) => console.log('daily word morning failed', e?.message));
+    return;
+  }
+  // 12 noon Nigeria time: the "Did you know?" or fun card of the day.
+  if (event.cron === '0 11 * * *' || hour === 12) {
+    await funJob(env).catch((e) => console.log('fun card failed', e?.message));
     return;
   }
   if (event.cron === '0 1 * * *' || hour === 2) {

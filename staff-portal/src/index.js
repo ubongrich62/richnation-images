@@ -14,6 +14,7 @@ import * as chatmonitor from './handlers/chatmonitor.js';
 import * as designs from './handlers/designs.js';
 import * as removemoney from './handlers/removemoney.js';
 import * as word from './handlers/word.js';
+import * as fun from './handlers/fun.js';
 import * as reports from './handlers/reports.js';
 import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
@@ -236,6 +237,16 @@ const R = [
   ['POST', '/api/admin/word/send', word.sendNow],
   ['POST', '/api/admin/word/suggest', word.suggestNow],
   ['POST', '/api/admin/word/run', word.runNowRoute],
+  ['GET', '/api/fun', fun.feed],
+  ['POST', '/api/fun/:id/react', fun.react],
+  ['GET', '/api/admin/fun', fun.adminOverview],
+  ['POST', '/api/admin/fun/cards', fun.addCard],
+  ['PUT', '/api/admin/fun/cards/:id', fun.updateCard],
+  ['DELETE', '/api/admin/fun/cards/:id', fun.deleteCard],
+  ['POST', '/api/admin/fun/cards/:id/send', fun.sendNow],
+  ['PUT', '/api/admin/fun/settings', fun.saveSettings],
+  ['POST', '/api/admin/fun/suggest', fun.suggestNow],
+  ['POST', '/api/admin/fun/run', fun.runNowRoute],
   ['GET', '/api/admin/staff/:id/money', removemoney.moneySummary],
   ['POST', '/api/admin/staff/:id/remove-money', removemoney.removeMoney],
   ['GET', '/api/designs', designs.myDesigns],
