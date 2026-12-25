@@ -29,7 +29,7 @@ async function inboxPage({ params, query }) {
       h('span', { class: 'inbox-main' },
         h('strong', null, m.title),
         h('span', { class: 'small muted' }, `${m.kind === 'instruction' ? 'Instruction' : 'Message'} from ${m.author} · ${timeAgo(m.created_at)}${m.due_date ? ' · due ' + fmtDate(m.due_date) : ''}`),
-        h('span', { class: 'small preview' }, m.body.slice(0, 140))),
+        h('span', { class: 'small preview' }, m.body.replace(/\*\*/g, '').slice(0, 140))),
       statusPill(m))))
       : h('div', { class: 'card empty' }, tab === 'todo' ? 'Nothing to do. Well done!' : 'No messages from management yet.'));
 }
@@ -50,7 +50,7 @@ async function inboxItem(id) {
           h('div', { class: 'small muted' }, `${m.author}${m.author_title ? ', ' + m.author_title : ''} · ${fmtDate(m.created_at, true)}`)),
         h('div', { class: 'spacer' }), statusPill(m)),
       m.due_date ? h('div', { class: 'alert ' + (overdue ? 'danger' : 'warn') }, icon('calendar'), ` Due by ${fmtDate(m.due_date)}${overdue ? ' (overdue)' : ''}`) : null,
-      h('div', { class: 'letter-body' }, m.body),
+      h('div', { class: 'letter-body' }, richText(m.body)),
       m.kind === 'instruction'
         ? (m.done_at
           ? h('div', { class: 'alert success' }, icon('check'), ` You marked this as done on ${fmtDate(m.done_at, true)}.`, m.note ? h('div', { class: 'small' }, 'Your note: ' + m.note) : null)
@@ -86,7 +86,7 @@ export async function inboxPopup() {
     h('div', { class: 'letter-head' }, h('span', { class: 'inbox-ico ' + first.kind }, icon(first.kind === 'instruction' ? 'tasks' : 'envelope')),
       h('div', null, h('div', { class: 'kicker' }, first.kind === 'instruction' ? 'Instruction' : 'Message'), h('strong', null, first.title),
         h('div', { class: 'small muted' }, `${first.author} · ${timeAgo(first.created_at)}`))),
-    h('p', { class: 'preview' }, first.body.length > 280 ? first.body.slice(0, 280) + '…' : first.body),
+    h('p', { class: 'preview' }, (first.body.length > 280 ? first.body.slice(0, 280) + '…' : first.body).replace(/\*\*/g, '')),
     h('div', { class: 'actions', style: { justifyContent: 'flex-end' } },
       items.length > 1 ? h('button', { class: 'btn secondary', onclick: () => { md.close(); go('#/inbox'); } }, 'See all') : null,
       h('button', { class: 'btn', onclick: () => { md.close(); go('#/inbox/' + first.id); } }, 'Open', icon('next')))),
@@ -189,7 +189,7 @@ async function messageDetail(id) {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Read'), h('div', { class: 'value' }, read)),
       d.kind === 'instruction' ? h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Done'), h('div', { class: 'value' }, done), h('div', { class: 'sub' }, d.due_date ? 'Due ' + fmtDate(d.due_date) : 'No due date')) : null,
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Emails sent'), h('div', { class: 'value' }, d.delivery === 'portal' ? '—' : d.emailed))),
-    h('div', { class: 'card letter' }, h('div', { class: 'small muted' }, `${d.kind === 'instruction' ? 'Instruction' : 'Message'} · ${DELIVERY[d.delivery]} · sent by ${d.author}, ${fmtDate(d.created_at, true)}`), h('div', { class: 'letter-body' }, d.body)),
+    h('div', { class: 'card letter' }, h('div', { class: 'small muted' }, `${d.kind === 'instruction' ? 'Instruction' : 'Message'} · ${DELIVERY[d.delivery]} · sent by ${d.author}, ${fmtDate(d.created_at, true)}`), h('div', { class: 'letter-body' }, richText(d.body))),
     table([
       { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, `${x.staff_no}${x.position_title ? ' · ' + x.position_title : ''}`)) },
       { label: 'Read', render: (x) => (x.read_at ? fmtDate(x.read_at, true) : pill('pending', 'Not yet')) },
@@ -197,12 +197,20 @@ async function messageDetail(id) {
     ].filter(Boolean), r.recipients));
 }
 
+// Shows **text** as bold (without the stars), for messages pasted from documents.
+function richText(t) {
+  return String(t || '').split(/\*\*([^*\n][^*]*?)\*\*/g).map((part, i) => (i % 2 ? h('strong', null, part) : part.replace(/\*\*/g, '')));
+}
+
 async function composePage() {
   const [d, all, cfg] = await Promise.all([get('/api/departments'), get('/api/admin/staff?q=&status='), get('/api/push/config')]);
   const dir = { items: all.items.filter((s) => ['active', 'restricted', 'invited'].includes(s.status) && s.id !== state.me.user.id) };
   let kind = 'message';
   const title = h('input', { maxlength: 150, required: true, placeholder: 'e.g. Team meeting on Friday' });
-  const body = h('textarea', { rows: 9, maxlength: 5000, required: true, placeholder: 'Write your message. Be clear about what you want staff to do.' });
+  const body = h('textarea', { rows: 14, maxlength: 20000, required: true, class: 'grow-box', placeholder: 'Write your message. Be clear about what you want staff to do.' });
+  const counter = h('div', { class: 'small muted', style: { textAlign: 'right' } }, '0 / 20,000');
+  const grow = () => { body.style.height = 'auto'; body.style.height = Math.min(body.scrollHeight + 4, window.innerHeight * 0.7) + 'px'; counter.textContent = `${body.value.length.toLocaleString('en-GB')} / 20,000`; };
+  body.addEventListener('input', grow);
   const due = h('input', { type: 'date' });
   const dueField = h('label', { class: 'field hidden' }, h('span', null, 'Due date (optional)'), due);
   const kindSwitch = h('div', { class: 'seg' },
@@ -263,14 +271,14 @@ async function composePage() {
     h('div', { class: 'form-row' }, h('label', { class: 'field' }, h('span', null, 'Send to'), audience), deptField),
     staffField,
     h('label', { class: 'field' }, h('span', null, 'Subject'), title),
-    h('label', { class: 'field' }, h('span', null, 'Message'), body),
+    h('label', { class: 'field' }, h('span', null, 'Message'), body, counter),
     dueField,
     h('div', { class: 'field' }, h('span', null, 'How should it reach them?'), delBox),
     h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('a', { class: 'btn ghost', href: '#/admin/messages' }, 'Cancel'), sendBtn));
 
   const makePanel = () => suggestPanel(kind, {
     getDraft: () => ({ title: title.value, body: body.value }),
-    apply: (i) => { if (i.title) title.value = i.title; if (i.body) body.value = i.body; body.focus(); },
+    apply: (i) => { if (i.title) title.value = i.title; if (i.body) body.value = i.body; grow(); body.focus(); },
   });
   const panelSlot = h('div', null, makePanel());
   return h('div', null, pageHead('New message', h('a', { class: 'btn ghost', href: '#/admin/messages' }, icon('back'), 'All messages')),

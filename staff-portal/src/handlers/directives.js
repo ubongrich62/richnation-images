@@ -43,7 +43,7 @@ export async function createDirective(request, env, ctx) {
   const b = await readJson(request, 50_000);
   const kind = oneOf(b.kind, ['message', 'instruction'], 'Type');
   const title = str(b.title, { min: 3, max: 150, name: 'Subject' });
-  const body = str(b.body, { min: 2, max: 5000, name: 'Message' });
+  const body = str(b.body, { min: 2, max: 20000, name: 'Message', trim: false }).trim();
   const audience = oneOf(b.audience, ['all', 'department', 'staff'], 'Send to');
   const delivery = oneOf(b.delivery || 'both', ['portal', 'email', 'both'], 'Delivery');
   if (delivery !== 'portal' && !emailEnabled(env)) throw bad('Email is not set up yet. Choose "Portal only", or ask the Super Admin to set up email.');

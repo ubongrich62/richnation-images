@@ -1334,5 +1334,10 @@ r = await call(A, 'POST', `/api/admin/guarantors/${gid2Last}/link`); ok(r.s === 
   x = await call(A, 'GET', '/api/admin/overview'); ok(x.s === 403 || x.s === 401, 'staff cannot see other people’s earnings', x.s);
 }
 fake.close();
+{ let x;
+{ const long = ('Dear RichNation Family,\n\n' + '**A word about our Founder** and a long paragraph about the portal. '.repeat(140)).slice(0, 10000);
+  x = await call(O, 'POST', '/api/admin/messages', { kind: 'message', title: 'Long welcome', body: long, audience: 'staff', staff_ids: [3], delivery: 'portal' }); ok(x.s === 200, 'a long message (10,000 characters) is sent whole', JSON.stringify(x.j));
+  const lid = x.j.id; x = await call(O, 'GET', `/api/admin/messages/${lid}`); const got = x.j.item || x.j.directive || x.j; ok(got && got.body === long.trim(), 'nothing is cut off', String(got?.body?.length) + ' vs ' + long.trim().length); }
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
