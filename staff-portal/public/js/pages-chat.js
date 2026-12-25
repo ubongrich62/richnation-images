@@ -246,7 +246,7 @@ async function messagesPage({ params }) {
   };
 
   function bubbleFor(m) {
-    const mine = m.sender_id === me;
+    const mine = m.sender_id === me && !m.as_company;
     const isImg = m.file_id && /^image\//.test(m.mime || '');
     const body = [];
     if (m.deleted_at) body.push(h('div', { class: 'deleted' }, icon('trash'), mine ? 'You deleted this message' : 'This message was deleted'));
@@ -286,7 +286,7 @@ async function messagesPage({ params }) {
     for (const row of scroller.querySelectorAll('.mrow')) {
       const m = msgs.get(Number(row.dataset.id));
       if (!m) continue;
-      const cont = prev && prev.sender_id === m.sender_id && dayKey(prev.created_at) === dayKey(m.created_at) && toDate(m.created_at) - toDate(prev.created_at) < 5 * 60000;
+      const cont = prev && prev.sender_id === m.sender_id && !prev.as_company === !m.as_company && dayKey(prev.created_at) === dayKey(m.created_at) && toDate(m.created_at) - toDate(prev.created_at) < 5 * 60000;
       row.classList.toggle('cont', !!cont);
       prev = m;
     }
@@ -387,7 +387,7 @@ async function messagesPage({ params }) {
   function closeSheet() { if (!sheet) return; const s = sheet; sheet = null; s.classList.add('out'); setTimeout(() => s.remove(), 200); }
   function openActions(m, anchor) {
     closeSheet();
-    const mine = m.sender_id === me;
+    const mine = m.sender_id === me && !m.as_company;
     const recent = Date.now() - toDate(m.created_at) < 864e5;
     const canDelete = (mine && recent) || isMgmt();
     const myR = (m.reactions || []).find((r) => r.staff_id === me)?.reaction;

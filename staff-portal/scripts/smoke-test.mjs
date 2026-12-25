@@ -467,7 +467,9 @@ console.log('Daily Word & Greetings');
   x = await call(O, 'GET', '/api/admin/word'); ok(x.j.log.length > 0 && x.j.log.some((l) => l.kind === 'christmas'), 'Management see what was sent');
   // The RichNation General group gets the broadcast too.
   x = await call(A, 'GET', '/api/chat'); const gen = (x.j.items || x.j.conversations || []).find((c) => c.kind === 'general');
-  if (gen) { x = await call(A, 'GET', `/api/chat/${gen.id}/messages`); ok((x.j.items || x.j.messages || []).some((m) => /Automatic message/.test(m.body)), 'the Daily Word is posted in the General group'); }
+  if (gen) { x = await call(A, 'GET', `/api/chat/${gen.id}/messages`); const posts = (x.j.items || x.j.messages || []).filter((m) => m.as_company);
+    ok(posts.length && posts.every((m) => m.sender_name === 'RichNation Global Ltd' && !m.sender_photo && !/Automatic message/.test(m.body)), 'the Daily Word is posted in the General group from RichNation Global Ltd, with no extra note', JSON.stringify(posts[0])); }
+  x = await call(O, 'POST', '/api/admin/word/send', { kind: 'friday' }); ok(x.s === 200 && typeof x.j.phones === 'number', 'Management see how many phones got it', JSON.stringify(x.j));
   x = await call(O, 'GET', '/api/admin/salaries'); ok(x.s === 200 && x.j.items.every((s) => 'view_currency' in s && 'currency_chosen' in s), 'Management see which currency each staff member chose');
   await call(O, 'DELETE', `/api/admin/staff/${msid}`, {});
 }

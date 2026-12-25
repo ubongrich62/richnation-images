@@ -18,7 +18,7 @@ export async function listConversations(request, env, ctx) {
     `SELECT c.id, c.kind, c.name, c.admin_only_post, c.last_message_at, m.last_read_id,
        (SELECT COUNT(*) FROM messages x WHERE x.conversation_id = c.id AND x.id > m.last_read_id AND x.sender_id != ?) AS unread,
        (SELECT CASE WHEN x.deleted_at IS NOT NULL THEN 'Message deleted' WHEN x.body = '' AND x.file_id IS NOT NULL THEN 'Photo or file' ELSE x.body END FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_body,
-       (SELECT x.sender_id FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_sender_id,
+       (SELECT CASE WHEN x.as_company = 1 THEN 0 ELSE x.sender_id END FROM messages x WHERE x.conversation_id = c.id ORDER BY x.id DESC LIMIT 1) AS last_sender_id,
        (SELECT s.photo_file_id FROM conversation_members o JOIN staff s ON s.id = o.staff_id WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_photo,
        (SELECT s.full_name FROM conversation_members o JOIN staff s ON s.id = o.staff_id WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_name,
        (SELECT o.staff_id FROM conversation_members o WHERE c.kind = 'direct' AND o.conversation_id = c.id AND o.staff_id != ? LIMIT 1) AS other_id
@@ -49,8 +49,9 @@ export async function openDirect(request, env, ctx) {
 
 const MSG_COLUMNS = `m.id, m.sender_id, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
     CASE WHEN m.deleted_at IS NULL THEN m.file_id END AS file_id, m.reply_to_id, m.deleted_at, m.created_at,
-    s.full_name AS sender_name, s.photo_file_id AS sender_photo, f.filename, f.mime,
-    r.sender_id AS reply_sender_id, rs.full_name AS reply_sender_name,
+    m.as_company, CASE WHEN m.as_company = 1 THEN 'RichNation Global Ltd' ELSE s.full_name END AS sender_name,
+    CASE WHEN m.as_company = 1 THEN NULL ELSE s.photo_file_id END AS sender_photo, f.filename, f.mime,
+    r.sender_id AS reply_sender_id, CASE WHEN r.as_company = 1 THEN 'RichNation Global Ltd' ELSE rs.full_name END AS reply_sender_name,
     CASE WHEN r.deleted_at IS NOT NULL THEN 'Message deleted' WHEN r.body = '' THEN 'Photo or file' ELSE substr(r.body, 1, 160) END AS reply_body`;
 const MSG_FROM = `FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id AND m.deleted_at IS NULL
     LEFT JOIN messages r ON r.id = m.reply_to_id LEFT JOIN staff rs ON rs.id = r.sender_id`;
@@ -355,15 +356,15 @@ export async function listFeedback(request, env, ctx) {
   return json({ items: results });
 }
 
-// An automatic post in the all-staff "RichNation General" group (Daily Word, birthdays). Sent under the Owner's
-// account, because every message needs a sender; the text itself says it is automatic.
+// An automatic post in the all-staff "RichNation General" group (Daily Word, birthdays). It shows as from
+// "RichNation Global Ltd" (as_company); the Owner's account is only stored because every message needs a sender.
 export async function postToGeneral(env, body) {
   const [conv, owner] = await Promise.all([
     env.DB.prepare("SELECT id FROM conversations WHERE kind = 'general' ORDER BY id LIMIT 1").first(),
     env.DB.prepare("SELECT id FROM staff WHERE role = 'super_admin' AND deleted_at IS NULL ORDER BY id LIMIT 1").first(),
   ]);
   if (!conv || !owner) return null;
-  const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body) VALUES (?,?,?)').bind(conv.id, owner.id, String(body).slice(0, 4000)).run();
+  const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body, as_company) VALUES (?,?,?,1)').bind(conv.id, owner.id, String(body).slice(0, 4000)).run();
   const msgId = r.meta.last_row_id;
   await env.DB.prepare("UPDATE conversations SET last_message_at = datetime('now') WHERE id = ?").bind(conv.id).run();
   const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(conv.id).all();

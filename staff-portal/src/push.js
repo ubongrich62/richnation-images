@@ -79,6 +79,35 @@ export async function vapidHeader(env, endpoint) {
 
 export const pushEnabled = (env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
 
+// Sends a different message to each staff member ([{ id, title, body, link, tag }]) with one database read, and
+// reports how many phones accepted it. Used for the Daily Word, where everyone gets their own name.
+export async function sendPushEach(env, list) {
+  const byId = new Map(list.filter((x) => x && x.id).map((x) => [x.id, x]));
+  if (!byId.size || !pushEnabled(env)) return { sent: 0, refused: 0, note: pushEnabled(env) ? '' : 'Phone notifications are not set up.' };
+  const ids = [...byId.keys()];
+  const subs = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const { results } = await env.DB.prepare(`SELECT p.id, p.staff_id, p.endpoint, p.p256dh, p.auth, s.role FROM push_subscriptions p JOIN staff s ON s.id = p.staff_id WHERE p.staff_id IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+    subs.push(...results);
+  }
+  let sent = 0, refused = 0, note = '';
+  const gone = [];
+  await Promise.allSettled(subs.map(async (s) => {
+    if (!validEndpoint(s.endpoint, env)) { gone.push(s.id); return; }
+    const m = byId.get(s.staff_id);
+    const payload = JSON.stringify({ title: String(m.title || 'RichNation').slice(0, 120), body: String(m.body || '').slice(0, 400), link: String(m.link || '#/').slice(0, 200), tag: String(m.tag || '').slice(0, 60), site: MANAGEMENT.includes(s.role) ? '/manage/' : '/' });
+    try {
+      const res = await fetch(s.endpoint, { method: 'POST', headers: { authorization: await vapidHeader(env, s.endpoint), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high' }, body: await encryptPayload(payload, s.p256dh, s.auth) });
+      if (res.status === 404 || res.status === 410) gone.push(s.id);
+      else if (res.ok) sent++;
+      else { refused++; if (!note) note = `${new URL(s.endpoint).hostname} refused (${res.status}) ${(await res.text().catch(() => '')).slice(0, 120)}`.trim(); }
+    } catch (e) { refused++; if (!note) note = 'Push failed: ' + String(e?.message || e).slice(0, 120); }
+  }));
+  if (gone.length) await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id IN (${gone.map(() => '?').join(',')})`).bind(...gone).run();
+  return { sent, refused, gone: gone.length, devices: subs.length, note };
+}
+
 // Sends { title, body, link, tag } to every device of these staff. Removes devices that no longer exist.
 export async function sendPush(env, staffIds, message) {
   const ids = [...new Set([].concat(staffIds).filter(Boolean))];

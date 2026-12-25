@@ -10,6 +10,8 @@
 import { json, readJson, str, int, oneOf, bad, forbidden, notFound, notify, lagosNow, lagosToday, getSettings, audit } from '../lib.js';
 import { DEFAULTS, KINDS, GNB_NOTICE } from '../word-content.js';
 import { postToGeneral } from './comms.js';
+import { pushLive } from '../lib.js';
+import { sendPushEach } from '../push.js';
 
 const MANAGERS = ['super_admin', 'admin', 'hr'];
 const BROADCAST = ['daily', 'monday', 'wednesday', 'friday', 'saturday', 'sunday', 'christmas', 'newyear_eve', 'newyear', 'good_friday', 'easter', 'workers_day', 'independence'];
@@ -118,16 +120,20 @@ export async function broadcast(env, kind, slot, { by = null, force = false } = 
   if (!item) { await env.DB.prepare('DELETE FROM word_log WHERE slot = ?').bind(slot).run(); return null; }
   const company = await companyName(env);
   const people = await staffList(env);
-  for (const p of people) {
-    const vars = { name: first(p.full_name), company };
-    await notify(env, [p.id], fill(item.title, vars), fullBody(item, vars), '#/', { tag: 'word' }).catch(() => {});
+  // Everyone gets their own name. Saved in a few big batches and sent to phones in one go, so a large team stays
+  // well inside Cloudflare's limit on database calls per run (one call per person used to cut the phone part off).
+  const msgs = people.map((p) => { const vars = { name: first(p.full_name), company }; return { id: p.id, title: fill(item.title, vars), body: fullBody(item, vars), link: '#/', tag: 'word' }; });
+  for (let i = 0; i < msgs.length; i += 50) {
+    await env.DB.batch(msgs.slice(i, i + 50).map((m) => env.DB.prepare('INSERT INTO notifications (staff_id, title, body, link) VALUES (?,?,?,?)').bind(m.id, m.title, m.body, m.link)));
   }
   const groupVars = { name: 'everyone', company };
+  await pushLive(env, people.map((p) => p.id), { type: 'notification', title: fill(item.title, groupVars), body: fill(item.body, groupVars), link: '#/' });
+  const push = await sendPushEach(env, msgs).catch((e) => ({ sent: 0, note: 'Push failed: ' + e?.message }));
   const text = fullBody(item, groupVars);
-  if (settings.post_general) await postToGeneral(env, `📖 ${fill(item.title, groupVars)}\n\n${text}\n\n(Automatic message from ${company})`).catch((e) => console.log('word general', e?.message));
-  await env.DB.prepare('UPDATE word_log SET item_id = ?, title = ?, body = ?, ref = ?, verse = ?, recipients = ?, source = ?, sent_by = ? WHERE slot = ?')
-    .bind(item.id, fill(item.title, groupVars), fill(item.body, groupVars), item.ref, item.verse, people.length, item.source, by, slot).run();
-  return { kind, item_id: item.id, recipients: people.length };
+  if (settings.post_general) await postToGeneral(env, `📖 ${fill(item.title, groupVars)}\n\n${text}`).catch((e) => console.log('word general', e?.message));
+  await env.DB.prepare('UPDATE word_log SET item_id = ?, title = ?, body = ?, ref = ?, verse = ?, recipients = ?, source = ?, sent_by = ?, pushed = ?, push_note = ? WHERE slot = ?')
+    .bind(item.id, fill(item.title, groupVars), fill(item.body, groupVars), item.ref, item.verse, people.length, item.source, by, push.sent || 0, push.note || null, slot).run();
+  return { kind, item_id: item.id, recipients: people.length, phones: push.sent || 0, push_note: push.note || '' };
 }
 
 // A personal message (birthday or milestone), at most once. Used by the 6 am job and, as a back-up, when the person
@@ -144,12 +150,18 @@ export async function sendPersonal(env, person, kind, { years = null, today = la
   if (!item) return null;
   const company = await companyName(env);
   const vars = { name: first(person.full_name), company, years: years ?? '' };
-  await notify(env, [person.id], fill(item.title, vars), fullBody(item, vars), '#/', { tag: 'celebration' });
-  await env.DB.prepare('INSERT OR IGNORE INTO word_log (slot, kind, item_id, title, body, ref, verse, recipients, source) VALUES (?,?,?,?,?,?,?,1,?)')
-    .bind(`${kind}:${person.id}:${today}`, kind, item.id, fill(item.title, vars), fill(item.body, vars), item.ref, item.verse, item.source).run();
+  const title = fill(item.title, vars), body = fullBody(item, vars);
+  await env.DB.prepare('INSERT INTO notifications (staff_id, title, body, link) VALUES (?,?,?,?)').bind(person.id, title, body, '#/').run();
+  await pushLive(env, [person.id], { type: 'notification', title, body, link: '#/' });
+  const push = await sendPushEach(env, [{ id: person.id, title, body, link: '#/', tag: 'celebration' }]).catch(() => ({ sent: 0 }));
+  await env.DB.prepare('INSERT OR IGNORE INTO word_log (slot, kind, item_id, title, body, ref, verse, recipients, source, pushed, push_note) VALUES (?,?,?,?,?,?,?,1,?,?,?)')
+    .bind(`${kind}:${person.id}:${today}`, kind, item.id, title, fill(item.body, vars), item.ref, item.verse, item.source, push.sent || 0, push.note || null).run();
   if (kind === 'birthday' && tellTeam && settings.tell_team) {
     const others = (await staffList(env)).filter((x) => x.id !== person.id).map((x) => x.id);
-    await notify(env, others, `Today is ${person.full_name}’s birthday 🎂`, `Celebrate ${first(person.full_name)} today! Send a birthday wish and a prayer in Messages.`, '#/messages', { tag: 'celebration' }).catch(() => {});
+    const t = `Today is ${person.full_name}’s birthday 🎂`, bd = `Celebrate ${first(person.full_name)} today! Send a birthday wish and a prayer in Messages.`;
+    for (let i = 0; i < others.length; i += 50) await env.DB.batch(others.slice(i, i + 50).map((id) => env.DB.prepare('INSERT INTO notifications (staff_id, title, body, link) VALUES (?,?,?,?)').bind(id, t, bd, '#/messages')));
+    await pushLive(env, others, { type: 'notification', title: t, body: bd, link: '#/messages' });
+    await sendPushEach(env, others.map((id) => ({ id, title: t, body: bd, link: '#/messages', tag: 'celebration' }))).catch(() => {});
     if (settings.post_general) await postToGeneral(env, `🎂 Happy birthday, ${person.full_name}!\n\nThe whole ${company} family celebrates you today. May God bless your new year with favour, good health and joy.\n\nEveryone, please join us to wish ${first(person.full_name)} a happy birthday! 🎉`).catch(() => {});
   }
   return { kind, item_id: item.id };
@@ -239,7 +251,7 @@ export async function adminOverview(request, env, ctx) {
   const [items, counts, log, settings] = await Promise.all([
     env.DB.prepare(`SELECT id, kind, ref, verse, title, body, status, source, last_sent_at, created_at FROM word_items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY kind, id LIMIT 400`).bind(...binds).all(),
     env.DB.prepare('SELECT status, COUNT(*) AS n FROM word_items GROUP BY status').all(),
-    env.DB.prepare('SELECT w.slot, w.kind, w.title, w.recipients, w.source, w.created_at, s.full_name AS sent_by_name FROM word_log w LEFT JOIN staff s ON s.id = w.sent_by WHERE w.title != \'\' ORDER BY w.id DESC LIMIT 40').all(),
+    env.DB.prepare('SELECT w.slot, w.kind, w.title, w.recipients, w.pushed, w.push_note, w.source, w.created_at, s.full_name AS sent_by_name FROM word_log w LEFT JOIN staff s ON s.id = w.sent_by WHERE w.title != \'\' ORDER BY w.id DESC LIMIT 40').all(),
     wordSettings(env),
   ]);
   return json({ items: items.results, counts: Object.fromEntries(counts.results.map((r) => [r.status, r.n])), log: log.results, settings, kinds: KINDS, ai: !!env.AI, notice: GNB_NOTICE,

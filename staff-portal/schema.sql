@@ -302,7 +302,8 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   deleted_by INTEGER,
   purged_at TEXT,
-  purged_by INTEGER
+  purged_by INTEGER,
+  as_company INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
 
@@ -885,5 +886,7 @@ CREATE TABLE IF NOT EXISTS word_log (
   recipients INTEGER NOT NULL DEFAULT 0,
   source TEXT,
   sent_by INTEGER,
+  pushed INTEGER NOT NULL DEFAULT 0,
+  push_note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

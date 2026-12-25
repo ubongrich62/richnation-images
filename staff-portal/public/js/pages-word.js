@@ -50,7 +50,7 @@ function sendNowModal(d) {
     h('label', { class: 'field' }, h('span', null, 'Message type'), sel),
     h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', onclick: async () => {
       const r = await act(() => post('/api/admin/word/send', { kind: sel.value }));
-      if (r) { toast(`Sent to ${r.recipients} staff.`); m.close(); reload(); }
+      if (r) { toast(`Sent to ${r.recipients} staff (${r.phones} phone${r.phones === 1 ? '' : 's'}).`); m.close(); reload(); }
     } }, icon('send'), 'Send now'))));
 }
 
@@ -108,7 +108,7 @@ async function wordPage({ query }) {
       state.me.user.role === 'super_admin' ? h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Messages are sent once per slot, so pressing nothing twice cannot send them twice.') : null);
   } else if (tab === 'history') {
     body = h('div', { class: 'card' }, d.log.length ? h('ul', { class: 'list' }, d.log.map((l) => h('li', null, h('div', null, h('strong', null, l.title), h('div', { class: 'small muted' },
-      `${d.kinds[l.kind] || l.kind} · ${fmtDate(l.created_at, true)} · ${l.recipients} staff${l.sent_by_name ? ` · sent by ${l.sent_by_name}` : ' · automatic'}${l.source === 'ai' ? ' · written by AI' : ''}`))))) : h('p', { class: 'muted' }, 'Nothing sent yet.'));
+      `${d.kinds[l.kind] || l.kind} · ${fmtDate(l.created_at, true)} · ${l.recipients} staff · ${l.pushed || 0} phone${l.pushed === 1 ? '' : 's'}${l.sent_by_name ? ` · sent by ${l.sent_by_name}` : ' · automatic'}${l.source === 'ai' ? ' · written by AI' : ''}`), l.push_note ? h('div', { class: 'small', style: { color: 'var(--danger, #c0392b)' } }, l.push_note) : null)))) : h('p', { class: 'muted' }, 'Nothing sent yet.'));
   } else {
     const filter = tab === 'messages' ? h('div', { class: 'ds-filter' }, h('select', { 'aria-label': 'Show', onchange: (e) => { location.hash = `#/admin/word?tab=messages${e.target.value ? '&kind=' + e.target.value : ''}`; } },
       h('option', { value: '' }, 'All message types'), Object.entries(d.kinds).map(([k, l]) => h('option', { value: k, selected: k === kind }, l)))) : null;
