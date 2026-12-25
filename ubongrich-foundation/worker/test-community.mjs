@@ -163,7 +163,8 @@ await J('POST', '/api/community/send', { room: 'general', text: 'one' }, A('chi0
 ok('community admin: announcements reach every member\'s phone (topic)', fcm.some((m) => m.topic === 'cm_announcements' && /Outreach on Saturday/.test(m.notification.body)));
 [s, j] = await J('POST', '/api/admin/community/settings', { save: true, badwords: 'stupid, idiot', links: 'block', minAge: 16, rules: 'Be kind.' }, A('boss1')); ok('community admin: settings are saved', s === 200 && j.settings.badwords.includes('idiot'));
 [s, j] = await J('POST', '/api/community/send', { room: 'volunteers', text: 'You IDIOT!' }, A('ben002')); ok('community: words on the blocked list are refused', s === 422 && /not allowed/.test(j.error));
-[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'mute', minutes: 30 }, A('boss1'));
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'mute', minutes: 30 }, A('boss1')); ok('community admin: the owner can pause a member', s === 200);
+{ const [s2] = await J('POST', '/api/admin/community/action', { id: 'chi003', action: 'mute', minutes: 30 }, A('ed1')); ok('community admin: an editor cannot pause anyone', s2 === 403 && !db.prepare("SELECT muted_until FROM comm_members WHERE id = 'chi003'").get().muted_until); }
 [s, j] = await J('POST', '/api/community/send', { room: 'volunteers', text: 'hello' }, A('ben002')); ok('community: a paused person cannot send', s === 403 && /paused/.test(j.error));
 db.prepare("INSERT INTO comm_tokens (token, member, at) VALUES (?, 'ben002', 1)").run('b'.repeat(80)); iid.length = 0;
 [s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'ban', reason: 'spam' }, A('boss1'));

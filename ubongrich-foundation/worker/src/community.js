@@ -661,7 +661,8 @@ export function makeCommunity(H) {
     const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 2000), x = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', String(b.id || ''));
     if (!x) throw new HttpError(404, 'This member was not found.');
     const a = b.action, room = b.room && ROOM_RE.test(b.room) ? b.room : null, note = oneLine(b.reason, 200);
-    if (a === 'mute') { const mins = Math.max(5, Math.min(60 * 24 * 30, Number(b.minutes) || 60)); await run(env, 'UPDATE comm_members SET muted_until = ?2 WHERE id = ?1', x.id, now() + mins * 60e3); await log(env, u.email, 'member_paused', x.id, x.name + ' for ' + mins + ' minutes' + (note ? ': ' + note : '')); }
+    // pausing a member: owner and admin only (release 2026.12.25.5); anyone who can act may unpause
+    if (a === 'mute') { if (!ID_ROLES.includes(u.role)) throw new HttpError(403, 'Only the owner or an admin can pause a member.'); const mins = Math.max(5, Math.min(60 * 24 * 30, Number(b.minutes) || 60)); await run(env, 'UPDATE comm_members SET muted_until = ?2 WHERE id = ?1', x.id, now() + mins * 60e3); await log(env, u.email, 'member_paused', x.id, x.name + ' for ' + mins + ' minutes'); }
     else if (a === 'unmute') { await run(env, 'UPDATE comm_members SET muted_until = NULL WHERE id = ?1', x.id); await log(env, u.email, 'member_unpaused', x.id, x.name); }
     else if (a === 'ban') {
       await run(env, "UPDATE comm_members SET status = 'banned', ban_reason = ?2 WHERE id = ?1", x.id, note);
