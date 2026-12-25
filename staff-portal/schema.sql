@@ -73,9 +73,11 @@ CREATE TABLE IF NOT EXISTS staff (
   guarantor_locked_at TEXT,
   deleted_at TEXT,
   id_token TEXT,                         -- random key in the ID card's QR code
-  loan_eligible INTEGER NOT NULL DEFAULT 0,  -- Management lets this person borrow
+  advance_eligible INTEGER NOT NULL DEFAULT 0, -- Management lets this person take salary advances
+  advance_limit_kobo INTEGER NOT NULL DEFAULT 0,
+  loan_eligible INTEGER NOT NULL DEFAULT 0,  -- Management lets this person take staff loans (2 months or more)
   loan_limit_kobo INTEGER NOT NULL DEFAULT 0,
-  loan_max_months INTEGER NOT NULL DEFAULT 1,
+  loan_max_months INTEGER NOT NULL DEFAULT 2,
   loan_cap_kobo INTEGER NOT NULL DEFAULT 0,  -- the most the limit can grow to (0 = no ceiling)
   loan_on_time INTEGER NOT NULL DEFAULT 0,
   loan_late INTEGER NOT NULL DEFAULT 0,

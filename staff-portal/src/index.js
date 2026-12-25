@@ -116,6 +116,7 @@ const R = [
   ['GET', '/api/admin/loans', loans.listLoans],
   ['POST', '/api/admin/loans/:id/decide', loans.decideLoan],
   ['GET', '/api/admin/loan-people', loans.loanPeople],
+  ['POST', '/api/admin/loan-people/open-advances', loans.openAdvancesForAll],
   ['PUT', '/api/admin/loan-people/:id', loans.setLoanPerson],
   ['POST', '/api/admin/loans/run-reminders', loans.runRemindersRoute],
   ['POST', '/api/me/loans/:id/card', loans.startCardRepay],

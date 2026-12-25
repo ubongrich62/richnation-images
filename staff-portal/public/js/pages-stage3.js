@@ -38,13 +38,16 @@ export async function loansPage({ query } = {}) {
   const head = pageHead('Salary advance & loans');
   const blocks = [head];
   if (ru.eligible) {
+    const notOpen = h('div', { class: 'value', style: { fontSize: '1rem' } }, 'Not open yet');
     blocks.push(h('div', { class: 'card loan-limit' },
       h('div', { class: 'grid grid-3' },
-        h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'You can borrow up to'), h('div', { class: 'value' }, money(ru.limit_kobo))),
-        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Longest repayment time'), h('div', { class: 'value' }, ru.max_months === 1 ? '1 month' : `${ru.max_months} months`)),
-        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid back on time'), h('div', { class: 'value' }, `${ru.on_time} loan${ru.on_time === 1 ? '' : 's'}`))),
+        h('div', { class: 'stat' + (ru.advance ? ' accent' : '') }, h('div', { class: 'label' }, 'Salary advance up to'), ru.advance ? h('div', { class: 'value' }, money(ru.advance_limit_kobo)) : notOpen,
+          ru.advance ? h('div', { class: 'sub' }, 'Paid back from your next salary') : null),
+        h('div', { class: 'stat' + (ru.loan && !ru.advance ? ' accent' : '') }, h('div', { class: 'label' }, 'Staff loan up to'), ru.loan ? h('div', { class: 'value' }, money(ru.limit_kobo)) : notOpen,
+          ru.loan ? h('div', { class: 'sub' }, `Paid back over up to ${ru.max_months} months`) : null),
+        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid back on time'), h('div', { class: 'value' }, `${ru.on_time} time${ru.on_time === 1 ? '' : 's'}`))),
       h('p', { class: 'small muted' }, `There is no interest. Repayments are due on the ${ru.due_day}${['th', 'st', 'nd', 'rd'][(ru.due_day % 10 > 3 || [11, 12, 13].includes(ru.due_day)) ? 0 : ru.due_day % 10]} of each month (payday).`,
-        ru.growth_pct ? ` Pay back on time and your limit goes up by ${ru.growth_pct}% after each loan.` : '',
+        ru.growth_pct ? ` Pay back on time and your limit goes up by ${ru.growth_pct}% each time.` : '',
         ` A repayment still unpaid ${ru.grace_days} days after its due date counts as late, and late repayments stop your limit from growing.`)));
   }
   if (active) {
@@ -93,10 +96,10 @@ export async function loansPage({ query } = {}) {
 }
 
 function loanForm(rules) {
-  const months = Array.from({ length: Math.max(0, rules.max_months - 1) }, (_, i) => [i + 2, `${i + 2} months`]);
-  const kind = [['advance', 'Salary advance (paid back next month)'], ...(months.length ? [['loan', 'Staff loan (paid back over several months)']] : [])];
+  const months = rules.loan ? Array.from({ length: Math.max(0, rules.max_months - 1) }, (_, i) => [i + 2, `${i + 2} months`]) : [];
+  const kind = [...(rules.advance ? [['advance', 'Salary advance (paid back from your next salary)']] : []), ...(rules.loan ? [['loan', 'Staff loan (paid back over several months)']] : [])];
   const f = form([
-    { name: 'kind', label: 'What do you need?', type: 'select', options: kind, value: 'advance' },
+    { name: 'kind', label: 'What do you need?', type: 'select', options: kind, value: kind[0][0] },
     { type: 'row', fields: [
       { name: 'amount', label: `Amount (${curLabel()})`, type: 'number', required: true, inputmode: 'decimal', step: '0.01' },
       { name: 'months', label: 'Pay back over', type: 'select', options: months.length ? months : [[1, '1 month']] }] },
@@ -269,26 +272,32 @@ async function loanPeopleView() {
   const naira = (k) => fmt(k / 100, 'NGN');
   return h('div', null,
     r.loans_enabled ? null : h('div', { class: 'alert info' }, icon('alert'), 'Advances and loans are switched off for everyone in Settings.'),
-    h('p', { class: 'muted' }, `You decide, person by person, who can borrow, how much and for how long. Nobody can borrow until you open it for them. When someone pays back a loan on time, their limit goes up by ${r.growth_pct}% automatically (up to the highest limit you set). Late repayments stop it going up; two late loans in a row lower it, and ${r.late_pause} in a row pause their borrowing. You can change the percentage in Settings.`),
+    h('p', { class: 'muted' }, `You decide, person by person, who can take a salary advance and who can take a staff loan, and how much. Turning either off sends the person a polite message that they are not eligible any more. When someone pays back on time, their limit goes up by ${r.growth_pct}% automatically (up to the highest limit you set). Late repayments stop it going up; two late in a row lower it, and ${r.late_pause} in a row pause their borrowing.`),
+    h('div', { class: 'actions', style: { marginBottom: '12px' } }, h('button', { class: 'btn secondary', onclick: openAllModal }, icon('users'), 'Open salary advances for everyone')),
     table([
       { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, [x.staff_no, x.position_title].filter(Boolean).join(' · ')), x.date_joined ? h('div', { class: 'small muted' }, 'Joined ', fmtDate(x.date_joined)) : null) },
-      { label: 'Can borrow', render: (x) => (x.loan_eligible ? pill('approved', 'Yes') : pill('', 'No')) },
-      { label: 'Limit', right: true, render: (x) => h('div', null, x.loan_eligible ? h('strong', null, naira(x.loan_limit_kobo)) : '—', x.loan_eligible && x.loan_cap_kobo ? h('div', { class: 'small muted' }, 'Can grow to ', naira(x.loan_cap_kobo)) : null) },
-      { label: 'Up to', render: (x) => (x.loan_eligible ? (x.loan_max_months === 1 ? '1 month' : `${x.loan_max_months} months`) : '—') },
+      { label: 'Salary advance', render: (x) => (x.advance_eligible ? h('div', null, pill('approved', 'Open'), h('div', { class: 'small' }, 'Up to ', naira(x.advance_limit_kobo))) : pill('', 'Not open')) },
+      { label: 'Staff loan', render: (x) => (x.loan_eligible ? h('div', null, pill('approved', 'Open'), h('div', { class: 'small' }, 'Up to ', naira(x.loan_limit_kobo), ` · ${x.loan_max_months} months`)) : pill('', 'Not open')) },
       { label: 'Record', render: (x) => h('div', { class: 'small' }, `${x.loan_on_time} on time · ${x.loan_late} late`, x.open ? h('div', { class: 'muted' }, x.open.status === 'pending' ? 'Request waiting' : `Owes ${naira(x.open.remaining_kobo)}`) : null) },
       { label: '', render: (x) => (x.id === r.me ? h('span', { class: 'small muted' }, 'You') : h('button', { class: 'btn sm secondary', onclick: () => loanPersonModal(x) }, icon('pencil'), 'Set')) },
     ], r.items, { empty: 'No staff yet.' }));
 }
 
-// Suggested messages for the staff member when borrowing is opened or their limit goes up (Management can edit them).
+// Suggested messages Management can send (and edit): when borrowing is opened, raised or closed.
+// w = what is offered, e.g. "a salary advance of up to ₦20,000 (paid back from your next salary)".
 const OPEN_MSGS = [
-  (n, l, m) => `Congratulations, ${n}! Because of your hard work and commitment, Management has opened staff loans for you. You can now borrow up to ${l}, ${m}, with no interest. Open Advance & loans in the portal to apply. Pay back on time and your limit will grow. Thank you for your excellence.`,
-  (n, l, m) => `Dear ${n}, your dedication has not gone unnoticed. You are now eligible for a staff loan of up to ${l}, ${m}. There is no interest. Borrow wisely, pay back on time, and your limit will increase. Keep up the excellent work.`,
-  (n, l, m) => `Good news, ${n}! Management has reviewed your performance and approved you for staff loans. Your limit is ${l}, ${m}, interest-free. You can apply at any time under Advance & loans. We are proud to have you on the team.`,
+  (n, w) => `Congratulations, ${n}! Because of your hard work and commitment, Management has opened ${w.kinds} for you. You can now ${w.what}, with no interest. Open Advance & loans in the portal to apply. Pay back on time and your limit will grow. Thank you for your excellence.`,
+  (n, w) => `Dear ${n}, your dedication has not gone unnoticed. You are now eligible for ${w.kinds}: you can ${w.what}. There is no interest. Borrow wisely, pay back on time, and your limit will increase. Keep up the excellent work.`,
+  (n, w) => `Good news, ${n}! Management has reviewed your performance and approved you for ${w.kinds}. You can ${w.what}, interest-free. You can apply at any time under Advance & loans. We are proud to have you on the team.`,
 ];
 const RAISE_MSGS = [
-  (n, l, m) => `Well done, ${n}! Because of your excellent work and your good repayment record, Management has increased your borrowing. You can now borrow up to ${l}, ${m}, with no interest. Thank you, and keep it up.`,
-  (n, l, m) => `Dear ${n}, Management has reviewed your performance and raised your loan limit to ${l}, ${m}. There is no interest. Thank you for your commitment to excellence.`,
+  (n, w) => `Well done, ${n}! Because of your excellent work and your good repayment record, Management has increased your borrowing. You can now ${w.what}, with no interest. Thank you, and keep it up.`,
+  (n, w) => `Dear ${n}, Management has reviewed your performance and raised your limit. You can now ${w.what}. There is no interest. Thank you for your commitment to excellence.`,
+];
+const CLOSE_MSGS = [
+  (n, w) => `Dear ${n}, after reviewing recent performance and conduct, Management has paused your access to ${w.closed} for now. This is not permanent. Keep improving and giving your best, and Management will review it again. If you have questions, please speak with your manager.`,
+  (n, w) => `Dear ${n}, you no longer qualify for ${w.closed} at the moment. Management reviews eligibility regularly, based on performance, commitment and conduct. Keep working hard, and we will let you know as soon as it is open for you again.`,
+  (n, w) => `Dear ${n}, this is to let you know that ${w.closed} are no longer open for you for now. We believe in you. Focus on excellence in your work, and Management will be glad to review this again soon.`,
 ];
 
 function loanPersonModal(x) {
@@ -296,36 +305,59 @@ function loanPersonModal(x) {
   let pick = 0, edited = false;
   const msg = h('textarea', { rows: 5, maxlength: 1500 });
   msg.addEventListener('input', () => { edited = true; });
-  const msgField = h('label', { class: 'field' }, h('span', null, `Message to ${first}`), msg,
-    h('div', { class: 'small muted' }, 'Sent to them when you open borrowing or raise their limit. Edit it as you like.'),
-    h('button', { type: 'button', class: 'btn sm secondary', style: { marginTop: '6px' }, onclick: () => { pick++; edited = false; fill(); } }, icon('bot'), 'Suggest another'));
+  const msgTitle = h('span', null, `Message to ${first}`);
+  const msgField = h('div', { class: 'field' }, msgTitle, msg,
+    h('div', { class: 'small muted' }, 'Sent to them when you save. Edit it as you like.'),
+    h('button', { type: 'button', class: 'btn sm secondary', style: { marginTop: '6px' }, onclick: (e) => { e.preventDefault(); pick++; edited = false; fill(); } }, icon('bot'), 'Suggest another'));
   const f = form([
-    { name: 'eligible', label: `${first} can borrow`, type: 'checkbox', value: !!x.loan_eligible },
+    { name: 'advance', label: `${first} can take a salary advance (paid back from the next salary)`, type: 'checkbox', value: !!x.advance_eligible },
+    { name: 'advance_limit', label: 'Salary advance limit (₦)', type: 'number', inputmode: 'decimal', value: x.advance_limit_kobo ? x.advance_limit_kobo / 100 : '' },
+    { name: 'loan', label: `${first} can take a staff loan (paid back over several months)`, type: 'checkbox', value: !!x.loan_eligible },
     { type: 'row', fields: [
-      { name: 'limit', label: 'Loan limit (₦)', type: 'number', inputmode: 'decimal', value: x.loan_limit_kobo ? x.loan_limit_kobo / 100 : '', help: 'The most they can borrow at one time.' },
-      { name: 'max_months', label: 'Longest repayment time', type: 'select', value: String(x.loan_max_months || 1), options: Array.from({ length: 12 }, (_, i) => [String(i + 1), i === 0 ? '1 month (advances only)' : `${i + 1} months`]) }] },
-    { name: 'cap', label: 'Highest the limit can grow to (₦, optional)', type: 'number', inputmode: 'decimal', value: x.loan_cap_kobo ? x.loan_cap_kobo / 100 : '', help: 'Leave empty for no ceiling.' },
+      { name: 'loan_limit', label: 'Loan limit (₦)', type: 'number', inputmode: 'decimal', value: x.loan_limit_kobo ? x.loan_limit_kobo / 100 : '' },
+      { name: 'max_months', label: 'Longest repayment time', type: 'select', value: String(Math.max(2, x.loan_max_months || 2)), options: Array.from({ length: 11 }, (_, i) => [String(i + 2), `${i + 2} months`]) }] },
+    { name: 'cap', label: 'Highest a limit can grow to (₦, optional)', type: 'number', inputmode: 'decimal', value: x.loan_cap_kobo ? x.loan_cap_kobo / 100 : '', help: 'Limits grow when they pay back on time. Leave empty for no ceiling.' },
     { name: 'note', label: 'Private note (staff do not see it)', type: 'textarea', rows: 2, max: 500, value: x.loan_note || '' },
   ], { submitText: 'Save', onSubmit: async (v) => {
-    const body = { eligible: !!v.eligible, limit: v.limit, max_months: Number(v.max_months), cap: v.cap, note: v.note };
+    const body = { advance: !!v.advance, advance_limit: v.advance_limit, loan: !!v.loan, loan_limit: v.loan_limit, max_months: Number(v.max_months), cap: v.cap, note: v.note };
     if (!msgField.hidden) body.message = msg.value.trim();
     if (await act(() => put(`/api/admin/loan-people/${x.id}`, body), 'Saved.')) { m.close(); rerender(); }
   } });
   const el = (n) => f.querySelector(`[name=${n}]`);
-  // Show the message box only when this save would tell the person good news.
+  const kob = (n) => Math.round(Number(el(n).value || 0) * 100);
+  const showIf = (n, on) => { (el(n).closest('.form-row') || el(n).closest('label, .field'))?.toggleAttribute('hidden', !on); };
+  // Pick the right kind of message for what this save changes, and fill in the details.
   function fill() {
-    const on = el('eligible').checked, limit = Math.round(Number(el('limit').value || 0) * 100), months = Number(el('max_months').value);
-    const opening = on && !x.loan_eligible, raising = on && x.loan_eligible && (limit > x.loan_limit_kobo || months > x.loan_max_months);
-    msgField.hidden = !(opening || raising) || limit < 100000;
-    if (msgField.hidden || edited) return;
-    const list = opening ? OPEN_MSGS : RAISE_MSGS;
-    msg.value = list[pick % list.length](first, fmt(limit / 100, 'NGN'), months > 1 ? `paid back over up to ${months} months` : 'paid back from your next salary');
+    const adv = el('advance').checked, loan = el('loan').checked, al = kob('advance_limit'), ll = kob('loan_limit'), months = Number(el('max_months').value);
+    showIf('advance_limit', adv); showIf('loan_limit', loan);
+    const opened = [adv && !x.advance_eligible && al >= 100000 ? 'salary advances' : null, loan && !x.loan_eligible && ll >= 100000 ? 'staff loans' : null].filter(Boolean);
+    const raised = (adv && x.advance_eligible && al > x.advance_limit_kobo) || (loan && x.loan_eligible && (ll > x.loan_limit_kobo || months > x.loan_max_months));
+    const closed = [!adv && x.advance_eligible ? 'salary advances' : null, !loan && x.loan_eligible ? 'staff loans' : null].filter(Boolean);
+    const list = opened.length ? OPEN_MSGS : raised ? RAISE_MSGS : closed.length ? CLOSE_MSGS : null;
+    msgField.hidden = !list;
+    if (!list || edited) return;
+    const what = [adv && al >= 100000 ? `take a salary advance of up to ${fmt(al / 100, 'NGN')} (paid back from your next salary)` : null,
+      loan && ll >= 100000 ? `borrow a staff loan of up to ${fmt(ll / 100, 'NGN')}, paid back over up to ${months} months` : null].filter(Boolean).join(', and ');
+    msgTitle.textContent = list === CLOSE_MSGS ? `Message to ${first} (not eligible any more)` : `Message to ${first}`;
+    msg.value = list[pick % list.length](first, { what, kinds: opened.join(' and ') || 'borrowing', closed: closed.join(' and ') });
   }
-  ['eligible', 'limit', 'max_months'].forEach((n) => { el(n).addEventListener('input', fill); el(n).addEventListener('change', fill); });
+  ['advance', 'loan', 'advance_limit', 'loan_limit', 'max_months'].forEach((n) => { el(n).addEventListener('input', fill); el(n).addEventListener('change', fill); });
   f.querySelector('button[type=submit]').parentElement.before(msgField);
   fill();
   const m = modal(`Borrowing for ${x.full_name}`, h('div', null,
-    h('p', { class: 'small muted' }, `Record: ${x.loan_on_time} loan${x.loan_on_time === 1 ? '' : 's'} paid on time, ${x.loan_late} late.`), f));
+    h('p', { class: 'small muted' }, `Record: paid back on time ${x.loan_on_time} time${x.loan_on_time === 1 ? '' : 's'}, late ${x.loan_late} time${x.loan_late === 1 ? '' : 's'}.`), f));
+}
+
+// Open salary advances for everyone who does not have them yet, with one limit and one message.
+function openAllModal() {
+  const msg = h('textarea', { rows: 4, maxlength: 1500, placeholder: 'Leave empty to send the standard message (each person sees the amount in their own currency).' });
+  const m = modal('Open salary advances for everyone', h('div', null,
+    h('p', { class: 'small muted' }, 'Every active staff member who cannot take a salary advance yet gets one with this limit, and a message. You can change or close it for anyone later.'),
+    form([{ name: 'limit', label: 'Salary advance limit for each person (₦)', type: 'number', inputmode: 'decimal', required: true }],
+      { submitText: 'Open for everyone', extra: h('label', { class: 'field' }, h('span', null, 'Message (optional)'), msg), onSubmit: async (v) => {
+        const r = await act(() => post('/api/admin/loan-people/open-advances', { limit: v.limit, message: msg.value.trim() }));
+        if (r) { toast(r.opened ? `Salary advances opened for ${r.opened} ${r.opened === 1 ? 'person' : 'people'}. They have been told.` : 'Everyone can already take a salary advance.', 'success'); m.close(); rerender(); }
+      } })));
 }
 
 // ======================= Management: expenses =======================
