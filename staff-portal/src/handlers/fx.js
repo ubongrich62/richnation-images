@@ -256,7 +256,7 @@ export async function setSalary(request, env, ctx) {
 export async function listSalaries(request, env, ctx) {
   if (!SALARY_EDITORS.includes(ctx.user.role)) throw forbidden();
   const { results } = await env.DB.prepare(
-    `SELECT s.id, s.staff_no, s.full_name, s.role, s.position_title, s.salary_amount, s.salary_currency, s.pay_type, s.can_pick_currency, d.name AS department_name
+    `SELECT s.id, s.staff_no, s.full_name, s.role, s.position_title, s.salary_amount, s.salary_currency, s.pay_type, s.can_pick_currency, s.view_currency, s.currency_chosen, d.name AS department_name
      FROM staff s LEFT JOIN departments d ON d.id = s.department_id
      WHERE s.status != 'exited' ${ctx.user.role === 'super_admin' ? '' : "AND s.role != 'super_admin'"} ORDER BY s.full_name LIMIT 1000`
   ).all();

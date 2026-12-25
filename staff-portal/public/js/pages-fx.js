@@ -99,11 +99,20 @@ async function salariesTab() {
       h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Monthly salaries'), h('div', { class: 'value' }, inView(total)), h('div', { class: 'sub' }, view === 'NGN' ? 'In Naira at today’s rates' : `About ${naira(total)}`)),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Staff with a salary set'), h('div', { class: 'value' }, `${withSalary} of ${r.items.length}`), h('div', { class: 'sub' }, 'Set a salary on each staff page')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid in'), h('div', { class: 'value' }, 'Naira'), h('div', { class: 'sub' }, 'Every salary goes to a Naira account'))),
+    (() => {
+      const count = {}; let notChosen = 0;
+      for (const s of r.items) { if (s.currency_chosen) count[s.view_currency || 'NGN'] = (count[s.view_currency || 'NGN'] || 0) + 1; else notChosen++; }
+      const parts = Object.entries(count).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} (${r.currencies[c]?.name || (c === 'NGN' ? 'Naira' : c)}): ${n}`);
+      return h('div', { class: 'card' }, h('h3', null, 'Currencies staff chose'),
+        h('p', { class: 'small muted' }, 'The currency each person picked to see their pay in. The full list is in the “Sees pay in” column below.'),
+        h('p', null, parts.length ? parts.join(' · ') : 'Nobody has chosen yet.', notChosen ? h('span', { class: 'muted' }, ` · Not chosen yet: ${notChosen}`) : null));
+    })(),
     missingRate.length ? h('div', { class: 'alert warn' }, `Some salaries are in a currency with no rate yet (${[...new Set(missingRate.map((s) => s.salary_currency))].join(', ')}). Add the rate under Exchange rates.`) : null,
     table([
       { label: 'Staff', render: (s) => h('div', null, h('strong', null, s.full_name), h('div', { class: 'small muted' }, `${s.staff_no} · ${s.position_title || ROLE_LABEL[s.role]}`)) },
       { label: 'Department', render: (s) => s.department_name || '—' },
       { label: 'Paid by', render: (s) => (s.pay_type === 'performance' ? 'Performance' : 'Fixed salary') },
+      { label: 'Sees pay in', render: (s) => (s.currency_chosen ? h('span', null, h('strong', null, s.view_currency || 'NGN'), h('div', { class: 'small muted' }, r.currencies[s.view_currency]?.name || (s.view_currency === 'NGN' ? 'Naira' : ''))) : h('span', { class: 'muted' }, `${s.view_currency || 'NGN'} (not chosen yet)`)) },
       { label: 'Salary as set', right: true, render: (s) => (s.salary_amount ? fmt(s.salary_amount, s.salary_currency) : h('span', { class: 'muted' }, 'Not set')) },
       { label: 'In Naira', right: true, render: (s) => (s.salary_amount ? naira(toKobo(s)) : '—') },
       view !== 'NGN' ? { label: `In ${view}`, right: true, render: (s) => (s.salary_amount ? inView(toKobo(s)) : '—') } : null,

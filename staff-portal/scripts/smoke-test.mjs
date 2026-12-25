@@ -413,6 +413,65 @@ console.log('Remove money');
   x = await call(O, 'DELETE', `/api/admin/staff/${rid}`, { confirm_name: 'Remo Money' }); ok(x.s === 200, 'with ₦0 left, the account can be deleted', JSON.stringify(x.j));
   x = await call(M, 'GET', `/api/admin/staff/${f.id}/money`); ok(x.s === 403, 'an Admin cannot remove money from another Management account (Owner only)', x.s);
 }
+console.log('Daily Word & Greetings');
+{
+  let x;
+  x = await call(F, 'GET', '/api/admin/word'); ok(x.s === 403, 'Finance cannot manage the Daily Word', x.s);
+  x = await call(O, 'GET', '/api/admin/word');
+  ok(x.s === 200 && x.j.items.length >= 90 && x.j.items.some((i) => i.kind === 'birthday') && x.j.items.some((i) => i.kind === 'm3'), 'ready-made messages are loaded (verses, birthdays, milestones)', x.j.items?.length);
+  ok(x.j.items.filter((i) => i.kind === 'daily').every((i) => i.ref && i.verse), 'every daily message has a Bible verse');
+  // Special days and weekdays pick the right message.
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-12-25' }); ok(x.s === 200 && x.j.broadcast?.kind === 'christmas', 'Christmas morning sends the Christmas message', JSON.stringify(x.j));
+  const christmasTo = x.j.broadcast?.recipients;
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-12-25' }); ok(x.s === 200 && x.j.broadcast === null, 'the same morning is never sent twice', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-03-28' }); ok(x.j.broadcast?.kind === 'easter', 'Easter Sunday is worked out (28 March 2027)', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-03-26' }); ok(x.j.broadcast?.kind === 'good_friday', 'Good Friday is two days before Easter', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-04' }); ok(x.j.broadcast?.kind === 'monday', 'Monday morning: new week message', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-06' }); ok(x.j.broadcast?.kind === 'wednesday', 'Wednesday morning: prayer and fasting', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-05' }); ok(x.j.broadcast?.kind === 'daily', 'Tuesday morning: Word for today', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-09' }); ok(x.j.broadcast === null, 'nothing on Saturday morning', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'evening', date: '2027-01-09' }); ok(x.j.broadcast?.kind === 'saturday', 'Saturday evening: Sunday reminder', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'evening', date: '2027-01-08' }); ok(x.j.broadcast?.kind === 'friday', 'Friday evening: weekend greeting', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'evening', date: '2027-12-31' }); ok(x.j.broadcast?.kind === 'newyear_eve', 'New Year’s Eve: crossover message', JSON.stringify(x.j));
+  x = await call(M, 'POST', '/api/admin/word/run', { slot: 'morning' }); ok(x.s === 403, 'only the Owner can run the job by hand', x.s);
+  ok(christmasTo > 0, 'messages go to every active staff member', christmasTo);
+  x = await call(A, 'GET', '/api/notifications'); const notes = x.j.items || x.j.notifications || [];
+  ok(notes.some((n) => /Merry Christmas, Ada/.test(n.title) && /Luke 2:11/.test(n.body)), 'staff get it by name, with the verse', JSON.stringify(notes.slice(0, 2)));
+  x = await call(A, 'GET', '/api/word/today'); ok(x.s === 200 && x.j.word && !/everyone/.test(x.j.word.title) && /Good News Bible/.test(x.j.notice), 'the dashboard shows the latest Daily Word', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/celebrations'); ok(x.s === 200 && x.j.word, 'the dashboard card comes with the celebrations', JSON.stringify(x.j).slice(0, 200));
+  // Management edit the library.
+  x = await call(F, 'POST', '/api/admin/word/items', { kind: 'daily', title: 'Hi', body: 'xxxxxxxxxxxx' }); ok(x.s === 403, 'Finance cannot add messages', x.s);
+  x = await call(O, 'POST', '/api/admin/word/items', { kind: 'monday', title: 'Test new week', body: 'Good morning {name}, a test.', ref: 'Psalm 23:1' }); ok(x.s === 400, 'a reference needs its verse', x.s);
+  x = await call(M, 'POST', '/api/admin/word/items', { kind: 'monday', title: 'Test new week {name}', body: 'Good morning {name}, a test message.', ref: 'Psalm 23:1', verse: 'The LORD is my shepherd; I have everything I need.' });
+  const wid = x.j.id; ok(x.s === 200 && wid, 'an Admin adds a message', JSON.stringify(x.j));
+  x = await call(O, 'PUT', `/api/admin/word/items/${wid}`, { status: 'off' }); ok(x.s === 200, 'a message can be switched off');
+  x = await call(O, 'PUT', `/api/admin/word/items/${wid}`, { title: 'Edited new week' }); ok(x.s === 200, 'a message can be edited');
+  x = await call(O, 'DELETE', `/api/admin/word/items/${wid}`); ok(x.s === 200, 'a message can be deleted');
+  x = await call(O, 'POST', '/api/admin/word/send', { kind: 'sunday' }); ok(x.s === 200 && x.j.recipients > 0, 'Send now sends to everyone', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/send', { kind: 'birthday' }); ok(x.s === 400, 'personal messages cannot be broadcast', x.s);
+  x = await call(O, 'PUT', '/api/admin/word/settings', { daily: false }); ok(x.s === 200 && x.j.settings.daily === false && x.j.settings.monday === true, 'settings can be switched off one by one');
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-07' }); ok(x.j.broadcast === null, 'a switched-off message type is not sent', JSON.stringify(x.j));
+  await call(O, 'PUT', '/api/admin/word/settings', { daily: true });
+  // Birthdays and work milestones.
+  const bday = '2027-' + goodProfile.date_of_birth.slice(5);
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: bday }); ok(x.s === 200 && x.j.personal.some((p) => p.kind === 'birthday'), 'the system sends birthdays at 6 am by itself', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j.notifications || []).some((n) => /birthday, Ada|day, Ada/.test(n.title)), 'Ada gets her birthday message', '');
+  x = await call(O, 'GET', '/api/notifications'); ok((x.j.items || x.j.notifications || []).some((n) => /birthday 🎂/.test(n.title) && /Ada/.test(n.title)), 'colleagues are told it is her birthday');
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: bday }); ok(!x.j.personal?.length, 'a birthday is only sent once');
+  x = await call(O, 'POST', '/api/admin/staff', { email: 'ms@test.local', full_name: 'Mile Stone', role: 'staff', department_id: dept, date_joined: '2026-11-30', position_title: 'Cashier', temp_password: 'Welcome2026x', pay_type: 'fixed', salary_amount: '100000', salary_currency: 'NGN' });
+  const msid = x.j.id; ok(x.s === 200 && msid, 'a newer staff member is added', JSON.stringify(x.j));
+  x = await call(O, 'PUT', `/api/admin/staff/${msid}`, { status: 'active' }); ok(x.s === 200, 'and made active', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2026-12-07' }); ok(x.j.personal?.some((p) => p.id === msid && p.kind === 'm1w'), 'one week at the company', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-02-28' }); ok(x.j.personal?.some((p) => p.id === msid && p.kind === 'm3'), 'three months (joined 30th, short February counts on the 28th)', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-11-30' }); ok(x.j.personal?.some((p) => p.id === msid && p.kind === 'anniversary'), 'one full year', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/word'); ok(x.j.log.length > 0 && x.j.log.some((l) => l.kind === 'christmas'), 'Management see what was sent');
+  // The RichNation General group gets the broadcast too.
+  x = await call(A, 'GET', '/api/chat'); const gen = (x.j.items || x.j.conversations || []).find((c) => c.kind === 'general');
+  if (gen) { x = await call(A, 'GET', `/api/chat/${gen.id}/messages`); ok((x.j.items || x.j.messages || []).some((m) => /Automatic message/.test(m.body)), 'the Daily Word is posted in the General group'); }
+  x = await call(O, 'GET', '/api/admin/salaries'); ok(x.s === 200 && x.j.items.every((s) => 'view_currency' in s && 'currency_chosen' in s), 'Management see which currency each staff member chose');
+  await call(O, 'DELETE', `/api/admin/staff/${msid}`, {});
+}
+
 console.log('General group and Chat monitor');
 {
   r = await call(A, 'GET', '/api/chat'); const gen = r.j.items.find((x) => x.kind === 'general');

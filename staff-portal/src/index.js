@@ -13,6 +13,7 @@ import * as chatlook from './handlers/chatlook.js';
 import * as chatmonitor from './handlers/chatmonitor.js';
 import * as designs from './handlers/designs.js';
 import * as removemoney from './handlers/removemoney.js';
+import * as word from './handlers/word.js';
 import * as reports from './handlers/reports.js';
 import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
@@ -220,6 +221,15 @@ const R = [
   ['GET', '/api/chat/look', chatlook.getChatLook],
   ['PUT', '/api/chat/look', chatlook.saveMyChatLook],
   ['PUT', '/api/admin/chat-look', chatlook.saveCompanyChatLook],
+  ['GET', '/api/word/today', word.today],
+  ['GET', '/api/admin/word', word.adminOverview],
+  ['POST', '/api/admin/word/items', word.addItem],
+  ['PUT', '/api/admin/word/items/:id', word.updateItem],
+  ['DELETE', '/api/admin/word/items/:id', word.deleteItem],
+  ['PUT', '/api/admin/word/settings', word.saveSettings],
+  ['POST', '/api/admin/word/send', word.sendNow],
+  ['POST', '/api/admin/word/suggest', word.suggestNow],
+  ['POST', '/api/admin/word/run', word.runNowRoute],
   ['GET', '/api/admin/staff/:id/money', removemoney.moneySummary],
   ['POST', '/api/admin/staff/:id/remove-money', removemoney.removeMoney],
   ['GET', '/api/designs', designs.myDesigns],

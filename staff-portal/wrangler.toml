@@ -32,7 +32,7 @@ new_sqlite_classes = ["ChatHub"]
 
 [triggers]
 # 01:00 UTC = 2:00 am Lagos (backup + strike expiry); 17:00 UTC = 6:00 pm Lagos (report reminder)
-crons = ["0 1 * * *", "0 17 * * *"]
+crons = ["0 1 * * *", "0 5 * * *", "0 17 * * *"]
 
 [vars]
 FIREBASE_PROJECT_ID = "richnationai"

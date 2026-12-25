@@ -199,6 +199,18 @@ Super Admin, Management and HR see **Staff activity** in the Management menu: wh
 - Only the Owner can remove money from another Management account. Nobody can remove money from their own account or the Owner's.
 - Afterwards the window offers **Terminate (start exit)** or **Delete account**. Delete works once both balances are ₦0 and no withdrawal or payment is still open. It warns about any open withdrawal or payment, which should be rejected first.
 
+## Daily Word & Greetings
+
+Automatic Christian messages for every staff member, with verses from the Good News Bible (GNB).
+
+- **6 am (Nigeria time):** Monday new week, Wednesday prayer and fasting, Tuesday/Thursday/Friday Word for today, Sunday greeting, special days (Christmas, New Year, Good Friday, Easter, Workers' Day, Independence Day), birthdays and work milestones (1 week, every month up to 11 months, every full year).
+- **6 pm:** Friday weekend greeting, Saturday Sunday-reminder (meaning of Sunday, how to behave in God's house), New Year's Eve crossover.
+- Each message goes to the person's notifications and phone, shows in a "Daily Word" card on the dashboard, and is posted in the RichNation General group (can be switched off). On a birthday, colleagues are told too.
+- Management (Owner, Admins, HR) edit everything on **Daily Word & Greetings**: add, edit, switch off or delete messages, switch each type on or off, send one now, and see what was sent. Messages use `{name}`, `{company}` and `{years}`.
+- **AI suggestions:** the built-in AI writer drafts new messages once a week (and on request). It never writes Bible verses: each suggestion uses a verse from the library. Suggestions wait for approval; if "use automatically after 3 days" is on, any left unchecked are used.
+- Each slot is sent once only (a log stops repeats). Two daily runs: cron `0 5 * * *` and the existing `0 17 * * *`.
+- The Currencies & salaries page now shows which currency each staff member chose to see their pay in.
+
 ## Chat
 
 Messages works like a modern phone chat app:

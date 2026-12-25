@@ -16,6 +16,8 @@ export const FAQ = [
   { q: 'Why does the green bar on my earnings move?', k: ['bar', 'progress bar', 'green bar', 'orange bar', 'bar not moving', 'earnings not moving'], a: 'For performance pay, the bar shows how much of the payment minimum is in your Main account. It is orange while it fills up and moves forward each time Management add pay for your approved work; the amount counts up too. It turns green only when you reach the minimum. Then Management move the money to your Wallet and the bar starts again. For a fixed salary, the bar shows how close payday is.' },
   { q: 'What is my estimated revenue?', k: ['estimated revenue', 'estimate', 'revenue', 'how much will i earn', 'last 28 days', 'projected'], a: 'On your dashboard, under Earnings, "Your estimated revenue" shows three figures: what you were paid in the last 28 days, an estimate for this whole month, and last month. On a fixed salary the estimate is your monthly salary plus any bonuses or task pay already approved this month. On performance pay it follows your pace so far (what you have earned, divided by the days gone, times the days in the month). Deductions are not included. It is a guide, not a promise. Tap the (i) next to it for details.' },
   { q: 'What does "A payment is headed your way" mean?', k: ['headed your way', 'payment is coming', 'expect payment', 'when will i get paid', 'payment minimum'], a: 'It means money in your Main account is due to move to your Wallet. On a fixed salary, your salary moves on payday (the date is shown). On performance pay, it appears once you reach the payment minimum; Management are told and move it to your Wallet, usually before payday. Below it you see this month’s earnings and a bar: for performance pay the bar shows how close you are to the payment minimum, for a salary it shows how close payday is. "View payment activity" opens My wallet with every payment.' },
+  { q: 'Why do I get a Bible verse and a message in the morning?', k: ['bible', 'verse', 'word for today', 'daily word', 'devotion', 'morning message', 'prayer', 'fasting', 'sunday', 'church', 'gnb'], a: 'RichNation is built on faith in God, so the portal sends everyone an encouraging message with a Bible verse from the Good News Bible. At 6 am: a new-week message on Monday, a prayer and fasting reminder on Wednesday, a Word for today on Tuesday, Thursday and Friday, and a Sunday greeting. At 6 pm: a weekend greeting on Friday and a reminder about church on Saturday evening. Special days like Christmas, New Year and Easter have their own message. You see it in your notifications, at the top of your dashboard and in the RichNation General group.' },
+  { q: 'Will the company remember my birthday and my time here?', k: ['birthday', 'anniversary', 'milestone', 'months', 'one year', 'one week', 'work anniversary'], a: 'Yes. On your birthday the portal sends you a birthday message with a blessing at 6 am, and tells your colleagues so they can celebrate you. It also celebrates your time with us: one week, every month up to 11 months, and every full year. Make sure your date of birth is correct on your profile.' },
   { q: 'How do I send my design for approval?', k: ['design', 'designer', 'graphic', 'flyer', 'billboard', 'upload design', 'approve design', 'thumbnail', 'poster', 'book cover'], a: 'Graphic designers: open My designs and tap Upload design. Choose the brand (for example RichNation Music, RichNation Mall, RichNation Academy, RichNation WBPT Podcast, RichNation Animation, RichNation Stories, UbongRich Foundation or the Founder’s books), the type (flyer, billboard, social media post and so on), a title and the file (JPG, PNG, WebP or PDF, up to 25 MB). Management approve it, ask for changes or reject it, and you get a notification. If they ask for changes, open the design and send the corrected version. Every version is kept, and your approved designs count towards your performance.' },
   { q: 'Why was money removed from my Wallet or Main account?', k: ['money removed', 'removed by management', 'balance zero', 'wallet empty', 'main account empty', 'money taken'], a: 'Management can remove money from your Wallet or Main account for a serious reason, such as theft, fraud, damage to company property or money paid to you by mistake. When they do, you get a notification with the reason, and it shows in your Wallet history. If you think it is wrong, speak to Management or use Support.' },
   { q: 'Why was money deducted from my salary?', k: ['deduction', 'deducted', 'salary cut', 'money removed', 'appeal deduction', 'reply deduction', 'target not met'], a: 'If you are on a fixed salary, Management can deduct part of your monthly salary when work is not done well or a task or target they set is not met. Only payment approvers can do it, at most half of the month’s salary (unless Management change the limit), and always with a written reason and, often, advice on how to do better. You get a message straight away. If you think it is wrong, open My wallet, find the deduction and tap Reply, once. Management then keep it or give the money back, and you are told either way. Deductions also appear on your payslip.' },
@@ -83,6 +85,19 @@ export const FAQ = [
   { q: 'How do I download my report?', k: ['download', 'pdf', 'word', 'print'], a: 'Open the report and press "Download Word" or "Print / PDF".' },
 ];
 
+// The few FAQ entries that best match a question. The AI model can only read about 8,000 tokens at once, so it gets
+// these instead of the whole FAQ (which is far bigger and made every AI call fail).
+function relevantFaq(message, n = 6) {
+  const m = String(message || '').toLowerCase();
+  const words = m.split(/[^a-z0-9₦]+/).filter((w) => w.length > 3);
+  const scored = FAQ.map((f) => {
+    const kw = f.k.reduce((s, k) => s + (m.includes(k) ? k.length * 3 : 0), 0);
+    const q = f.q.toLowerCase();
+    return { f, score: kw + words.reduce((s, w) => s + (q.includes(w) ? w.length : 0), 0) };
+  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+  return scored.slice(0, n).map((x) => x.f);
+}
+
 function faqAnswer(message) {
   const m = message.toLowerCase();
   let best = null;
@@ -148,7 +163,9 @@ export async function assistant(request, env, ctx) {
     return json({ reply: withFollowUp(faqAnswer(message)), source: 'faq' });
   }
 
-  const faqText = FAQ.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n');
+  const recent = mode === 'chat' ? history.filter((h) => h.role === 'user').slice(-2).map((h) => String(h.content || '')).join(' ') : '';
+  const picked = relevantFaq(`${message} ${recent}`);
+  const faqText = (picked.length ? picked : FAQ.slice(0, 4)).map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n');
   const snapshot = await userSnapshot(env, ctx.user);
   const system = mode === 'draft'
     ? `You help a staff member of ${settings.company_name} turn rough notes into a clear, professional report. Use these sections with short headings: Tasks completed, Results achieved, Challenges, Plan for next period, Support needed. Use simple English and bullet points. Do NOT invent facts, numbers or tasks that are not in the notes; if a section has no information write "None". Output plain text only.`
@@ -162,7 +179,7 @@ Rules:
 - If you are not sure about a company decision, suggest a Support ticket or asking their line manager.
 - Always end your reply by asking if they have any other question.
 
-PORTAL FAQ:
+PORTAL FAQ (the entries that match this question; if the answer is not here, suggest a Support ticket):
 ${faqText}
 
 THIS STAFF MEMBER:
@@ -170,7 +187,7 @@ ${snapshot}`;
 
   const messages = [{ role: 'system', content: system }];
   if (mode === 'chat') {
-    for (const h of history) {
+    for (const h of history.slice(-8)) {
       if ((h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string') messages.push({ role: h.role, content: h.content.slice(0, 1500) });
     }
   }

@@ -6,6 +6,7 @@ import { creditSalaries } from './handlers/mainaccount.js';
 import { monthlySummaryCron } from './handlers/summary.js';
 import { celebrationEmails } from './handlers/celebrations.js';
 import { loanRepaymentsCron } from './handlers/loans.js';
+import { morningJob, eveningJob } from './handlers/word.js';
 
 const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
@@ -16,6 +17,11 @@ const BACKUP_TABLES = [
 
 export async function runScheduled(event, env) {
   const hour = lagosNow().getUTCHours();
+  // 6 am Nigeria time: Daily Word, birthdays and work milestones.
+  if (event.cron === '0 5 * * *' || hour === 6) {
+    await morningJob(env).catch((e) => console.log('daily word morning failed', e?.message));
+    return;
+  }
   if (event.cron === '0 1 * * *' || hour === 2) {
     await expireStrikes(env);
     await loanRepaymentsCron(env).catch((e) => console.log('loan repayments failed', e?.message));
@@ -27,6 +33,7 @@ export async function runScheduled(event, env) {
     await backup(env);
   } else {
     await remindDailyReports(env);
+    await eveningJob(env).catch((e) => console.log('daily word evening failed', e?.message));
   }
 }
 

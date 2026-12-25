@@ -1488,3 +1488,16 @@ body.setup-lock { overflow: hidden; }
 .rm-chips .chip:hover { border-color: var(--orange); color: var(--orange); }
 .rm-amount .check { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .rm-next { flex-wrap: wrap; }
+/* Daily Word */
+.word-card { background: linear-gradient(135deg, color-mix(in srgb, var(--orange) 12%, var(--surface)), var(--surface)); border-color: color-mix(in srgb, var(--orange) 35%, var(--border)); }
+.word-kicker { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--orange); margin-bottom: 4px; }
+.word-card h3 { margin: 0 0 6px; }
+.word-body { white-space: pre-line; margin: 0 0 10px; }
+.word-verse { margin: 0; padding: 10px 14px; border-left: 3px solid var(--orange); background: var(--surface-2); border-radius: 10px; font-style: italic; }
+.word-verse cite { display: block; margin-top: 6px; font-style: normal; font-weight: 700; font-size: .85rem; color: var(--orange); }
+.word-notice { font-size: .7rem; color: var(--muted); margin: 8px 0 0; }
+.word-item { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.word-item:last-child { border-bottom: 0; }
+.word-item .word-body { font-size: .9rem; margin: 0; }
+.word-item .word-verse { font-size: .85rem; padding: 6px 10px; }
+.word-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; }

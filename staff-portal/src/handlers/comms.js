@@ -354,3 +354,20 @@ export async function listFeedback(request, env, ctx) {
   ).all();
   return json({ items: results });
 }
+
+// An automatic post in the all-staff "RichNation General" group (Daily Word, birthdays). Sent under the Owner's
+// account, because every message needs a sender; the text itself says it is automatic.
+export async function postToGeneral(env, body) {
+  const [conv, owner] = await Promise.all([
+    env.DB.prepare("SELECT id FROM conversations WHERE kind = 'general' ORDER BY id LIMIT 1").first(),
+    env.DB.prepare("SELECT id FROM staff WHERE role = 'super_admin' AND deleted_at IS NULL ORDER BY id LIMIT 1").first(),
+  ]);
+  if (!conv || !owner) return null;
+  const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body) VALUES (?,?,?)').bind(conv.id, owner.id, String(body).slice(0, 4000)).run();
+  const msgId = r.meta.last_row_id;
+  await env.DB.prepare("UPDATE conversations SET last_message_at = datetime('now') WHERE id = ?").bind(conv.id).run();
+  const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(conv.id).all();
+  const row = await env.DB.prepare(`SELECT ${MSG_COLUMNS} ${MSG_FROM} WHERE m.id = ?`).bind(msgId).first();
+  await pushLive(env, results.map((x) => x.staff_id), { type: 'message', message: { ...row, conversation_id: conv.id, reactions: [] } });
+  return msgId;
+}

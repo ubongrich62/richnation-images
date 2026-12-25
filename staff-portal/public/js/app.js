@@ -18,6 +18,7 @@ import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { monitorRoutes } from './pages-monitor.js';
 import { designRoutes } from './pages-designs.js';
+import { wordRoutes } from './pages-word.js';
 import { activityRoutes } from './pages-activity.js';
 import { lookRoutes } from './pages-look.js';
 import { fxRoutes } from './pages-fx.js';
@@ -346,6 +347,7 @@ function adminNav(r) {
     ] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
     any('super_admin', 'admin') ? navLink('#/admin/designs', 'image', 'Design approvals') : null,
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/word', 'book', 'Daily Word & Greetings') : null,
     r === 'super_admin' ? navLink('#/admin/chats', 'eye', 'Chat monitor') : null,
     any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestion box'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
@@ -448,7 +450,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...designRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...designRoutes, ...wordRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

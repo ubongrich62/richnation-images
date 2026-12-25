@@ -65,8 +65,17 @@ const label = (e) => (e.kind === 'birthday' ? 'Birthday' : `${e.years} year${e.y
 export async function celebrationsBlock() {
   let d;
   try { d = await get('/api/celebrations'); } catch { return null; }
-  if (!d.mine.length && !d.team.length) return null;
+  if (!d.mine.length && !d.team.length && !d.word) return null;
   const wrap = h('div', { class: 'celebrations' });
+  if (d.word) {
+    const w = d.word;
+    wrap.append(h('div', { class: 'card word-card' },
+      h('div', { class: 'word-kicker' }, '📖 Daily Word'),
+      h('h3', null, w.title),
+      h('p', { class: 'word-body' }, w.body),
+      w.verse ? h('blockquote', { class: 'word-verse' }, `“${w.verse}”`, h('cite', null, `${w.ref} (GNB)`)) : null,
+      w.verse && d.word_notice ? h('p', { class: 'word-notice' }, d.word_notice) : null));
+  }
   for (const g of d.mine) {
     const banner = h('div', { class: 'celebrate-banner' }, h('div', { class: 'celebrate-emoji' }, g.kind === 'birthday' ? '🎂' : '🏆'), h('div', null, h('h3', null, g.title), h('p', null, g.body)));
     wrap.append(banner);
