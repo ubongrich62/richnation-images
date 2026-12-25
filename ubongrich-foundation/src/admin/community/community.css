@@ -25,3 +25,8 @@
 .cmA-an{background:#333;color:#fff;border-radius:20px;padding:1px 8px;font-size:.66rem;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
 .cmA-pop textarea,#cmxi,#cmxres{width:100%;box-sizing:border-box}
 .cmA-room select{max-width:160px}
+
+.cmA-app{margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(245,130,32,.08);border:1px solid rgba(245,130,32,.35);color:inherit;display:grid;gap:6px;max-width:460px}
+.cmA-inv{margin-top:10px;border-top:1px dashed #ddd;padding-top:8px}.cmA-inv summary{cursor:pointer;font-weight:600}
+.cmA-il{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.cmA-il input{flex:1 1 260px;min-width:0}.cmA-il.dead input{opacity:.5}.cmA-il small{flex-basis:100%}
+.cmA-rg select{max-width:none;width:100%}

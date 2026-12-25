@@ -92,7 +92,9 @@ await J('POST', '/api/community/read', { room: 'general', id: 999999 }, A('ben00
 
 // ---- rooms that need approval
 tg.length = 0;
-[s, j] = await J('POST', '/api/community/room/join', { room: 'volunteers' }, A('ben002')); ok('community: Volunteers needs the team to approve', s === 200 && j.state === 'pending');
+[s, j] = await J('POST', '/api/community/room/join', { room: 'volunteers' }, A('ben002')); ok('community: Volunteers needs an application (why you want to join)', s === 422 && /why/.test(j.error));
+[s, j] = await J('POST', '/api/community/room/join', { room: 'volunteers', app: { why: 'I want to help at outreaches.', skills: 'Driving', when: 'Weekends', town: 'Uyo', phone: '+234 801 <b>' } }, A('ben002')); ok('community: Volunteers needs the team to approve', s === 200 && j.state === 'pending');
+ok('community: the application is saved (phone cleaned)', JSON.parse(db.prepare("SELECT app FROM comm_room_members WHERE room = 'volunteers' AND member = 'ben002'").get().app).phone === '+234 801 ');
 ok('community: the team gets an alert about the request (Telegram/phone, not email)', tg.some((x) => /request to join Volunteers/.test(x.text)));
 [s, j] = await J('GET', '/api/community/msgs?room=volunteers', undefined, A('ben002')); ok('community: a waiting person cannot read the room yet', s === 403 && /waiting/.test(j.error));
 [s, j] = await J('POST', '/api/community/room/leave', { room: 'announcements' }, A('ben002')); ok('community: nobody leaves Announcements', s === 400);
@@ -126,7 +128,7 @@ const reported = db.prepare('SELECT msg FROM comm_reports').get().msg;
 [s, j] = await J('POST', '/api/admin/community/overview', {}, A('ada001')); ok('community admin: ordinary members cannot open it', s === 403);
 [s, j] = await J('POST', '/api/admin/community/overview', {}, A('view1')); ok('community admin: a viewer can look', s === 200 && j.members === 4 && j.reports === 1 && j.requests === 1 && j.online === 1, j);
 [s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'approve', room: 'volunteers' }, A('view1')); ok('community admin: a viewer cannot change anything', s === 403);
-[s, j] = await J('POST', '/api/admin/community/requests', {}, A('boss1')); ok('community admin: requests list', j.requests.length === 1 && j.requests[0].id === 'ben002');
+[s, j] = await J('POST', '/api/admin/community/requests', {}, A('boss1')); ok('community admin: requests list with the application', j.requests.length === 1 && j.requests[0].id === 'ben002' && j.requests[0].app.why === 'I want to help at outreaches.');
 [s, j] = await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'approve', room: 'volunteers' }, A('boss1')); ok('community admin: approving a request', s === 200 && db.prepare("SELECT state FROM comm_room_members WHERE room = 'volunteers' AND member = 'ben002'").get().state === 'member');
 ok('community admin: the person\'s page is told to refresh its rooms', hubCalls.some(([p, b]) => p === '/broadcast' && b.ev.t === 'rooms' && b.to && b.to.includes('ben002')));
 [s, j] = await J('POST', '/api/admin/community/msgs', { room: 'general' }, A('boss1')); ok('community admin: the team can read deleted messages', s === 200 && j.msgs.find((x) => x.id === m1).text.startsWith('Hello everyone') && j.msgs.find((x) => x.id === m1).deleted, j.msgs[0]);
@@ -235,5 +237,34 @@ ok('community admin: delete forever removes the message, its photo and tells ope
 await J('POST', '/api/community/delete', { id: m1 }, A('ada001'));
 [s, j] = await J('POST', '/api/admin/community/purge', { room: 'general' }, A('boss1')); ok('community admin: all deleted messages of a room can be emptied', s === 200 && j.n >= 1 && !db.prepare('SELECT 1 FROM comm_msgs WHERE room = ? AND deleted = 1').get('general'), j);
 [s, j] = await J('POST', '/api/admin/community/audit', {}, A('boss1')); ok('community admin: AI use and deleting forever are logged', j.log.some((x) => x.action === 'message_purged') && j.log.some((x) => x.action === 'ai_used') && j.log.some((x) => x.action === 'room_purged'));
+
+// ---- release 2026.12.25.3: Team label only in Announcements, private Volunteers, applications, invite links
+[s, j] = await J('POST', '/api/community/join', { name: 'Dan Eze', town: 'Calabar', rules: true, age: true }, A('dan004')); ok('community: a new member joins', s === 200 && j.joined);
+ok('community: Volunteers is private and its number of members is hidden from members', room(j, 'volunteers').private === true && room(j, 'volunteers').members === null && room(j, 'general').members > 0, room(j, 'volunteers'));
+[s, j] = await J('POST', '/api/admin/community/post', { room: 'general', text: 'Hello from the team in General' }, A('boss1')); const tg1 = j.msg.id;
+[s, j] = await J('POST', '/api/admin/community/post', { room: 'announcements', text: 'News from the team' }, A('boss1')); const ta1 = j.msg.id;
+[s, j] = await J('GET', '/api/community/msgs?room=general', undefined, A('dan004')); ok('community: a team member in General is not labelled Team', s === 200 && j.msgs.find((x) => x.id === tg1).team === false, j.msgs.find((x) => x.id === tg1));
+[s, j] = await J('GET', '/api/community/msgs?room=announcements', undefined, A('dan004')); ok('community: the Team label still shows in Announcements', j.msgs.find((x) => x.id === ta1).team === true);
+[s, j] = await J('GET', '/api/community/members?room=general', undefined, A('dan004')); ok('community: the General members list does not label the team', s === 200 && j.members.find((x) => x.uid === 'boss1') && j.members.every((x) => x.team === false), j.members.map((x) => x.uid + ':' + x.team));
+[s, j] = await J('POST', '/api/admin/community/msgs', { room: 'general' }, A('boss1')); ok('community admin: the admin still sees who is on the team', (j.msgs || []).some((x) => x.id === tg1 && x.team === true), Object.keys(j));
+await J('POST', '/api/admin/community/action', { id: 'ben002', action: 'unban' }, A('boss1'));
+[s, j] = await J('GET', '/api/community/members?room=volunteers', undefined, A('ben002')); ok('community: in a private room members cannot see who else is in it, nor the number', s === 200 && j.private === true && j.members.length === 0 && j.total === null);
+const vol = db.prepare("SELECT * FROM comm_rooms WHERE id = 'volunteers'").get();
+[s, j] = await J('POST', '/api/admin/community/room', { id: 'volunteers', name: vol.name, about: vol.about, kind: 'request', slow: 0, sort: vol.sort, private: true, showCount: true }, A('boss1')); ok('community admin: the team can choose to show the number of volunteers', s === 200);
+[s, j] = await J('GET', '/api/community/members?room=volunteers', undefined, A('ben002')); ok('community: then members see the number, but still not the names', j.private === true && j.members.length === 0 && j.total >= 1, j);
+[s, j] = await J('GET', '/api/community/me', undefined, A('dan004')); ok('community: the number shows in the room list too', typeof room(j, 'volunteers').members === 'number');
+[s, j] = await J('POST', '/api/community/room/join', { room: 'volunteers' }, A('boss1')); ok('community: a team member enters a private room without applying', s === 200 && j.state === 'member');
+[s, j] = await J('GET', '/api/community/members?room=volunteers', undefined, A('boss1')); ok('community: the team sees the volunteers by name', s === 200 && !j.private && j.members.some((x) => x.uid === 'ben002'));
+[s, j] = await J('POST', '/api/admin/community/invites', { room: 'volunteers', make: true, uses: 1, days: 7 }, A('view1')); ok('community admin: a viewer cannot make invite links', s === 403);
+[s, j] = await J('POST', '/api/admin/community/invites', { room: 'volunteers', make: true, uses: 1, days: 7 }, A('boss1')); ok('community admin: making an invite link', s === 200 && j.invites.length === 1 && /^https:\/\/site\.test\/\?cmi=[A-Za-z0-9]{10,20}#community$/.test(j.invites[0].link), j);
+const code = j.invites[0].code;
+[s, j] = await J('POST', '/api/community/invite', { code: 'nope' }, A('dan004')); ok('community: a wrong invite code is refused', s === 404);
+[s, j] = await J('POST', '/api/community/invite', { code }, A('dan004')); ok('community: an invite link adds the person to the room', s === 200 && j.room === 'volunteers' && db.prepare("SELECT state FROM comm_room_members WHERE room = 'volunteers' AND member = 'dan004'").get().state === 'member');
+[s, j] = await J('POST', '/api/community/invite', { code }, A('chi003')); ok('community: a one-person invite link cannot be used twice', s === 410 && /used up/.test(j.error));
+[s, j] = await J('POST', '/api/admin/community/invites', { room: 'volunteers', off: code }, A('boss1')); ok('community admin: turning an invite link off', s === 200 && j.invites.length === 0);
+[s, j] = await J('POST', '/api/community/invite', { code }, A('chi003')); ok('community: a turned-off invite link does not work', s === 404);
+db.prepare("UPDATE comm_room_members SET state = 'pending', app = NULL WHERE room = 'volunteers' AND member = 'chi003'").run();
+fcm.length = 0;
+[s, j] = await J('POST', '/api/admin/community/action', { id: 'chi003', action: 'approve', room: 'volunteers' }, A('boss1')); ok('community admin: approving still works', s === 200);
 
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

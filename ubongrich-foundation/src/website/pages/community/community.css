@@ -15,7 +15,7 @@
 .cm-link{background:none;border:0;color:#F58220;font:700 .9rem Manrope,sans-serif;text-decoration:underline;cursor:pointer;padding:4px 0}
 .cm-note{font-size:.85rem;color:#666;margin:10px 0 0}
 /* the app */
-.cm-app{display:grid;grid-template-columns:300px 1fr;height:min(820px,calc(100dvh - 120px));min-height:480px;background:#fff;color:#111;border:1px solid #e8e8e8;border-radius:22px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.08)}
+.cm-app{display:grid;grid-template-columns:330px 1fr;height:min(820px,calc(100dvh - 120px));min-height:480px;background:#fff;color:#111;border:1px solid #e8e8e8;border-radius:22px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.08)}
 .cm-side{display:flex;flex-direction:column;border-right:1px solid #eee;min-width:0;background:#fafafa}
 .cm-me{display:flex;align-items:center;gap:10px;padding:14px;border-bottom:1px solid #eee}
 .cm-me b{display:block;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cm-me small{color:#777;font-size:.75rem}
@@ -23,8 +23,8 @@
 .cm-ib{border:0;background:none;color:inherit;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:0 0 40px;position:relative}
 .cm-ib:hover{background:rgba(245,130,32,.12);color:#F58220}.cm-ib svg{width:22px;height:22px}
 .cm-ib.on{color:#F58220}
-.cm-rooms{list-style:none;margin:0;padding:8px;overflow:auto;flex:1}
-.cm-rooms button{width:100%;display:grid;grid-template-columns:42px 1fr auto;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:14px;padding:10px;cursor:pointer;color:inherit;font:inherit}
+.cm-rooms{list-style:none;margin:0;padding:8px;overflow-x:hidden;overflow-y:auto;flex:1}
+.cm-rooms button{width:100%;display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:14px;padding:10px;cursor:pointer;color:inherit;font:inherit}
 .cm-rooms button:hover{background:#f0f0f0}.cm-rooms button[aria-current=true]{background:#fff1e4}
 .cm-rooms b{display:block;font-size:.95rem}.cm-rooms small{display:block;color:#777;font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cm-ri{width:42px;height:42px;border-radius:14px;background:#111;color:#F58220;display:grid;place-items:center}.cm-ri svg{width:22px;height:22px}
@@ -174,3 +174,17 @@ html[data-theme=dark] [data-wall=sand] .cm-list,html[data-theme=dark] [data-wall
 html[data-theme=dark] [data-wall=sand] .cm-bub,html[data-theme=dark] [data-wall=paper] .cm-bub{background:#fff;color:#111}
 html[data-theme=dark] .cm-sug,html[data-theme=dark] .cm-sw button,html[data-theme=dark] .cm-seg button{background:#1c1c1c;border-color:#333;color:#fff}html[data-theme=dark] .cm-seg button[aria-pressed=true],html[data-theme=dark] .cm-sw button[aria-pressed=true]{border-color:#F58220}
 .cm-anb>div{white-space:normal!important;overflow:visible!important}
+
+.cm-rooms button>span{min-width:0}.cm-rooms b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm-gate .cm-gi{display:inline-grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#fff1e4;color:#F58220;margin-bottom:10px}.cm-gate .cm-gi svg{width:28px;height:28px}
+.cm-gate>svg{width:40px;height:40px}
+.cm-apply{max-width:480px;text-align:left;overflow-y:auto}.cm-apply h3,.cm-apply>.cm-gi{display:block;text-align:center}.cm-apply>.cm-gi{display:grid;margin:0 auto 10px}.cm-apply>p{text-align:center}
+.cm-apply textarea,.cm-apply input{width:100%;box-sizing:border-box}.cm-apply .btn{width:100%;margin-top:8px}
+.cm-priv{display:flex;gap:12px;align-items:flex-start;background:#fff7ef;border-radius:12px;padding:14px}.cm-priv svg{flex:0 0 22px;width:22px;height:22px;color:#F58220}.cm-priv p{margin:0}
+html[data-theme=dark] .cm-gate .cm-gi{background:#2a1a0c}html[data-theme=dark] .cm-priv{background:#1d150d}
+.cm-apply{margin:0 auto;flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box}
+.cm-me{gap:6px;padding:12px 10px 12px 14px}.cm-me .cm-ib{width:36px;height:36px;flex:0 0 36px}.cm-me .cm-ib svg{width:20px;height:20px}
+.cm-me small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cm-apply{padding:22px 20px 28px}.cm-apply h3{font-size:1.15rem}.cm-apply>p{font-size:.92rem;margin:0 0 10px}
+.cm-apply label{display:block;font-size:.86rem;margin:12px 0 5px}.cm-apply textarea{min-height:0;height:76px;resize:vertical;padding:10px 12px}.cm-apply #cmAs{height:58px}.cm-apply input{height:44px;padding:0 12px}
+.cm-apply .cm-gi{width:54px;height:54px}

@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.25.2",
+    "v": "2026.12.25.3",
     "notes": [
-      "Community: see who read your message, send anonymous messages where allowed, and choose your own chat design.",
-      "New suggestion box for ideas and worries, and a Donate button in the General room."
+      "Community: Volunteers is now a private room. Apply with a short form, or join with an invite link from the team.",
+      "Fixed the room list and profile bar being cut off."
     ]
   },
   "admin": {
-    "v": "2026.12.25.2",
+    "v": "2026.12.25.3",
     "notes": [
-      "Community: AI helper for posts and replies, suggestion box, delete messages forever, room looks and Donate button."
+      "Community: read volunteer applications, make invite links, private rooms with the member number shown or hidden."
     ]
   }
 }
