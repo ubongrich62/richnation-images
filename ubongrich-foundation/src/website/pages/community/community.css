@@ -100,9 +100,18 @@
 .cm-toast{position:absolute;left:50%;bottom:84px;transform:translateX(-50%);background:#111;color:#fff;border-radius:30px;padding:10px 16px;font-size:.85rem;font-weight:600;z-index:20;max-width:90%;text-align:center}
 .cm-toast.err{background:#c62828}
 .cm-off{background:#111;color:#fff;font-size:.78rem;text-align:center;padding:4px}
+html.cm-in #v-community .cm-app{height:var(--cmh,min(820px,calc(100dvh - 120px)));max-height:900px}
+/* the row must not grow past the box, or the message bar is pushed out of sight */
+.cm-app{grid-template-rows:minmax(0,1fr)}.cm-side,.cm-main{min-height:0;overflow:hidden}.cm-side{overflow-y:auto}.cm-side .cm-rooms{flex:1 0 auto;overflow:visible}.cm-comp{flex:none}.cm-app{position:relative}
+/* chat look like WhatsApp / Telegram: solid bubbles with a soft shadow on any wallpaper */
+.cm-list .cm-bub{box-shadow:0 1px 1.5px rgba(0,0,0,.13)}
+html:not([data-theme=dark]) .cm-app:not([data-wall=plain]):not([data-wall=night]) .cm-list .cm-m:not(.me) .cm-bub{background:#fff}
+.cm-day span{box-shadow:0 1px 1.5px rgba(0,0,0,.1)}
+.cm-app .cm-list[style*="url("] .cm-day span,.cm-app .cm-list[style*="url("] .cm-m:not(.me) .cm-bub{background:#fff;color:#111}
+.cm-app .cm-list[style*="url("] .cm-empty{background:rgba(255,255,255,.92);border-radius:14px;padding:10px}
 @media(max-width:820px){
   .cm-app{grid-template-columns:1fr;height:calc(100dvh - 86px);border-radius:16px;min-height:420px}
-  html.cm-in #v-community .cm-app{position:fixed;left:0;right:0;top:var(--cmtop,83px);bottom:0;height:auto;min-height:0;border-radius:0;border:0;z-index:40;box-shadow:none}
+  html.cm-in #v-community .cm-app{position:fixed;left:0;right:0;top:var(--cmtop,83px);bottom:var(--cmbot,0px);height:auto!important;max-height:none;min-height:0;border-radius:0;border:0;z-index:40;box-shadow:none}
   html.cm-in #ucb,html.cm-in #ucp,html.cm-in #uctip,html.cm-in #totop{display:none!important}
   .cm-app.room .cm-side{display:none}.cm-app:not(.room) .cm-main{display:none}
   .cm-back{display:grid}

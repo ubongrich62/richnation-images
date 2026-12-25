@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.25.4">
+<meta name="ub-build" content="2026.12.25.6">
 <script>/* start downloading the site content straight away, while the page is still loading (used once by cfContent) */if(!/[?&](admin|edit)(=|&|$)/.test(location.search)&&!window.UBONG_API_BASE)window.__ubCP=fetch('/api/content',{headers:{accept:'application/json'}}).catch(function(){return null});</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
@@ -801,9 +801,18 @@ html[data-theme=dark] .ls-bk,html[data-theme=dark] .ls-dl{background:#1a1a1a;col
 .cm-toast{position:absolute;left:50%;bottom:84px;transform:translateX(-50%);background:#111;color:#fff;border-radius:30px;padding:10px 16px;font-size:.85rem;font-weight:600;z-index:20;max-width:90%;text-align:center}
 .cm-toast.err{background:#c62828}
 .cm-off{background:#111;color:#fff;font-size:.78rem;text-align:center;padding:4px}
+html.cm-in #v-community .cm-app{height:var(--cmh,min(820px,calc(100dvh - 120px)));max-height:900px}
+/* the row must not grow past the box, or the message bar is pushed out of sight */
+.cm-app{grid-template-rows:minmax(0,1fr)}.cm-side,.cm-main{min-height:0;overflow:hidden}.cm-side{overflow-y:auto}.cm-side .cm-rooms{flex:1 0 auto;overflow:visible}.cm-comp{flex:none}.cm-app{position:relative}
+/* chat look like WhatsApp / Telegram: solid bubbles with a soft shadow on any wallpaper */
+.cm-list .cm-bub{box-shadow:0 1px 1.5px rgba(0,0,0,.13)}
+html:not([data-theme=dark]) .cm-app:not([data-wall=plain]):not([data-wall=night]) .cm-list .cm-m:not(.me) .cm-bub{background:#fff}
+.cm-day span{box-shadow:0 1px 1.5px rgba(0,0,0,.1)}
+.cm-app .cm-list[style*="url("] .cm-day span,.cm-app .cm-list[style*="url("] .cm-m:not(.me) .cm-bub{background:#fff;color:#111}
+.cm-app .cm-list[style*="url("] .cm-empty{background:rgba(255,255,255,.92);border-radius:14px;padding:10px}
 @media(max-width:820px){
   .cm-app{grid-template-columns:1fr;height:calc(100dvh - 86px);border-radius:16px;min-height:420px}
-  html.cm-in #v-community .cm-app{position:fixed;left:0;right:0;top:var(--cmtop,83px);bottom:0;height:auto;min-height:0;border-radius:0;border:0;z-index:40;box-shadow:none}
+  html.cm-in #v-community .cm-app{position:fixed;left:0;right:0;top:var(--cmtop,83px);bottom:var(--cmbot,0px);height:auto!important;max-height:none;min-height:0;border-radius:0;border:0;z-index:40;box-shadow:none}
   html.cm-in #ucb,html.cm-in #ucp,html.cm-in #uctip,html.cm-in #totop{display:none!important}
   .cm-app.room .cm-side{display:none}.cm-app:not(.room) .cm-main{display:none}
   .cm-back{display:grid}
@@ -3717,7 +3726,8 @@ async function start(){if(!here()||!box())return;document.getElementById('v-comm
  LS.set('ub_cm_was','1');openApp(true);useInvite()}
 // ---------- the app
 // on phones the chat fills the screen under the site header, like an app
-function cmTop(){const h=document.getElementById('hd');document.documentElement.style.setProperty('--cmtop',(h?Math.max(0,Math.round(h.getBoundingClientRect().bottom)):83)+'px')}
+// fit the chat between the header and the news ticker, so the message bar is always on screen (2026.12.25.6)
+function cmTop(){const h=document.getElementById('hd'),r=document.documentElement.style,t=document.querySelector('.tick.fixed'),tb=t&&t.offsetHeight?t.offsetHeight:0;r.setProperty('--cmtop',(h?Math.max(0,Math.round(h.getBoundingClientRect().bottom)):83)+'px');r.setProperty('--cmbot',tb+'px');r.setProperty('--cmh',Math.max(440,Math.round(innerHeight-(h?h.offsetHeight:83)-tb-40))+'px')}
 function inMode(on){const was=document.documentElement.classList.contains('cm-in');document.documentElement.classList.toggle('cm-in',!!on);if(on){if(!was&&!wide()&&scrollY)scrollTo(0,0);cmTop();requestAnimationFrame(cmTop);setTimeout(cmTop,400)}}
 addEventListener('resize',()=>{if(document.documentElement.classList.contains('cm-in'))cmTop()});
 addEventListener('scroll',()=>{if(document.documentElement.classList.contains('cm-in'))cmTop()},{passive:true});
@@ -3935,7 +3945,7 @@ const WALLS=[['brand','Orange glow'],['plain','Plain'],['dots','Dots'],['waves',
 const ACCS=[['orange','Orange'],['sunset','Sunset'],['charcoal','Charcoal'],['gold','Gold'],['navy','Navy'],['cocoa','Cocoa']];
 function lookNow(){const r=room(CUR);return LOOKP||(D.me&&D.me.prefs)||(r&&r.look)||D.look||{wall:'brand',accent:'orange'}}
 function applyLook(){const a=app();if(!a||!D)return;const k=lookNow();a.dataset.wall=k.wall||'brand';a.dataset.accent=k.accent||'orange';a.dataset.size=k.size||'m';a.dataset.shape=k.shape||'round';
- const L=document.getElementById('cmL');if(L)L.style.backgroundImage=k.wallImg?'linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)),url("'+imgUrl(k.wallImg)+'")':''}
+ const L=document.getElementById('cmL');if(L)L.style.backgroundImage=k.wallImg?'linear-gradient(rgba(0,0,0,.18),rgba(0,0,0,.18)),url("'+imgUrl(k.wallImg)+'")':''}
 function lookSheet(){const k=Object.assign({wall:'brand',accent:'orange',size:'m',shape:'round',wallImg:''},lookNow());
  const w=pane('Chat design','<p>Make the chat look the way you like. Only you see your choice.</p><p class="cm-lh">Wallpaper</p><div class="cm-sw">'+WALLS.map(x=>'<button type="button" data-w="'+x[0]+'" class="cm-wp" data-wall="'+x[0]+'"><span></span>'+x[1]+'</button>').join('')+'</div>'+
  '<p><button class="btn ghost np-btn-sm" type="button" id="cmWi">Use my own photo</button><input type="file" id="cmWf" accept="image/*" hidden></p><p class="cm-lh">My bubble colour</p><div class="cm-sw">'+ACCS.map(x=>'<button type="button" data-a="'+x[0]+'" class="cm-ac" data-accent="'+x[0]+'"><span></span>'+x[1]+'</button>').join('')+'</div>'+
@@ -3961,7 +3971,7 @@ function wireSug(root,signed,done){const q=s=>root.querySelector(s),M=q('#cmSm')
 function suggestSheet(){const w=pane('Suggestion box','<p>Tell the team your ideas, questions or worries.</p>'+sugForm(true));wireClose(w);wireSug(w,true,()=>{w.remove();toast('Thank you. The team will read it.')})}
 function suggestCard(back){leaveApp();box().innerHTML='<div class="cm-card"><h2>Suggestion box</h2><p>Tell the UbongRich Foundation team your ideas, questions or worries. You do not need an account.</p>'+sugForm(false)+'<button type="button" class="cm-link" id="cmSb">Back</button></div>';
  const c=box().querySelector('.cm-card');document.getElementById('cmSb').onclick=()=>authView(back);wireSug(c,false,()=>{c.innerHTML='<h2>Thank you</h2><p>Your message is with the team. We read every one.</p><button class="btn" type="button" id="cmSb2">Back</button>';document.getElementById('cmSb2').onclick=()=>authView(back)})}
-function toast(t,bad){const a=app()||box();const old=a.querySelector('.cm-toast');if(old)old.remove();const d=document.createElement('div');d.className='cm-toast'+(bad?' err':'');d.setAttribute('role',bad?'alert':'status');d.textContent=t;if(!app())d.style.position='fixed';a.append(d);setTimeout(()=>d.remove(),bad?5500:3500)}
+function toast(t,bad){const ap=app(),mn=ap&&ap.querySelector('.cm-main'),a=(mn&&mn.offsetHeight?mn:ap)||box();const old=a.querySelector('.cm-toast');if(old)old.remove();const d=document.createElement('div');d.className='cm-toast'+(bad?' err':'');d.setAttribute('role',bad?'alert':'status');d.textContent=t;if(!ap)d.style.position='fixed';a.append(d);setTimeout(()=>d.remove(),bad?5500:3500)}
 // ---------- live updates
 function wsSend(o){if(WS&&WSOK)try{WS.send(JSON.stringify(o))}catch(_){}}
 function wsRoom(){wsSend({t:'room',room:document.hidden||!here()?'':CUR})}

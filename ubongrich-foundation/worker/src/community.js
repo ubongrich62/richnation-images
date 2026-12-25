@@ -310,7 +310,7 @@ export function makeCommunity(H) {
     const room = await roomFor(env, b.room, m.id);
     if (!inRoom(room)) throw new HttpError(403, 'Please join this room first.');
     if (room.kind === 'announce' && !m.team) throw new HttpError(403, 'Only the UbongRich Foundation team posts in Announcements. You can react to the posts.');
-    // pausing members was removed by the owner (release 2026.12.25.5): muted_until is no longer checked
+    if (m.muted_until && m.muted_until > now()) throw new HttpError(403, 'You have been paused from sending messages until ' + new Date(m.muted_until).toUTCString().replace(' GMT', ' (UTC)') + '.');
     const set = await settings(env), text = screen(set, clean(b.text, MAX_TEXT), m.team);
     const img = IMG_RE.test(b.img || '') ? b.img : null;
     const poll = b.poll ? pollIn(b.poll, !!m.team, set, room) : null;
@@ -443,7 +443,7 @@ export function makeCommunity(H) {
       FROM comm_rooms r LEFT JOIN comm_room_members rm ON rm.room = r.id AND rm.member = ?1 WHERE r.archived = 0 ORDER BY r.sort, r.created`, uid);
     return L.filter((r) => r.kind !== 'invite' || r.state === 'member').map((r) => ({ id: r.id, name: r.name, about: r.about || '', kind: r.kind, slow: r.slow || 0, lastAt: r.last_at || null, state: r.state === 'removed' ? 'removed' : r.state || 'none', notify: r.kind === 'announce' ? 'all' : r.notify || 'all', unread: r.state === 'member' ? r.unread || 0 : 0, members: r.private && !r.show_count && !team ? null : r.members || 0, private: !!r.private, vet: !!r.vet, audience: r.audience || null, anon: !!r.anon, donate: r.donate == null ? r.id === 'general' : !!r.donate, look: lookOf(parseJ(r.look, null)) }));
   }
-  function meOut(m) { return { uid: m.id, email: m.email, name: m.name, photo: m.photo || '', bio: m.bio || '', town: m.town || '', team: !!m.team, hideOnline: !!m.hide_online, gender: m.gender || null, mutedUntil: null, since: m.created, prefs: lookOf(parseJ(m.prefs, null), true) }; }
+  function meOut(m) { return { uid: m.id, email: m.email, name: m.name, photo: m.photo || '', bio: m.bio || '', town: m.town || '', team: !!m.team, hideOnline: !!m.hide_online, gender: m.gender || null, mutedUntil: m.muted_until && m.muted_until > now() ? m.muted_until : null, since: m.created, prefs: lookOf(parseJ(m.prefs, null), true) }; }
   async function me(req, env) {
     await rateLimit(env, req, 'cmme', 60, 60);
     await schema(env);
@@ -646,7 +646,7 @@ export function makeCommunity(H) {
     if (b.filter === 'banned') where.push("status = 'banned'");
     if (b.filter === 'muted') { where.push('muted_until > ?' + (args.length + 1)); args.push(now()); }
     const L = await all(env, 'SELECT * FROM comm_members' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY COALESCE(last_seen, created) DESC LIMIT 51 OFFSET ' + page * 50, ...args);
-    return { members: L.slice(0, 50).map((x) => ({ ...meOut(x), status: x.status, banReason: x.ban_reason || '', lastSeen: x.last_seen, msgs: x.msgs, online: on.has(x.id), hiddenOnline: !!x.hide_online, mutedUntil: null })), more: L.length > 50, online: on.size };
+    return { members: L.slice(0, 50).map((x) => ({ ...meOut(x), status: x.status, banReason: x.ban_reason || '', lastSeen: x.last_seen, msgs: x.msgs, online: on.has(x.id), hiddenOnline: !!x.hide_online, mutedUntil: x.muted_until && x.muted_until > now() ? x.muted_until : null })), more: L.length > 50, online: on.size };
   }
   async function aMember(req, env) {
     const u = await adm(req, env), idOk = ID_ROLES.includes(u.role);
@@ -661,8 +661,8 @@ export function makeCommunity(H) {
     const u = await adm(req, env, EDIT_ROLES), b = await readJson(req, 2000), x = await one(env, 'SELECT * FROM comm_members WHERE id = ?1', String(b.id || ''));
     if (!x) throw new HttpError(404, 'This member was not found.');
     const a = b.action, room = b.room && ROOM_RE.test(b.room) ? b.room : null, note = oneLine(b.reason, 200);
-    // pausing members was removed by the owner (release 2026.12.25.5)
-    if (a === 'mute') throw new HttpError(400, 'Pausing members has been removed. You can remove a person from a room or from the community instead.');
+    // pausing a member: owner and admin only (release 2026.12.25.5); anyone who can act may unpause
+    if (a === 'mute') { if (!ID_ROLES.includes(u.role)) throw new HttpError(403, 'Only the owner or an admin can pause a member.'); const mins = Math.max(5, Math.min(60 * 24 * 30, Number(b.minutes) || 60)); await run(env, 'UPDATE comm_members SET muted_until = ?2 WHERE id = ?1', x.id, now() + mins * 60e3); await log(env, u.email, 'member_paused', x.id, x.name + ' for ' + mins + ' minutes'); }
     else if (a === 'unmute') { await run(env, 'UPDATE comm_members SET muted_until = NULL WHERE id = ?1', x.id); await log(env, u.email, 'member_unpaused', x.id, x.name); }
     else if (a === 'ban') {
       await run(env, "UPDATE comm_members SET status = 'banned', ban_reason = ?2 WHERE id = ?1", x.id, note);

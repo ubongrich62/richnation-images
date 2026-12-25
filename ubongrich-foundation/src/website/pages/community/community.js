@@ -84,7 +84,8 @@ async function start(){if(!here()||!box())return;document.getElementById('v-comm
  LS.set('ub_cm_was','1');openApp(true);useInvite()}
 // ---------- the app
 // on phones the chat fills the screen under the site header, like an app
-function cmTop(){const h=document.getElementById('hd');document.documentElement.style.setProperty('--cmtop',(h?Math.max(0,Math.round(h.getBoundingClientRect().bottom)):83)+'px')}
+// fit the chat between the header and the news ticker, so the message bar is always on screen (2026.12.25.6)
+function cmTop(){const h=document.getElementById('hd'),r=document.documentElement.style,t=document.querySelector('.tick.fixed'),tb=t&&t.offsetHeight?t.offsetHeight:0;r.setProperty('--cmtop',(h?Math.max(0,Math.round(h.getBoundingClientRect().bottom)):83)+'px');r.setProperty('--cmbot',tb+'px');r.setProperty('--cmh',Math.max(440,Math.round(innerHeight-(h?h.offsetHeight:83)-tb-40))+'px')}
 function inMode(on){const was=document.documentElement.classList.contains('cm-in');document.documentElement.classList.toggle('cm-in',!!on);if(on){if(!was&&!wide()&&scrollY)scrollTo(0,0);cmTop();requestAnimationFrame(cmTop);setTimeout(cmTop,400)}}
 addEventListener('resize',()=>{if(document.documentElement.classList.contains('cm-in'))cmTop()});
 addEventListener('scroll',()=>{if(document.documentElement.classList.contains('cm-in'))cmTop()},{passive:true});
@@ -302,7 +303,7 @@ const WALLS=[['brand','Orange glow'],['plain','Plain'],['dots','Dots'],['waves',
 const ACCS=[['orange','Orange'],['sunset','Sunset'],['charcoal','Charcoal'],['gold','Gold'],['navy','Navy'],['cocoa','Cocoa']];
 function lookNow(){const r=room(CUR);return LOOKP||(D.me&&D.me.prefs)||(r&&r.look)||D.look||{wall:'brand',accent:'orange'}}
 function applyLook(){const a=app();if(!a||!D)return;const k=lookNow();a.dataset.wall=k.wall||'brand';a.dataset.accent=k.accent||'orange';a.dataset.size=k.size||'m';a.dataset.shape=k.shape||'round';
- const L=document.getElementById('cmL');if(L)L.style.backgroundImage=k.wallImg?'linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55)),url("'+imgUrl(k.wallImg)+'")':''}
+ const L=document.getElementById('cmL');if(L)L.style.backgroundImage=k.wallImg?'linear-gradient(rgba(0,0,0,.18),rgba(0,0,0,.18)),url("'+imgUrl(k.wallImg)+'")':''}
 function lookSheet(){const k=Object.assign({wall:'brand',accent:'orange',size:'m',shape:'round',wallImg:''},lookNow());
  const w=pane('Chat design','<p>Make the chat look the way you like. Only you see your choice.</p><p class="cm-lh">Wallpaper</p><div class="cm-sw">'+WALLS.map(x=>'<button type="button" data-w="'+x[0]+'" class="cm-wp" data-wall="'+x[0]+'"><span></span>'+x[1]+'</button>').join('')+'</div>'+
  '<p><button class="btn ghost np-btn-sm" type="button" id="cmWi">Use my own photo</button><input type="file" id="cmWf" accept="image/*" hidden></p><p class="cm-lh">My bubble colour</p><div class="cm-sw">'+ACCS.map(x=>'<button type="button" data-a="'+x[0]+'" class="cm-ac" data-accent="'+x[0]+'"><span></span>'+x[1]+'</button>').join('')+'</div>'+
@@ -328,7 +329,7 @@ function wireSug(root,signed,done){const q=s=>root.querySelector(s),M=q('#cmSm')
 function suggestSheet(){const w=pane('Suggestion box','<p>Tell the team your ideas, questions or worries.</p>'+sugForm(true));wireClose(w);wireSug(w,true,()=>{w.remove();toast('Thank you. The team will read it.')})}
 function suggestCard(back){leaveApp();box().innerHTML='<div class="cm-card"><h2>Suggestion box</h2><p>Tell the UbongRich Foundation team your ideas, questions or worries. You do not need an account.</p>'+sugForm(false)+'<button type="button" class="cm-link" id="cmSb">Back</button></div>';
  const c=box().querySelector('.cm-card');document.getElementById('cmSb').onclick=()=>authView(back);wireSug(c,false,()=>{c.innerHTML='<h2>Thank you</h2><p>Your message is with the team. We read every one.</p><button class="btn" type="button" id="cmSb2">Back</button>';document.getElementById('cmSb2').onclick=()=>authView(back)})}
-function toast(t,bad){const a=app()||box();const old=a.querySelector('.cm-toast');if(old)old.remove();const d=document.createElement('div');d.className='cm-toast'+(bad?' err':'');d.setAttribute('role',bad?'alert':'status');d.textContent=t;if(!app())d.style.position='fixed';a.append(d);setTimeout(()=>d.remove(),bad?5500:3500)}
+function toast(t,bad){const ap=app(),mn=ap&&ap.querySelector('.cm-main'),a=(mn&&mn.offsetHeight?mn:ap)||box();const old=a.querySelector('.cm-toast');if(old)old.remove();const d=document.createElement('div');d.className='cm-toast'+(bad?' err':'');d.setAttribute('role',bad?'alert':'status');d.textContent=t;if(!ap)d.style.position='fixed';a.append(d);setTimeout(()=>d.remove(),bad?5500:3500)}
 // ---------- live updates
 function wsSend(o){if(WS&&WSOK)try{WS.send(JSON.stringify(o))}catch(_){}}
 function wsRoom(){wsSend({t:'room',room:document.hidden||!here()?'':CUR})}

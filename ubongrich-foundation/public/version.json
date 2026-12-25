@@ -1,16 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.25.4",
+    "v": "2026.12.25.6",
     "notes": [
-      "Community: polls, programme cards (Going / Maybe / Can't come) and a new Men's Outreach room.",
-      "Volunteers: a safer application with WhatsApp, date of birth, emergency contact, a face photo and an ID card."
+      "Community: the message bar always shows above the news ticker. Clearer chat bubbles on photo wallpapers."
     ]
   },
   "admin": {
-    "v": "2026.12.25.5",
+    "v": "2026.12.25.6",
     "notes": [
-      "Community: the Pause option has been removed. Nobody can be paused."
+      "Community: Pause is back, for the owner and admins only."
     ]
   }
 }
