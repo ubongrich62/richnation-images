@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.25.1",
+    "v": "2026.12.25.2",
     "notes": [
-      "New UbongRich Community: our own group chat. Join with your email and a password and chat with us.",
-      "Turn on notifications in the Community so you never miss a message."
+      "Community: see who read your message, send anonymous messages where allowed, and choose your own chat design.",
+      "New suggestion box for ideas and worries, and a Donate button in the General room."
     ]
   },
   "admin": {
-    "v": "2026.12.25.1",
+    "v": "2026.12.25.2",
     "notes": [
-      "New Community page: members, who is online, all messages, reports, join requests and rules."
+      "Community: AI helper for posts and replies, suggestion box, delete messages forever, room looks and Donate button."
     ]
   }
 }

@@ -22,3 +22,6 @@
 .cmA-rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}.cmA-rg label,.cmA-set label{display:grid;gap:4px;font-weight:700;font-size:.86rem}.cmA-rg .wide{grid-column:1/-1}
 .cmA-set{display:grid;gap:12px;max-width:760px}
 @media(max-width:600px){.cmA-row{grid-template-columns:36px 1fr}.cmA-st{grid-column:2;text-align:left}}
+.cmA-an{background:#333;color:#fff;border-radius:20px;padding:1px 8px;font-size:.66rem;letter-spacing:.04em;text-transform:uppercase;vertical-align:2px}
+.cmA-pop textarea,#cmxi,#cmxres{width:100%;box-sizing:border-box}
+.cmA-room select{max-width:160px}
