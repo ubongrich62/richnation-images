@@ -512,7 +512,7 @@ async function walletPage({ query } = {}) {
     table([
       { label: 'Date', render: (x) => fmtDate(x.created_at, true), nowrap: true },
       { label: 'Description', render: (x) => cleanDesc(x.description) },
-      { label: 'Account', render: (x) => (x.account === 'salary' ? 'Main' : 'Wallet') },
+      { label: 'Account', render: (x) => (x.account === 'salary' ? 'Main' : x.account === 'paystack' ? 'Card / bank' : 'Wallet') },
       { label: 'Money in', right: true, render: (x) => (x.amount_kobo > 0 ? h('span', { style: { color: 'var(--green)' } }, money(x.amount_kobo)) : '') },
       { label: 'Money out', right: true, render: (x) => (x.amount_kobo < 0 ? h('span', { style: { color: 'var(--red)' } }, money(-x.amount_kobo)) : '') },
     ], w.ledger, { empty: 'No money movements yet.' }));

@@ -18,25 +18,49 @@ const loanPill = (s) => pill(LOAN_STATUS[s]?.[0] ?? s, LOAN_STATUS[s]?.[1] ?? ca
 const EXP_CAT = { transport: 'Transport', fuel: 'Fuel', data_airtime: 'Data / airtime', meals: 'Meals', supplies: 'Office supplies', delivery: 'Delivery', accommodation: 'Accommodation', other: 'Other' };
 
 // ======================= staff: advances & loans =======================
-export async function loansPage() {
+const niceDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const HOW = { card: 'Card', bank: 'Bank', bank_transfer: 'Bank transfer', ussd: 'USSD' };
+
+export async function loansPage({ query } = {}) {
+  // Back from Paystack: check the payment before showing the page.
+  const ref = query?.get?.('reference') || query?.get?.('trxref');
+  if (ref) {
+    const v = await act(() => post('/api/me/loans/verify-card', { reference: ref }));
+    if (v?.status === 'paid') toast('Thank you. Your repayment has been received.', 'success');
+    else if (v?.status === 'failed') toast('The payment did not go through. No money was taken for the loan. Please try again.', 'error');
+    else if (v) toast('Your payment is still being confirmed. We will tell you as soon as it is received.');
+    history.replaceState(null, '', location.pathname + location.search + '#/loans');
+  }
   const r = await get('/api/me/loans');
   const active = r.items.find((l) => l.status === 'active');
   const pending = r.items.find((l) => l.status === 'pending');
+  const ru = r.rules;
   const head = pageHead('Salary advance & loans');
-  const rules = h('p', { class: 'muted' }, `Ask for part of your pay early (a salary advance, paid back next month) or a staff loan paid back over up to ${r.rules.max_months} month${r.rules.max_months === 1 ? '' : 's'}. The most you can ask for is `, money(r.rules.max_kobo), '. There is no interest. Once approved, the money goes into your Wallet, and the repayments are taken automatically from your pay each month.');
-  const blocks = [head, rules];
+  const blocks = [head];
+  if (ru.eligible) {
+    blocks.push(h('div', { class: 'card loan-limit' },
+      h('div', { class: 'grid grid-3' },
+        h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'You can borrow up to'), h('div', { class: 'value' }, money(ru.limit_kobo))),
+        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Longest repayment time'), h('div', { class: 'value' }, ru.max_months === 1 ? '1 month' : `${ru.max_months} months`)),
+        h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid back on time'), h('div', { class: 'value' }, `${ru.on_time} loan${ru.on_time === 1 ? '' : 's'}`))),
+      h('p', { class: 'small muted' }, `There is no interest. Repayments are due on the ${ru.due_day}${['th', 'st', 'nd', 'rd'][(ru.due_day % 10 > 3 || [11, 12, 13].includes(ru.due_day)) ? 0 : ru.due_day % 10]} of each month (payday).`,
+        ru.growth_pct ? ` Pay back on time and your limit goes up by ${ru.growth_pct}% after each loan.` : '',
+        ` A repayment still unpaid ${ru.grace_days} days after its due date counts as late, and late repayments stop your limit from growing.`)));
+  }
   if (active) {
     const pct = Math.round((active.repaid_kobo / active.amount_kobo) * 100);
     blocks.push(h('div', { class: 'card loan-card' },
       h('div', { class: 'card-head' }, h('h3', null, active.kind === 'advance' ? 'Your salary advance' : 'Your staff loan'), loanPill(active.status)),
+      active.overdue_kobo > 0 ? h('div', { class: 'alert error' }, icon('alert'), h('span', null, h('strong', null, 'Payment overdue: '), money(active.overdue_kobo), ' — please pay now so it does not count against you.')) : null,
       h('div', { class: 'grid grid-3' },
         h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Borrowed'), h('div', { class: 'value' }, money(active.amount_kobo))),
         h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Paid back'), h('div', { class: 'value' }, money(active.repaid_kobo))),
         h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Left to pay'), h('div', { class: 'value' }, money(active.remaining_kobo)))),
       progress(pct),
-      h('p', { class: 'small muted' }, active.months === 1 ? `Paid back from your pay in ${active.first_month_name}.` : ``, active.months > 1 ? h('span', null, money(active.monthly_kobo), ` a month from ${active.first_month_name} to ${active.last_month_name}.`) : null,
-        active.due_now_kobo ? h('span', null, ' Due now: ', money(active.due_now_kobo), '. It is taken from your salary when it is released, or from your Wallet.') : null),
-      h('div', { class: 'actions' }, h('button', { class: 'btn secondary', onclick: () => repayModal(active) }, icon('cash'), 'Pay back early'))));
+      active.next_due ? h('p', null, h('strong', null, 'Next payment: '), money(active.next_due.amount_kobo), ` by ${niceDate(active.next_due.date)}.`) : null,
+      h('p', { class: 'small muted' }, active.months === 1 ? `Paid back from your pay in ${active.first_month_name}.` : '', active.months > 1 ? h('span', null, money(active.monthly_kobo), ` a month from ${active.first_month_name} to ${active.last_month_name}.`) : null,
+        ' If you do not pay it yourself, it is taken from your salary on payday, or from your Wallet.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => repayModal(active, r.card_pay) }, icon('cash'), 'Pay now'))));
   } else if (pending) {
     blocks.push(h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Your request'), loanPill('pending')),
       h('p', null, money(pending.amount_kobo), ` ${pending.kind === 'advance' ? 'salary advance' : `loan over ${pending.months} months`}, asked on ${fmtDate(pending.created_at)}.`),
@@ -45,7 +69,7 @@ export async function loansPage() {
   } else if (r.not_eligible) {
     blocks.push(h('div', { class: 'alert info' }, icon('alert'), r.not_eligible));
   } else {
-    blocks.push(h('div', { class: 'card' }, h('h3', null, 'Ask for money'), loanForm(r.rules)));
+    blocks.push(h('div', { class: 'card' }, h('h3', null, 'Ask for money'), loanForm(ru)));
   }
   const past = r.items.filter((l) => l !== active && l !== pending);
   if (past.length) {
@@ -53,9 +77,17 @@ export async function loansPage() {
       { label: 'Asked', render: (l) => fmtDate(l.created_at), nowrap: true },
       { label: 'Type', render: (l) => (l.kind === 'advance' ? 'Salary advance' : `Loan (${l.months} months)`) },
       { label: 'Amount', right: true, render: (l) => money(l.amount_kobo) },
-      { label: 'Status', render: (l) => loanPill(l.status) },
+      { label: 'Status', render: (l) => h('div', null, loanPill(l.status), l.status === 'repaid' ? h('div', { class: 'small muted' }, l.late_months ? 'Some repayments were late' : 'Paid on time') : null) },
       { label: 'Note', render: (l) => l.decision_note || '—' },
     ], past));
+  }
+  if (r.card_payments?.length) {
+    blocks.push(h('h3', { style: { marginTop: '20px' } }, 'Payments by card or bank'), table([
+      { label: 'Date', render: (x) => fmtDate(x.paid_at, true), nowrap: true },
+      { label: 'Amount', right: true, render: (x) => money(x.paid_kobo) },
+      { label: 'Paid by', render: (x) => HOW[x.channel] || 'Paystack' },
+      { label: 'Reference', render: (x) => h('span', { class: 'small' }, x.reference) },
+    ], r.card_payments));
   }
   return h('div', null, ...blocks);
 }
@@ -78,11 +110,23 @@ function loanForm(rules) {
   return f;
 }
 
-function repayModal(loan) {
-  const m = modal('Pay back early', h('div', null,
-    h('p', null, 'The money comes out of your Wallet. Left to pay: ', money(loan.remaining_kobo), '.'),
-    form([{ name: 'amount', label: `Amount (${curLabel()})`, type: 'number', inputmode: 'decimal', step: '0.01', help: 'Leave empty to pay back everything that is left.' }], { submitText: 'Pay back', onSubmit: async (v) => {
-      const body = String(v.amount).trim() ? { amount: v.amount, currency: cur() } : { all: true };
+function repayModal(loan, cardPay) {
+  let how = cardPay ? 'card' : 'wallet';
+  const note = h('p', { class: 'small muted' });
+  const setNote = () => { note.textContent = how === 'wallet' ? 'The money comes out of your Wallet straight away.' : 'You will go to Paystack to pay by card, bank transfer or USSD. The money goes into the RichNation company account, and your loan is updated as soon as Paystack confirms it.'; };
+  const seg = h('div', { class: 'seg' }, ...[['card', 'Card, transfer or USSD'], ['wallet', 'From my Wallet']].filter(([k]) => cardPay || k === 'wallet').map(([k, label]) =>
+    h('button', { type: 'button', class: k === how ? 'on' : '', onclick: (e) => { how = k; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); setNote(); } }, label)));
+  setNote();
+  const m = modal('Pay back', h('div', null,
+    h('p', null, 'Left to pay: ', money(loan.remaining_kobo), loan.next_due ? h('span', null, '. Next payment: ', money(loan.next_due.amount_kobo), ` by ${niceDate(loan.next_due.date)}`) : null, '.'),
+    seg, note,
+    form([{ name: 'amount', label: `Amount (${curLabel()})`, type: 'number', inputmode: 'decimal', step: '0.01', help: 'Leave empty to pay back everything that is left.' }], { submitText: 'Continue', onSubmit: async (v) => {
+      const body = String(v.amount ?? '').trim() ? { amount: v.amount, currency: cur() } : { all: true };
+      if (how === 'card') {
+        const r = await act(() => post(`/api/me/loans/${loan.id}/card`, body));
+        if (r?.url) location.href = r.url;
+        return;
+      }
       if (await act(() => post(`/api/me/loans/${loan.id}/repay`, body), 'Thank you. Your repayment has been taken.')) { m.close(); rerender(); }
     } })));
 }
@@ -187,27 +231,68 @@ function progressModal(k) {
 // ======================= Management: advances & loans =======================
 export async function loansAdmin({ query }) {
   const tab = query.get('tab') || 'pending';
+  const t = tabs([['#/admin/loans', 'Waiting'], ['#/admin/loans?tab=active', 'Loan book'], ['#/admin/loans?tab=people', 'Who can borrow'], ['#/admin/loans?tab=closed', 'Finished']], tab === 'pending' ? '#/admin/loans' : '#/admin/loans?tab=' + tab);
+  if (tab === 'people') return h('div', null, pageHead('Salary advances & loans'), t, await loanPeopleView());
   const r = await get('/api/admin/loans?status=' + tab);
-  const t = tabs([['#/admin/loans', 'Waiting'], ['#/admin/loans?tab=active', 'Being paid back'], ['#/admin/loans?tab=closed', 'Finished']], tab === 'pending' ? '#/admin/loans' : '#/admin/loans?tab=' + tab);
   const decide = async (l, approve) => {
     let note = '';
     if (!approve) { note = prompt('Reason (the staff member will see it):') ?? null; if (note === null) return; }
     else if (!(await confirmBox('Approve and pay?', `${l.full_name} gets ${fmt(l.amount_kobo / 100, 'NGN')} in their Wallet now. It is paid back automatically${l.months > 1 ? ` over ${l.months} months` : ' next month'}.`, { okText: 'Approve and pay' }))) return;
     if (await act(() => post(`/api/admin/loans/${l.id}/decide`, { approve, note }), approve ? 'Approved. The money is in their Wallet.' : 'Request declined.')) rerender();
   };
+  const stat = (label, v, cls = '') => h('div', { class: 'stat ' + cls }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, v));
+  const record = (l) => h('div', { class: 'small muted' }, `Limit ${fmt(l.loan_limit_kobo / 100, 'NGN')} · ${l.loan_on_time} on time · ${l.loan_late} late`);
   return h('div', null, pageHead('Salary advances & loans'), t,
-    tab === 'active' ? h('div', { class: 'stat accent', style: { marginBottom: '14px' } }, h('div', { class: 'label' }, 'Still owed by staff'), h('div', { class: 'value' }, money(r.owed_kobo))) : null,
-    tab === 'pending' ? h('div', { class: 'alert info' }, 'Approving pays the money into the staff member’s Wallet straight away and asks for your PIN. Repayments are then taken automatically: from salary when you release salaries, and from the Wallet on payday or before a withdrawal.') : null,
+    tab === 'active' ? h('div', { class: 'grid grid-3', style: { marginBottom: '14px' } },
+      stat('Still owed by staff', money(r.owed_kobo), 'accent'),
+      stat('Due this month', money(r.due_this_month_kobo)),
+      stat(`Overdue (${r.overdue_count} ${r.overdue_count === 1 ? 'person' : 'people'})`, money(r.overdue_kobo), r.overdue_kobo ? 'danger' : '')) : null,
+    tab === 'pending' ? h('div', { class: 'alert info' }, 'Approving pays the money into the staff member’s Wallet straight away and asks for your PIN. Repayments are due on payday each month. Staff can pay from their Wallet or by card or bank transfer into the company account; anything unpaid is taken from salary on payday.') : null,
     table([
-      { label: 'Staff', render: (l) => h('div', null, h('strong', null, l.full_name), h('div', { class: 'small muted' }, l.staff_no)) },
+      { label: 'Staff', render: (l) => h('div', null, h('strong', null, l.full_name), h('div', { class: 'small muted' }, l.staff_no), tab !== 'closed' ? record(l) : null) },
       { label: 'Type', render: (l) => (l.kind === 'advance' ? 'Salary advance' : `Loan · ${l.months} months`) },
       { label: 'Amount', right: true, render: (l) => h('div', null, h('strong', null, money(l.amount_kobo)), l.months > 1 ? h('div', { class: 'small muted' }, money(l.monthly_kobo), ' a month') : null) },
       tab === 'pending' ? { label: 'Reason', key: 'reason' } : { label: 'Paid back', render: (l) => h('div', null, money(l.repaid_kobo), ' of ', money(l.amount_kobo), progress(Math.round((l.repaid_kobo / l.amount_kobo) * 100))) },
-      tab === 'pending' ? { label: 'Asked', render: (l) => fmtDate(l.created_at, true) } : { label: 'Status', render: (l) => h('div', null, loanPill(l.status), l.decided_by_name ? h('div', { class: 'small muted' }, 'By ', l.decided_by_name) : null) },
+      tab === 'active' ? { label: 'Next payment', render: (l) => h('div', null,
+        l.next_due ? h('div', null, money(l.next_due.amount_kobo), h('div', { class: 'small muted' }, 'by ', niceDate(l.next_due.date))) : '—',
+        l.overdue_kobo > 0 ? pill('rejected', 'Overdue ' + fmt(l.overdue_kobo / 100, 'NGN')) : null,
+        l.late_months ? h('div', { class: 'small muted' }, `Late ${l.late_months} time${l.late_months === 1 ? '' : 's'}`) : null) } : null,
+      tab === 'pending' ? { label: 'Asked', render: (l) => fmtDate(l.created_at, true) } : { label: 'Status', render: (l) => h('div', null, loanPill(l.status), l.status === 'repaid' ? h('div', { class: 'small muted' }, l.late_months ? 'Some late' : 'On time') : null, l.decided_by_name ? h('div', { class: 'small muted' }, 'By ', l.decided_by_name) : null) },
       tab === 'pending' ? { label: '', render: (l) => (l.staff_id === r.me ? h('span', { class: 'small muted' }, 'Your own request') : h('div', { class: 'actions' },
         h('button', { class: 'btn sm success', onclick: () => decide(l, true) }, 'Approve'),
         h('button', { class: 'btn sm secondary', onclick: () => decide(l, false) }, 'Decline'))) } : null,
     ].filter(Boolean), r.items, { empty: tab === 'pending' ? 'No requests waiting.' : 'Nothing here.' }));
+}
+
+async function loanPeopleView() {
+  const r = await get('/api/admin/loan-people');
+  const naira = (k) => fmt(k / 100, 'NGN');
+  return h('div', null,
+    r.loans_enabled ? null : h('div', { class: 'alert info' }, icon('alert'), 'Advances and loans are switched off for everyone in Settings.'),
+    h('p', { class: 'muted' }, `You decide, person by person, who can borrow, how much and for how long. Nobody can borrow until you open it for them. When someone pays back a loan on time, their limit goes up by ${r.growth_pct}% automatically (up to the highest limit you set). Late repayments stop it going up; two late loans in a row lower it, and ${r.late_pause} in a row pause their borrowing. You can change the percentage in Settings.`),
+    table([
+      { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, [x.staff_no, x.position_title].filter(Boolean).join(' · ')), x.date_joined ? h('div', { class: 'small muted' }, 'Joined ', fmtDate(x.date_joined)) : null) },
+      { label: 'Can borrow', render: (x) => (x.loan_eligible ? pill('approved', 'Yes') : pill('', 'No')) },
+      { label: 'Limit', right: true, render: (x) => h('div', null, x.loan_eligible ? h('strong', null, naira(x.loan_limit_kobo)) : '—', x.loan_eligible && x.loan_cap_kobo ? h('div', { class: 'small muted' }, 'Can grow to ', naira(x.loan_cap_kobo)) : null) },
+      { label: 'Up to', render: (x) => (x.loan_eligible ? (x.loan_max_months === 1 ? '1 month' : `${x.loan_max_months} months`) : '—') },
+      { label: 'Record', render: (x) => h('div', { class: 'small' }, `${x.loan_on_time} on time · ${x.loan_late} late`, x.open ? h('div', { class: 'muted' }, x.open.status === 'pending' ? 'Request waiting' : `Owes ${naira(x.open.remaining_kobo)}`) : null) },
+      { label: '', render: (x) => (x.id === r.me ? h('span', { class: 'small muted' }, 'You') : h('button', { class: 'btn sm secondary', onclick: () => loanPersonModal(x) }, icon('pencil'), 'Set')) },
+    ], r.items, { empty: 'No staff yet.' }));
+}
+
+function loanPersonModal(x) {
+  const m = modal(`Borrowing for ${x.full_name}`, h('div', null,
+    h('p', { class: 'small muted' }, `Record: ${x.loan_on_time} loan${x.loan_on_time === 1 ? '' : 's'} paid on time, ${x.loan_late} late.`),
+    form([
+      { name: 'eligible', label: `${x.full_name.split(' ')[0]} can borrow`, type: 'checkbox', value: !!x.loan_eligible },
+      { type: 'row', fields: [
+        { name: 'limit', label: 'Loan limit (₦)', type: 'number', inputmode: 'decimal', value: x.loan_limit_kobo ? x.loan_limit_kobo / 100 : '', help: 'The most they can borrow at one time.' },
+        { name: 'max_months', label: 'Longest repayment time', type: 'select', value: String(x.loan_max_months || 1), options: Array.from({ length: 12 }, (_, i) => [String(i + 1), i === 0 ? '1 month (advances only)' : `${i + 1} months`]) }] },
+      { name: 'cap', label: 'Highest the limit can grow to (₦, optional)', type: 'number', inputmode: 'decimal', value: x.loan_cap_kobo ? x.loan_cap_kobo / 100 : '', help: 'Leave empty for no ceiling.' },
+      { name: 'note', label: 'Private note (staff do not see it)', type: 'textarea', rows: 2, max: 500, value: x.loan_note || '' },
+    ], { submitText: 'Save', onSubmit: async (v) => {
+      if (await act(() => put(`/api/admin/loan-people/${x.id}`, { eligible: !!v.eligible, limit: v.limit, max_months: Number(v.max_months), cap: v.cap, note: v.note }), 'Saved.')) { m.close(); rerender(); }
+    } })));
 }
 
 // ======================= Management: expenses =======================

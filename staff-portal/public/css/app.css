@@ -1501,3 +1501,4 @@ body.setup-lock { overflow: hidden; }
 .word-item .word-body { font-size: .9rem; margin: 0; }
 .word-item .word-verse { font-size: .85rem; padding: 6px 10px; }
 .word-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; }
+.stat.danger .value { color: var(--red); }

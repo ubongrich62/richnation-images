@@ -37,6 +37,14 @@ const fake = createServer((req, res) => {
       const send = (data) => { res.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: true, data })); };
       if (path.startsWith('/transfer/verify/')) { send({ transfer_code: 'TRF_test', status: inbox.otpDone ? 'success' : 'otp' }); return; }
       if (path === '/transfer/resend_otp') { send({}); return; }
+      if (path === '/transaction/initialize') { // a staff member paying back a loan by card
+        const t = JSON.parse(body.toString()); inbox.charges = { ...(inbox.charges || {}), [t.reference]: t };
+        send({ authorization_url: 'https://checkout.paystack.test/' + t.reference, reference: t.reference }); return;
+      }
+      if (path.startsWith('/transaction/verify/')) {
+        const ref = decodeURIComponent(path.slice('/transaction/verify/'.length)); const t = (inbox.charges || {})[ref];
+        send(t ? { status: inbox.chargeStatus || 'success', reference: ref, amount: t.amount + (inbox.chargeExtra || 0), currency: 'NGN', channel: 'card' } : { status: 'failed', reference: ref }); return;
+      }
       if (path === '/transfer/finalize_transfer') {
         const f = JSON.parse(body.toString());
         if (f.otp !== '123456') { res.writeHead(400, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: false, message: 'Invalid OTP' })); return; }
@@ -1034,8 +1042,18 @@ console.log('Advances & loans, expenses, training, KPI targets');
   const month = today.slice(0, 7);
   const wal = async () => (await call(A, 'GET', '/api/wallet')).j;
   // ---- advances and loans ----
-  let x = await call(A, 'GET', '/api/me/loans'); ok(x.s === 200 && x.j.not_eligible === '' && x.j.rules.max_months === 3, 'staff see the loan rules', JSON.stringify(x.j).slice(0, 200));
-  x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '300000', months: 3, reason: 'School fees for my children' }); ok(x.s === 400 && /most you can ask/.test(x.j.error), 'more than the limit is refused', JSON.stringify(x.j));
+  let x = await call(A, 'GET', '/api/me/loans'); ok(x.s === 200 && /not open for you/.test(x.j.not_eligible) && !x.j.rules.eligible, 'nobody can borrow until Management opens it for them', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); ok(x.s === 400 && /not open/.test(x.j.error), 'a request without permission is refused', JSON.stringify(x.j));
+  x = await call(M, 'GET', '/api/admin/loan-people'); ok(x.s === 403, 'only payment approvers set who can borrow', x.s);
+  x = await call(F, 'GET', '/api/admin/loan-people'); ok(x.s === 200 && x.j.items.some((p) => p.id === adaId && !p.loan_eligible), 'approvers see everyone and their record', x.s);
+  const finId = (await call(F, 'GET', '/api/me')).j.user.id;
+  x = await call(F, 'PUT', `/api/admin/loan-people/${finId}`, { eligible: true, limit: '500000', max_months: 6 }); ok(x.s === 403, 'nobody sets their own borrowing', x.s);
+  x = await call(F, 'PUT', `/api/admin/loan-people/${adaId}`, { eligible: true, limit: '500', max_months: 3 }); ok(x.s === 400, 'a limit must be at least ₦1,000', x.s);
+  x = await call(F, 'PUT', `/api/admin/loan-people/${adaId}`, { eligible: true, limit: '200000', max_months: 3, cap: '100000' }); ok(x.s === 400, 'the highest limit cannot be below the limit', x.s);
+  x = await call(F, 'PUT', `/api/admin/loan-people/${adaId}`, { eligible: true, limit: '200000', max_months: 3, cap: '260000', note: 'Reliable' }); ok(x.s === 200, 'Finance opens borrowing for Ada with her own limit', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/me/loans'); ok(x.s === 200 && x.j.not_eligible === '' && x.j.rules.max_months === 3 && x.j.rules.limit_kobo === 20000000 && x.j.rules.growth_pct === 20, 'Ada sees her own limit and repayment time', JSON.stringify(x.j.rules));
+  ok(!JSON.stringify(x.j).includes('Reliable'), 'staff do not see Management’s private note');
+  x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '300000', months: 3, reason: 'School fees for my children' }); ok(x.s === 400 && /Your limit is/.test(x.j.error), 'more than her limit is refused', JSON.stringify(x.j));
   x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '30000', months: 3, reason: 'short' }); ok(x.s === 400, 'a reason is needed', x.s);
   x = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '30000', months: 3, reason: 'School fees for my children' }); ok(x.s === 200, 'staff ask for a loan', JSON.stringify(x.j));
   const loanId = x.j.id;
@@ -1063,11 +1081,53 @@ console.log('Advances & loans, expenses, training, KPI targets');
   x = await call(A, 'POST', `/api/me/loans/${loanId}/repay`, { amount: '5000' }); ok(x.s === 200 && x.j.taken_kobo === 500000, 'staff pay part back early', JSON.stringify(x.j));
   x = await call(A, 'POST', `/api/me/loans/${loanId}/repay`, { all: true }); ok(x.s === 200 && x.j.remaining_kobo === 0, 'staff pay back the rest', JSON.stringify(x.j));
   x = await call(A, 'GET', '/api/me/loans'); ok(x.j.items.find((l) => l.id === loanId).status === 'repaid' && x.j.not_eligible === '', 'the loan is marked paid back', JSON.stringify(x.j.items[0]));
+  ok(x.j.rules.limit_kobo === 24000000 && x.j.rules.on_time === 1, 'paying on time raises her limit by 20% (₦200,000 → ₦240,000)', JSON.stringify(x.j.rules));
   x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j).some((n) => /fully paid back/.test(n.title)), 'staff are told when it is paid back');
   x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); const adv = x.j.id; ok(x.s === 200, 'staff ask for an advance');
   x = await call(F, 'POST', `/api/admin/loans/${adv}/decide`, { approve: false, note: 'Please wait until next month.' }); ok(x.s === 200 && x.j.status === 'rejected', 'an advance can be declined with a reason');
   x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); const adv2 = x.j.id;
   x = await call(A, 'POST', `/api/me/loans/${adv2}/cancel`); ok(x.s === 200, 'staff can cancel a waiting request');
+  // ---- paying back by card into the company account; late repayments; limit growth stops at the ceiling ----
+  { let y = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '10000', reason: 'Transport money until payday' }); const cid = y.j.id;
+    await call(F, 'POST', `/api/admin/loans/${cid}/decide`, { approve: true });
+    sh3(`UPDATE loans SET first_month = '${month}' WHERE id = ${cid}`);
+    y = await call(A, 'GET', '/api/me/loans'); let C = y.j.items.find((l) => l.id === cid);
+    ok(C.next_due && C.next_due.amount_kobo === 1000000 && /^\d{4}-\d{2}-20$/.test(C.next_due.date) && y.j.card_pay === true, 'staff see the next payment and its due date', JSON.stringify(C.next_due));
+    y = await call(A, 'POST', `/api/me/loans/${cid}/card`, { amount: '4000' }); const ref = y.j.reference;
+    ok(y.s === 200 && /^https:\/\/checkout\.paystack\.test\//.test(y.j.url) && /^RNL-/.test(ref), 'paying by card opens Paystack checkout', JSON.stringify(y.j));
+    ok(inbox.charges[ref]?.amount === 400000 && inbox.charges[ref]?.metadata?.loan_id === cid && /#\/loans$/.test(inbox.charges[ref]?.callback_url), 'the right amount and loan are sent to Paystack', JSON.stringify(inbox.charges[ref]));
+    y = await call(F, 'POST', '/api/me/loans/verify-card', { reference: ref }); ok(y.s === 404, 'nobody can confirm someone else’s payment', y.s);
+    const wb = (await wal()).balance_kobo;
+    y = await call(A, 'POST', '/api/me/loans/verify-card', { reference: ref }); ok(y.s === 200 && y.j.status === 'paid' && y.j.paid_kobo === 400000, 'the payment is checked with Paystack and counted', JSON.stringify(y.j));
+    y = await call(A, 'POST', '/api/me/loans/verify-card', { reference: ref }); ok(y.j.status === 'paid', 'checking again is safe');
+    y = await call(A, 'GET', '/api/me/loans'); C = y.j.items.find((l) => l.id === cid);
+    ok(C.repaid_kobo === 400000 && C.remaining_kobo === 600000 && y.j.card_payments.length === 1, 'it counts once, and shows under card payments', JSON.stringify({ r: C.repaid_kobo, p: y.j.card_payments.length }));
+    ok((await wal()).balance_kobo === wb, 'the Wallet is not touched by a card payment', 'wallet changed');
+    // Paying more than is owed: the extra goes into the Wallet.
+    inbox.chargeExtra = 100000;
+    y = await call(A, 'POST', `/api/me/loans/${cid}/card`, { all: true }); const ref2 = y.j.reference;
+    y = await call(A, 'POST', '/api/me/loans/verify-card', { reference: ref2 }); inbox.chargeExtra = 0;
+    y = await call(A, 'GET', '/api/me/loans'); C = y.j.items.find((l) => l.id === cid);
+    ok(C.status === 'repaid' && (await wal()).balance_kobo === wb + 100000, 'the loan is paid back and the extra ₦1,000 goes to the Wallet', JSON.stringify({ s: C.status }));
+    ok(y.j.rules.limit_kobo === 26000000, 'the limit grows only up to the highest limit set (₦260,000)', y.j.rules.limit_kobo);
+    // A failed card payment counts nothing.
+    y = await call(A, 'POST', '/api/me/loans', { kind: 'loan', amount: '20000', months: 2, reason: 'Rent balance for this month' }); const lid3 = y.j.id;
+    await call(F, 'POST', `/api/admin/loans/${lid3}/decide`, { approve: true });
+    inbox.chargeStatus = 'failed';
+    y = await call(A, 'POST', `/api/me/loans/${lid3}/card`, { amount: '5000' }); y = await call(A, 'POST', '/api/me/loans/verify-card', { reference: y.j.reference }); inbox.chargeStatus = '';
+    ok(y.j.status === 'failed', 'a failed card payment counts nothing', JSON.stringify(y.j));
+    // Late: the first repayment month was last month and nothing was paid.
+    const prev = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+    sh3(`UPDATE loans SET first_month = '${prev}' WHERE id = ${lid3}`);
+    y = await call(O, 'POST', '/api/admin/loans/run-reminders', { date: `${month}-18` }); ok(y.s === 200 && y.j.sent >= 1, 'reminders go out (late from last month)', JSON.stringify(y.j));
+    y = await call(O, 'POST', '/api/admin/loans/run-reminders', { date: `${month}-18` }); ok(y.j.sent === 0, 'the same reminder is not sent twice', JSON.stringify(y.j));
+    y = await call(F, 'GET', '/api/admin/loans?status=active'); const B = y.j.items.find((l) => l.id === lid3);
+    ok(B && B.late_months === 1 && B.overdue_kobo === (Number(today.slice(8, 10)) > 20 ? 2000000 : 1000000) && y.j.overdue_count >= 1 && y.j.overdue_kobo >= 1000000, 'the loan book shows it as overdue', JSON.stringify({ late: B?.late_months, o: B?.overdue_kobo, c: y.j.overdue_count }));
+    y = await call(A, 'POST', `/api/me/loans/${lid3}/repay`, { all: true });
+    y = await call(A, 'GET', '/api/me/loans'); ok(y.j.rules.limit_kobo === 26000000 && y.j.rules.late === 1 && y.j.items.find((l) => l.id === lid3).late_months === 1, 'a late loan does not raise the limit', JSON.stringify(y.j.rules));
+    y = await call(F, 'PUT', `/api/admin/loan-people/${adaId}`, { eligible: false }); ok(y.s === 200, 'Management can close borrowing for someone', JSON.stringify(y.j));
+    y = await call(A, 'GET', '/api/me/loans'); ok(/not open for you/.test(y.j.not_eligible), 'then they cannot ask', y.j.not_eligible);
+    await call(F, 'PUT', `/api/admin/loan-people/${adaId}`, { eligible: true, limit: '200000', max_months: 3 }); }
   // ---- expense claims ----
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
   const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'receipt.png'); fd.append('purpose', 'receipt');
@@ -1119,7 +1179,7 @@ console.log('Advances & loans, expenses, training, KPI targets');
   x = await call(O, 'GET', '/api/admin/payments?status=pending'); ok(x.j.items.some((p) => p.id && p.source === 'kpi:' + k1 && p.category === 'performance' && p.amount_kobo === 750000), 'the performance pay waits for approval');
   x = await call(A, 'PUT', '/api/me/kpis/' + k1, { actual: 20 }); ok(x.s === 400, 'a closed target cannot be changed by staff', x.s);
   x = await call(O, 'DELETE', '/api/admin/kpis/' + k2); ok(x.s === 200, 'an open target can be deleted');
-  x = await call(O, 'PUT', '/api/admin/settings', { loan_max_months: '40' }); ok(x.s === 400, 'loan months are checked', x.s);
+  x = await call(O, 'PUT', '/api/admin/settings', { loan_growth_pct: '150' }); ok(x.s === 400, 'the limit increase is checked', x.s);
   x = await call(O, 'PUT', '/api/admin/settings', { loans_enabled: '0' }); x = await call(A, 'POST', '/api/me/loans', { kind: 'advance', amount: '5000', reason: 'Transport money until payday' }); ok(x.s === 400 && /switched off/.test(x.j.error), 'Management can switch loans off', JSON.stringify(x.j));
   await call(O, 'PUT', '/api/admin/settings', { loans_enabled: '1' });
 }

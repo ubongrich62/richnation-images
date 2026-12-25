@@ -6,7 +6,7 @@ import {
 import { requirePin } from './security.js';
 import { getRules, isApprover, canApproveMoney, needMoneyApprover, approvalsNeeded, approverIds } from './approvals.js';
 import { currencyCode, currentRates, toKobo, moneyFor, canSeeNairaFor, fxForUser } from './fx.js';
-import { collectRepayment } from './loans.js';
+import { collectRepayment, confirmCardPayment } from './loans.js';
 import { mainStatus, myDeductions, nextPayday } from './mainaccount.js';
 
 const CATEGORIES = ['salary', 'performance', 'task', 'bonus', 'commission', 'allowance', 'refund', 'other'];
@@ -353,7 +353,7 @@ export async function markPaid(request, env, ctx) {
 }
 
 // ---------- Paystack ----------
-async function paystack(env, path, method = 'GET', body) {
+export async function paystack(env, path, method = 'GET', body) {
   if (!env.PAYSTACK_SECRET_KEY) throw bad('Paystack is not connected. Add the PAYSTACK_SECRET_KEY secret first.');
   const api = env.DEV_AUTH_BYPASS === 'true' && env.PAYSTACK_API_URL ? env.PAYSTACK_API_URL : 'https://api.paystack.co';
   const res = await fetch(api + path, {
@@ -558,6 +558,11 @@ export async function paystackWebhook(request, env) {
   const evt = JSON.parse(raw);
   const ref = evt?.data?.reference;
   if (!ref) return new Response('ok');
+  // A staff member paying back a loan by card, bank transfer or USSD.
+  if (evt.event === 'charge.success' && /^RNL-/.test(ref)) {
+    await confirmCardPayment(env, ref).catch((e) => console.log('loan payment check failed', e?.message));
+    return new Response('ok');
+  }
   const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE paid_ref = ? AND method = 'paystack'").bind(ref).first();
   if (!w) return new Response('ok');
   const sys = { user: null, ip: 'paystack', ua: 'webhook' };

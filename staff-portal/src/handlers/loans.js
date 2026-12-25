@@ -10,12 +10,31 @@ import {
 import { requirePin } from './security.js';
 import { needMoneyApprover, canApproveMoney, approverIds } from './approvals.js';
 import { currencyCode, currentRates, moneyFor, canSeeNairaFor, fxForUser } from './fx.js';
+import { paystack } from './wallet.js';
 
 const thisMonth = () => lagosToday().slice(0, 7);
 const addMonths = (m, n) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7); };
 const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number); const [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 const monthName = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const KIND = { advance: 'salary advance', loan: 'staff loan' };
+const GRACE_DAYS = 3; // a repayment still unpaid this many days after its due date counts as late
+// Repayments are due on payday each month.
+const dueDay = (settings) => { const d = Number(settings.payout_day); return d >= 1 && d <= 28 ? d : 28; };
+const dueDateOf = (month, settings) => `${month}-${String(dueDay(settings)).padStart(2, '0')}`;
+const niceDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+// The next repayment still to be made: its date and amount.
+function nextDue(loan, repaid, settings) {
+  if (!loan.first_month || loan.status !== 'active') return null;
+  for (let i = 0; i < loan.months; i++) {
+    const expected = Math.min(loan.monthly_kobo * (i + 1), loan.amount_kobo);
+    if (expected > repaid) {
+      const month = addMonths(loan.first_month, i);
+      return { date: dueDateOf(month, settings), amount_kobo: expected - repaid, month };
+    }
+  }
+  return null;
+}
+const roundUp1000 = (k) => Math.ceil(k / 100000) * 100000;
 
 // Staff may type an amount in their own currency; it is converted to Naira at today's rate.
 async function amountFromUser(env, u, b, name = 'Amount') {
@@ -47,8 +66,45 @@ function dueBy(loan, month, repaid) {
 async function finishIfRepaid(env, loan) {
   if ((await repaidOf(env, loan.id)) < loan.amount_kobo) return false;
   const r = await env.DB.prepare("UPDATE loans SET status = 'repaid', repaid_at = datetime('now') WHERE id = ? AND status = 'active'").bind(loan.id).run();
-  if (r.meta.changes) await notify(env, [loan.staff_id], `Your ${KIND[loan.kind]} is fully paid back`, `Well done. Your ${KIND[loan.kind]} of ${await moneyFor(env, loan.staff_id, loan.amount_kobo)} is fully paid back.`, '#/loans');
+  if (r.meta.changes) {
+    await notify(env, [loan.staff_id], `Your ${KIND[loan.kind]} is fully paid back`, `Well done. Your ${KIND[loan.kind]} of ${await moneyFor(env, loan.staff_id, loan.amount_kobo)} is fully paid back.`, '#/loans');
+    await updateRecord(env, loan).catch((e) => console.log('loan record', e?.message));
+  }
   return true;
+}
+
+// Like a loan company: paying on time raises the person's limit; paying late does not,
+// late loans in a row lower it, and too many pause borrowing until Management opens it again.
+async function updateRecord(env, loan) {
+  const settings = await getSettings(env);
+  const fresh = await env.DB.prepare('SELECT late_months FROM loans WHERE id = ?').bind(loan.id).first();
+  const s = await env.DB.prepare('SELECT id, full_name, loan_eligible, loan_limit_kobo, loan_cap_kobo, loan_late_streak FROM staff WHERE id = ?').bind(loan.staff_id).first();
+  if (!s) return;
+  const pct = Math.max(0, Number(settings.loan_growth_pct) || 0);
+  if (!fresh.late_months) {
+    let limit = s.loan_limit_kobo;
+    if (s.loan_eligible && pct > 0 && limit > 0) {
+      const grown = roundUp1000(limit * (1 + pct / 100));
+      limit = s.loan_cap_kobo > 0 ? Math.max(limit, Math.min(grown, s.loan_cap_kobo)) : grown;
+    }
+    await env.DB.prepare('UPDATE staff SET loan_on_time = loan_on_time + 1, loan_late_streak = 0, loan_limit_kobo = ? WHERE id = ?').bind(limit, s.id).run();
+    if (limit > s.loan_limit_kobo) await notify(env, [s.id], 'Your loan limit has gone up', `Thank you for paying back on time. You can now borrow up to ${await moneyFor(env, s.id, limit)}.`, '#/loans');
+    return;
+  }
+  const streak = s.loan_late_streak + 1;
+  const pause = Math.max(1, Number(settings.loan_late_pause) || 3);
+  let limit = s.loan_limit_kobo, eligible = s.loan_eligible;
+  if (streak >= 2 && pct > 0) limit = Math.floor((limit * (1 - pct / 100)) / 100000) * 100000; // down to the nearest ₦1,000
+  if (streak >= pause) eligible = 0;
+  await env.DB.prepare('UPDATE staff SET loan_late = loan_late + 1, loan_late_streak = ?, loan_limit_kobo = ?, loan_eligible = ? WHERE id = ?').bind(streak, limit, eligible, s.id).run();
+  if (!eligible && s.loan_eligible) {
+    await notify(env, [s.id], 'Borrowing is paused for you', 'Some of your recent repayments were late, so borrowing is paused for now. Management can open it again. Paying on time keeps your limit growing.', '#/loans');
+    await notify(env, (await approverIds(env)).filter((x) => x !== s.id), 'Borrowing paused', `${s.full_name} paid back ${streak} loans late in a row, so their borrowing was paused. You can open it again under Advances & loans → Who can borrow.`, '#/admin/loans?tab=people');
+  } else if (limit < s.loan_limit_kobo) {
+    await notify(env, [s.id], 'Your loan limit has gone down', `Some repayments were late on your last two loans, so your limit is now ${await moneyFor(env, s.id, limit)}. Pay on time and it will grow again.`, '#/loans');
+  } else {
+    await notify(env, [s.id], 'Your loan limit stays the same', 'Some repayments on this loan were late, so your limit did not go up this time. Pay on time on your next loan and it will grow.', '#/loans');
+  }
 }
 
 // Takes the repayment that is due from one account. Returns the amount taken.
@@ -88,25 +144,66 @@ export async function writeOffLoan(env, staffId, by) {
   return left;
 }
 
-// Nightly job: take what is due from the Wallet for everyone with an active advance or loan.
+// Nightly job: take what is due from the Wallet for everyone with an active advance or loan,
+// then send reminders (3 days before, on the day) and record late repayments.
 export async function loanRepaymentsCron(env) {
   const { results } = await env.DB.prepare("SELECT DISTINCT staff_id FROM loans WHERE status = 'active'").all();
   let total = 0;
   for (const r of results) total += await collectRepayment(env, r.staff_id, 'wallet');
+  await loanReminders(env).catch((e) => console.log('loan reminders failed', e?.message));
   return total;
 }
 
-function loanView(l, repaid) {
+export async function loanReminders(env, today = lagosToday()) {
+  const settings = await getSettings(env);
+  const month = today.slice(0, 7), day = Number(today.slice(8, 10)), due = dueDay(settings);
+  const { results } = await env.DB.prepare("SELECT * FROM loans WHERE status = 'active'").all();
+  let sent = 0;
+  for (const loan of results) {
+    const repaid = await repaidOf(env, loan.id);
+    const owed = dueBy(loan, month, repaid);
+    if (owed <= 0) continue;
+    // Late: a repayment still unpaid GRACE_DAYS after its due date (this month's, or last month's).
+    const lateMonth = day >= due + GRACE_DAYS ? month : addMonths(month, -1);
+    const overdue = dueBy(loan, lateMonth, repaid);
+    let key = null, title, body;
+    if (overdue > 0 && loan.last_late_month !== lateMonth) {
+      await env.DB.prepare('UPDATE loans SET late_months = late_months + 1, last_late_month = ? WHERE id = ?').bind(lateMonth, loan.id).run();
+      key = lateMonth + ':late'; title = 'Your loan repayment is late';
+      body = `${await moneyFor(env, loan.staff_id, overdue)} was due on ${niceDate(dueDateOf(lateMonth, settings))} and has not been paid. Please pay it now in the portal (Advances & loans → Pay now). Late repayments stop your loan limit from going up.`;
+    } else if (day === due - 3 || day === due) {
+      const m = await moneyFor(env, loan.staff_id, owed), date = niceDate(dueDateOf(month, settings));
+      key = month + (day === due ? ':today' : ':soon');
+      title = day === due ? 'Loan repayment due today' : 'Loan repayment due in 3 days';
+      body = day === due ? `${m} is due today. If it is not paid within ${GRACE_DAYS} days, it counts as late.`
+        : `${m} is due on ${date}. Pay it in the portal from your Wallet or by card or bank transfer, or it will be taken from your salary on payday.`;
+    }
+    if (!key || loan.last_reminder === key) continue;
+    await env.DB.prepare('UPDATE loans SET last_reminder = ? WHERE id = ?').bind(key, loan.id).run();
+    await notify(env, [loan.staff_id], title, body, '#/loans', { tag: 'loan-' + loan.id });
+    sent++;
+  }
+  return sent;
+}
+
+function loanView(l, repaid, settings) {
   const month = thisMonth();
-  return { ...l, repaid_kobo: repaid, remaining_kobo: Math.max(0, l.amount_kobo - repaid), due_now_kobo: l.status === 'active' ? dueBy(l, month, repaid) : 0,
+  const next = settings ? nextDue(l, repaid, settings) : null;
+  // Overdue: what should have been paid by the last due date that has passed.
+  const lastDueMonth = settings && lagosToday() > dueDateOf(month, settings) ? month : addMonths(month, -1);
+  const overdue = l.status === 'active' && settings ? dueBy(l, lastDueMonth, repaid) : 0;
+  return { ...l, repaid_kobo: repaid, next_due: next, overdue_kobo: Math.max(0, overdue), remaining_kobo: Math.max(0, l.amount_kobo - repaid), due_now_kobo: l.status === 'active' ? dueBy(l, month, repaid) : 0,
     first_month_name: l.first_month ? monthName(l.first_month) : null, last_month_name: l.first_month ? monthName(addMonths(l.first_month, l.months - 1)) : null };
 }
 
-async function eligibility(env, u, settings) {
+async function borrower(env, id) {
+  return env.DB.prepare('SELECT id, loan_eligible, loan_limit_kobo, loan_max_months, loan_cap_kobo, loan_on_time, loan_late FROM staff WHERE id = ?').bind(id).first();
+}
+// Management decides who may borrow, how much and for how long, person by person.
+async function eligibility(env, u, settings, me) {
   if (settings.loans_enabled === '0') return 'Salary advances and loans are switched off at the moment.';
   if (u.status !== 'active') return 'Your account must be active to ask for an advance or a loan.';
-  const days = Number(settings.loan_min_service_days) || 0;
-  if (days && (!u.date_joined || addDays(u.date_joined, days) > lagosToday())) return `You can ask for an advance or a loan once you have worked here for ${days} days.`;
+  if (!me?.loan_eligible || me.loan_limit_kobo < 100000) return 'Borrowing is not open for you yet. Management looks at each person’s work and record and decides who can borrow and how much. Keep up the good work.';
   const open = await env.DB.prepare("SELECT status FROM loans WHERE staff_id = ? AND status IN ('pending','active') LIMIT 1").bind(u.id).first();
   if (open) return open.status === 'pending' ? 'You already have a request waiting for a decision.' : 'Pay back your current advance or loan before you ask for another one.';
   return '';
@@ -115,27 +212,33 @@ async function eligibility(env, u, settings) {
 // ---------- staff ----------
 export async function myLoans(request, env, ctx) {
   const settings = await getSettings(env);
+  const me = await borrower(env, ctx.user.id);
   const { results } = await env.DB.prepare('SELECT * FROM loans WHERE staff_id = ? ORDER BY id DESC LIMIT 50').bind(ctx.user.id).all();
   const items = [];
-  for (const l of results) items.push(loanView(l, l.status === 'pending' || l.status === 'rejected' || l.status === 'cancelled' ? 0 : await repaidOf(env, l.id)));
-  return json({ items, rules: { enabled: settings.loans_enabled !== '0', max_kobo: Number(settings.loan_max_kobo), max_months: Number(settings.loan_max_months) || 1, min_service_days: Number(settings.loan_min_service_days) || 0 },
-    not_eligible: await eligibility(env, ctx.user, settings) });
+  for (const l of results) items.push(loanView(l, l.status === 'pending' || l.status === 'rejected' || l.status === 'cancelled' ? 0 : await repaidOf(env, l.id), settings));
+  const { results: pays } = await env.DB.prepare("SELECT reference, paid_kobo, channel, paid_at FROM loan_payments WHERE staff_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 20").bind(ctx.user.id).all();
+  const eligible = !!me?.loan_eligible && me.loan_limit_kobo >= 100000;
+  return json({ items, card_payments: pays, card_pay: !!env.PAYSTACK_SECRET_KEY,
+    rules: { enabled: settings.loans_enabled !== '0', eligible, limit_kobo: eligible ? me.loan_limit_kobo : 0, max_months: eligible ? Math.max(1, me.loan_max_months) : 1,
+      growth_pct: Number(settings.loan_growth_pct) || 0, due_day: dueDay(settings), grace_days: GRACE_DAYS, on_time: me?.loan_on_time || 0, late: me?.loan_late || 0 },
+    not_eligible: await eligibility(env, ctx.user, settings, me) });
 }
 
 export async function requestLoan(request, env, ctx) {
   const u = ctx.user;
   const settings = await getSettings(env);
-  const why = await eligibility(env, u, settings);
+  const me = await borrower(env, u.id);
+  const why = await eligibility(env, u, settings, me);
   if (why) throw bad(why);
   const b = await readJson(request);
   const kind = oneOf(b.kind, ['advance', 'loan'], 'Type');
   const amount = await amountFromUser(env, u, b);
-  const maxMonths = Math.max(1, Number(settings.loan_max_months) || 1);
+  const maxMonths = Math.max(1, me.loan_max_months || 1);
   const months = kind === 'advance' ? 1 : int(b.months, { min: 2, max: Math.max(2, maxMonths), name: 'Number of months' });
-  if (kind === 'loan' && maxMonths < 2) throw bad('Only salary advances are allowed at the moment.');
-  const max = Number(settings.loan_max_kobo);
+  if (kind === 'loan' && maxMonths < 2) throw bad('You can ask for a salary advance (paid back next month). Longer loans are not open for you yet.');
+  const max = me.loan_limit_kobo;
   if (amount < 100000) throw bad(`The smallest amount is ${await moneyFor(env, u.id, 100000)}.`);
-  if (amount > max) throw bad(`The most you can ask for is ${await moneyFor(env, u.id, max)}.`);
+  if (amount > max) throw bad(`Your limit is ${await moneyFor(env, u.id, max)}. Paying back on time makes it grow.`);
   const reason = str(b.reason, { min: 10, max: 1000, name: 'Reason' });
   const monthly = Math.ceil(amount / months);
   const r = await env.DB.prepare(
@@ -182,16 +285,143 @@ export async function repayLoan(request, env, ctx) {
 export async function listLoans(request, env, ctx) {
   if (!(await canApproveMoney(env, ctx.user))) throw forbidden('Only payment approvers can see advances and loans.');
   const tab = oneOf(ctx.query.get('status') || 'pending', ['pending', 'active', 'closed'], 'Status');
+  const settings = await getSettings(env);
   const where = tab === 'closed' ? "l.status IN ('repaid','rejected','cancelled','written_off')" : 'l.status = ?';
-  const stmt = env.DB.prepare(`SELECT l.*, s.full_name, s.staff_no, s.pay_type, d.full_name AS decided_by_name FROM loans l JOIN staff s ON s.id = l.staff_id
+  const stmt = env.DB.prepare(`SELECT l.*, s.full_name, s.staff_no, s.pay_type, s.loan_limit_kobo, s.loan_on_time, s.loan_late, d.full_name AS decided_by_name FROM loans l JOIN staff s ON s.id = l.staff_id
     LEFT JOIN staff d ON d.id = l.decided_by WHERE ${where} ORDER BY l.id DESC LIMIT 300`);
   const { results } = await (tab === 'closed' ? stmt : stmt.bind(tab)).all();
   const items = [];
-  for (const l of results) items.push(loanView(l, ['active', 'repaid'].includes(l.status) ? await repaidOf(env, l.id) : 0));
+  for (const l of results) items.push(loanView(l, ['active', 'repaid'].includes(l.status) ? await repaidOf(env, l.id) : 0, settings));
   const out = (await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_kobo),0) AS lent FROM loans WHERE status = 'active'").first());
-  let owed = 0;
-  if (tab === 'active') owed = items.reduce((a, l) => a + l.remaining_kobo, 0);
-  return json({ items, me: ctx.user.id, active_count: out.n, owed_kobo: owed });
+  const sum = (f) => items.reduce((a, l) => a + f(l), 0);
+  const month = thisMonth();
+  return json({ items, me: ctx.user.id, active_count: out.n,
+    owed_kobo: tab === 'active' ? sum((l) => l.remaining_kobo) : 0,
+    due_this_month_kobo: tab === 'active' ? sum((l) => (l.next_due && l.next_due.month <= month ? l.next_due.amount_kobo : 0)) : 0,
+    overdue_kobo: tab === 'active' ? sum((l) => l.overdue_kobo) : 0,
+    overdue_count: tab === 'active' ? items.filter((l) => l.overdue_kobo > 0).length : 0 });
+}
+
+// ---------- who can borrow (Management sets each person's limit) ----------
+export async function loanPeople(request, env, ctx) {
+  if (!(await canApproveMoney(env, ctx.user))) throw forbidden('Only payment approvers can manage loans.');
+  const settings = await getSettings(env);
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.full_name, s.staff_no, s.position_title, s.date_joined, s.pay_type, s.loan_eligible, s.loan_limit_kobo, s.loan_max_months, s.loan_cap_kobo,
+       s.loan_on_time, s.loan_late, s.loan_late_streak, s.loan_note,
+       (SELECT l.id FROM loans l WHERE l.staff_id = s.id AND l.status IN ('pending','active') ORDER BY l.id DESC LIMIT 1) AS open_loan
+     FROM staff s WHERE s.status IN ('active','restricted') ORDER BY s.loan_eligible DESC, s.full_name LIMIT 1000`).all();
+  for (const r of results) {
+    if (!r.open_loan) continue;
+    const l = await env.DB.prepare('SELECT * FROM loans WHERE id = ?').bind(r.open_loan).first();
+    r.open = loanView(l, l.status === 'active' ? await repaidOf(env, l.id) : 0, settings);
+  }
+  return json({ items: results, me: ctx.user.id, growth_pct: Number(settings.loan_growth_pct) || 0, late_pause: Number(settings.loan_late_pause) || 3, loans_enabled: settings.loans_enabled !== '0' });
+}
+
+export async function setLoanPerson(request, env, ctx) {
+  await needMoneyApprover(env, ctx.user);
+  await requirePin(env, ctx, request);
+  const id = int(ctx.params.id, { min: 1 });
+  if (id === ctx.user.id) throw forbidden('Another approver must set your own borrowing.');
+  const s = await env.DB.prepare("SELECT id, full_name, status, loan_eligible, loan_limit_kobo, loan_max_months FROM staff WHERE id = ? AND status IN ('active','restricted')").bind(id).first();
+  if (!s) throw notFound('Staff member not found.');
+  const b = await readJson(request);
+  const eligible = b.eligible ? 1 : 0;
+  const blank = (v) => v === '' || v == null || Number(String(v).replace(/[,\s₦]/g, '')) === 0;
+  const limit = blank(b.limit) ? (eligible ? 0 : s.loan_limit_kobo) : nairaToKobo(b.limit, 'Loan limit');
+  if (eligible && limit < 100000) throw bad(`Set a loan limit of at least ${koboToNaira(100000)}.`);
+  const months = int(b.max_months ?? 1, { min: 1, max: 24, name: 'Longest repayment time' });
+  const cap = blank(b.cap) ? 0 : nairaToKobo(b.cap, 'Highest limit');
+  if (cap && cap < limit) throw bad('The highest the limit can grow to cannot be below the limit itself.');
+  const note = str(b.note, { max: 500, name: 'Note' });
+  await env.DB.batch([
+    env.DB.prepare('UPDATE staff SET loan_eligible = ?, loan_limit_kobo = ?, loan_max_months = ?, loan_cap_kobo = ?, loan_note = ?, loan_late_streak = CASE WHEN ? = 1 AND loan_eligible = 0 THEN 0 ELSE loan_late_streak END WHERE id = ?')
+      .bind(eligible, limit, months, cap, note, eligible, id),
+    auditStmt(env, ctx, 'loan.set_person', 'staff', id, { eligible, limit, months, cap }),
+  ]);
+  const better = eligible && (!s.loan_eligible || limit > s.loan_limit_kobo || months > s.loan_max_months);
+  if (better) {
+    await notify(env, [id], s.loan_eligible ? 'Your borrowing limit was updated' : 'You can now borrow from the company',
+      `You can borrow up to ${await moneyFor(env, id, limit)}${months > 1 ? `, paid back over up to ${months} months` : ', paid back from your next salary'}. There is no interest. Pay back on time and your limit will grow.`, '#/loans');
+  }
+  return json({ ok: true });
+}
+
+// ---------- paying back by card, bank transfer or USSD (Paystack, into the company account) ----------
+export async function startCardRepay(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const loan = await env.DB.prepare("SELECT * FROM loans WHERE id = ? AND staff_id = ? AND status = 'active'").bind(id, ctx.user.id).first();
+  if (!loan) throw notFound('This advance or loan is not active.');
+  if (!env.PAYSTACK_SECRET_KEY) throw bad('Paying by card or bank transfer is not available yet. Pay from your Wallet instead.');
+  const b = await readJson(request);
+  const left = loan.amount_kobo - (await repaidOf(env, id));
+  const amount = b.all ? left : Math.min(await amountFromUser(env, ctx.user, b), left);
+  if (amount < 10000 && amount < left) throw bad(`The smallest payment is ${await moneyFor(env, ctx.user.id, 10000)}.`);
+  if (amount <= 0) throw bad('There is nothing left to pay.');
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM loan_payments WHERE staff_id = ? AND created_at > datetime('now','-1 hour')").bind(ctx.user.id).first();
+  if (recent.n >= 10) throw bad('Too many payment attempts. Please wait a while and try again.');
+  const reference = `RNL-${id}-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+  const u = await env.DB.prepare('SELECT email FROM staff WHERE id = ?').bind(ctx.user.id).first();
+  await env.DB.prepare('INSERT INTO loan_payments (loan_id, staff_id, reference, amount_kobo) VALUES (?, ?, ?, ?)').bind(id, ctx.user.id, reference, amount).run();
+  const origin = new URL(request.url).origin;
+  const data = await paystack(env, '/transaction/initialize', 'POST', {
+    email: u.email, amount, currency: 'NGN', reference, callback_url: origin + '/#/loans',
+    metadata: { purpose: 'loan_repayment', loan_id: id, staff_id: ctx.user.id },
+  });
+  await audit(env, ctx, 'loan.card_start', 'loan', id, { amount, reference });
+  return json({ ok: true, url: data.authorization_url, reference });
+}
+
+export async function verifyCardRepay(request, env, ctx) {
+  const b = await readJson(request);
+  const ref = str(b.reference, { min: 6, max: 80, name: 'Reference' });
+  const p = await env.DB.prepare('SELECT * FROM loan_payments WHERE reference = ? AND staff_id = ?').bind(ref, ctx.user.id).first();
+  if (!p) throw notFound('Payment not found.');
+  const r = await confirmCardPayment(env, ref);
+  return json({ ok: true, status: r.status, paid_kobo: r.paid_kobo || 0 });
+}
+
+// Checks the payment with Paystack itself before it counts (used by the return page and the webhook).
+export async function confirmCardPayment(env, ref) {
+  const p = await env.DB.prepare('SELECT * FROM loan_payments WHERE reference = ?').bind(ref).first();
+  if (!p) return { status: 'unknown' };
+  if (p.status !== 'pending') return p;
+  const d = await paystack(env, `/transaction/verify/${encodeURIComponent(ref)}`);
+  if (d.status !== 'success') {
+    if (['failed', 'reversed'].includes(d.status)) await env.DB.prepare("UPDATE loan_payments SET status = 'failed' WHERE id = ? AND status = 'pending'").bind(p.id).run();
+    return { ...p, status: d.status === 'failed' || d.status === 'reversed' ? 'failed' : 'pending' };
+  }
+  if (d.reference !== ref || (d.currency && d.currency !== 'NGN')) return { ...p, status: 'pending' };
+  const paid = Math.round(Number(d.amount) || 0);
+  if (paid <= 0) return { ...p, status: 'pending' };
+  const claim = await env.DB.prepare("UPDATE loan_payments SET status = 'paid', paid_kobo = ?, channel = ?, paid_at = datetime('now') WHERE id = ? AND status = 'pending'")
+    .bind(paid, String(d.channel || '').slice(0, 30), p.id).run();
+  if (claim.meta.changes !== 1) return await env.DB.prepare('SELECT * FROM loan_payments WHERE id = ?').bind(p.id).first();
+  const loan = await env.DB.prepare('SELECT * FROM loans WHERE id = ?').bind(p.loan_id).first();
+  const left = loan.status === 'active' ? Math.max(0, loan.amount_kobo - (await repaidOf(env, loan.id))) : 0;
+  const toLoan = Math.min(paid, left), extra = paid - toLoan;
+  const how = { card: 'card', bank: 'bank', bank_transfer: 'bank transfer', ussd: 'USSD' }[d.channel] || 'Paystack';
+  const sys = { user: null, ip: 'paystack', ua: 'loan-payment' };
+  const stmts = [
+    env.DB.prepare("INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account) VALUES (?, ?, 'card_payment', ?, 'loan', ?, NULL, 'paystack')")
+      .bind(p.staff_id, paid, `Paid by ${how} (ref ${ref})`, loan.id),
+  ];
+  if (toLoan > 0) stmts.push(env.DB.prepare("INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account) VALUES (?, ?, 'loan_repayment', ?, 'loan', ?, NULL, 'paystack')")
+    .bind(p.staff_id, -toLoan, `${loan.kind === 'advance' ? 'Salary advance' : 'Loan'} repayment (paid by ${how})`, loan.id));
+  if (extra > 0) stmts.push(
+    env.DB.prepare("INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account) VALUES (?, ?, 'card_payment', ?, 'loan', ?, NULL, 'paystack')")
+      .bind(p.staff_id, -extra, 'Extra payment moved to your Wallet', loan.id),
+    env.DB.prepare("INSERT INTO ledger (staff_id, amount_kobo, kind, description, ref_type, ref_id, created_by, account) VALUES (?, ?, 'adjustment', ?, 'loan', ?, NULL, 'wallet')")
+      .bind(p.staff_id, extra, 'Extra loan payment returned to your Wallet', loan.id));
+  stmts.push(auditStmt(env, sys, 'loan.card_paid', 'loan', loan.id, { ref, paid, toLoan, extra }));
+  await env.DB.batch(stmts);
+  if (loan.status === 'active') await finishIfRepaid(env, loan);
+  const leftNow = Math.max(0, left - toLoan);
+  await notify(env, [p.staff_id], 'Repayment received', `Thank you. We received ${await moneyFor(env, p.staff_id, paid)} by ${how}.${extra ? ` ${await moneyFor(env, p.staff_id, extra)} more than you owed went into your Wallet.` : ''} ${leftNow ? `Left to pay: ${await moneyFor(env, p.staff_id, leftNow)}.` : 'Your loan is fully paid back.'} Reference: ${ref}`, '#/loans');
+  const who = await env.DB.prepare('SELECT full_name FROM staff WHERE id = ?').bind(p.staff_id).first();
+  await notify(env, (await approverIds(env)).filter((x) => x !== p.staff_id), 'Loan repayment received', `${who?.full_name || 'A staff member'} paid ${koboToNaira(paid)} by ${how} towards their ${KIND[loan.kind]}. Reference: ${ref}`, '#/admin/loans?tab=active');
+  return { ...p, status: 'paid', paid_kobo: paid };
 }
 
 export async function decideLoan(request, env, ctx) {
@@ -297,4 +527,13 @@ export async function decideExpense(request, env, ctx) {
   await notify(env, [e.staff_id], approve ? 'Expense claim approved' : 'Expense claim not approved',
     approve ? `${await moneyFor(env, e.staff_id, e.amount_kobo)} has been paid back into your Wallet.${note ? ' ' + note : ''}` : `Your claim for ${await moneyFor(env, e.staff_id, e.amount_kobo)} was not approved. Reason: ${note}`, '#/expenses');
   return json({ ok: true, status: approve ? 'approved' : 'rejected' });
+}
+
+// Owner only: run the loan reminders now (a test date is allowed only on a local test server).
+export async function runRemindersRoute(request, env, ctx) {
+  if (ctx.user.role !== 'super_admin') throw forbidden('Only the Owner can run this.');
+  const b = await readJson(request);
+  const local = env.DEV_AUTH_BYPASS === 'true' && ['localhost', '127.0.0.1'].includes(new URL(request.url).hostname);
+  const date = local && /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? b.date : lagosToday();
+  return json({ ok: true, date, sent: await loanReminders(env, date) });
 }

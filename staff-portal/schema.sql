@@ -72,7 +72,15 @@ CREATE TABLE IF NOT EXISTS staff (
   guarantor_due_at INTEGER,
   guarantor_locked_at TEXT,
   deleted_at TEXT,
-  id_token TEXT                          -- random key in the ID card's QR code
+  id_token TEXT,                         -- random key in the ID card's QR code
+  loan_eligible INTEGER NOT NULL DEFAULT 0,  -- Management lets this person borrow
+  loan_limit_kobo INTEGER NOT NULL DEFAULT 0,
+  loan_max_months INTEGER NOT NULL DEFAULT 1,
+  loan_cap_kobo INTEGER NOT NULL DEFAULT 0,  -- the most the limit can grow to (0 = no ceiling)
+  loan_on_time INTEGER NOT NULL DEFAULT 0,
+  loan_late INTEGER NOT NULL DEFAULT 0,
+  loan_late_streak INTEGER NOT NULL DEFAULT 0,
+  loan_note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_staff_dept ON staff(department_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON staff(status);
@@ -586,10 +594,27 @@ CREATE TABLE IF NOT EXISTS loans (
   decision_note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   decided_at TEXT,
-  repaid_at TEXT
+  repaid_at TEXT,
+  late_months INTEGER NOT NULL DEFAULT 0,
+  last_late_month TEXT,
+  last_reminder TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_loans_staff ON loans(staff_id, status);
 CREATE INDEX IF NOT EXISTS idx_loans_status ON loans(status, created_at);
+
+CREATE TABLE IF NOT EXISTS loan_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loan_id INTEGER NOT NULL REFERENCES loans(id),
+  staff_id INTEGER NOT NULL REFERENCES staff(id),
+  reference TEXT NOT NULL UNIQUE,
+  amount_kobo INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | paid | failed
+  paid_kobo INTEGER NOT NULL DEFAULT 0,
+  channel TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_loan_payments_staff ON loan_payments(staff_id, created_at);
 
 CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

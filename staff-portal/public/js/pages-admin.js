@@ -1015,9 +1015,8 @@ async function settingsAdmin() {
       { name: 'celebrate_team', label: 'Show everyone today’s birthdays and work anniversaries on their dashboard', type: 'checkbox', value: s.celebrate_team !== '0' },
       { name: 'loans_enabled', label: 'Staff can ask for a salary advance or a loan', type: 'checkbox', value: s.loans_enabled !== '0' },
       { type: 'row', fields: [
-        { name: 'loan_max', label: 'Most for one advance or loan (₦)', type: 'number', value: Number(s.loan_max_kobo) / 100 },
-        { name: 'loan_max_months', label: 'Loans paid back over at most (months)', type: 'number', value: s.loan_max_months }] },
-      { name: 'loan_min_service_days', label: 'Days a person must have worked before asking for an advance or loan', type: 'number', value: s.loan_min_service_days },
+        { name: 'loan_growth_pct', label: 'Loan limit goes up after an on-time loan by (%)', type: 'number', value: s.loan_growth_pct ?? 20, help: 'Each person’s own limit is set under Advances & loans → Who can borrow.' },
+        { name: 'loan_late_pause', label: 'Late loans in a row before borrowing is paused', type: 'number', value: s.loan_late_pause ?? 3 }] },
       { name: 'expenses_enabled', label: 'Staff can claim back money they spent for work (with a receipt photo)', type: 'checkbox', value: s.expenses_enabled !== '0' },
       { name: 'require_app', label: 'Everyone must install the staff app and turn on notifications (recommended)', type: 'checkbox', value: s.require_app === '1' },
       { name: 'single_approver_mode', label: 'Small-team mode: allow the Super Admin to approve payments they entered themselves (turn OFF once Finance is set up)', type: 'checkbox', value: s.single_approver_mode === '1' },

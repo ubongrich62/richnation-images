@@ -251,7 +251,9 @@ export const DEFAULT_SETTINGS = {
   loans_enabled: '1', // 1 = staff can ask for a salary advance or a loan
   loan_max_kobo: '20000000', // ₦200,000 at most for one advance or loan
   loan_max_months: '3', // a loan is paid back over at most this many months
-  loan_min_service_days: '30', // staff must have worked here this long first
+  loan_min_service_days: '30', // (no longer used: Management chooses who may borrow)
+  loan_growth_pct: '20', // a loan paid back on time raises the person's limit by this much
+  loan_late_pause: '3', // this many late loans in a row pauses the person's borrowing
   expenses_enabled: '1', // 1 = staff can claim back money they spent for work // 1 = everyone sees today's birthdays and work anniversaries on their dashboard
 };
 
