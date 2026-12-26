@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local testing only (this file is git-ignored).
+APP_SECRET=change-me-to-a-long-random-string-of-at-least-32-chars
+# Lets you log in locally WITHOUT Firebase using tokens like "dev:you@example.com".
+# Only works on localhost. NEVER set this in production.
+DEV_AUTH_BYPASS=true
+# Local tests only: a stand-in Paystack (the test script runs it). Not a real key.
+PAYSTACK_SECRET_KEY=sk_test_local_dummy
+PAYSTACK_API_URL=http://127.0.0.1:8790/paystack

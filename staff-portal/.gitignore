@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+*.log
+wrangler.test.toml
+src/static-files.js

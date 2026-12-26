@@ -1,0 +1,16 @@
+{
+  "name": "richnation-staff-portal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-static.mjs",
+    "dev": "node scripts/build-static.mjs && wrangler dev",
+    "db:local": "wrangler d1 execute richnation-staff --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute richnation-staff --remote --file=schema.sql",
+    "deploy": "node scripts/build-static.mjs && wrangler deploy",
+    "test": "node scripts/unit-payday.mjs && bash scripts/test-local.sh"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

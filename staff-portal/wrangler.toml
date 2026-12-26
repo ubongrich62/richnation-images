@@ -1,0 +1,50 @@
+# RichNation Global Limited — Staff Portal
+# One Cloudflare Worker serves the website (public/) and the API (/api/*).
+name = "richnation-staff-portal"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+# The website (public/) is packed into the Worker by scripts/build-static.mjs
+# (npm run dev / deploy / test do this automatically).
+
+[[d1_databases]]
+binding = "DB"
+database_name = "richnation-staff"
+database_id = "874b3326-d15f-4d94-9b25-254cc4982f89"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "richnation-staff-files"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "ChatHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatHub"]
+
+[triggers]
+# 01:00 UTC = 2:00 am Lagos (backup + strike expiry); 17:00 UTC = 6:00 pm Lagos (report reminder); 11:00 UTC = 12 noon Lagos (fun card)
+crons = ["0 1 * * *", "0 5 * * *", "0 17 * * *", "0 11 * * *"]
+
+[vars]
+FIREBASE_PROJECT_ID = "richnation-mall-71294"
+# Public web key (same as in public/js/config.js) — used to create staff logins with a temporary password.
+FIREBASE_API_KEY = "AIzaSyBpqCj9aucq99NeVHQhUYXNLr_nMQ_4kgw"
+# Public half of the phone-notification key (safe to share). The private half is the secret VAPID_PRIVATE_KEY.
+VAPID_PUBLIC_KEY = "BP_TTfzrpCyPfmsJFoPwEeCMO0H1lHrPbDAH63_UeZtymVLJMj98WleqYZ4pPI0SgrQaVCjCI_Usht0lvOxfzss"
+# Extra website addresses allowed to call the API (comma separated), e.g. if the
+# website is uploaded to Cloudflare Pages separately: "https://staff.example.com"
+ALLOWED_ORIGINS = ""
+
+# Secrets (never put these in this file). Set them with:
+#   npx wrangler secret put APP_SECRET            (any long random text, 32+ characters)
+#   npx wrangler secret put SUPER_ADMIN_EMAIL     (the owner email; becomes Super Admin)
+#   npx wrangler secret put PAYSTACK_SECRET_KEY   (optional, for Paystack payouts)

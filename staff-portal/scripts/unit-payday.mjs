@@ -1,0 +1,10 @@
+import { nextPayday } from '../src/handlers/mainaccount.js';
+let fails = 0;
+const t = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(`${ok ? '✓' : '✘'} ${name}${ok ? '' : ` (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`); };
+const S = { payout_day: '20' };
+t('before payday: this month', nextPayday(S, '2026-07-10'), '2026-07-20');
+t('on payday: today', nextPayday(S, '2026-07-20'), '2026-07-20');
+t('after payday: next month', nextPayday(S, '2026-07-25'), '2026-08-20');
+t('December rolls into January', nextPayday(S, '2026-12-23'), '2027-01-20');
+t('payday off', nextPayday({ payout_day: '0' }, '2026-07-01'), null);
+if (fails) process.exit(1);
