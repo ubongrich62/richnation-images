@@ -4,8 +4,8 @@
 # since Wrangler deploys one Worker per config file; deploy each with
 # `npx wrangler deploy -c wrangler.<name>.toml` (or no -c flag for this one).
 #
-# Hosting is Cloudflare Pages, a separate project from these Workers — see
-# the "Hosting & deployment" section of the architecture doc for that setup.
+# Hosting for the six public pages is a separate config, wrangler.site.toml
+# (Cloudflare Workers Static Assets) — see that file's own comment.
 
 name = "richnation-storage"
 main = "cloudflare-worker/richnation-storage-worker.js"
