@@ -5,7 +5,12 @@
 var API=(window.UBONG_API_BASE||'').replace(/\/$/,''),ls=function(){try{return localStorage}catch(e){return null}}();
 if(/[?&](admin|edit)/.test(location.search))return;
 // scroll to the card with its top just under the header (the header stays on screen)
-var goCard=function(){var c=document.getElementById('dwhome');if(!c)return;var h=document.getElementById('hd'),b=h?Math.max(0,h.getBoundingClientRect().bottom):80;c.style.scrollMarginTop=Math.round(b+12)+'px';c.scrollIntoView({behavior:'smooth',block:'start'})};
+var goCard=function(){var c=document.getElementById('dwcard');if(!c||!c.offsetParent)return;
+ // gap between the card's top and the header's bottom (in screen pixels); the site zooms on wide screens and people zoom the browser, so check after moving and correct
+ var gap=function(){var h=document.getElementById('hd'),b=h?Math.max(0,h.getBoundingClientRect().bottom):0;return c.getBoundingClientRect().top-b-14},
+ f=1,n=0,smooth=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+ (function step(){var g=gap();if(Math.abs(g)<4||n>3)return;n++;var y0=scrollY;scrollBy({top:g/f,behavior:smooth?'smooth':'auto'});
+  setTimeout(function(){var moved=scrollY-y0,g2=gap();if(moved&&Math.abs(g-g2)>1)f=Math.max(.3,Math.min(4,(g-g2)/moved));step()},smooth?750:60)})()};
 var get=function(k){try{return ls?ls.getItem(k):null}catch(_){return null}},set=function(k,v){try{if(ls)ls.setItem(k,v)}catch(_){}};
 var E=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var MON=['January','February','March','April','May','June','July','August','September','October','November','December'];

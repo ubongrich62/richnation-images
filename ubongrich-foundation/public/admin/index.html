@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.27.2"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ub-build" content="2026.12.27.3"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Admin portal | UbongRich Foundation</title>
 <link rel="manifest" href="/admin/manifest.webmanifest"><meta name="theme-color" content="#111111">
@@ -628,7 +628,8 @@ $('#menu').onclick=e=>{e.stopPropagation();$('#side').classList.toggle('open');$
 // phone menu: it closes when a page in it is tapped (also the page already open) or when anything outside it is tapped
 const sideClose=()=>{$('#side').classList.remove('open');const b=$('#side-bg');if(b)b.classList.remove('on')};
 $('#side').addEventListener('click',e=>{if(e.target.closest('a'))sideClose()});
-document.body.insertAdjacentHTML('beforeend','<div id="side-bg" aria-hidden="true"></div>');$('#side-bg').onclick=sideClose;
+// the shade sits right before the menu inside #app (which has its own layer), so it covers the page but never the menu
+$('#side').insertAdjacentHTML('beforebegin','<div id="side-bg" aria-hidden="true"></div>');$('#side-bg').onclick=sideClose;
 document.addEventListener('click',e=>{if($('#side').classList.contains('open')&&!e.target.closest('#side,#menu'))sideClose()},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')sideClose()});$('#out').onclick=()=>secureSignOut('You have signed out.');
 $('#thm').onclick=()=>{const t=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('ubong_theme',t)}catch(_){}};

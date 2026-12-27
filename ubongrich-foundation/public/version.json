@@ -1,16 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.27.2",
+    "v": "2026.12.27.3",
     "notes": [
-      "New look for the Daily Word card: smaller, clearer and easier to read on phones.",
-      "A short notice now tells you when a new Daily Word is ready. Tap Read to open it."
+      "The Daily Word card now always shows in full when you open it from a notice or notification."
     ]
   },
   "admin": {
-    "v": "2026.12.27.2",
+    "v": "2026.12.27.3",
     "notes": [
-      "The phone menu now closes when you tap a page in it or anywhere outside it."
+      "Fixed: the phone menu opens again and closes when you tap a page or outside it."
     ]
   }
 }
