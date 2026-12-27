@@ -383,13 +383,14 @@ export default {
           const w = await env.DB.prepare('SELECT * FROM staff_withdrawals WHERE id = ?').bind(withdrawalId).first();
           if (!w) return json({ error: 'not_found' }, 404, headers);
           if (approve) {
+            const balanceAfter = await applyLedgerEntry(env, { accountType: 'staff', accountId: w.staff_id, txnType: 'payout', amount: -w.amount, reason: 'Withdrawal', reference: String(withdrawalId), tableName: 'staff', balanceColumn: 'salary' });
             await env.DB.batch([
               env.DB.prepare(`UPDATE staff_withdrawals SET status = 'paid', processed_at = datetime('now') WHERE id = ?`).bind(withdrawalId),
               env.DB.prepare(`INSERT INTO staff_salary_history (staff_id, amount, period) VALUES (?, ?, 'withdrawal')`).bind(w.staff_id, w.amount),
             ]);
-          } else {
-            await env.DB.prepare(`UPDATE staff_withdrawals SET status = 'declined', processed_at = datetime('now') WHERE id = ?`).bind(withdrawalId).run();
+            return json({ ok: true, balanceAfter }, 200, headers);
           }
+          await env.DB.prepare(`UPDATE staff_withdrawals SET status = 'declined', processed_at = datetime('now') WHERE id = ?`).bind(withdrawalId).run();
           return json({ ok: true }, 200, headers);
         }
         if (accountType === 'investor') {
