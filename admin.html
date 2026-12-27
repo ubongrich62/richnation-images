@@ -7469,7 +7469,12 @@ async function saveProd(id){
     updatedAt:new Date().toISOString()
   };
 
-  const saved=await fbS('rn_mall_products/'+pid,prod);
+  // products.price/sale_price are stored in kobo (see schema.sql) — prod
+  // itself stays in naira so it matches mapProductFromD1's output when
+  // cached into allProds below, but the server payload needs the *100
+  // conversion vendor.html's own product form already does correctly.
+  const payload=Object.assign({},prod,{price:Math.round(prod.price*100),salePrice:prod.salePrice!=null?Math.round(prod.salePrice*100):null});
+  const saved=await fbS('rn_mall_products/'+pid,payload);
   if(!saved){
     // fbS already toasted why, restore the Save button rather than pretending
     // this succeeded, the admin was previously told "Updated"/"Added" here
