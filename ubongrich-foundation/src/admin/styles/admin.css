@@ -38,7 +38,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0 0 14
 table.ledger td.num,table.ledger th.num{text-align:right;white-space:nowrap}table.ledger tr.rin{box-shadow:inset 4px 0 0 #1f9d55}table.ledger tr.rout{box-shadow:inset 4px 0 0 #e0261b}table.ledger tr:hover{background:rgba(245,130,32,.08)}
 @media print{#side,.top,#nbar,.cols,#pf2,.bar,.row,button{display:none!important}main{max-width:none;padding:0}.card{border:0;break-inside:auto}}
 @media(max-width:1100px){.studio{grid-template-columns:1fr}.studio iframe{height:60vh}}
-@media(max-width:860px){#app{grid-template-columns:minmax(0,1fr)}.fg{grid-template-columns:1fr}#side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:20;transform:translateX(-100%);transition:transform .25s}#side.open{transform:none}#menu{display:inline-block}.g2{grid-template-columns:1fr}}
+@media(max-width:860px){#app{grid-template-columns:minmax(0,1fr)}.fg{grid-template-columns:1fr}#side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:20;transform:translateX(-100%);transition:transform .25s}#side.open{transform:none}#side-bg{display:none}#side-bg.on{display:block;position:fixed;inset:0;z-index:19;background:rgba(0,0,0,.55)}#menu{display:inline-block}.g2{grid-template-columns:1fr}}
 
 /* phones: nothing may be wider than the screen (no sideways sliding) */
 html,body{overflow-x:hidden}@supports (overflow:clip){html,body{overflow-x:clip}}

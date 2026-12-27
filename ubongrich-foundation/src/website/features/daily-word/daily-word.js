@@ -4,10 +4,13 @@
 (function(){
 var API=(window.UBONG_API_BASE||'').replace(/\/$/,''),ls=function(){try{return localStorage}catch(e){return null}}();
 if(/[?&](admin|edit)/.test(location.search))return;
+// scroll to the card with its top just under the header (the header stays on screen)
+var goCard=function(){var c=document.getElementById('dwhome');if(!c)return;var h=document.getElementById('hd'),b=h?Math.max(0,h.getBoundingClientRect().bottom):80;c.style.scrollMarginTop=Math.round(b+12)+'px';c.scrollIntoView({behavior:'smooth',block:'start'})};
 var get=function(k){try{return ls?ls.getItem(k):null}catch(_){return null}},set=function(k,v){try{if(ls)ls.setItem(k,v)}catch(_){}};
 var E=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
 var ICB='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5V5.5"/><path d="M12 7v6M9 10h6"/></svg>';
+var ICH='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>';
 var ICS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>';
 var ICK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v9H4v-9"/><path d="M2 7h20v5H2z"/><path d="M12 21V7"/><path d="M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
 // the first day this phone used the website: kept for the "time with us" messages
@@ -39,16 +42,16 @@ function render(j){
  if(!j||!j.on||!j.word){sec.hidden=true;return}
  var w=j.word,me=mine(j.personal),shown=me&&get('ub_dw_'+me.tag);
  var dt=today.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
- card.innerHTML='<div class="dw-top"><span class="dw-ic">'+ICB+'</span><span class="dw-ey">Daily Word</span><span class="dw-date">'+E(dt)+'</span></div>'
-  +(me&&!shown?'<div class="dw-for" role="status"><b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>':'')
+ var forMe=function(){return '<div class="dw-for" role="status">'+(me.tag.indexOf('bd')===0?ICK:ICH)+'<b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>'};
+ card.innerHTML='<div class="dw-head"><span class="dw-ic">'+ICB+'</span><span class="dw-hd"><span class="dw-ey">Daily Word</span><span class="dw-date">'+E(dt)+'</span></span></div>'
+  +(me&&(!shown||get('ub_dw_'+me.tag)===ymd)?forMe():'')
   +'<h2 class="dw-t">'+E(w.title)+'</h2><p class="dw-m">'+E(w.text)+'</p>'
-  +(w.verse?'<blockquote class="dw-v"><p>“'+E(w.verse.text)+'”</p><cite>'+E(w.verse.ref)+' (GNT)</cite></blockquote>':'')
+  +(w.verse?'<figure class="dw-v"><span class="dw-q" aria-hidden="true">“</span><blockquote>'+E(w.verse.text)+'</blockquote><figcaption><b>'+E(w.verse.ref)+'</b><span>Good News Translation</span></figcaption></figure>':'')
   +'<div class="dw-foot"><button type="button" class="dw-btn" id="dwshare">'+ICS+'Share</button><button type="button" class="dw-btn" id="dwbdb" aria-expanded="false" aria-controls="dwbd">'+ICK+(get('ub_bday')?'My birthday':'Add my birthday')+'</button></div>'
   +bdForm()+'<p class="dw-cr">'+E(j.credit||'')+'</p>';
  sec.hidden=false;
  // a personal message shows for the whole of its day, then not again
  if(me&&!shown)setTimeout(function(){set('ub_dw_'+me.tag,ymd)},1500);
- if(me&&shown&&get('ub_dw_'+me.tag)===ymd)card.querySelector('.dw-top').insertAdjacentHTML('afterend','<div class="dw-for" role="status"><b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>');
  document.getElementById('dwshare').onclick=function(){
   var t=w.title+'\n\n'+w.text+(w.verse?'\n\n“'+w.verse.text+'” '+w.verse.ref+' (GNT)':'')+'\n\nUbongRich Foundation',u=location.origin+'/?word=1';
   if(navigator.share)navigator.share({title:'Daily Word',text:t,url:u}).catch(function(){});
@@ -65,7 +68,7 @@ function render(j){
   var nn=document.getElementById('dwbdn');document.getElementById('dwbd').classList.add('on');if(nn)nn.textContent='Saved. We will celebrate with you on '+d+' '+MON[m-1]+'.';
  };
  var bx=document.getElementById('dwbdx');if(bx)bx.onclick=function(){try{ls.removeItem('ub_bday')}catch(_){}sync(true,true);render(j)};
- if(/[?&]word=1/.test(location.search)&&!render.done){render.done=1;setTimeout(function(){sec.scrollIntoView({behavior:'smooth',block:'center'})},600)}
+ if(/[?&]word=1/.test(location.search)&&!render.done){render.done=1;setTimeout(goCard,600)}
 }
 // personal messages by notification: send the token, birthday and first day when one of them changes, or weekly
 function sync(force,removed){
@@ -74,7 +77,27 @@ function sync(force,removed){
  if(!force&&get('ub_dw_sig')===sig&&Date.now()-last<7*864e5)return;
  try{fetch(API+'/api/devotion/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({d:id,t:tok,b:removed?'':bd,f:first()||Date.now()}),keepalive:true}).then(function(r){if(r.ok){set('ub_dw_sig',sig);set('ub_dw_sync',String(Date.now()))}}).catch(function(){})}catch(_){}
 }
-function load(){fetch(API+'/api/devotion/today').then(function(r){return r.ok?r.json():null}).then(render).catch(function(){})}
+// a small notice inside the website and app when a new word is ready (once per word), unless the card is on screen
+function notice(j){
+ if(!j||!j.on||!j.word||/[?&](mybooks|listen|news)=/.test(location.search)||/^#(donate|thanks|listen|verify|partner|track|community)/.test(location.hash))return;
+ var key=j.word.date+'|'+j.word.title;if(get('ub_dw_seen')===key)return;
+ var sec=document.getElementById('dwhome'),inView=function(){if(!sec||sec.hidden||!sec.offsetParent)return false;var r=sec.getBoundingClientRect();return r.top<innerHeight*.8&&r.bottom>innerHeight*.2};
+ var tries=0;(function wait(){
+  // wait for the opening screen, the cookie notice and any pop-up
+  var busy=document.querySelector('#asp,#ckb,#ntc,#appc')||(typeof popOpen!=='undefined'&&popOpen);
+  if(busy&&tries++<40){setTimeout(wait,1500);return}
+  if(inView()){set('ub_dw_seen',key);return}
+  var hd=document.getElementById('hd'),tt=hd?Math.max(0,hd.getBoundingClientRect().bottom):10;
+  var d=document.createElement('div');d.className='dw-toast';d.setAttribute('role','status');d.style.setProperty('--dwtt',Math.round(tt)+'px');
+  d.innerHTML='<span class="dw-ic">'+ICB+'</span><div><b>'+E(j.word.title)+'</b><small>'+E(j.word.verse?j.word.verse.ref+' · Daily Word':'Daily Word')+'</small></div><button type="button" class="dw-go">Read</button><button type="button" class="dw-x" aria-label="Close">×</button>';
+  document.body.appendChild(d);requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.add('on')})});
+  var close=function(){set('ub_dw_seen',key);d.classList.remove('on');setTimeout(function(){d.remove()},500)};
+  d.querySelector('.dw-x').onclick=close;
+  d.querySelector('.dw-go').onclick=function(){close();if(location.hash&&location.hash!=='#'&&location.hash!=='#home'){location.hash='';setTimeout(goCard,500)}else goCard()};
+  setTimeout(function(){if(d.isConnected&&d.classList.contains('on')){d.classList.remove('on');setTimeout(function(){d.remove()},500)}},12000);
+ })();
+}
+function load(first){fetch(API+'/api/devotion/today').then(function(r){return r.ok?r.json():null}).then(function(j){render(j);if(first!==false)setTimeout(function(){notice(j)},3500)}).catch(function(){})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',load);else load();
 setTimeout(function(){sync(false)},4000);
 // a new word comes at set times: check again when the app comes back after an hour away

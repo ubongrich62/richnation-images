@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.27.1">
+<meta name="ub-build" content="2026.12.27.2">
 <script>/* start downloading the site content straight away, while the page is still loading (used once by cfContent) */if(!/[?&](admin|edit)(=|&|$)/.test(location.search)&&!window.UBONG_API_BASE)window.__ubCP=fetch('/api/content',{headers:{accept:'application/json'}}).catch(function(){return null});</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>UbongRich Foundation | Hope, Compassion & Support for Vulnerable People</title>
@@ -1015,43 +1015,67 @@ html[data-theme=light] .gk-home .ubgk{box-shadow:0 14px 40px rgba(0,0,0,.18)}
 .gk-books{padding:18px 0 0}.gk-books .ubgk{max-width:900px;margin:0 auto}
 .gk-ban-sm .gk-m{font-size:.95rem}.gk-ban-sm .gk-ic svg{width:44px;height:44px}
 .ubgk .gk-free{box-shadow:0 0 0 3px rgba(245,130,32,.25)}
-/* Daily Word card on the home page (release 2026.12.27.1) */
-.dw-home{padding:26px 0 6px}
-.dw-card{max-width:900px;margin:0 auto;position:relative;background:#111;color:#fff;border:1px solid rgba(255,255,255,.1);border-top:4px solid var(--o);border-radius:18px;padding:22px 26px 18px;box-shadow:0 14px 40px rgba(0,0,0,.35);overflow:hidden}
-.dw-card::after{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(245,130,32,.22),transparent 70%);pointer-events:none}
-.dw-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
-.dw-ey{font-size:.75rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--o)}
-.dw-date{font-size:.8rem;opacity:.65;margin-left:auto}
-.dw-ic{width:38px;height:38px;flex:none;border-radius:50%;display:grid;place-items:center;background:rgba(245,130,32,.14);color:var(--o)}
-.dw-ic svg{width:20px;height:20px}
-.dw-t{font-size:1.45rem;line-height:1.25;margin:2px 0 8px;font-weight:800}
-.dw-m{margin:0 0 14px;line-height:1.6;font-size:1rem;opacity:.92}
-.dw-v{margin:0;padding:12px 16px;border-left:3px solid var(--o);background:rgba(255,255,255,.05);border-radius:0 12px 12px 0}
-.dw-v p{margin:0 0 6px;font-style:italic;line-height:1.55}
-.dw-v cite{font-style:normal;font-weight:700;color:var(--o);font-size:.92rem}
-.dw-for{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--o);color:#111}
-.dw-for b{display:block;font-size:1.05rem;margin-bottom:3px}
-.dw-for p{margin:0;line-height:1.5}
-.dw-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
-.dw-btn{appearance:none;border:1px solid rgba(255,255,255,.25);background:transparent;color:inherit;border-radius:999px;padding:7px 14px;font:inherit;font-size:.85rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+/* Daily Word card on the home page (release 2026.12.27.1, redesigned 2026.12.27.2) */
+.dw-home{padding:24px 0 6px}
+#dwhome{scroll-margin-top:120px}
+.dw-card{max-width:760px;margin:0 auto;position:relative;isolation:isolate;overflow:hidden;color:#fff;border-radius:22px;padding:20px 22px 16px;
+ background:radial-gradient(120% 90% at 100% 0%,rgba(245,130,32,.30) 0%,rgba(245,130,32,.06) 38%,transparent 60%),radial-gradient(90% 70% at 0% 100%,rgba(245,130,32,.10),transparent 60%),linear-gradient(160deg,#1b1410 0%,#111 55%,#0b0b0b 100%);
+ border:1px solid rgba(245,130,32,.28);box-shadow:0 18px 50px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06)}
+/* soft light rays behind the verse */
+.dw-card::before{content:"";position:absolute;inset:-40% -20% auto auto;width:360px;height:360px;z-index:-1;background:repeating-conic-gradient(from 200deg,rgba(255,200,140,.07) 0 6deg,transparent 6deg 18deg);-webkit-mask:radial-gradient(circle,#000 0,transparent 68%);mask:radial-gradient(circle,#000 0,transparent 68%);pointer-events:none}
+.dw-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.dw-ic{width:40px;height:40px;flex:none;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#ff9a3c,#F58220 60%,#c95f0a);color:#111;box-shadow:0 6px 16px rgba(245,130,32,.35)}
+.dw-ic svg{width:21px;height:21px}
+.dw-hd{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.dw-ey{font-size:.72rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:#ffb066}
+.dw-date{font-size:.82rem;opacity:.7;margin-top:2px}
+.dw-t{font-size:1.2rem;line-height:1.3;margin:0 0 6px;font-weight:800;letter-spacing:-.01em}
+.dw-m{margin:0 0 14px;line-height:1.55;font-size:.95rem;opacity:.88;max-width:none}
+.dw-v{position:relative;margin:0;padding:16px 18px 14px 18px;border-radius:16px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08)}
+.dw-q{position:absolute;top:-14px;left:12px;font:700 3.4rem/1 Georgia,"Times New Roman",serif;color:var(--o);text-shadow:0 4px 14px rgba(245,130,32,.4)}
+.dw-v blockquote{margin:6px 0 10px;font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:1.02rem;line-height:1.55;color:#fff}
+.dw-v figcaption{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:.85rem;font-weight:700;color:var(--o)}.dw-v figcaption b{white-space:nowrap}
+.dw-v figcaption::before{content:"";width:22px;height:2px;border-radius:2px;background:var(--o)}
+.dw-v figcaption span{font-weight:500;opacity:.7;color:inherit;white-space:nowrap}
+.dw-for{position:relative;margin:0 0 14px;padding:12px 14px 12px 48px;border-radius:14px;background:linear-gradient(135deg,#ff9a3c,#F58220);color:#111;box-shadow:0 8px 22px rgba(245,130,32,.3)}
+.dw-for svg{position:absolute;left:14px;top:13px;width:22px;height:22px}
+.dw-for b{display:block;font-size:1rem;margin-bottom:2px}
+.dw-for p{margin:0;line-height:1.45;font-size:.92rem}
+.dw-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.dw-btn{appearance:none;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.04);color:inherit;border-radius:999px;padding:6px 13px;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;line-height:1.2}
 .dw-btn:hover,.dw-btn:focus-visible{border-color:var(--o);color:var(--o)}
-.dw-btn svg{width:16px;height:16px}
-.dw-cr{font-size:.7rem;line-height:1.4;opacity:.55;margin:12px 0 0}
-.dw-bd{display:none;margin-top:12px;padding:12px;border-radius:12px;background:rgba(255,255,255,.06)}
+.dw-btn svg{width:15px;height:15px}
+.dw-cr{font-size:.64rem;line-height:1.4;opacity:.5;margin:12px 0 0}
+.dw-bd{display:none;margin-top:12px;padding:12px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
 .dw-bd.on{display:block}
-.dw-bd label{display:block;font-size:.88rem;margin-bottom:8px;line-height:1.45}
+.dw-bd label{display:block;font-size:.85rem;font-weight:600;margin-bottom:8px;line-height:1.45}
 .dw-bdrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.dw-bdrow select{min-width:0;flex:1 1 80px;max-width:170px;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:#1c1c1c;color:#fff;font:inherit}
+.dw-bdrow select{min-width:0;flex:1 1 70px;max-width:150px;padding:7px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:#1c1c1c;color:#fff;font:inherit;font-size:.9rem}
+.dw-bdrow select#dwbdm{flex-basis:140px;min-width:130px}
 .dw-bdrow .dw-save{background:var(--o);color:#111;border-color:var(--o)}
 .dw-bdrow .dw-save:hover{color:#111;filter:brightness(1.05)}
-.dw-bdrow select#dwbdm{flex-basis:150px;min-width:140px}
-.dw-note{font-size:.78rem;opacity:.7;margin:8px 0 0;line-height:1.4}
-html[data-theme=light] .dw-card{background:#fff;color:#111;border-color:#eee;border-top-color:var(--o);box-shadow:0 14px 40px rgba(0,0,0,.12)}
-html[data-theme=light] .dw-v{background:#faf6f1}
-html[data-theme=light] .dw-btn{border-color:#ccc}
-html[data-theme=light] .dw-bd{background:#f6f6f6}
-html[data-theme=light] .dw-bdrow select{background:#fff;color:#111;border-color:#ccc}
-@media (max-width:600px){.dw-card{padding:18px 16px 14px;border-radius:14px}.dw-t{font-size:1.2rem}.dw-date{margin-left:0;width:100%}}
+.dw-note{font-size:.76rem;opacity:.7;margin:8px 0 0;line-height:1.4}
+html[data-theme=light] .dw-card{color:#1a1a1a;background:radial-gradient(120% 90% at 100% 0%,rgba(245,130,32,.20) 0%,rgba(245,130,32,.05) 40%,transparent 62%),linear-gradient(160deg,#fffaf4 0%,#fff 60%);border-color:rgba(245,130,32,.3);box-shadow:0 16px 40px rgba(120,60,10,.12)}
+html[data-theme=light] .dw-card::before{background:repeating-conic-gradient(from 200deg,rgba(245,130,32,.08) 0 6deg,transparent 6deg 18deg)}
+html[data-theme=light] .dw-ey{color:#c25e05}
+html[data-theme=light] .dw-v{background:#fff;border-color:rgba(245,130,32,.2);box-shadow:0 6px 18px rgba(120,60,10,.06)}
+html[data-theme=light] .dw-v blockquote{color:#222}
+html[data-theme=light] .dw-v figcaption{color:#c25e05}html[data-theme=light] .dw-v figcaption::before{background:#c25e05}
+html[data-theme=light] .dw-btn{border-color:#e2d6ca;background:#fff}
+html[data-theme=light] .dw-bd{background:#faf6f1;border-color:#eee2d6}
+html[data-theme=light] .dw-bdrow select{background:#fff;color:#111;border-color:#ddd}
+@media (max-width:600px){.dw-home{padding:18px 0 4px}.dw-card{padding:16px 15px 13px;border-radius:18px}.dw-ic{width:36px;height:36px;border-radius:11px}.dw-t{font-size:1.06rem}.dw-m{font-size:.9rem;margin-bottom:12px}.dw-v{padding:14px 14px 12px}.dw-q{font-size:3rem;top:-12px}.dw-v blockquote{font-size:.95rem}.dw-v figcaption{font-size:.8rem}.dw-for{padding:11px 12px 11px 44px}.dw-for p{font-size:.88rem}}
+/* in-app notice when a new word is ready */
+.dw-toast{position:fixed;left:12px;right:12px;top:calc(var(--dwtt,70px) + 10px);z-index:60;max-width:420px;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;border-radius:16px;background:#141414;color:#fff;border:1px solid rgba(245,130,32,.4);box-shadow:0 18px 44px rgba(0,0,0,.5);transform:translateY(-30px);opacity:0;transition:transform .45s cubic-bezier(.2,.8,.2,1),opacity .3s}
+.dw-toast.on{transform:none;opacity:1}
+.dw-toast .dw-ic{width:36px;height:36px}
+.dw-toast div{min-width:0;flex:1}.dw-toast b{display:block;font-size:.92rem;line-height:1.25}.dw-toast small{display:block;font-size:.78rem;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dw-toast button{appearance:none;border:0;cursor:pointer;font:inherit}
+.dw-toast .dw-go{background:var(--o);color:#111;font-weight:800;font-size:.82rem;border-radius:999px;padding:7px 12px;flex:none}
+.dw-toast .dw-x{background:transparent;color:#fff;opacity:.6;font-size:1.2rem;line-height:1;padding:4px 6px;flex:none}
+html[data-theme=light] .dw-toast{background:#fff;color:#111;box-shadow:0 18px 44px rgba(0,0,0,.18)}html[data-theme=light] .dw-toast .dw-x{color:#111}
+@media (min-width:700px){.dw-toast{left:auto;right:20px}}
+@media (prefers-reduced-motion:reduce){.dw-toast{transition:none}}
 </style>
 <style id="motion-css">/* ================= Motion pack and shapes (chosen in Style studio: Motion pack, Shapes, Floating shapes) ================= */
 html[data-shape=round]{--rb:999px;--rc:22px;--rs:clamp(26px,4vw,56px)}
@@ -2803,10 +2827,13 @@ const x=mk('button','px','&times;');x.type='button';x.setAttribute('aria-label',
 (function(){
 var API=(window.UBONG_API_BASE||'').replace(/\/$/,''),ls=function(){try{return localStorage}catch(e){return null}}();
 if(/[?&](admin|edit)/.test(location.search))return;
+// scroll to the card with its top just under the header (the header stays on screen)
+var goCard=function(){var c=document.getElementById('dwhome');if(!c)return;var h=document.getElementById('hd'),b=h?Math.max(0,h.getBoundingClientRect().bottom):80;c.style.scrollMarginTop=Math.round(b+12)+'px';c.scrollIntoView({behavior:'smooth',block:'start'})};
 var get=function(k){try{return ls?ls.getItem(k):null}catch(_){return null}},set=function(k,v){try{if(ls)ls.setItem(k,v)}catch(_){}};
 var E=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
 var ICB='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5V5.5"/><path d="M12 7v6M9 10h6"/></svg>';
+var ICH='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>';
 var ICS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>';
 var ICK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v9H4v-9"/><path d="M2 7h20v5H2z"/><path d="M12 21V7"/><path d="M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
 // the first day this phone used the website: kept for the "time with us" messages
@@ -2838,16 +2865,16 @@ function render(j){
  if(!j||!j.on||!j.word){sec.hidden=true;return}
  var w=j.word,me=mine(j.personal),shown=me&&get('ub_dw_'+me.tag);
  var dt=today.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
- card.innerHTML='<div class="dw-top"><span class="dw-ic">'+ICB+'</span><span class="dw-ey">Daily Word</span><span class="dw-date">'+E(dt)+'</span></div>'
-  +(me&&!shown?'<div class="dw-for" role="status"><b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>':'')
+ var forMe=function(){return '<div class="dw-for" role="status">'+(me.tag.indexOf('bd')===0?ICK:ICH)+'<b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>'};
+ card.innerHTML='<div class="dw-head"><span class="dw-ic">'+ICB+'</span><span class="dw-hd"><span class="dw-ey">Daily Word</span><span class="dw-date">'+E(dt)+'</span></span></div>'
+  +(me&&(!shown||get('ub_dw_'+me.tag)===ymd)?forMe():'')
   +'<h2 class="dw-t">'+E(w.title)+'</h2><p class="dw-m">'+E(w.text)+'</p>'
-  +(w.verse?'<blockquote class="dw-v"><p>“'+E(w.verse.text)+'”</p><cite>'+E(w.verse.ref)+' (GNT)</cite></blockquote>':'')
+  +(w.verse?'<figure class="dw-v"><span class="dw-q" aria-hidden="true">“</span><blockquote>'+E(w.verse.text)+'</blockquote><figcaption><b>'+E(w.verse.ref)+'</b><span>Good News Translation</span></figcaption></figure>':'')
   +'<div class="dw-foot"><button type="button" class="dw-btn" id="dwshare">'+ICS+'Share</button><button type="button" class="dw-btn" id="dwbdb" aria-expanded="false" aria-controls="dwbd">'+ICK+(get('ub_bday')?'My birthday':'Add my birthday')+'</button></div>'
   +bdForm()+'<p class="dw-cr">'+E(j.credit||'')+'</p>';
  sec.hidden=false;
  // a personal message shows for the whole of its day, then not again
  if(me&&!shown)setTimeout(function(){set('ub_dw_'+me.tag,ymd)},1500);
- if(me&&shown&&get('ub_dw_'+me.tag)===ymd)card.querySelector('.dw-top').insertAdjacentHTML('afterend','<div class="dw-for" role="status"><b>'+E(me.title)+'</b><p>'+E(me.text)+'</p></div>');
  document.getElementById('dwshare').onclick=function(){
   var t=w.title+'\n\n'+w.text+(w.verse?'\n\n“'+w.verse.text+'” '+w.verse.ref+' (GNT)':'')+'\n\nUbongRich Foundation',u=location.origin+'/?word=1';
   if(navigator.share)navigator.share({title:'Daily Word',text:t,url:u}).catch(function(){});
@@ -2864,7 +2891,7 @@ function render(j){
   var nn=document.getElementById('dwbdn');document.getElementById('dwbd').classList.add('on');if(nn)nn.textContent='Saved. We will celebrate with you on '+d+' '+MON[m-1]+'.';
  };
  var bx=document.getElementById('dwbdx');if(bx)bx.onclick=function(){try{ls.removeItem('ub_bday')}catch(_){}sync(true,true);render(j)};
- if(/[?&]word=1/.test(location.search)&&!render.done){render.done=1;setTimeout(function(){sec.scrollIntoView({behavior:'smooth',block:'center'})},600)}
+ if(/[?&]word=1/.test(location.search)&&!render.done){render.done=1;setTimeout(goCard,600)}
 }
 // personal messages by notification: send the token, birthday and first day when one of them changes, or weekly
 function sync(force,removed){
@@ -2873,7 +2900,27 @@ function sync(force,removed){
  if(!force&&get('ub_dw_sig')===sig&&Date.now()-last<7*864e5)return;
  try{fetch(API+'/api/devotion/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({d:id,t:tok,b:removed?'':bd,f:first()||Date.now()}),keepalive:true}).then(function(r){if(r.ok){set('ub_dw_sig',sig);set('ub_dw_sync',String(Date.now()))}}).catch(function(){})}catch(_){}
 }
-function load(){fetch(API+'/api/devotion/today').then(function(r){return r.ok?r.json():null}).then(render).catch(function(){})}
+// a small notice inside the website and app when a new word is ready (once per word), unless the card is on screen
+function notice(j){
+ if(!j||!j.on||!j.word||/[?&](mybooks|listen|news)=/.test(location.search)||/^#(donate|thanks|listen|verify|partner|track|community)/.test(location.hash))return;
+ var key=j.word.date+'|'+j.word.title;if(get('ub_dw_seen')===key)return;
+ var sec=document.getElementById('dwhome'),inView=function(){if(!sec||sec.hidden||!sec.offsetParent)return false;var r=sec.getBoundingClientRect();return r.top<innerHeight*.8&&r.bottom>innerHeight*.2};
+ var tries=0;(function wait(){
+  // wait for the opening screen, the cookie notice and any pop-up
+  var busy=document.querySelector('#asp,#ckb,#ntc,#appc')||(typeof popOpen!=='undefined'&&popOpen);
+  if(busy&&tries++<40){setTimeout(wait,1500);return}
+  if(inView()){set('ub_dw_seen',key);return}
+  var hd=document.getElementById('hd'),tt=hd?Math.max(0,hd.getBoundingClientRect().bottom):10;
+  var d=document.createElement('div');d.className='dw-toast';d.setAttribute('role','status');d.style.setProperty('--dwtt',Math.round(tt)+'px');
+  d.innerHTML='<span class="dw-ic">'+ICB+'</span><div><b>'+E(j.word.title)+'</b><small>'+E(j.word.verse?j.word.verse.ref+' · Daily Word':'Daily Word')+'</small></div><button type="button" class="dw-go">Read</button><button type="button" class="dw-x" aria-label="Close">×</button>';
+  document.body.appendChild(d);requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.add('on')})});
+  var close=function(){set('ub_dw_seen',key);d.classList.remove('on');setTimeout(function(){d.remove()},500)};
+  d.querySelector('.dw-x').onclick=close;
+  d.querySelector('.dw-go').onclick=function(){close();if(location.hash&&location.hash!=='#'&&location.hash!=='#home'){location.hash='';setTimeout(goCard,500)}else goCard()};
+  setTimeout(function(){if(d.isConnected&&d.classList.contains('on')){d.classList.remove('on');setTimeout(function(){d.remove()},500)}},12000);
+ })();
+}
+function load(first){fetch(API+'/api/devotion/today').then(function(r){return r.ok?r.json():null}).then(function(j){render(j);if(first!==false)setTimeout(function(){notice(j)},3500)}).catch(function(){})}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',load);else load();
 setTimeout(function(){sync(false)},4000);
 // a new word comes at set times: check again when the app comes back after an hour away

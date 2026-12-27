@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="ub-build" content="2026.12.27.1"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ub-build" content="2026.12.27.2"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Admin portal | UbongRich Foundation</title>
 <link rel="manifest" href="/admin/manifest.webmanifest"><meta name="theme-color" content="#111111">
@@ -50,7 +50,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0 0 14
 table.ledger td.num,table.ledger th.num{text-align:right;white-space:nowrap}table.ledger tr.rin{box-shadow:inset 4px 0 0 #1f9d55}table.ledger tr.rout{box-shadow:inset 4px 0 0 #e0261b}table.ledger tr:hover{background:rgba(245,130,32,.08)}
 @media print{#side,.top,#nbar,.cols,#pf2,.bar,.row,button{display:none!important}main{max-width:none;padding:0}.card{border:0;break-inside:auto}}
 @media(max-width:1100px){.studio{grid-template-columns:1fr}.studio iframe{height:60vh}}
-@media(max-width:860px){#app{grid-template-columns:minmax(0,1fr)}.fg{grid-template-columns:1fr}#side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:20;transform:translateX(-100%);transition:transform .25s}#side.open{transform:none}#menu{display:inline-block}.g2{grid-template-columns:1fr}}
+@media(max-width:860px){#app{grid-template-columns:minmax(0,1fr)}.fg{grid-template-columns:1fr}#side{position:fixed;left:0;top:0;bottom:0;width:260px;z-index:20;transform:translateX(-100%);transition:transform .25s}#side.open{transform:none}#side-bg{display:none}#side-bg.on{display:block;position:fixed;inset:0;z-index:19;background:rgba(0,0,0,.55)}#menu{display:inline-block}.g2{grid-template-columns:1fr}}
 
 /* phones: nothing may be wider than the screen (no sideways sliding) */
 html,body{overflow-x:hidden}@supports (overflow:clip){html,body{overflow-x:clip}}
@@ -611,7 +611,7 @@ const probe=()=>{if(probing)return;probing=true;const ac=window.AbortController?
 window.fetch=function(){const a=arguments,sig=a[1]&&a[1].signal;let slowT=setTimeout(()=>{if(navigator.onLine&&!kind)show('slowreq','Your internet connection seems slow. Still working on it...')},9000);
 return of.apply(this,a).then(r=>{clearTimeout(slowT);if(kind==='slowreq'||kind==='weak')clear();return r},e=>{clearTimeout(slowT);if(kind==='slowreq')clear();if(!(sig&&sig.aborted)&&!(e&&e.name==='AbortError')){if(!navigator.onLine)show('off','You are offline. Check your internet connection (Wi-Fi or mobile data).');else probe()}throw e})}})();
 
-async function route(quiet){const k=VIEWS[location.hash.slice(1)]&&allowed(location.hash.slice(1))?location.hash.slice(1):'dashboard';document.querySelectorAll('#side a.nav').forEach(a=>a.classList.toggle('on',a.dataset.k===k));if(!quiet)$('#side').classList.remove('open');$('#title').textContent=VIEWS[k][0];const m=$('#main');if(!quiet)m.innerHTML='<p class="mute">Loading...</p>';markSeen(k);const slow=setTimeout(()=>{if(/^Loading/.test(m.textContent.trim()))m.innerHTML='<div class="card slowbox"><h2>'+(navigator.onLine?'Still loading...':'You are offline')+'</h2><p>'+esc(window.netWhy?netWhy():'Check your internet connection.')+'</p><p class="mute">Your work is safe. This page tries again by itself when your connection comes back.</p><div class="row"><button class="btn" id="rtry">Try again now</button></div></div>',$('#rtry').onclick=()=>route();const back=()=>{removeEventListener('online',back);if($('#rtry'))route()};addEventListener('online',back)},20000);try{await VIEWS[k][1]()}catch(e){m.innerHTML='<div class="card"><h2>Something went wrong</h2><p>'+esc(e.code==='permission-denied'?'You do not have permission to see this. Ask the owner to check your role.':e.message)+'</p><div class="row"><button class="btn" onclick="location.reload()">Try again</button></div></div>'}finally{clearTimeout(slow)}}
+async function route(quiet){const k=VIEWS[location.hash.slice(1)]&&allowed(location.hash.slice(1))?location.hash.slice(1):'dashboard';document.querySelectorAll('#side a.nav').forEach(a=>a.classList.toggle('on',a.dataset.k===k));if(!quiet){$('#side').classList.remove('open');const sb=$('#side-bg');if(sb)sb.classList.remove('on')}$('#title').textContent=VIEWS[k][0];const m=$('#main');if(!quiet)m.innerHTML='<p class="mute">Loading...</p>';markSeen(k);const slow=setTimeout(()=>{if(/^Loading/.test(m.textContent.trim()))m.innerHTML='<div class="card slowbox"><h2>'+(navigator.onLine?'Still loading...':'You are offline')+'</h2><p>'+esc(window.netWhy?netWhy():'Check your internet connection.')+'</p><p class="mute">Your work is safe. This page tries again by itself when your connection comes back.</p><div class="row"><button class="btn" id="rtry">Try again now</button></div></div>',$('#rtry').onclick=()=>route();const back=()=>{removeEventListener('online',back);if($('#rtry'))route()};addEventListener('online',back)},20000);try{await VIEWS[k][1]()}catch(e){m.innerHTML='<div class="card"><h2>Something went wrong</h2><p>'+esc(e.code==='permission-denied'?'You do not have permission to see this. Ask the owner to check your role.':e.message)+'</p><div class="row"><button class="btn" onclick="location.reload()">Try again</button></div></div>'}finally{clearTimeout(slow)}}
 addEventListener('hashchange',()=>{if(U)route()});
 /* Background refresh: the open page is brought up to date only while the admin is NOT using it (no tap, typing,
    scrolling or reading for 2 minutes, nothing open or half-filled), and without the "Loading..." screen, so it never
@@ -624,7 +624,13 @@ async function refreshView(auto){if(!U)return;if(auto&&busy())return;RFT=Date.no
 document.addEventListener('click',e=>{if(e.target.closest('#rfr')){refreshView(false);toast('Updated.')}});
 setInterval(()=>{const k=location.hash.slice(1)||'dashboard';if(['dashboard','donations','inkind','corporate','supporters','messages'].includes(k)&&Date.now()-RFT>=120000&&Date.now()-UIT>=120000)refreshView(true)},30000);
 let AWAY=0;document.addEventListener('visibilitychange',()=>{if(document.hidden){AWAY=Date.now();return}if(AWAY&&Date.now()-AWAY>300000&&Date.now()-RFT>300000)refreshView(true);AWAY=0});
-$('#menu').onclick=()=>$('#side').classList.toggle('open');$('#out').onclick=()=>secureSignOut('You have signed out.');
+$('#menu').onclick=e=>{e.stopPropagation();$('#side').classList.toggle('open');$('#side-bg').classList.toggle('on',$('#side').classList.contains('open'))};
+// phone menu: it closes when a page in it is tapped (also the page already open) or when anything outside it is tapped
+const sideClose=()=>{$('#side').classList.remove('open');const b=$('#side-bg');if(b)b.classList.remove('on')};
+$('#side').addEventListener('click',e=>{if(e.target.closest('a'))sideClose()});
+document.body.insertAdjacentHTML('beforeend','<div id="side-bg" aria-hidden="true"></div>');$('#side-bg').onclick=sideClose;
+document.addEventListener('click',e=>{if($('#side').classList.contains('open')&&!e.target.closest('#side,#menu'))sideClose()},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')sideClose()});$('#out').onclick=()=>secureSignOut('You have signed out.');
 $('#thm').onclick=()=>{const t=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('ubong_theme',t)}catch(_){}};
 // ---------- data
 async function loadDon(force){if(DON&&!force)return DON;const s=await getDocs(query(collection(fs,'donations'),orderBy('createdAt','desc'),limit(500)));DON=s.docs.map(d=>({_id:d.id,...conv(d.data())}));return DON}

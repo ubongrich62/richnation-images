@@ -1,16 +1,16 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.27.1",
+    "v": "2026.12.27.2",
     "notes": [
-      "New: Daily Word. A Bible verse and a word of hope from the Foundation every morning, on the home page.",
-      "Add your birthday (day and month) and we will be the first to celebrate with you."
+      "New look for the Daily Word card: smaller, clearer and easier to read on phones.",
+      "A short notice now tells you when a new Daily Word is ready. Tap Read to open it."
     ]
   },
   "admin": {
-    "v": "2026.12.27.1",
+    "v": "2026.12.27.2",
     "notes": [
-      "New: Website > Daily Word. Automatic verses, greetings, reminders and birthday wishes. Edit every word and time."
+      "The phone menu now closes when you tap a page in it or anywhere outside it."
     ]
   }
 }
