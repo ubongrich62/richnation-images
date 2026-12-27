@@ -208,6 +208,23 @@ export default {
         return json({ ok: true }, 200, headers);
       }
 
+      // ── Customer: create/fetch own record right after Firebase sign-up or
+      // first sign-in. Idempotent — safe to call on every login, not just
+      // the first one, so the front end never has to track "is this a new
+      // account" itself. ──
+      if (url.pathname === '/customer/register' && request.method === 'POST') {
+        const user = await verifyFirebaseIdToken(request, env);
+        if (!user) return json({ error: 'unauthorized' }, 401, headers);
+        const existing = await env.DB.prepare('SELECT * FROM customers WHERE firebase_uid = ?').bind(user.uid).first();
+        if (existing) return json(existing, 200, headers);
+        const body = await request.json().catch(() => ({}));
+        const id = crypto.randomUUID();
+        await env.DB.prepare('INSERT INTO customers (id, firebase_uid, email, name, phone) VALUES (?, ?, ?, ?, ?)')
+          .bind(id, user.uid, user.email || body.email || null, body.name || null, body.phone || null).run();
+        const created = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(id).first();
+        return json(created, 201, headers);
+      }
+
       // ── Customer: own orders (used by order history + order tracking) ──
       if (url.pathname === '/customer/orders' && request.method === 'GET') {
         const customer = await requireCustomer(request, env);
