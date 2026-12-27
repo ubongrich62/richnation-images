@@ -501,6 +501,37 @@ export default {
         return json({ ok: true }, 201, headers);
       }
 
+      // ── Admin: create a product directly (admin.html's own product
+      // form, distinct from a vendor's submission). products.vendor_id is
+      // NOT NULL REFERENCES vendors(id) and schema.sql has no separate
+      // "house/in-house" product concept, so this reuses the same house
+      // vendor placeholder staff.html's own product-creation route uses
+      // (ensureHouseVendorId, defined above). Admin-created products are
+      // approved immediately — admin IS the approval authority — unlike a
+      // vendor's own submission, which lands 'pending'. price/sale_price
+      // are expected already in kobo; admin.html's saveProd() converts
+      // from the Naira the admin typed before calling this, same
+      // convention vendor.html's and staff.html's product forms use. ──
+      if (url.pathname === '/admin/products' && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.name || body.price == null) return json({ error: 'missing_fields' }, 400, headers);
+        const vendorId = await ensureHouseVendorId(env);
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, low_stock_at, video_url, pickup_available, free_shipping, custom_badge, preorder_note, flash_sale, visible, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
+        ).bind(
+          id, vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null,
+          body.price, body.salePrice || null, body.stock != null ? body.stock : 0, body.lowStockAt != null ? body.lowStockAt : 5,
+          body.videoUrl || null, body.pickupAvailable ? 1 : 0, body.freeShipping ? 1 : 0, body.customBadge || null,
+          body.preorderNote || null, body.flashSale ? 1 : 0, body.visible ? 1 : 0
+        ).run();
+        if (body.images) await writeProductImages(env, id, body.images);
+        return json({ ok: true, id }, 201, headers);
+      }
+
       // ── Admin: approval queue ──
       if (url.pathname === '/admin/products/pending' && request.method === 'GET') {
         const admin = await requireAdmin(request, env);
@@ -972,14 +1003,24 @@ export default {
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
         investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
         customers: { table: 'customers', order: 'created_at DESC', writable: ['name', 'phone', 'account_status'] },
-        categories: { table: 'categories', order: 'sort_order', writable: ['name', 'image_url', 'sort_order'] },
+        // categories.id is a TEXT slug the admin types themselves (e.g.
+        // "electronics"), never auto-generated — 'id' has to be in
+        // `creatable` so the POST handler uses the admin's own value
+        // instead of minting a UUID for it (see the pk==='id' branch below).
+        categories: { table: 'categories', order: 'sort_order', writable: ['name', 'image_url', 'sort_order'], creatable: ['id', 'name', 'image_url', 'sort_order'] },
         products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id'] },
         coupons: { table: 'coupons', pk: 'code', order: 'code', writable: ['discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], creatable: ['code', 'discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], deletable: true },
-        bundles: { table: 'bundles', order: 'id DESC', writable: ['name', 'product_ids', 'price', 'active'], creatable: ['name', 'product_ids', 'price', 'active'], deletable: true },
-        seasonal_promos: { table: 'seasonal_promos', order: 'id DESC', writable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], creatable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], deletable: true },
+        // bundles/seasonal_promos/activity_log below all use `id INTEGER
+        // PRIMARY KEY AUTOINCREMENT` (schema.sql), unlike every other
+        // pk==='id' resource here which is a TEXT/UUID column — autoId
+        // tells the POST handler to leave `id` out of the INSERT entirely
+        // and let SQLite assign it, rather than mint a UUID string that a
+        // strict INTEGER PRIMARY KEY column would reject outright.
+        bundles: { table: 'bundles', order: 'id DESC', writable: ['name', 'product_ids', 'price', 'active'], creatable: ['name', 'product_ids', 'price', 'active'], deletable: true, autoId: true },
+        seasonal_promos: { table: 'seasonal_promos', order: 'id DESC', writable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], creatable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], deletable: true, autoId: true },
         announcements: { table: 'announcements', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         newsletter_subscribers: { table: 'newsletter_subscribers', pk: 'email', order: 'subscribed_at DESC', writable: [], deletable: true },
-        activity_log: { table: 'activity_log', order: 'created_at DESC', writable: [], creatable: ['actor_type', 'actor_id', 'action', 'details'] },
+        activity_log: { table: 'activity_log', order: 'created_at DESC', writable: [], creatable: ['actor_type', 'actor_id', 'action', 'details'], autoId: true },
         wallet_issues: { table: 'wallet_issues', order: 'created_at DESC', filterCol: 'customer_id', writable: ['status', 'admin_reply'] },
         reviews: { table: 'reviews', order: 'created_at DESC', filterCol: 'product_id', writable: [], deletable: true },
         admins: { table: 'admins', order: 'created_at DESC', writable: ['name'], creatable: ['firebase_uid', 'email', 'name'], deletable: true },
@@ -1022,10 +1063,10 @@ export default {
           }
           if (!cols.length) return json({ error: 'nothing_to_create' }, 400, headers);
           let createdId;
-          if (pk === 'id' && !cols.includes('id')) {
+          if (!cfg.autoId && pk === 'id' && !cols.includes('id')) {
             createdId = crypto.randomUUID();
             cols.unshift('id'); placeholders.unshift('?'); binds.unshift(createdId);
-          } else {
+          } else if (!cfg.autoId) {
             createdId = binds[cols.indexOf(pk)];
           }
           // Staff/vendor/rider/investor rows admin.html creates directly
@@ -1034,7 +1075,8 @@ export default {
           // fills it with a placeholder the person's own first sign-in on
           // their portal page later replaces, via /staff/claim etc above.
           if (cfg.needsPlaceholderUid) { cols.push('firebase_uid'); placeholders.push('?'); binds.push('pending_' + createdId); }
-          await env.DB.prepare(`INSERT INTO ${cfg.table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`).bind(...binds).run();
+          const insertResult = await env.DB.prepare(`INSERT INTO ${cfg.table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`).bind(...binds).run();
+          if (cfg.autoId) createdId = insertResult.meta && insertResult.meta.last_row_id;
           return json({ ok: true, id: createdId }, 201, headers);
         }
         if (request.method === 'PATCH' && id !== undefined) {

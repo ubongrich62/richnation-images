@@ -831,12 +831,12 @@ function mapStaffFromD1(s){
   // (removed — Firebase Auth owns staff passwords now), staffNumber,
   // companyDivision, department, bio, workingHours, adminPanelAccess,
   // permissions, strikeLog, payFrequency.
-  return Object.assign({},s,{id:s.id,name:s.name,email:s.email,phone:s.phone,role:s.role,accessLevel:s.access_level,status:s.status,salary:s.salary,salaryStatus:s.salary_status,points:s.points,strikes:s.strikes,dob:s.dob,gender:s.gender,address:s.address,state:s.state,lga:s.lga});
+  return Object.assign({},s,{id:s.id,name:s.name,email:s.email,phone:s.phone,role:s.role,accessLevel:s.access_level,status:s.status,salary:(s.salary||0)/100,salaryStatus:s.salary_status,points:s.points,strikes:s.strikes,dob:s.dob,gender:s.gender,address:s.address,state:s.state,lga:s.lga});
 }
 function mapRiderFromD1(r){
   if(!r)return r;
   // Known gaps: riderNumber, bio, ratings, strikeLog, password, payFrequency.
-  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:r.total_paid,points:r.points,strikes:r.strikes,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified});
+  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points,strikes:r.strikes,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified});
 }
 function mapVendorFromD1(v){
   if(!v)return v;
@@ -851,12 +851,12 @@ function mapInvestorFromD1(v){
   // have no bank columns at all in D1), password (removed), the richer
   // pendingSwitchRequest workflow (plan switching has only bare plan_type/
   // equity_percent columns to land on, not a request-then-approve object).
-  return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:v.investment_amount,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:v.wallet_balance,status:v.status});
+  return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:(v.investment_amount||0)/100,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:(v.wallet_balance||0)/100,status:v.status});
 }
 function mapCustomerFromD1(c){
   if(!c)return c;
   // Known gap: wholesaleStatus (no wholesale pricing column on customers).
-  return Object.assign({},c,{id:c.id,name:c.name,email:c.email,phone:c.phone,walletBalance:c.wallet_balance,points:c.points,referralCode:c.referral_code,lifetimeSpend:c.lifetime_spend,accountStatus:c.account_status});
+  return Object.assign({},c,{id:c.id,name:c.name,email:c.email,phone:c.phone,walletBalance:(c.wallet_balance||0)/100,points:c.points,referralCode:c.referral_code,lifetimeSpend:(c.lifetime_spend||0)/100,accountStatus:c.account_status});
 }
 function mapProductFromD1(p){
   if(!p)return p;
@@ -1504,8 +1504,18 @@ async function savePromo(id){
   const pct=parseFloat(document.getElementById('pr-pct').value)||0;
   const bannerText=(document.getElementById('pr-banner').value||'').trim();
   const active=!!document.getElementById('pr-active').checked;
-  const pid=id||'promo_'+Date.now();
-  await fbS('rn_mall_seasonal_promos/'+pid,{id:pid,name,startDate,endDate,discountPct:pct,bannerText,active});
+  // seasonal_promos has starts_at/ends_at/banner_url/active columns — no
+  // discount_pct column (a seasonal promo is a banner/campaign, not its
+  // own discount engine entry) and banner_url expects an actual image URL,
+  // not the free-text banner copy this form collects, so neither has a
+  // real place to land yet; both known gaps, left out rather than stored
+  // somewhere they don't belong. id is INTEGER PRIMARY KEY AUTOINCREMENT,
+  // not client-chosen — editing still PATCHes the real numeric id, but
+  // creating has to POST (fbS/fbU only PATCH, which silently no-op'd
+  // against a client-made 'promo_...' id nothing was ever inserted under).
+  const payload={name,startsAt:startDate,endsAt:endDate,active};
+  const saved=id?await fbS('rn_mall_seasonal_promos/'+id,payload):await dataSend('/admin/resource/seasonal_promos','POST',payload);
+  if(!saved||saved.error){toast((saved&&saved.error)||'Could not save campaign, check your connection and try again','err');return;}
   toast(id?'Campaign updated!':'Campaign created!');
   nav('promos',false);
 }
@@ -1570,8 +1580,19 @@ async function saveBundle(id){
   const active=!!document.getElementById('bd-active').checked;
   const productIds=Array.from(document.querySelectorAll('.bundle-prod-cb:checked')).map(function(cb){return cb.value;});
   if(productIds.length<2){toast('Select at least 2 products for a bundle','err');return;}
-  const bid=id||'bundle_'+Date.now();
-  await fbS('rn_mall_bundles/'+bid,{id:bid,name,discountPct:pct,active,productIds});
+  // bundles has no discount_pct column — only a flat price (kobo, like
+  // every other money column) — so the admin's % input is applied here,
+  // against the selected products' own current prices, to produce the
+  // flat price D1 actually stores.
+  const fullTotal=productIds.reduce(function(sum,pid2){return sum+((allProds[pid2]||{}).price||0);},0);
+  const bundlePrice=Math.round(fullTotal*(1-pct/100)*100);
+  // bundles.id is INTEGER PRIMARY KEY AUTOINCREMENT, not a client-chosen
+  // id — editing an existing bundle still PATCHes by its real numeric id,
+  // but creating one has to POST (fbS/fbU only PATCH, which silently
+  // no-op'd against a client-made 'bundle_...' id nothing was ever
+  // inserted under, and that fake id was never a real D1 row anyway).
+  const saved=id?await fbS('rn_mall_bundles/'+id,{name,price:bundlePrice,active,productIds:JSON.stringify(productIds)}):await dataSend('/admin/resource/bundles','POST',{name,price:bundlePrice,active,productIds:JSON.stringify(productIds)});
+  if(!saved||saved.error){toast((saved&&saved.error)||'Could not save bundle, check your connection and try again','err');return;}
   toast(id?'Bundle updated!':'Bundle created!');
   nav('bundles',false);
 }
@@ -1994,29 +2015,42 @@ async function openStaffForm(id){
     </div>
   </div>`;
 }
+// Role -> access_level, matching schema.sql's documented enum exactly
+// (exec | product_manager | accountant | hr | logistics | support |
+// marketing) — the UI's own text promises this is automatic ("Access
+// level is determined automatically by role"), so this is the client-side
+// lookup that actually makes that true for a freshly-created staff row.
+const STAFF_ROLE_ACCESS_LEVEL={ceo:'exec',general_manager:'exec',warehouse_manager:'product_manager',product_manager:'product_manager',accountant:'accountant',hr_manager:'hr',logistics_manager:'logistics',dispatch_rider:'logistics',customer_service:'support',marketer:'marketing',social_media_manager:'marketing',content_creator:'marketing',graphic_designer:'marketing'};
 async function saveStaff(id){
   const name=(document.getElementById('sf-name').value||'').trim();
   const email=(document.getElementById('sf-email').value||'').trim().toLowerCase();
-  const pass=(document.getElementById('sf-pass').value||'').trim();
   const role=document.getElementById('sf-role').value;
-  const companyDivision=document.getElementById('sf-division').value;
   const salary=parseFloat(document.getElementById('sf-salary').value)||0;
-  const workingHours=(document.getElementById('sf-hours').value||'').trim();
-  if(!name||!email||!pass){toast('Fill in name, email, and password','err');return;}
-  const sid=id||'staff_'+Date.now();
-  const existing=id?(await fbG('rn_mall_staff/'+id))||{}:{};
-  const staffNumber=existing.staffNumber||await generateStaffNumber();
+  if(!name||!email){toast('Fill in name and email','err');return;}
   const roleObj=STAFF_ROLES.find(function(r){return r.id===role;});
-  const department=roleObj?roleObj.dept:(existing.department||'');
-  const bio=existing.bio||generateStaffBio(name,role,new Date().getFullYear());
-  // salary/points are written as their EXISTING values here (0 for a brand
-  // new record), never this form's own number, the database rule now
-  // requires that for any direct write, real salary changes go through
-  // adjustMoneyField below instead, see firebase-database.rules.json.
-  await fbS('rn_mall_staff/'+sid,{id:sid,name,email,password:pass,role,companyDivision,salary:existing.salary||0,workingHours,staffNumber,department,bio,salaryStatus:existing.salaryStatus||'pending',points:existing.points||0,status:existing.status||'active',joinDate:existing.joinDate||ds(),ts:existing.ts||Date.now()});
-  if(salary!==(existing.salary||0))await adjustMoneyField('rn_mall_staff',sid,'salary','set',salary);
-  logActivity(id?'Updated staff':'Added staff',name+' ('+role+'), '+staffNumber);
-  toast(id?'Staff updated!':'Staff added!');
+  // companyDivision/workingHours/staffNumber/department/bio have no
+  // backing D1 column (see mapStaffFromD1's own "Known gaps" comment) —
+  // collected by the form but never sent anywhere, same already-accepted
+  // gap as everywhere else in this file. There's also no password column
+  // any more — Firebase Auth owns staff passwords now, and admin.html has
+  // no way to create a Firebase Auth user from here, so the staff member
+  // sets their own password the first time they sign up on staff.html
+  // with this same email (see /staff/claim).
+  let saved;
+  if(id){
+    saved=await fbS('rn_mall_staff/'+id,{name,role,accessLevel:STAFF_ROLE_ACCESS_LEVEL[role]||'support'});
+  }else{
+    // fbS/fbU only ever PATCH — creating a brand-new staff member has to
+    // POST instead, which never happened here before (every "Add Staff"
+    // silently no-op'd against a client-made 'staff_...' id nothing was
+    // ever inserted under, same bug class as saveProd's).
+    saved=await dataSend('/admin/resource/staff','POST',{email,name,role,accessLevel:STAFF_ROLE_ACCESS_LEVEL[role]||'support'});
+  }
+  if(!saved||saved.error){toast((saved&&saved.error)||'Could not save staff, check your connection and try again','err');return;}
+  const sid=id||saved.id;
+  if(salary>0)await adjustMoneyField('rn_mall_staff',sid,'salary','set',salary);
+  logActivity(id?'Updated staff':'Added staff',name+' ('+role+')');
+  toast(id?'Staff updated!':'Staff added! They can now sign up on staff.html with '+email+' to set their own password.');
   staffNav('list');
 }
 async function setStaffHours(id,name,current){
@@ -2073,7 +2107,7 @@ async function finalizeSalaryPaid(id,name){
   // to a Firebase path with no backing table. Known gap: expectedDate and
   // the free-text message have no column on staff_salary_history (only
   // id/staff_id/amount/period/paid_at) — description is kept as `period`.
-  const payoutRes=await callWalletWorker('payout',{accountType:'staff',accountId:id,amount:amount,period:description||null});
+  const payoutRes=await callWalletWorker('payout',{accountType:'staff',accountId:id,amount:Math.round(amount*100),period:description||null});
   if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   await fbU('rn_mall_staff/'+id,{salaryStatus:'paid'});
   await fbP('rn_mall_staff_notifications/'+id,{type:'salary_paid',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
@@ -2684,7 +2718,7 @@ async function finalizeVendorPayout(id,name){
   if(amount<=0){toast('Enter a valid amount','err');return;}
   // Real vendor_payouts row via the wallet worker's existing /payout
   // route, instead of the old dead write to a path with no backing table.
-  const payoutRes=await callWalletWorker('payout',{accountType:'vendor',accountId:id,amount:amount,period:description||null});
+  const payoutRes=await callWalletWorker('payout',{accountType:'vendor',accountId:id,amount:Math.round(amount*100),period:description||null});
   if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   await fbP('rn_mall_vendor_notifications/'+id,{type:'payout',amount:amount,description:description,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_vendors',id,'Payout Recorded',fmt(amount)+' has been recorded as paid to you.',{},'vendor.html');
@@ -2728,7 +2762,7 @@ async function finalizeInvestorPayout(id,name){
   // adjustMoneyField's old totalPaid call becomes a documented no-op:
   // investors have no total_paid column in D1 at all, only wallet_balance
   // + the investor_payouts history /payout just wrote.
-  const payoutRes=await callWalletWorker('payout',{accountType:'investor',accountId:id,amount:amount,period:description||null});
+  const payoutRes=await callWalletWorker('payout',{accountType:'investor',accountId:id,amount:Math.round(amount*100),period:description||null});
   if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   if(!(await adjustMoneyField('rn_mall_investors',id,'walletBalance','add',amount)))return;
   await fbPNotify('rn_mall_investor_notifications/'+id,{type:'payout',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
@@ -4617,8 +4651,15 @@ async function saveCoupon(){
   const code=document.getElementById('cp-code').value.trim().toUpperCase();
   const val=parseFloat(document.getElementById('cp-val').value)||0;
   if(!code||!val){toast('Code and value are required','err');return;}
-  const id='coup_'+Date.now();
-  await fbS('rn_mall_coupons/'+id,{id,code,type:document.getElementById('cp-type').value,value:val,minOrder:parseFloat(document.getElementById('cp-min').value)||null,expires:document.getElementById('cp-exp').value||null,active:true,createdAt:ds()});
+  // coupons.code (not id) is the real primary key, so there's no PATCH
+  // path for creating one at all — this always has to POST. There was
+  // never a POST here before (fbS/fbU only PATCH), and the field names
+  // didn't match the server's columns either (type/value/expires here vs
+  // discountType/discountValue/expiresAt there) — both silently dropped
+  // the coupon, same "Created!" toast either way. minOrder has no backing
+  // D1 column (see mapCouponFromD1's own "Known gap" comment) — dropped.
+  const saved=await dataSend('/admin/resource/coupons','POST',{code,discountType:document.getElementById('cp-type').value,discountValue:val,expiresAt:document.getElementById('cp-exp').value||null,active:true});
+  if(!saved||saved.error){toast((saved&&saved.error)||'Could not create coupon, check your connection and try again','err');return;}
   toast('Coupon '+code+' created!');nav('coupons',false);
 }
 async function deleteCoupon(id,code,btnEl){
@@ -4678,8 +4719,19 @@ async function saveCat(){
   const name=document.getElementById('cat-name').value.trim();
   const id=document.getElementById('cat-id').value.trim().toLowerCase().replace(/\s+/g,'_');
   if(!name||!id){toast('Name and ID are required','err');return;}
+  // icon/visible have no backing D1 column (see mapCategoryFromD1's own
+  // "Known gaps" comment) — kept in the local cat object so the rest of
+  // this file's display code keeps working, but never sent to the server.
   const cat={id,name,icon:document.getElementById('cat-icon').value||'*',order:parseInt(document.getElementById('cat-order').value)||99,visible:true};
-  await fbS('rn_mall_categories/'+id,cat);
+  // There's no "Edit Category" form in this file (only Add, toggle-visible
+  // and delete) — saveCat() is always a create, and there was never a POST
+  // here: fbS/fbU only PATCH, which silently no-ops against an id nothing
+  // was inserted under yet. categories' own sort_order column also never
+  // matches "order" (the camelCase key snakeToCamel('sort_order') expects
+  // is "sortOrder"), so Display Order was silently dropped even once the
+  // row itself exists.
+  const saved=await dataSend('/admin/resource/categories','POST',{id:cat.id,name:cat.name,sortOrder:cat.order});
+  if(!saved||saved.error){toast((saved&&saved.error)||'Could not add category, check your connection and try again','err');return;}
   allCats[id]=cat;toast('Category added: '+name);nav('categories',false);
 }
 async function toggleCatVisible(id){
@@ -5140,7 +5192,7 @@ async function adjustMoneyField(collection,id,field,mode,value){
   // balance — recording it goes through /payout (the same route finalize*
   // functions already use for vendor/staff/investor payouts), not /adjust.
   if(accountType==='rider'&&field==='totalPaid'&&mode==='add'){
-    const r=await callWalletWorker('payout',{accountType:'rider',accountId:id,amount:value});
+    const r=await callWalletWorker('payout',{accountType:'rider',accountId:id,amount:Math.round(value*100)});
     if(r&&r.error){toast(r.error,'err');return null;}
     return {ok:true};
   }
@@ -5151,7 +5203,15 @@ async function adjustMoneyField(collection,id,field,mode,value){
   // lands. See the rebuild's final report.
   if(accountType==='investor'&&field==='totalPaid')return {ok:true,noop:true};
   if(!dbField){toast('This field has no money-worthy D1 column to adjust','err');return null;}
-  const r=await callWalletWorker('adjust',{accountType:accountType,accountId:id,field:dbField,mode:mode,value:value,amount:mode==='add'?value:undefined,reason:'Admin adjustment'});
+  // wallet_balance/salary are kobo D1 columns (schema.sql) — every caller
+  // of adjustMoneyField passes the Naira amount shown on screen (it reads
+  // back from the already-/100'd mapStaffFromD1 etc., or a raw form
+  // input), so this is the one place that has to convert before it
+  // reaches /adjust, which applies `value`/`amount` straight to the kobo
+  // column with no conversion of its own. `points` is a plain count, not
+  // money — never converted.
+  const koboValue=field==='points'?value:Math.round(value*100);
+  const r=await callWalletWorker('adjust',{accountType:accountType,accountId:id,field:dbField,mode:mode,value:koboValue,amount:mode==='add'?koboValue:undefined,reason:'Admin adjustment'});
   if(r&&r.error){toast(r.error==='invalid_field'?'This account type has no such money field':r.error,'err');return null;}
   return r;
 }
@@ -7474,14 +7534,24 @@ async function saveProd(id){
   // cached into allProds below, but the server payload needs the *100
   // conversion vendor.html's own product form already does correctly.
   const payload=Object.assign({},prod,{price:Math.round(prod.price*100),salePrice:prod.salePrice!=null?Math.round(prod.salePrice*100):null});
-  const saved=await fbS('rn_mall_products/'+pid,payload);
-  if(!saved){
-    // fbS already toasted why, restore the Save button rather than pretending
-    // this succeeded, the admin was previously told "Updated"/"Added" here
-    // even when the write never actually reached the database.
+  // fbS/fbU only ever PATCH (D1 has no "overwrite the whole record"
+  // primitive, see fbS's own comment) — PATCHing a brand-new product's
+  // freshly-generated client-side id matches zero rows, and the generic
+  // PATCH route doesn't check the row count, so it silently returns
+  // {ok:true} without ever inserting anything. A new product (no id) has
+  // to go through the dedicated create route instead; only an edit of an
+  // already-existing product can go through the PATCH shim.
+  const saved=id?await fbS('rn_mall_products/'+pid,payload):await dataSend('/admin/products','POST',payload);
+  if(!saved||saved.error){
+    toast((saved&&saved.error)||'Save failed, check your connection and try again','err');
     if(btn){btn.textContent=(id?'Update':'Save')+' Product';btn.disabled=false;}
     return;
   }
+  // POST /admin/products assigns its own id (a D1 UUID) rather than
+  // honoring the client-generated pid above — cache under the id D1
+  // actually used, or a later edit would PATCH an id nothing was ever
+  // inserted under and silently no-op the same way creation just did.
+  if(!id&&saved.id){pid=saved.id;prod.id=pid;}
   allProds[pid]=prod;
   bumpCatalogUpdate();
   toast((id?'Updated: ':'Added: ')+name);
