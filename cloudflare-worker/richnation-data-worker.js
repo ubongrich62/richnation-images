@@ -52,8 +52,8 @@ function json(data, status, extraHeaders) {
 // ── Firebase ID token verification (no Firebase network call except the
 // one-time public-key fetch, which is cached in memory for this isolate) ──
 let _jwksCache = null, _jwksCacheAt = 0;
-async function fetchGoogleJWKS() {
-  if (_jwksCache && Date.now() - _jwksCacheAt < 3600_000) return _jwksCache;
+async function fetchGoogleJWKS(forceRefresh) {
+  if (!forceRefresh && _jwksCache && Date.now() - _jwksCacheAt < 3600_000) return _jwksCache;
   const res = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
   const data = await res.json();
   const byKid = {};
@@ -88,8 +88,17 @@ async function verifyFirebaseIdToken(request, env) {
   if (!payload.exp || payload.exp * 1000 < Date.now()) return null;
   if (!payload.sub) return null;
 
-  const jwks = await fetchGoogleJWKS();
-  const jwk = jwks[header.kid];
+  // Google rotates its signing keys underneath us every so often (roughly
+  // daily), and a token signed with a brand-new key can arrive before our
+  // own 1-hour cache has refreshed — forcing a fresh fetch once here (instead
+  // of just rejecting on a cache miss) is the standard fix for that, so a
+  // legitimately-signed-but-newly-rotated token isn't wrongly bounced.
+  let jwks = await fetchGoogleJWKS();
+  let jwk = jwks[header.kid];
+  if (!jwk) {
+    jwks = await fetchGoogleJWKS(true);
+    jwk = jwks[header.kid];
+  }
   if (!jwk) return null;
   const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
