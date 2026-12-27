@@ -7543,7 +7543,9 @@ async function saveProd(id){
   // already-existing product can go through the PATCH shim.
   const saved=id?await fbS('rn_mall_products/'+pid,payload):await dataSend('/admin/products','POST',payload);
   if(!saved||saved.error){
-    toast((saved&&saved.error)||'Save failed, check your connection and try again','err');
+    var errMsg=(saved&&saved.error)||'Save failed, check your connection and try again';
+    if(saved&&saved.reason)errMsg+=' ('+saved.reason+')';
+    toast(errMsg,'err');
     if(btn){btn.textContent=(id?'Update':'Save')+' Product';btn.disabled=false;}
     return;
   }

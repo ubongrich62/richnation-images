@@ -69,24 +69,31 @@ function b64urlToBytes(s) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
+// Temporary diagnostic: the reason the most recent verifyFirebaseIdToken
+// call in THIS request failed, so a 401 can say why instead of us guessing
+// blind. Read it immediately after a failing call, before anything else
+// in the same request might overwrite it. Remove once the "unauthorized"
+// issue reported 2026-12-27 is root-caused and fixed.
+let _lastAuthFailReason = null;
 async function verifyFirebaseIdToken(request, env) {
+  _lastAuthFailReason = null;
   const auth = request.headers.get('Authorization') || '';
   const m = auth.match(/^Bearer (.+)$/);
-  if (!m) return null;
+  if (!m) { _lastAuthFailReason = auth ? 'header_not_bearer' : 'no_auth_header'; return null; }
   const idToken = m[1];
   const parts = idToken.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) { _lastAuthFailReason = 'malformed_token'; return null; }
   const [headerB64, payloadB64, sigB64] = parts;
   let header, payload;
   try {
     header = JSON.parse(new TextDecoder().decode(b64urlToBytes(headerB64)));
     payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(payloadB64)));
-  } catch { return null; }
-  if (header.alg !== 'RS256') return null;
-  if (payload.aud !== env.FIREBASE_PROJECT_ID) return null;
-  if (payload.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) return null;
-  if (!payload.exp || payload.exp * 1000 < Date.now()) return null;
-  if (!payload.sub) return null;
+  } catch { _lastAuthFailReason = 'undecodable_token'; return null; }
+  if (header.alg !== 'RS256') { _lastAuthFailReason = 'bad_alg:' + header.alg; return null; }
+  if (payload.aud !== env.FIREBASE_PROJECT_ID) { _lastAuthFailReason = 'aud_mismatch:' + payload.aud; return null; }
+  if (payload.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) { _lastAuthFailReason = 'iss_mismatch:' + payload.iss; return null; }
+  if (!payload.exp || payload.exp * 1000 < Date.now()) { _lastAuthFailReason = 'expired'; return null; }
+  if (!payload.sub) { _lastAuthFailReason = 'no_sub'; return null; }
 
   // Google rotates its signing keys underneath us every so often (roughly
   // daily), and a token signed with a brand-new key can arrive before our
@@ -99,11 +106,11 @@ async function verifyFirebaseIdToken(request, env) {
     jwks = await fetchGoogleJWKS(true);
     jwk = jwks[header.kid];
   }
-  if (!jwk) return null;
+  if (!jwk) { _lastAuthFailReason = 'no_matching_jwk:' + header.kid; return null; }
   const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
   const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(sigB64), signedData);
-  if (!ok) return null;
+  if (!ok) { _lastAuthFailReason = 'bad_signature'; return null; }
   return { uid: payload.sub, email: payload.email || null };
 }
 
@@ -118,7 +125,8 @@ async function requireAdmin(request, env) {
   const user = await verifyFirebaseIdToken(request, env);
   if (!user) return null;
   const row = await env.DB.prepare('SELECT id FROM admins WHERE firebase_uid = ?').bind(user.uid).first();
-  return row ? { uid: user.uid } : null;
+  if (!row) { _lastAuthFailReason = 'token_ok_no_admin_row:' + user.uid; return null; }
+  return { uid: user.uid };
 }
 async function requireCustomer(request, env) {
   const user = await verifyFirebaseIdToken(request, env);
@@ -523,7 +531,7 @@ export default {
       // convention vendor.html's and staff.html's product forms use. ──
       if (url.pathname === '/admin/products' && request.method === 'POST') {
         const admin = await requireAdmin(request, env);
-        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        if (!admin) return json({ error: 'unauthorized', reason: _lastAuthFailReason }, 401, headers);
         const body = await request.json().catch(() => ({}));
         if (!body.name || body.price == null) return json({ error: 'missing_fields' }, 400, headers);
         const vendorId = await ensureHouseVendorId(env);
