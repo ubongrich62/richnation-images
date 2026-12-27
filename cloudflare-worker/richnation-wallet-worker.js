@@ -32,6 +32,17 @@
 //    secret to configure here.)
 // 3. Paste this file in, Deploy.
 
+// How many RichPoints a customer earns per kobo spent, and the flat bonus
+// for one-off actions (review, newsletter signup, completing a profile).
+// These numbers are a reasonable starting point, not carried over from the
+// old system (that logic lived only in client-side Firebase writes, which
+// no longer exist to copy from) — tune freely via future admin settings.
+const POINTS_PER_NAIRA_SPENT = 1; // 1 point per ₦100 subtotal (subtotal is in kobo)
+const POINTS_PER_100_NAIRA = 100 * 100; // kobo
+const REFERRAL_BONUS_POINTS = 500;
+const FLAT_BONUS_POINTS = { review: 50, newsletter: 100, profile: 100, share: 20 };
+const POD_DEPOSIT_FRACTION = 0.5;
+
 const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
 function corsHeaders(originHeader) {
   const origin = ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
@@ -128,6 +139,18 @@ async function applyLedgerEntry(env, { accountType, accountId, txnType, amount, 
   return balanceAfter;
 }
 
+async function maybeAwardReferralBonus(env, customer) {
+  if (!customer.referred_by) return;
+  // Only once — on the referred customer's first confirmed order.
+  const priorOrders = await env.DB.prepare('SELECT COUNT(*) as n FROM orders WHERE customer_id = ? AND payment_status = \'confirmed\'').bind(customer.id).first();
+  if (priorOrders.n > 1) return; // this purchase itself already counted, so >1 means it's not the first
+  await applyLedgerEntry(env, {
+    accountType: 'customer', accountId: customer.referred_by, txnType: 'earn',
+    amount: REFERRAL_BONUS_POINTS, reason: `referral bonus for inviting ${customer.id}`, reference: customer.id,
+    tableName: 'customers', balanceColumn: 'points',
+  }).catch(() => {}); // referrer account may not exist/may be gone — never fail the referred customer's own order over it
+}
+
 async function verifyPaystackTransaction(reference, env) {
   const res = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
     headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
@@ -155,45 +178,90 @@ export default {
         const body = await request.json();
         const items = body.items; // [{productId, quantity, variant}]
         if (!Array.isArray(items) || !items.length) return json({ error: 'no_items' }, 400, headers);
+        const payMethod = body.payMethod; // 'wallet' | 'card' | 'bank' | 'ussd' | 'pod' | 'preorder'
+        const isPreorder = payMethod === 'preorder';
 
         let subtotal = 0;
         const lineItems = [];
         for (const item of items) {
           const product = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND visible = 1').bind(item.productId).first();
           if (!product) return json({ error: 'product_unavailable', productId: item.productId }, 400, headers);
-          if (product.stock < item.quantity) return json({ error: 'out_of_stock', productId: item.productId }, 400, headers);
+          // Pre-orders are explicitly for items not in stock yet — only
+          // check/reserve stock for every other payment method.
+          if (!isPreorder && product.stock < item.quantity) return json({ error: 'out_of_stock', productId: item.productId }, 400, headers);
           const unitPrice = product.sale_price || product.price;
           subtotal += unitPrice * item.quantity;
           lineItems.push({ product, quantity: item.quantity, unitPrice, variant: item.variant || null });
         }
-        const discount = Math.min(body.pointsRedeemed || 0, subtotal, customer.points || 0);
+
+        // Coupon: a real discount, looked up and validated server-side —
+        // never trusted from the client beyond which code was typed.
+        let couponDiscount = 0, couponCode = null;
+        if (body.couponCode) {
+          const coupon = await env.DB.prepare('SELECT * FROM coupons WHERE code = ? AND active = 1').bind(body.couponCode).first();
+          if (!coupon) return json({ error: 'invalid_coupon' }, 400, headers);
+          if (coupon.expires_at && new Date(coupon.expires_at) < new Date()) return json({ error: 'coupon_expired' }, 400, headers);
+          if (coupon.max_uses != null && coupon.used_count >= coupon.max_uses) return json({ error: 'coupon_exhausted' }, 400, headers);
+          couponDiscount = coupon.discount_type === 'percent' ? Math.round(subtotal * (coupon.discount_value / 100)) : coupon.discount_value;
+          couponDiscount = Math.min(couponDiscount, subtotal);
+          couponCode = coupon.code;
+        }
+
+        const pointsDiscount = Math.min(body.pointsRedeemed || 0, subtotal - couponDiscount, customer.points || 0);
+        const discount = couponDiscount + pointsDiscount;
         const total = subtotal - discount;
-        const payMethod = body.payMethod; // 'wallet' | 'card' | 'bank' | 'ussd' | 'pod'
         const orderId = crypto.randomUUID();
 
+        let paymentStatus = 'pending';
+        let podBalance = 0;
         if (payMethod === 'wallet') {
           if (customer.wallet_balance < total) return json({ error: 'insufficient_wallet_balance' }, 400, headers);
           await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'spend', amount: -total, reason: `order ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'wallet_balance' });
+          paymentStatus = 'confirmed';
+        } else if (payMethod === 'pod') {
+          // Half now (via Paystack, verified through /verify-payment), half
+          // collected by the rider on delivery.
+          podBalance = total - Math.round(total * POD_DEPOSIT_FRACTION);
+          paymentStatus = 'pending';
+        } else if (isPreorder) {
+          paymentStatus = 'pending';
         }
-        if (discount > 0) {
-          await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'spend', amount: -discount, reason: `points redeemed on ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'points' });
+        if (pointsDiscount > 0) {
+          await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'spend', amount: -pointsDiscount, reason: `points redeemed on ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'points' });
+        }
+        if (couponCode) {
+          await env.DB.prepare('UPDATE coupons SET used_count = used_count + 1 WHERE code = ?').bind(couponCode).run();
         }
 
         const statements = [
           env.DB.prepare(
             `INSERT INTO orders (id, customer_id, subtotal, discount, total, pay_method, payment_status, pod_balance, delivery_stage, points_redeemed, delivery_address)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?)`
-          ).bind(orderId, customer.id, subtotal, discount, total, payMethod, payMethod === 'wallet' ? 'confirmed' : payMethod === 'pod' ? 'confirmed' : 'pending', payMethod === 'pod' ? total : 0, discount, JSON.stringify(body.deliveryAddress || {})),
+          ).bind(orderId, customer.id, subtotal, discount, total, payMethod, paymentStatus, podBalance, pointsDiscount, JSON.stringify(body.deliveryAddress || {})),
         ];
         for (const li of lineItems) {
           statements.push(
             env.DB.prepare(`INSERT INTO order_items (order_id, product_id, vendor_id, name_snapshot, price_snapshot, quantity, variant) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-              .bind(orderId, li.product.id, li.product.vendor_id, li.product.name, li.unitPrice, li.quantity, JSON.stringify(li.variant)),
-            env.DB.prepare(`UPDATE products SET stock = stock - ?, sold_count = sold_count + ? WHERE id = ?`).bind(li.quantity, li.quantity, li.product.id)
+              .bind(orderId, li.product.id, li.product.vendor_id, li.product.name, li.unitPrice, li.quantity, JSON.stringify(li.variant))
           );
+          if (!isPreorder) {
+            statements.push(env.DB.prepare(`UPDATE products SET stock = stock - ?, sold_count = sold_count + ? WHERE id = ?`).bind(li.quantity, li.quantity, li.product.id));
+          }
         }
         await env.DB.batch(statements);
-        return json({ orderId, total, paymentStatus: payMethod === 'wallet' || payMethod === 'pod' ? 'confirmed' : 'pending' }, 201, headers);
+
+        // Earn RichPoints on a purchase that's actually paid for right now
+        // (wallet) — card/bank/ussd/pod orders earn once /verify-payment
+        // confirms real money moved, not before.
+        if (paymentStatus === 'confirmed' && subtotal > 0) {
+          const earned = Math.floor((subtotal / POINTS_PER_100_NAIRA) * POINTS_PER_NAIRA_SPENT);
+          if (earned > 0) {
+            await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'earn', amount: earned, reason: `purchase points for ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'points' });
+          }
+          await maybeAwardReferralBonus(env, customer);
+        }
+
+        return json({ orderId, total, podBalance, paymentStatus }, 201, headers);
       }
 
       // ── Verify a Paystack payment server-side before trusting it ──
@@ -205,12 +273,22 @@ export default {
         if (already) return json({ error: 'already_processed' }, 409, headers);
         const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND customer_id = ?').bind(orderId, customer.id).first();
         if (!order) return json({ error: 'order_not_found' }, 404, headers);
+        // A pod order only charges the deposit now (total - pod_balance);
+        // the rest is collected on delivery. Every other method charges in full.
+        const amountDue = order.pay_method === 'pod' ? order.total - order.pod_balance : order.total;
         const verified = await verifyPaystackTransaction(reference, env);
-        if (!verified || verified.amountKobo < order.total) return json({ error: 'payment_not_verified' }, 400, headers);
+        if (!verified || verified.amountKobo < amountDue) return json({ error: 'payment_not_verified' }, 400, headers);
         await env.DB.batch([
           env.DB.prepare(`UPDATE orders SET payment_status = 'confirmed', paystack_reference = ? WHERE id = ?`).bind(reference, orderId),
           env.DB.prepare('INSERT INTO processed_payments (reference) VALUES (?)').bind(reference),
         ]);
+        if (order.subtotal > 0) {
+          const earned = Math.floor((order.subtotal / POINTS_PER_100_NAIRA) * POINTS_PER_NAIRA_SPENT);
+          if (earned > 0) {
+            await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'earn', amount: earned, reason: `purchase points for ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'points' });
+          }
+        }
+        await maybeAwardReferralBonus(env, customer);
         return json({ ok: true }, 200, headers);
       }
 
@@ -238,6 +316,25 @@ export default {
         if (accountType === 'investor') {
           await env.DB.prepare('UPDATE investors SET investment_amount = investment_amount + ? WHERE id = ?').bind(verified.amountKobo, account.id).run();
         }
+        return json({ ok: true, balanceAfter }, 200, headers);
+      }
+
+      // ── One-off RichPoints bonuses (review, newsletter signup, profile
+      // completion). Flat amount per reason, awarded at most once per
+      // customer per reason — checked against the ledger itself rather
+      // than a separate "already claimed" column, so there's nothing to
+      // get out of sync. ──
+      if (url.pathname === '/earn') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { reason } = await request.json();
+        const amount = FLAT_BONUS_POINTS[reason];
+        if (!amount) return json({ error: 'invalid_reason' }, 400, headers);
+        const already = await env.DB.prepare(
+          `SELECT 1 FROM wallet_transactions WHERE account_type = 'customer' AND account_id = ? AND txn_type = 'earn' AND reason = ?`
+        ).bind(customer.id, reason).first();
+        if (already) return json({ error: 'already_claimed' }, 409, headers);
+        const balanceAfter = await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'earn', amount, reason, tableName: 'customers', balanceColumn: 'points' });
         return json({ ok: true, balanceAfter }, 200, headers);
       }
 

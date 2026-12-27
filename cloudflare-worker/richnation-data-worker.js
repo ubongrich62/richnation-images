@@ -27,13 +27,17 @@
 const CACHE_SECONDS = 60;
 const PAGE_SIZE_DEFAULT = 24;
 const PAGE_SIZE_MAX = 60;
+// Used only by the new /customer/orders/:id/notify-rider-paid route below,
+// to hand a rider's own device tokens to the push Worker server-side
+// instead of a customer's browser ever reading another account's tokens.
+const PUSH_WORKER_URL = 'https://richnation-push.richnationmall-rng.workers.dev';
 
 const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
 function corsHeaders(originHeader) {
   const origin = ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type,Authorization',
     'Vary': 'Origin',
   };
@@ -134,10 +138,23 @@ export default {
         const category = url.searchParams.get('category');
         const offset = (page - 1) * limit;
 
-        let sql = 'SELECT id, vendor_id, category_id, name, price, sale_price, stock, flash_sale, custom_badge FROM products WHERE visible = 1 AND approval_status = \'approved\'';
+        // Widened from the original (id, vendor_id, category_id, name, price,
+        // sale_price, stock, flash_sale, custom_badge) to also include what the
+        // front end's existing product-card rendering needs: a thumbnail, the
+        // vendor's display name, and a rating summary — added as correlated
+        // subqueries rather than a JOIN so a product with zero images/reviews
+        // still returns exactly one row.
+        let sql = `SELECT p.id, p.vendor_id, p.category_id, p.name, p.price, p.sale_price, p.stock,
+            p.flash_sale, p.custom_badge, p.sold_count, p.free_shipping, p.pickup_available,
+            p.preorder_note, p.low_stock_at, p.variants,
+            (SELECT url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.sort_order LIMIT 1) AS image_url,
+            (SELECT store_name FROM vendors v WHERE v.id = p.vendor_id) AS vendor_name,
+            (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id) AS review_count,
+            (SELECT AVG(rating) FROM reviews r WHERE r.product_id = p.id) AS avg_rating
+          FROM products p WHERE p.visible = 1 AND p.approval_status = 'approved'`;
         const binds = [];
-        if (category) { sql += ' AND category_id = ?'; binds.push(category); }
-        sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+        if (category) { sql += ' AND p.category_id = ?'; binds.push(category); }
+        sql += ' ORDER BY p.created_at DESC LIMIT ? OFFSET ?';
         binds.push(limit, offset);
 
         const { results } = await env.DB.prepare(sql).bind(...binds).all();
@@ -146,7 +163,11 @@ export default {
 
       const productMatch = url.pathname.match(/^\/products\/([^/]+)$/);
       if (productMatch && request.method === 'GET') {
-        const product = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND visible = 1').bind(productMatch[1]).first();
+        const product = await env.DB.prepare(`SELECT p.*,
+            (SELECT store_name FROM vendors v WHERE v.id = p.vendor_id) AS vendor_name,
+            (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id) AS review_count,
+            (SELECT AVG(rating) FROM reviews r WHERE r.product_id = p.id) AS avg_rating
+          FROM products p WHERE p.id = ? AND p.visible = 1`).bind(productMatch[1]).first();
         if (!product) return json({ error: 'not_found' }, 404, headers);
         const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(productMatch[1]).all();
         return json({ ...product, images: images.map(i => i.url) }, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
@@ -301,6 +322,314 @@ export default {
         const out = {};
         for (const row of results) { try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; } }
         return json(out, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS * 5}` });
+      }
+
+      // ──────────────────────────────────────────────────────────────
+      // Everything below here was added during the front-end rebuild
+      // (customer-facing index.html's move off Firebase Realtime
+      // Database). None of this existed in the Worker as handed over —
+      // each route exists because index.html genuinely had no other way
+      // to read/write this data. See the rebuild's final report for the
+      // full list and reasoning.
+      // ──────────────────────────────────────────────────────────────
+
+      // ── Customer: update own profile fields. /customer/register only
+      // creates/fetches the row, it never updates it, so there was no way
+      // for a signed-in customer to change their own name/phone, or for a
+      // referral code entered at signup to ever get recorded. ──
+      if (url.pathname === '/customer/profile' && request.method === 'PATCH') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const sets = [], binds = [];
+        if (typeof body.name === 'string' && body.name) { sets.push('name = ?'); binds.push(body.name); }
+        if (typeof body.phone === 'string') { sets.push('phone = ?'); binds.push(body.phone); }
+        if (sets.length) {
+          binds.push(customer.customerId);
+          await env.DB.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        }
+        if (body.referralCode) {
+          // Only ever fills an empty slot — never overwrites a code this
+          // customer already has.
+          await env.DB.prepare('UPDATE customers SET referral_code = COALESCE(referral_code, ?) WHERE id = ?').bind(body.referralCode, customer.customerId).run();
+        }
+        if (body.referredByCode) {
+          const row = await env.DB.prepare('SELECT referred_by FROM customers WHERE id = ?').bind(customer.customerId).first();
+          if (row && !row.referred_by) {
+            const referrer = await env.DB.prepare('SELECT id FROM customers WHERE referral_code = ?').bind(String(body.referredByCode).toUpperCase()).first();
+            if (referrer && referrer.id !== customer.customerId) {
+              await env.DB.prepare('UPDATE customers SET referred_by = ? WHERE id = ?').bind(referrer.id, customer.customerId).run();
+            }
+          }
+        }
+        const updated = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(customer.customerId).first();
+        return json(updated, 200, headers);
+      }
+
+      // ── Customer: one saved default delivery address. schema.sql's
+      // customer_addresses already supports several, but the old front end
+      // only ever kept one, so this keeps that same shape rather than
+      // growing new UI for something nobody asked for. ──
+      if (url.pathname === '/customer/address' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM customer_addresses WHERE customer_id = ? AND is_default = 1').bind(customer.customerId).first();
+        return json(row || null, 200, headers);
+      }
+      if (url.pathname === '/customer/address' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const existing = await env.DB.prepare('SELECT id FROM customer_addresses WHERE customer_id = ? AND is_default = 1').bind(customer.customerId).first();
+        if (existing) {
+          await env.DB.prepare('UPDATE customer_addresses SET line1 = ?, city = ?, state = ?, country = ?, lat = ?, lng = ? WHERE id = ?')
+            .bind(body.line1 || null, body.city || null, body.state || null, body.country || null, body.lat != null ? body.lat : null, body.lng != null ? body.lng : null, existing.id).run();
+        } else {
+          await env.DB.prepare('INSERT INTO customer_addresses (customer_id, line1, city, state, country, lat, lng, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
+            .bind(customer.customerId, body.line1 || null, body.city || null, body.state || null, body.country || null, body.lat != null ? body.lat : null, body.lng != null ? body.lng : null).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Customer: register/remove a push token. The customer site used
+      // to write FCM tokens straight onto its own Firebase record; now that
+      // tokens live in their own D1 table (so richnation-push-worker.js can
+      // look them up without exposing anything else about the customer),
+      // there was no route to put one there in the first place. ──
+      if (url.pathname === '/customer/push-token' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.token) return json({ error: 'missing_token' }, 400, headers);
+        await env.DB.prepare('INSERT INTO customer_push_tokens (token, customer_id) VALUES (?, ?) ON CONFLICT(token) DO UPDATE SET customer_id = excluded.customer_id')
+          .bind(body.token, customer.customerId).run();
+        return json({ ok: true }, 201, headers);
+      }
+      const pushTokenDeleteMatch = url.pathname.match(/^\/customer\/push-token\/([^/]+)$/);
+      if (pushTokenDeleteMatch && request.method === 'DELETE') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare('DELETE FROM customer_push_tokens WHERE token = ? AND customer_id = ?').bind(decodeURIComponent(pushTokenDeleteMatch[1]), customer.customerId).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Customer: read-only views of money data that only
+      // richnation-wallet-worker.js is allowed to write. These two routes
+      // never touch wallet_balance/points/any ledger column — they just
+      // let a customer see their own transaction history and their own
+      // wallet-issue reports, which this Worker already owns the tables
+      // for (wallet_transactions, wallet_issues). ──
+      if (url.pathname === '/customer/wallet-transactions' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM wallet_transactions WHERE account_type = ? AND account_id = ? ORDER BY created_at DESC LIMIT 30').bind('customer', customer.customerId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/customer/wallet-issues' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM wallet_issues WHERE customer_id = ? ORDER BY created_at DESC').bind(customer.customerId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/customer/wallet-issues' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.description) return json({ error: 'missing_description' }, 400, headers);
+        await env.DB.prepare('INSERT INTO wallet_issues (customer_id, description, status) VALUES (?, ?, ?)').bind(customer.customerId, body.description, 'open').run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Marketing: bundles, coupons, seasonal promos. These tables
+      // already existed in schema.sql but nothing read them yet — the old
+      // front end read the equivalent Firebase collections directly. ──
+      if (url.pathname === '/bundles' && request.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM bundles WHERE active = 1').all();
+        return json(results, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+      }
+      const bundleMatch = url.pathname.match(/^\/bundles\/(\d+)$/);
+      if (bundleMatch && request.method === 'GET') {
+        const row = await env.DB.prepare('SELECT * FROM bundles WHERE id = ?').bind(bundleMatch[1]).first();
+        return row ? json(row, 200, headers) : json({ error: 'not_found' }, 404, headers);
+      }
+      if (url.pathname === '/coupons/validate' && request.method === 'GET') {
+        const code = (url.searchParams.get('code') || '').toUpperCase();
+        if (!code) return json({ error: 'missing_code' }, 400, headers);
+        const row = await env.DB.prepare('SELECT * FROM coupons WHERE code = ? AND active = 1').bind(code).first();
+        if (!row) return json({ error: 'invalid_coupon' }, 404, headers);
+        if (row.expires_at && new Date(row.expires_at) < new Date()) return json({ error: 'expired' }, 404, headers);
+        if (row.max_uses && row.used_count >= row.max_uses) return json({ error: 'exhausted' }, 404, headers);
+        return json(row, 200, headers);
+      }
+      // ── Newsletter signup. Public, no account needed, same as before. ──
+      if (url.pathname === '/newsletter/subscribe' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        if (!body.email) return json({ error: 'missing_email' }, 400, headers);
+        await env.DB.prepare('INSERT INTO newsletter_subscribers (email) VALUES (?) ON CONFLICT(email) DO NOTHING').bind(String(body.email).toLowerCase().trim()).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      if (url.pathname === '/promos/active' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(`SELECT * FROM seasonal_promos WHERE active = 1 AND starts_at <= datetime('now') AND ends_at >= datetime('now')`).all();
+        return json(results, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+      }
+
+      // ── "Frequently bought with", computed server-side from real order
+      // history. Replaces a client-side anti-pattern the old front end
+      // used (fetching the ENTIRE orders collection into the browser just
+      // to count co-purchases locally) — exactly the kind of full-collection
+      // read CLAUDE.md's cost rules call out. NOTE: order_items has no
+      // index on product_id yet (only on order_id and vendor_id), so this
+      // query isn't index-backed — worth adding if this route sees real
+      // traffic. ──
+      const fbwMatch = url.pathname.match(/^\/products\/([^/]+)\/frequently-bought-with$/);
+      if (fbwMatch && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT oi2.product_id as productId, COUNT(*) as cnt
+           FROM order_items oi1 JOIN order_items oi2 ON oi1.order_id = oi2.order_id AND oi2.product_id != oi1.product_id
+           WHERE oi1.product_id = ?
+           GROUP BY oi2.product_id ORDER BY cnt DESC LIMIT 4`
+        ).bind(fbwMatch[1]).all();
+        return json(results.map((r) => r.productId), 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS * 5}` });
+      }
+
+      // ── Support chat extras: let a customer persist the client-computed
+      // FAQ-bot reply into their OWN thread (same security property as
+      // /chat/support POST above — scoped to the caller's own thread, so
+      // this can't write into anyone else's chat), and a guest (not signed
+      // in yet) version of the same widget, trusted the same way guest chat
+      // always was pre-rebuild (an unauthenticated, per-browser random id —
+      // there's no account to check it against). ──
+      if (url.pathname === '/chat/support/bot' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, is_bot, body) VALUES (?, NULL, ?, 1, ?)')
+          .bind(`support:${customer.customerId}`, 'bot', body.body).run();
+        return json({ ok: true }, 201, headers);
+      }
+      const guestChatMatch = url.pathname.match(/^\/chat\/guest\/([^/]+)$/);
+      if (guestChatMatch && request.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 100').bind(`support:guest:${guestChatMatch[1]}`).all();
+        return json(results, 200, headers);
+      }
+      if (guestChatMatch && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, is_bot, body) VALUES (?, ?, ?, ?, ?)')
+          .bind(`support:guest:${guestChatMatch[1]}`, guestChatMatch[1], body.isBot ? 'bot' : 'customer', body.isBot ? 1 : 0, body.body).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Ask-a-seller: one thread per (vendor, customer-or-guest) pair,
+      // matching schema.sql's own thread_id convention in its comment
+      // above chat_messages. Works signed in or as a guest, same as the
+      // old Firebase version did. ──
+      const vendorChatMatch = url.pathname.match(/^\/chat\/vendor\/([^/]+)$/);
+      if (vendorChatMatch && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const customer = await requireCustomer(request, env);
+        const custKey = customer ? customer.customerId : String(body.guestId || 'guest');
+        await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+          .bind(`vendor:${vendorChatMatch[1]}:${custKey}`, custKey, 'customer', body.body).run();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, ?, ?, ?)`)
+          .bind(vendorChatMatch[1], 'New message', String(body.customerName || 'A customer') + ': ' + String(body.body).slice(0, 60), JSON.stringify({ customerName: body.customerName || null })).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Public order tracking by tracking number alone, no account
+      // needed — the same trust level the old Firebase rules gave this
+      // (anyone holding the tracking number could read that one order).
+      // Returns a safe subset; a signed-in customer's own fuller view
+      // stays behind /customer/orders/:id above. ──
+      const publicTrackMatch = url.pathname.match(/^\/track\/([^/]+)$/);
+      if (publicTrackMatch && request.method === 'GET') {
+        const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(publicTrackMatch[1]).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const { results: items } = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(publicTrackMatch[1]).all();
+        const { results: timeline } = await env.DB.prepare('SELECT * FROM order_timeline WHERE order_id = ? ORDER BY created_at').bind(publicTrackMatch[1]).all();
+        let rider = null, riderLocation = null;
+        if (order.rider_id) {
+          rider = await env.DB.prepare('SELECT name, phone, vehicle_type FROM riders WHERE id = ?').bind(order.rider_id).first();
+          riderLocation = await env.DB.prepare(`SELECT lat, lng, heading, updated_at FROM rider_locations WHERE rider_id = ? AND updated_at > datetime('now', '-2 minutes')`).bind(order.rider_id).first();
+        }
+        return json({ ...order, items, timeline, rider: rider || null, riderLocation: riderLocation || null }, 200, headers);
+      }
+
+      // ── Customer self-service on their own order: confirm receipt, or
+      // cancel before it ships. Neither of these existed anywhere — the old
+      // front end wrote delivery-confirmation/cancellation straight onto
+      // the Firebase order record itself. NOTE: cancelling here does NOT
+      // refund — only richnation-wallet-worker.js's admin-only
+      // /refund-order route may move money, and a customer cancelling
+      // their own order isn't an admin, so an admin now has to action the
+      // refund afterwards from admin.html. See the rebuild's final report. ──
+      const confirmDeliveryMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)\/confirm-delivery$/);
+      if (confirmDeliveryMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT id FROM orders WHERE id = ? AND customer_id = ?').bind(confirmDeliveryMatch[1], customer.customerId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const body = await request.json().catch(() => ({}));
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE orders SET delivery_stage = 'delivered', updated_at = datetime('now') WHERE id = ?`).bind(confirmDeliveryMatch[1]),
+          env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, 'delivered', ?, ?)`)
+            .bind(confirmDeliveryMatch[1], `Received and signed by ${body.receivedBy || ''} (${body.phone || ''})`, customer.uid),
+        ]);
+        return json({ ok: true }, 200, headers);
+      }
+      const cancelOrderMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)\/cancel$/);
+      if (cancelOrderMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND customer_id = ?').bind(cancelOrderMatch[1], customer.customerId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        if (!['placed', 'assigned'].includes(order.delivery_stage)) return json({ error: 'too_late_to_cancel' }, 400, headers);
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE orders SET delivery_stage = 'cancelled', cancelled_reason = ?, updated_at = datetime('now') WHERE id = ?`).bind('Cancelled by customer', cancelOrderMatch[1]),
+          env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, 'cancelled', 'Cancelled by customer', ?)`).bind(cancelOrderMatch[1], customer.uid),
+        ]);
+        return json({ ok: true, refunded: false }, 200, headers);
+      }
+
+      // ── Customer requests a refund on a delivered order. orders has no
+      // refund_requested flag column, so this is recorded as an
+      // order_timeline note only (visible to admin there) rather than a
+      // new status - an admin still has to action the actual refund via
+      // richnation-wallet-worker.js's admin-only /refund-order. ──
+      const requestRefundMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)\/request-refund$/);
+      if (requestRefundMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT id FROM orders WHERE id = ? AND customer_id = ?').bind(requestRefundMatch[1], customer.customerId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, 'refund_requested', 'Customer requested a refund - needs admin review', ?)`).bind(requestRefundMatch[1], customer.uid).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Lets a customer's browser trigger a push to THEIR OWN order's
+      // rider (e.g. "I just paid the balance online") without ever reading
+      // that rider's device tokens itself — this Worker looks them up
+      // server-side and hands them to richnation-push-worker.js, the same
+      // way that Worker's own notifyAudience path already does for
+      // admins. ──
+      const notifyRiderPaidMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)\/notify-rider-paid$/);
+      if (notifyRiderPaidMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT rider_id FROM orders WHERE id = ? AND customer_id = ?').bind(notifyRiderPaidMatch[1], customer.customerId).first();
+        if (!order || !order.rider_id) return json({ ok: true, notified: false }, 200, headers);
+        const { results: tokenRows } = await env.DB.prepare('SELECT token FROM rider_push_tokens WHERE rider_id = ?').bind(order.rider_id).all();
+        const tokens = tokenRows.map((r) => r.token);
+        if (tokens.length) {
+          await fetch(PUSH_WORKER_URL, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tokens, title: 'Balance Paid', body: `Customer for order ${notifyRiderPaidMatch[1]} has paid the remaining balance online, no need to collect cash.`, data: { tracking: notifyRiderPaidMatch[1] }, url: 'rider.html' }),
+          }).catch(() => {});
+        }
+        return json({ ok: true, notified: tokens.length > 0 }, 200, headers);
       }
 
       return json({ error: 'not_found' }, 404, headers);

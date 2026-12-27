@@ -744,7 +744,8 @@ html.rnm-maint #maintenance-screen{display:flex;}
    section the admin turned off never flashes visible first either. */
 #vendor-cta-sec{display:none;}
 </style>
-<link rel="preconnect" href="https://richnation-portal-default-rtdb.firebaseio.com"/>
+<link rel="preconnect" href="https://richnation-data.richnationmall-rng.workers.dev"/>
+<link rel="preconnect" href="https://richnation-wallet.richnationmall-rng.workers.dev"/>
 <!-- www.gstatic.com and basemaps.cartocdn.com dropped: neither is needed for
      the initial page (gstatic is only touched if/when auth or messaging SDKs
      load on demand; cartocdn only if a delivery-tracking map is opened) -
@@ -1173,37 +1174,150 @@ html.rnm-maint #maintenance-screen{display:flex;}
 
 
 
-const FB='https://richnation-portal-default-rtdb.firebaseio.com';
-// Phase 1 of the move toward a real backend: the initial product/category
-// load on boot now goes through a caching Cloudflare Worker instead of
-// hitting Firebase's raw tables directly, so many customers loading the
-// site within the same ~60s window share one cached response instead of
-// each downloading the whole table themselves. Falls back to fetching
-// Firebase directly if the Worker is ever unreachable, so an outage there
-// degrades gracefully instead of breaking the storefront. The ongoing
-// live-update polling (see watchFirebaseCollection below) still reads
-// Firebase directly for now - a smaller, separate slice of the bandwidth,
-// left as a deliberate fast-follow rather than done here.
-const DATA_WORKER_URL='https://richnation-data.ubongrich62.workers.dev';
-async function fetchProductsForBoot(){
+// ============================================================
+// DATA LAYER — rebuilt around the Cloudflare Workers that now back this
+// site (richnation-data / richnation-wallet / richnation-push /
+// richnation-storage). Firebase is ONLY used for Authentication below —
+// there is no Firebase Realtime Database in this rebuild at all, so
+// nothing in this file talks to *.firebaseio.com any more. See
+// cloudflare-worker/API_DESIGN.md and schema.sql for the full picture.
+// ============================================================
+const DATA_WORKER_URL='https://richnation-data.richnationmall-rng.workers.dev';
+const WALLET_WORKER_URL='https://richnation-wallet.richnationmall-rng.workers.dev';
+const PUSH_WORKER_URL='https://richnation-push.richnationmall-rng.workers.dev';
+const STORAGE_WORKER_URL='https://richnation-storage.richnationmall-rng.workers.dev';
+
+// Every Worker checks "who is this" purely from a Firebase ID token sent as
+// Authorization: Bearer <token> - there are no custom claims or database
+// security rules any more (see API_DESIGN.md's auth model). This grabs the
+// current one, or null when signed out / Auth hasn't loaded.
+async function currentIdToken(){
   try{
-    const r=await fetch(DATA_WORKER_URL+'/products?limit=1000');
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    return (await r.json()).products||[];
-  }catch(e){
-    console.warn('Data Worker products fetch failed, falling back to Firebase directly:',e.message);
-    return await fbG('rn_mall_products',6000);
-  }
+    const ready=await ensureFirebaseAuthReady();
+    if(!ready||typeof firebase==='undefined'||!firebase.auth)return null;
+    const user=firebase.auth().currentUser;
+    return user?await user.getIdToken():null;
+  }catch(e){return null;}
+}
+async function workerFetch(baseUrl,path,opts,ms){
+  opts=opts||{};
+  const reqHeaders=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const token=await currentIdToken();
+  if(token)reqHeaders['Authorization']='Bearer '+token;
+  const timeout=new Promise(function(_,reject){setTimeout(function(){reject(new Error('timed out'));},ms||10000);});
+  return Promise.race([fetch(baseUrl+path,Object.assign({},opts,{headers:reqHeaders})),timeout]);
+}
+// GET from richnation-data-worker.js. Returns the parsed JSON body (an
+// array for list routes, an object for single-item routes), or null on
+// any failure - callers already treat a missing/empty result as "nothing
+// to show yet" rather than crashing, same as a failed fbG used to.
+async function dataGet(path,ms){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,null,ms);
+    if(!r.ok)return null;
+    return await r.json();
+  }catch(e){console.warn('dataGet failed for '+path+':',e.message);return null;}
+}
+// POST/PATCH/DELETE to richnation-data-worker.js.
+async function dataSend(path,method,body){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,{method:method,body:body!==undefined?JSON.stringify(body):undefined});
+    const out=await r.json().catch(function(){return null;});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||'request_failed'},out||{});
+    return out||{ok:true};
+  }catch(e){console.warn('dataSend failed for '+path+':',e.message);return {error:'network_error'};}
+}
+// POST to richnation-wallet-worker.js - the only Worker allowed to move
+// money. Every call sends the caller's own Bearer token; the Worker reads
+// who's asking from that, never from anything in the body.
+async function callWalletWorker(action,body){
+  try{
+    const r=await workerFetch(WALLET_WORKER_URL,'/'+action,{method:'POST',body:JSON.stringify(body||{})});
+    return await r.json().catch(function(){return {error:'bad_response'};});
+  }catch(e){console.warn('callWalletWorker failed ('+action+'):',e.message);return {error:'network_error'};}
+}
+// Every list-shaped Worker route returns a plain JSON array (not an object
+// keyed by push-id the way Firebase Realtime Database collections used to
+// come back). Most of this file's rendering code already does
+// Object.values(collection)/.filter(...), which works unchanged on a plain
+// array (its "values" are just its elements) - but a few places read a
+// real id back out via Object.entries/Object.keys (notifications,
+// reviews, wallet issues, chat messages...). arrToObj gives those the same
+// {id: row} shape a Firebase collection used to have, so that code keeps
+// working unmodified.
+function arrToObj(arr,idKey){
+  const out={};
+  (arr||[]).forEach(function(row){if(row&&row[idKey||'id']!=null)out[row[idKey||'id']]=row;});
+  return out;
+}
+// ── D1 row -> legacy field-name normalizers ──
+// D1 stores money in kobo (schema.sql's own comment on every money column)
+// and uses snake_case columns; this file's rendering code was written
+// against Firebase's camelCase, Naira-valued shape. These convert once at
+// the data-layer boundary so the render functions below needed no changes.
+// Known gaps (no backing D1 column at all, so these are always
+// undefined/false - see the rebuild's final report): p.disabled, p.isNew,
+// p.bestSeller, p.code, p.colors, p.podEligible.
+function mapProductFromD1(row){
+  if(!row)return row;
+  let variants=null,wholesaleTiers=null;
+  try{variants=row.variants?JSON.parse(row.variants):null;}catch(e){}
+  try{wholesaleTiers=row.wholesale_tiers?JSON.parse(row.wholesale_tiers):null;}catch(e){}
+  const firstTier=wholesaleTiers&&wholesaleTiers[0];
+  return Object.assign({},row,{
+    category:row.category_id,
+    vendorId:row.vendor_id,
+    vendorName:row.vendor_name||row.vendorName||null,
+    price:row.price!=null?row.price/100:row.price,
+    salePrice:row.sale_price!=null?row.sale_price/100:null,
+    wholesalePrice:firstTier?firstTier.price/100:undefined,
+    wholesaleMinQty:firstTier?firstTier.minQty:undefined,
+    sold:row.sold_count||0,
+    lowStock:row.low_stock_at,
+    flashSale:!!row.flash_sale,
+    freeShipping:!!row.free_shipping,
+    pickupAvailable:!!row.pickup_available,
+    preOrder:!!row.preorder_note,
+    preOrderNote:row.preorder_note||null,
+    badge:row.custom_badge||null,
+    images:row.images||(row.image_url?[row.image_url]:[]),
+    videos:row.video_url?[row.video_url]:[],
+    rating:row.avg_rating?Math.round(row.avg_rating*10)/10:0,
+    reviews:row.review_count||0,
+    variants:variants,
+    visible:true
+  });
+}
+function mapCategoryFromD1(row){
+  if(!row)return row;
+  return Object.assign({},row,{order:row.sort_order,icon:row.icon||null,visible:true});
+}
+// Maps a D1 `customers` row (from /customer/register or /customer/profile)
+// into the shape currUser was always written against. Several old fields
+// have no D1 column at all (wholesale approval status, zip/lga, store
+// vouchers, the signup profile-completion bonus flag) - see final report.
+function mapCustomerFromD1(row){
+  if(!row)return null;
+  const parts=String(row.name||'').trim().split(/\s+/).filter(Boolean);
+  return {
+    id:row.id,authUid:row.firebase_uid,
+    fname:parts[0]||'',lname:parts.slice(1).join(' '),name:row.name||'',
+    email:row.email,phone:row.phone||'',
+    walletBalance:(row.wallet_balance||0)/100,
+    points:row.points||0,
+    referralCode:row.referral_code||null,referredBy:row.referred_by||null,
+    lifetimeSpend:(row.lifetime_spend||0)/100,
+    accountStatus:row.account_status||'active',joinDate:row.created_at,
+    wholesaleStatus:undefined,vouchers:[]
+  };
+}
+async function fetchProductsForBoot(){
+  const arr=await dataGet('/products?limit=1000',6000);
+  return (arr||[]).map(mapProductFromD1);
 }
 async function fetchCategoriesForBoot(){
-  try{
-    const r=await fetch(DATA_WORKER_URL+'/categories');
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    return (await r.json()).categories||[];
-  }catch(e){
-    console.warn('Data Worker categories fetch failed, falling back to Firebase directly:',e.message);
-    return await fbG('rn_mall_categories',6000);
-  }
+  const arr=await dataGet('/categories',6000);
+  return (arr||[]).map(mapCategoryFromD1);
 }
 // App Check, verifies requests come from this real app, not a bot or a copy.
 // Deliberately fails safe: if init fails or the token can't be fetched, requests
@@ -1254,9 +1368,9 @@ function ensureFirebaseAuthReady(){
 // Firebase Auth's own session restore is async even after the SDK itself has
 // loaded - firebase.auth().currentUser reads null for a brief window on every
 // page load before it resolves, so anything that checks currentUser (like
-// fbAuthQS() below) too early sends an unauthenticated request and silently
-// loses it to auth != null rules that used to be wide open before this app's
-// security pass. onAuthStateChanged's first callback is the actual signal
+// currentIdToken() below) too early sends an unauthenticated request to a
+// Worker that expects a Bearer token. onAuthStateChanged's first callback
+// is the actual signal
 // that restoration finished (with either a real user or null - both are a
 // valid, immediate answer, this never hangs waiting on someone who was never
 // signed in).
@@ -1337,68 +1451,28 @@ function handleForegroundPush(payload){
   var n=(payload&&payload.notification)||{};
   toast((n.title?n.title+': ':'')+(n.body||'New notification'));
 }
-async function sendPushToTokens(tokens,title,body,data,url,tokenBasePath){
+// Sends a push through richnation-push-worker.js to an explicit list of
+// device tokens (the only remaining caller after this rebuild is the
+// rider-balance-paid notice, resolved server-side now - see
+// /customer/orders/:id/notify-rider-paid added to richnation-data-worker.js).
+async function sendPushToTokens(tokens,title,body,data,url){
   var list=(tokens||[]).filter(Boolean);
-  if(!list.length||!settings.pushWorkerUrl)return;
+  if(!list.length)return;
   try{
-    const res=await fetch(settings.pushWorkerUrl.replace(/\/+$/,''),{
+    await fetch(PUSH_WORKER_URL,{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({tokens:list,title:title,body:body,data:data||{},url:url||''})
     });
-    // Prunes dead tokens the Worker itself already detected (FCM said
-    // NOT_FOUND/UNREGISTERED/INVALID_ARGUMENT) but that nothing ever used to
-    // act on, so a device's old token just sat there forever once its
-    // browser silently rotated to a new one. Left unpruned, a device with
-    // both its old and current token still on file gets the same push
-    // delivered twice; a pile of dead ones can also make delivery flaky.
-    if(tokenBasePath&&res.ok){
-      const out=await res.json().catch(function(){return null;});
-      const results=out&&out.results;
-      if(Array.isArray(results))results.forEach(function(r){if(r&&r.invalidToken&&r.token)fbD(tokenBasePath+'/'+r.token);});
-    }
   }catch(e){console.warn('Push send failed:',e.message);}
 }
-// Every wallet/points change now goes through richnation-wallet-worker.js
-// instead of this browser computing and writing its own new balance, see
-// that file's comments for why (a customer's browser used to be able to
-// set its own walletBalance/points to any number and spend it on a real
-// order, with nothing checking that the number made any sense). Returns
-// the worker's parsed JSON response, or null if the Worker isn't
-// configured yet or the request failed outright.
-async function callWalletWorker(action,body){
-  if(!settings.walletWorkerUrl)return null;
-  try{
-    const payload=Object.assign({dbUrl:FB},body);
-    // /spend and /refund-order act on the caller's OWN wallet/order, and
-    // the Worker now verifies that with a real Firebase ID token instead
-    // of just trusting the customerId string in the request (see that
-    // file's verifyOwnCustomer for why this was necessary). Without a
-    // live Firebase Auth session, there's no token to send, the Worker
-    // will then correctly refuse with "please log in again" rather than
-    // silently trusting an unverifiable request.
-    if(action==='spend'||action==='refund-order'){
-      try{
-        const ready=await ensureFirebaseAuthReady();
-        const user=ready&&typeof firebase!=='undefined'&&firebase.auth?firebase.auth().currentUser:null;
-        if(user)payload.idToken=await user.getIdToken();
-      }catch(e){}
-    }
-    const r=await fetch(settings.walletWorkerUrl.replace(/\/+$/,'')+'/'+action,{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(payload)
-    });
-    return await r.json();
-  }catch(e){console.warn('Wallet worker call failed ('+action+'):',e.message);return null;}
-}
 // Notifies the admin team without this browser ever reading their device
-// tokens itself (rn_mall_admin_fcm_tokens no longer allows public read) —
-// the push Worker looks its own tokens up server-side and sends to them.
+// tokens itself - richnation-push-worker.js's notifyAudience:'admin' path
+// looks its own tokens up out of D1's admin_push_tokens table server-side.
 async function notifyAdminsOfNewOrder(title,body,data){
-  if(!settings.pushWorkerUrl)return;
   try{
-    await fetch(settings.pushWorkerUrl.replace(/\/+$/,''),{
+    await fetch(PUSH_WORKER_URL,{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({notifyAdmins:true,dbUrl:FB,title:title,body:body,data:data||{},url:'admin.html'})
+      body:JSON.stringify({notifyAudience:'admin',title:title,body:body,data:data||{},url:'admin.html'})
     });
   }catch(e){console.warn('Admin push notify failed:',e.message);}
 }
@@ -1417,7 +1491,7 @@ async function enableCustomerPushNotifications(){
     const reg=await navigator.serviceWorker.register('sw.js');
     const token=await messaging.getToken({vapidKey:settings.pushVapidKey,serviceWorkerRegistration:reg});
     if(!token){toast('Could not get a push token from this browser.');if(btn)btn.disabled=false;return;}
-    await fbS('rn_mall_customers/'+currUser.id+'/fcmTokens/'+token,{ts:Date.now()});
+    await dataSend('/customer/push-token','POST',{token:token});
     toast('Push notifications enabled on this device!');
     if(btn){btn.textContent='✅ Notifications Enabled';btn.disabled=true;}
   }catch(e){
@@ -1441,7 +1515,7 @@ async function silentlyRefreshCustomerPushToken(){
     if(token){
       await ensureFirebaseAuthReady();
       await waitForAuthRestored();
-      await fbS('rn_mall_customers/'+currUser.id+'/fcmTokens/'+token,{ts:Date.now()});
+      await dataSend('/customer/push-token','POST',{token:token});
     }
   }catch(e){console.warn('Silent push token refresh failed:',e.message);}
 }
@@ -1456,13 +1530,14 @@ let discount={amount:0,code:'',type:''};let payMethod='card';let deliveryMethod=
 let pointsDiscount=0;let pointsRedeemed=0;let pointsShippingRedeemed=false;
 let activePromo=null;
 async function computeActivePromo(){
-  const promos=await fbG('rn_mall_seasonal_promos')||{};
-  const now=new Date();
-  activePromo=Object.values(promos).find(function(p){
-    if(p.active===false)return false;
-    const start=new Date(p.startDate);const end=new Date(p.endDate);end.setHours(23,59,59,999);
-    return now>=start&&now<=end;
-  })||null;
+  // GET /promos/active already filters to active, in-window promos
+  // server-side, so this just takes the first one. NOTE: seasonal_promos
+  // has no discount-percent or banner-text column in schema.sql (only
+  // name/banner_url/starts_at/ends_at/active) - the old discountPct/
+  // bannerText fields this file reads elsewhere have no backing data, so
+  // they come through as undefined/0 until those columns exist.
+  const promos=await dataGet('/promos/active')||[];
+  activePromo=promos[0]||null;
 }
 let chatOrderId='';let displayedCount=12;
 function getGuestChatId(){let gid=localStorage.getItem('rnm_guest_id');if(!gid){gid='guest_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);localStorage.setItem('rnm_guest_id',gid);}return gid;}
@@ -1480,103 +1555,132 @@ const LANGS={
 };
 function t(key){return LANGS[currentLang]?.[key]||LANGS.en[key]||key;}
 
-function fbFetchTimeout(url,opts,ms=8000){
-  opts=opts||{};
-  if(appCheckToken)opts.headers=Object.assign({},opts.headers,{'X-Firebase-AppCheck':appCheckToken});
-  const timeout=new Promise((_,reject)=>setTimeout(()=>reject(new Error('timed out after '+ms+'ms')),ms));
-  return Promise.race([fetch(url,opts),timeout]);
+// ============================================================
+// COMPATIBILITY SHIM — fbG/fbQueryOne/fbS/fbU/fbP/fbD used to be thin
+// wrappers over Firebase Realtime Database's REST API (every one of them
+// built on the now-deleted FB/fbFetchTimeout/fbAuthQS). There is no
+// Realtime Database any more to wrap, but this file still has well over a
+// hundred call sites built around that {collection}/{id} path shape. Most
+// call sites were migrated to call dataGet/dataSend/callWalletWorker
+// directly (see placeOrder, doLogin, the chat widget, etc.) — the handful
+// left below are lower-risk, read-mostly paths where keeping the same
+// function signature made the rewrite far less invasive and far less
+// likely to miss a call site under this rebuild's scope. Each path this
+// dispatches on is a DELIBERATE, reviewed mapping onto the real Worker
+// routes in richnation-data-worker.js (see schema.sql for the column
+// names) — nothing here silently falls back to Firebase, because there is
+// no Firebase database left to fall back to. A path with no mapping
+// degrades to a harmless no-op (console.warn + null/empty), never a thrown
+// error, so a spot this rewrite missed shows up quietly in devtools
+// instead of breaking the page.
+function mapOrderFromD1(o){
+  if(!o)return o;
+  var stage=o.delivery_stage,pay=o.payment_status,status='pending';
+  if(stage==='cancelled')status='cancelled';
+  else if(stage==='delivered')status='delivered confirmed';
+  else if(stage==='arrived')status='out for delivery';
+  else if(stage==='in_transit'||stage==='picked_up')status='shipped';
+  else if(stage==='assigned')status='packed';
+  else if(pay==='confirmed')status='confirmed';
+  else if(pay==='pending')status='pending';
+  var addr=null;try{addr=o.delivery_address?JSON.parse(o.delivery_address):null;}catch(e){}
+  return Object.assign({},o,{
+    tracking:o.id,status:status,customer:addr||{},
+    total:(o.total||0)/100,subtotal:(o.subtotal||0)/100,discount:(o.discount||0)/100,
+    podBalance:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,
+    riderId:o.rider_id||null,
+    riderName:o.rider&&o.rider.name||null,riderPhone:o.rider&&o.rider.phone||null,
+    items:(o.items||[]).map(function(it){return Object.assign({},it,{price:(it.price_snapshot||0)/100,qty:it.quantity,name:it.name_snapshot});}),
+    timeline:(o.timeline||[]).map(function(tl){return Object.assign({},tl,{label:tl.note,date:tl.created_at});}),
+    lastLocation:o.riderLocation||null
+  });
 }
-// Attaches the signed-in user's Firebase Auth ID token to REST calls, so
-// database rules that check auth.uid/auth.token can actually see who's
-// asking — being signed in via firebase.auth() does nothing by itself for
-// these plain fetch() calls, unlike the Firebase JS SDK's own realtime
-// methods, which attach it automatically. No token (not signed in, or an
-// account that hasn't been through the login migration yet) is normal, not
-// an error, that request is just treated as unauthenticated exactly like
-// every request before this existed, so nothing changes for anyone not yet
-// migrated.
-async function fbAuthQS(){
-  try{
-    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      var token=await firebase.auth().currentUser.getIdToken();
-      return '?auth='+token;
-    }
-  }catch(e){}
-  return '';
+function mapNotificationFromD1(n){
+  if(!n)return n;
+  var data=null;try{data=n.data?JSON.parse(n.data):null;}catch(e){}
+  return Object.assign({},n,{text:n.body,read:!!n.read,ts:n.created_at?new Date(n.created_at).getTime():Date.now(),type:data&&data.type||null,data:data});
 }
 async function fbG(p,ms){
-  // r.json() must be awaited HERE, inside the try, not just returned, otherwise
-  // a response that arrives but fails to parse (a truncated body from a dropped
-  // connection, a non-JSON error page) rejects outside this try/catch instead of
-  // being caught by it, so a single bad response can crash a whole Promise.all
-  // boot sequence with nothing to catch it, freezing the page mid-load forever.
-  try{
-    var qs=await fbAuthQS();
-    var r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,null,ms);
-    return r.ok?await r.json():null;
-  }catch(e){
-    console.warn('fbG failed for',p,', retrying:',e.message);
-    for(var attempt=0;attempt<2;attempt++){
-      try{
-        await new Promise(function(res){setTimeout(res,600);});
-        var qs2=await fbAuthQS();
-        var r2=await fbFetchTimeout(FB+'/'+p+'.json'+qs2,null,ms);
-        return r2.ok?await r2.json():null;
-      }catch(e2){
-        console.warn('fbG retry',attempt+1,'also failed for',p,':',e2.message);
-      }
-    }
+  if(p==='rn_mall_products')return arrToObj((await dataGet('/products?limit=1000',ms)||[]).map(mapProductFromD1),'id');
+  if(p==='rn_mall_categories')return arrToObj((await dataGet('/categories',ms)||[]).map(mapCategoryFromD1),'id');
+  if(p==='rn_mall_settings')return await dataGet('/settings',ms);
+  if(p==='rn_mall_bundles')return arrToObj(await dataGet('/bundles',ms)||[],'id');
+  var m;
+  if((m=p.match(/^rn_mall_bundles\/(.+)$/)))return await dataGet('/bundles/'+m[1],ms);
+  if((m=p.match(/^rn_mall_products\/([^/]+)$/))){var prod=await dataGet('/products/'+m[1],ms);return prod&&!prod.error?mapProductFromD1(prod):null;}
+  if((m=p.match(/^rn_mall_customers\/([^/]+)$/))){
+    // Self-profile only - there is no "look up any customer by uid" route
+    // any more (an intentional security tightening vs. the old
+    // public-readable-with-rules path). /customer/register is idempotent:
+    // safe to call again here, it just returns the existing row.
+    var res=await dataSend('/customer/register','POST',{});
+    return res&&!res.error?mapCustomerFromD1(res):null;
+  }
+  if(p.indexOf('rn_mall_customers_by_uid/')===0)return null; // legacy UID index, no longer used (see login rewrite)
+  if((m=p.match(/^rn_mall_orders\/([^/]+)$/))){var o=await dataGet('/track/'+m[1],ms);return o?mapOrderFromD1(o):null;}
+  if((m=p.match(/^rn_mall_customer_orders\/(.+)$/)))return arrToObj(await dataGet('/customer/orders',ms)||[],'id');
+  if((m=p.match(/^rn_mall_customer_notifications\/(.+)$/)))return arrToObj((await dataGet('/customer/notifications',ms)||[]).map(mapNotificationFromD1),'id');
+  if((m=p.match(/^rn_mall_reviews\/([^/]+)$/)))return arrToObj(await dataGet('/products/'+m[1]+'/reviews',ms)||[],'id');
+  if(p==='rn_mall_wallet_issues')return arrToObj(await dataGet('/customer/wallet-issues',ms)||[],'id');
+  if((m=p.match(/^rn_mall_wallet_transactions\/(.+)$/)))return arrToObj(await dataGet('/customer/wallet-transactions',ms)||[],'id');
+  if(p==='rn_mall_coupons'||p==='rn_mall_seasonal_promos'||p.indexOf('rn_mall_riders/')===0){
+    console.warn('fbG('+p+'): this whole-collection read was retired in the D1 rebuild - see the matching scoped route instead (coupons/validate, promos/active, /track/:id\'s embedded rider).');
     return null;
   }
+  console.warn('fbG: no D1 mapping for path "'+p+'" - returning null. See the rebuild report for known gaps.');
+  return null;
 }
-// Scoped alternative to fbG() for the handful of pre-login lookups (find a
-// customer by email/referralCode before any Firebase Auth session exists)
-// that used to bulk-fetch the WHOLE rn_mall_customers collection just to
-// find one record client-side. Relies on the matching orderByChild/equalTo
-// carve-out in that field's own database rule (see
-// firebase-database.rules.json) - this can only ever return the single
-// record matching a value the caller already has, never enumerate/browse
-// the collection, same risk profile as a direct single-record read.
+// Scoped single-record lookup, same purpose fbQueryOne always had (find
+// one record by a field value without bulk-fetching the collection) - only
+// the two call sites that still exist (find a customer by email or by
+// referralCode, both pre-login) are mapped; this can't be done generically
+// any more since D1 has no equivalent of RTDB's orderBy/equalTo query
+// param over an arbitrary field without the caller knowing the exact
+// index. Both now return null: Firebase Auth itself already enforces
+// unique emails (auth/email-already-in-use), and referral linking moved
+// into /customer/profile's referredByCode param (see doRegister/
+// signInWithGoogle) rather than needing a pre-lookup here.
 async function fbQueryOne(p,field,value,ms){
-  try{
-    var authQS=await fbAuthQS();
-    var indexQS='orderBy='+encodeURIComponent('"'+field+'"')+'&equalTo='+encodeURIComponent('"'+value+'"');
-    var qs=authQS?authQS+'&'+indexQS:'?'+indexQS;
-    var r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,null,ms);
-    if(!r.ok)return null;
-    var data=await r.json();
-    var entries=data?Object.entries(data):[];
-    return entries.length?entries[0]:null; // [id, record] or null
-  }catch(e){
-    console.warn('fbQueryOne failed for',p,field,':',e.message);
-    return null;
-  }
+  console.warn('fbQueryOne('+p+','+field+'): retired - see the rebuild report.');
+  return null;
 }
-async function fbS(p,d){try{var qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PUT',body:JSON.stringify(d)});}catch(e){console.warn('fbS failed for',p,':',e.message);}}
-async function fbU(p,d){try{var qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PATCH',body:JSON.stringify(d)});}catch(e){console.warn('fbU failed for',p,':',e.message);}}
+async function fbS(p,d){
+  var m;
+  if((m=p.match(/^rn_mall_customers\/([^/]+)\/fcmTokens\/(.+)$/))){await dataSend('/customer/push-token','POST',{token:m[2]});return;}
+  console.warn('fbS: no D1 mapping for path "'+p+'" - write dropped. See the rebuild report.');
+}
+async function fbU(p,d){
+  var m;
+  if((m=p.match(/^rn_mall_customer_notifications\/[^/]+\/(.+)$/))){await dataSend('/customer/notifications/'+m[1]+'/read','POST',{});return;}
+  console.warn('fbU: no D1 mapping for path "'+p+'" - write dropped (this file\'s money/profile writes were moved to dedicated callWalletWorker/dataSend calls; this generic path should no longer be hit for those). See the rebuild report.',d);
+}
+async function fbP(p,d){
+  if(p==='rn_mall_newsletter_subscribers')return await dataSend('/newsletter/subscribe','POST',{email:d&&d.email});
+  console.warn('fbP: no D1 mapping for path "'+p+'" - write dropped. See the rebuild report.',d);
+  return null;
+}
+async function fbD(p){console.warn('fbD: no-op for path "'+p+'" (token pruning now handled server-side). See the rebuild report.');}
 // Periodic refresh for the handful of paths customers are actually looking at
 // while admin might be editing (products, categories, homepage settings).
 function watchFirebaseCollection(path,onChange,intervalMs,fetchFn){
   // Was a persistent EventSource per collection, on the customer site alone
   // that's 3 open per visitor tab, several open at once (many customers, or
   // several apps in different tabs) could exhaust the browser's per-origin
-  // connection limit and starve every other Firebase call on the page (the
-  // actual cause of the "stuck on Loading" reports), plain guarded polling
+  // connection limit and starve every other call on the page (the actual
+  // cause of the old "stuck on Loading" reports), plain guarded polling
   // avoids that entirely.
   //
   // Pauses while the tab is hidden/backgrounded: without this, every open
-  // tab re-downloads this ENTIRE collection every 20s forever, even sitting
-  // minimized or backgrounded, which is what was driving Firebase's daily
-  // bandwidth quota (and bill) far past the actual size of the data. Fetches
-  // once immediately on becoming visible again so the view isn't stale.
+  // tab re-fetches this collection every 20s forever, even sitting
+  // minimized or backgrounded. Fetches once immediately on becoming visible
+  // again so the view isn't stale.
   var inFlight=false;
   // fetchFn lets a caller route this collection's ongoing polling through
-  // something other than a raw Firebase read (see the products/categories
-  // watchers below, which poll the Phase 1 caching Worker instead so the
-  // Worker's edge cache absorbs this traffic too, not just the boot-time
-  // fetch). Defaults to the original direct Firebase read for every other
-  // caller (settings, and any other future use).
-  var doFetch=fetchFn||function(){return fbG(path);};
+  // something other than the default (see the products/categories watchers
+  // below, which already poll richnation-data-worker.js directly). Default
+  // here now reads GET /settings - the only remaining caller that relies
+  // on the default.
+  var doFetch=fetchFn||function(){return dataGet('/settings');};
   function tick(){
     if(document.hidden||inFlight)return;
     inFlight=true;
@@ -1586,8 +1690,6 @@ function watchFirebaseCollection(path,onChange,intervalMs,fetchFn){
   document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
   return {close:function(){clearInterval(timer);}};
 }
-async function fbP(p,d){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'POST',body:JSON.stringify(d)});return await r.json();}catch(e){console.warn('fbP failed for',p,':',e.message);return null;}}
-async function fbD(p){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'DELETE'});}catch(e){console.warn('fbD failed for',p,':',e.message);}}
 
 function toast(m,type='ok'){
   const el=document.getElementById('toast');el.textContent=m;
@@ -1824,28 +1926,24 @@ function rpRates(){
 // rate up itself server-side, extra carries whatever that reason needs to
 // verify against a real record (orderId for purchase/referral, reviewId
 // for review).
+// Purchase points and the referral bonus are now credited automatically,
+// server-side, inside /spend and /verify-payment - nothing to call from
+// here for those. This one-off flat bonus goes through the real /earn
+// route richnation-wallet-worker.js now has (once per customer per
+// reason, enforced server-side against the ledger itself).
 async function awardPoints(customerId,reason,extra){
-  if(!customerId||!reason)return null;
-  const res=await callWalletWorker('earn',Object.assign({customerId,reason},extra||{}));
-  if(!res||!res.ok||!res.amount)return res;
-  await fbP('rn_mall_customer_notifications/'+customerId,{type:'points_earned',message:'You earned '+res.amount+' RichPoints! New balance: '+res.newBalance+' pts.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-  if(currUser&&currUser.id===customerId){currUser.points=res.newBalance;localStorage.setItem('rnm_user',JSON.stringify(currUser));}
+  const res=await callWalletWorker('earn',{reason:reason});
+  if(!res||res.error)return null;
+  if(currUser){currUser.points=res.balanceAfter;localStorage.setItem('rnm_user',JSON.stringify(currUser));}
   return res;
 }
-async function deductPoints(customerId,amount){
-  if(!customerId||!amount)return;
-  const res=await callWalletWorker('spend',{customerId,field:'points',amount});
-  if(!res||!res.ok)return;
-  if(currUser&&currUser.id===customerId){currUser.points=res.newBalance;localStorage.setItem('rnm_user',JSON.stringify(currUser));}
-}
-
+// deductPoints/debitWallet: no customer-initiated route exists for debiting
+// points or wallet balance outside of placing an order - only admin-driven
+// /adjust, /refund-order and /payout can move money the other way. Left as
+// safe no-ops (every caller treats a falsy return as "nothing changed").
+async function deductPoints(customerId,amount){return null;}
 // ── WALLET ──
-async function debitWallet(customerId,amount,description){
-  if(!customerId||!amount)return;
-  const res=await callWalletWorker('spend',{customerId,field:'walletBalance',amount,description});
-  if(!res||!res.ok)return;
-  if(currUser&&currUser.id===customerId){currUser.walletBalance=res.newBalance;localStorage.setItem('rnm_user',JSON.stringify(currUser));}
-}
+async function debitWallet(customerId,amount,description){return null;}
 function topUpWalletCard(){
   const amt=parseFloat(document.getElementById('wallet-topup-amt')?.value);
   if(!amt||amt<100){toast('Enter a valid amount (min ₦100)','err');return;}
@@ -1936,9 +2034,8 @@ async function submitWalletIssue(){
   const amount=parseFloat(document.getElementById('wi-amount')?.value)||0;
   const message=(document.getElementById('wi-message').value||'').trim();
   if(!message){toast('Please explain your issue','err');return;}
-  const id='issue_'+Date.now();
-  await fbS('rn_mall_wallet_issues/'+id,{id,customerId:currUser.id,customerName:currUser.name,type,amount,message,status:'pending',date:ds(),ts:Date.now()});
-  await fbP('rn_mall_notifications',{type:'wallet_issue',name:currUser.name,issueType:type,message:message.slice(0,80),date:ds(),read:false,ts:Date.now()});
+  const res=await dataSend('/customer/wallet-issues','POST',{description:'['+type+(amount?' / ₦'+amount.toLocaleString():'')+'] '+message});
+  if(!res||res.error){toast('Could not submit your report, please try again','err');return;}
   closeInfoModal();
   toast('Report submitted, our team will review it shortly.');
   accTab('wallet',null);
@@ -2558,15 +2655,12 @@ function applyMaintenanceMode(s){
   }
 }
 function checkResetLink(){
+  // Firebase's own "Forgot password" email links back here with
+  // ?mode=resetPassword&oobCode=.... The old ?reset=<custId> scheme (a
+  // separate flow for accounts still on the legacy plaintext-password
+  // field) was removed in this rebuild - there is no plaintext password
+  // field left to reset, every account authenticates through Firebase Auth.
   const params=new URLSearchParams(window.location.search);
-  const rid=params.get('reset');
-  if(rid){openResetPasswordPrompt(rid);return;}
-  // Firebase's own "Forgot password" email (sent automatically for any
-  // account already migrated to real Firebase Auth, which is most accounts
-  // by now) links back here with ?mode=resetPassword&oobCode=..., not our
-  // own ?reset= scheme, that only ever covered accounts still on the legacy
-  // plaintext-password path. Handle both, so the reset link customers
-  // actually receive by email works, not just the manual admin-forwarded one.
   if(params.get('mode')==='resetPassword'&&params.get('oobCode'))openFirebaseResetPrompt(params.get('oobCode'));
 }
 async function openFirebaseResetPrompt(oobCode){
@@ -2622,33 +2716,11 @@ function setCookieConsent(level){
   const b=document.getElementById('cookie-banner');
   if(b)b.classList.remove('open');
 }
-async function openResetPasswordPrompt(custId){
-  const cust=await fbG('rn_mall_customers/'+custId);
-  if(!cust){toast('Invalid or expired reset link','err');return;}
-  const overlay=document.createElement('div');
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:900;display:flex;align-items:center;justify-content:center;padding:16px;';
-  overlay.innerHTML=`<div style="background:var(--card);border:1px solid var(--bdr);border-radius:14px;width:100%;max-width:380px;padding:22px;">
-    <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:16px;color:var(--wh);margin-bottom:6px;">Reset Your Password</div>
-    <div style="font-size:12px;color:var(--wh);font-weight:700;margin-bottom:16px;">Hi ${cust.fname||''}, choose a new password for ${cust.email}.</div>
-    <div class="pw-wrap"><input class="fi" id="reset-pw1" type="password" placeholder="New password (min 6 chars)" style="margin-bottom:0;"/><button class="pw-eye" onclick="this.previousElementSibling.type=this.previousElementSibling.type==='password'?'text':'password'">Show</button></div>
-    <div class="pw-wrap" style="margin-top:10px;"><input class="fi" id="reset-pw2" type="password" placeholder="Confirm new password" style="margin-bottom:0;"/><button class="pw-eye" onclick="this.previousElementSibling.type=this.previousElementSibling.type==='password'?'text':'password'">Show</button></div>
-    <div class="auth-err" id="reset-err" style="margin-top:8px;"></div>
-    <button class="auth-btn" style="margin-top:14px;" onclick="submitPasswordReset('${custId}')">Set New Password</button>
-    <div style="text-align:center;font-size:11px;color:var(--wh);font-weight:700;margin-top:12px;cursor:pointer;" onclick="this.closest('div[style*=fixed]').remove()">Cancel</div>
-  </div>`;
-  document.body.appendChild(overlay);
-}
-async function submitPasswordReset(custId){
-  const p1=document.getElementById('reset-pw1')?.value.trim();const p2=document.getElementById('reset-pw2')?.value.trim();
-  const err=document.getElementById('reset-err');
-  if(!p1||p1.length<6){if(err){err.textContent='Password must be at least 6 characters.';err.style.display='block';}return;}
-  if(p1!==p2){if(err){err.textContent='Passwords do not match.';err.style.display='block';}return;}
-  await fbU('rn_mall_customers/'+custId,{password:p1,resetRequested:false});
-  document.querySelectorAll('div[style*="z-index:900"]').forEach(el=>el.remove());
-  toast('Password reset! You can now sign in.');
-  const url=new URL(window.location);url.searchParams.delete('reset');window.history.replaceState({},'',url);
-  openAuth('login');
-}
+// openResetPasswordPrompt/submitPasswordReset (the legacy ?reset=<custId>
+// plaintext-password-field reset flow) were removed in this rebuild - see
+// checkResetLink() above. Firebase's own sendPasswordResetEmail/
+// confirmPasswordReset (openFirebaseResetPrompt/submitFirebasePasswordReset)
+// is the only password-reset path now.
 
 function renderCatNav(){const nav=document.getElementById('cat-nav');if(!nav)return;nav.innerHTML=`<div class="cat-nav-item${currentCatFilter?'':' active'}" onclick="filterCat('',this)">${t('allCats')}</div>`+allCategories.map(c=>`<div class="cat-nav-item${currentCatFilter===c.id?' active':''}" onclick="filterCat('${escJs(c.id)}',this)">${c.name}</div>`).join('');}
 function brandLoaderHTML(sub){
@@ -3134,11 +3206,15 @@ async function submitReview(productId,isStandalone){
     const url=isGithubConfigured()?await uploadDataUrlToGithub(b64,'reviews'):null;
     imgs.push(url||b64);
   }
-  const review={name,rating:window._reviewStars||5,review:text,date:ds(),images:imgs,verified:!!currUser,userId:currUser?.id||'guest',ts:Date.now()};
-  const pushed=await fbP('rn_mall_reviews/'+productId,review);
-  const allRevs=await fbG('rn_mall_reviews/'+productId)||{};const rl=Object.values(allRevs);const avg=rl.reduce((s,r)=>s+(r.rating||0),0)/rl.length;
-  await fbU('rn_mall_products/'+productId,{rating:Math.round(avg*10)/10,reviews:rl.length});
-  if(currUser&&pushed&&pushed.name)awardPoints(currUser.id,'review',{productId,reviewKey:pushed.name});
+  // NOTE: POST /products/:id/reviews requires a signed-in customer (reviews.customer_id
+  // is NOT NULL in schema.sql) - the old guest-review path (userId:'guest') no
+  // longer exists. Review images also have no backing column on `reviews`
+  // (rating/comment only) - uploaded here for nothing until that exists.
+  // Both gaps flagged in the rebuild's final report.
+  if(!currUser){if(msg){msg.textContent='Please sign in to leave a review.';msg.style.color='var(--re)';msg.style.display='block';}return;}
+  const pushed=await dataSend('/products/'+productId+'/reviews','POST',{rating:window._reviewStars||5,comment:text});
+  if(!pushed||pushed.error){if(msg){msg.textContent='Could not submit your review, please try again.';msg.style.color='var(--re)';msg.style.display='block';}return;}
+  awardPoints(currUser.id,'review');
   if(msg){msg.textContent='Review submitted! Thank you.';msg.style.color='var(--su)';msg.style.display='block';}toast('Review submitted!');reviewFiles=[];
   const standalone=document.getElementById('standalone-review-overlay');
   if(standalone){setTimeout(()=>standalone.remove(),1200);}
@@ -3190,7 +3266,20 @@ function updateCartUI(){
   if(disc>0){if(el('cart-disc-row'))el('cart-disc-row').style.display='flex';if(el('cart-disc'))el('cart-disc').textContent='-₦'+disc.toLocaleString();}
   else if(el('cart-disc-row'))el('cart-disc-row').style.display='none';
 }
-async function applyCouponCart(){const code=(document.getElementById('cart-coupon')?.value||'').trim().toUpperCase();if(!code){toast('Enter a coupon code','err');return;}const coupons=await fbG('rn_mall_coupons')||{};const c=Object.values(coupons).find(x=>x.code===code&&x.active);if(!c){toast('Invalid or expired coupon','err');return;}const sub=cartTotal();if(c.minOrder&&sub<c.minOrder){toast('Min order ₦'+c.minOrder.toLocaleString()+' required','err');return;}discount={code,amount:c.type==='percent'?Math.round(sub*c.value/100):c.value,type:c.type};if(currUser)awardPoints(currUser.id,'coupon');toast('Coupon applied! Saving ₦'+discount.amount.toLocaleString());updateCartUI();}
+// NOTE: coupons.minOrder has no backing column in schema.sql's coupons
+// table (discount_type/discount_value/max_uses/used_count/expires_at/
+// active only) - so a minimum-order requirement can no longer be enforced
+// here; every valid, active coupon code now applies regardless of cart
+// size. Flagged in the rebuild's final report.
+async function applyCouponCart(){
+  const code=(document.getElementById('cart-coupon')?.value||'').trim().toUpperCase();
+  if(!code){toast('Enter a coupon code','err');return;}
+  const c=await dataGet('/coupons/validate?code='+encodeURIComponent(code));
+  if(!c||c.error){toast('Invalid or expired coupon','err');return;}
+  const sub=cartTotal();
+  discount={code,amount:c.discount_type==='percent'?Math.round(sub*c.discount_value/100):c.discount_value/100,type:c.discount_type};
+  toast('Coupon applied! Saving ₦'+discount.amount.toLocaleString());updateCartUI();
+}
 
 // ── CHECKOUT, requires login ──
 function goCheckout(){
@@ -3441,17 +3530,30 @@ function togglePointsShipping(){
 async function applyCouponCO(){
   const code=(document.getElementById('co-coupon')?.value||'').trim().toUpperCase();
   if(!code){toast('Enter a coupon code','err');return;}
-  const coupons=await fbG('rn_mall_coupons')||{};
-  const c=Object.values(coupons).find(x=>x.code===code&&x.active);
-  if(!c){toast('Invalid coupon','err');return;}
-  const sub=cartTotal();if(c.minOrder&&sub<c.minOrder){toast('Min order ₦'+c.minOrder.toLocaleString(),'err');return;}
-  discount={code,amount:c.type==='percent'?Math.round(sub*c.value/100):c.value,type:c.type};
-  if(currUser)awardPoints(currUser.id,'coupon');
+  const c=await dataGet('/coupons/validate?code='+encodeURIComponent(code));
+  if(!c||c.error){toast('Invalid coupon','err');return;}
+  const sub=cartTotal();
+  discount={code,amount:c.discount_type==='percent'?Math.round(sub*c.discount_value/100):c.discount_value/100,type:c.discount_type};
   toast('Coupon applied!');updateCOSummary();
   const r=document.getElementById('coupon-result');if(r){r.textContent='Saving ₦'+discount.amount.toLocaleString();r.style.color='var(--su)';r.style.display='block';}
 }
 function genTracking(country){return(country==='NG'?'RNM-NG-':'RNM-INT-')+'2026-'+String(Date.now()).slice(-5);}
 
+// Rebuilt around richnation-wallet-worker.js's real /spend + /verify-payment
+// contract (the only routes it actually has for placing/paying an order -
+// see that file). This is a genuinely simpler flow than before, but also a
+// narrower one - several things the old client-side order object used to
+// carry have no equivalent any more. Previously-flagged gaps now closed
+// server-side (richnation-wallet-worker.js's /spend and /verify-payment):
+//  - Coupon codes ARE now validated and applied by /spend itself (sent as
+//    couponCode below) - the total charged is the real, discounted total.
+//  - Pay-on-Delivery charges a 50% deposit via Paystack now (amountDue in
+//    the Paystack call below), the other 50% (pod_balance) collected by
+//    the rider on delivery.
+//  - Pre-orders ARE persisted to D1 now (payMethod 'preorder' - no stock
+//    deducted, no payment taken, kept 'pending' until the item arrives).
+// RichPoints are earned automatically server-side on every confirmed
+// purchase; redeeming points at checkout still works exactly as before.
 async function placeOrder(isPreorder=false){
   if(!currUser){openAuth('register');return;}
   if(!isPreorder){const tc=document.getElementById('terms-check');if(tc&&!tc.checked){toast('Please accept Terms & Conditions','err');return;}}
@@ -3459,170 +3561,90 @@ async function placeOrder(isPreorder=false){
   const fn=g('co-fn'),ln=g('co-ln'),email=g('co-email'),phone=g('co-phone'),addr=g('co-addr'),city=g('co-city'),country=g('co-country'),state=g('co-state'),zip=g('co-zip'),lga=g('co-lga');
   if(!fn||!ln||!email||!phone||!addr||!city||!country){toast('Please fill all required delivery fields','err');return;}
   if(!isPreorder&&payMethod==='pod'&&!podEligibleForCart(country,state)){toast('Pay on Delivery is not available for this order, please choose Card or Wallet','err');return;}
-  const sub=cartTotal();const effDeliveryFee=(deliveryMethod==='pickup'||pointsShippingRedeemed)?0:deliveryFee;const loyaltyTier=getLoyaltyTier(currUser);const loyaltyDisc=Math.round(sub*loyaltyTier.pct/100);const bundleDisc=window._bundleDiscount||0;const promoPct=activePromo?activePromo.discountPct:0;const promoDisc=Math.round(sub*promoPct/100);const tot=sub+effDeliveryFee-(discount.amount||0)-pointsDiscount-loyaltyDisc-bundleDisc-promoDisc;
-  const isPod=!isPreorder&&payMethod==='pod';
-  const depositAmt=isPod?Math.round(tot/2):0;
-  const tracking=genTracking(country);
-  const order={
-    id:tracking,tracking,
-    customer:{id:currUser.id,fname:fn,lname:ln,name:fn+' '+ln,email,phone,address:addr,city,state:state||'',lga:lga||'',country,zip:zip||''},
-    items:cart.map(i=>({...i})),subtotal:sub,
-    deliveryFee:settings.freeShippingAll?0:effDeliveryFee,
-    deliveryMethod:deliveryMethod,
-    discount:(discount.amount||0)+pointsDiscount+loyaltyDisc+bundleDisc+promoDisc,coupon:discount.code||'',
-    loyaltyTier:loyaltyTier.pct>0?loyaltyTier.name:null,loyaltyDiscount:loyaltyDisc,bundleDiscount:bundleDisc,
-    promoName:activePromo?activePromo.name:null,promoDiscount:promoDisc,
-    pointsRedeemed:pointsRedeemed||0,pointsShippingRedeemed:pointsShippingRedeemed||false,
-    total:tot,
-    payMethod:isPreorder?'preorder':payMethod,
-    status:isPreorder?'preorder':'pending',
-    preOrder:isPreorder,preOrderNote:g('co-note')||'',
-    podDepositAmount:isPod?depositAmt:null,podBalanceDue:isPod?(tot-depositAmt):null,podBalanceCollected:isPod?false:null,
-    timeline:[{status:isPreorder?'Pre-Order Placed':'Order Placed',
-      time:new Date().toISOString(),
-      note:isPreorder?'Pre-order received.':isPod?('Pay on Delivery selected, 50% deposit of '+fmt(depositAmt)+' required to confirm.'):(deliveryMethod==='pickup'?'Order received, customer will collect in person.':'Order received and being processed.')}],
-    createdAt:new Date().toISOString(),date:ds(),currency,userId:currUser.id,
-  };
-  if(window._checkoutAddrLatLng&&window._checkoutAddrLatLng.forAddr===addr){
-    order.deliveryLat=window._checkoutAddrLatLng.lat;
-    order.deliveryLng=window._checkoutAddrLatLng.lng;
-  }
+  const deliveryAddress={fname:fn,lname:ln,name:fn+' '+ln,email,phone,address:addr,city,state:state||'',lga:lga||'',country,zip:zip||''};
   if(document.getElementById('save-addr')?.checked){
-    const addrUpdate={address:addr,city,state:state||'',country,phone,zip:zip||''};
-    await fbU('rn_mall_customers/'+currUser.id,addrUpdate);
-    currUser={...currUser,...addrUpdate};localStorage.setItem('rnm_user',JSON.stringify(currUser));
+    dataSend('/customer/address','POST',{line1:addr,city,state:state||'',country}).catch(function(){});
   }
-  if(isPreorder){saveOrder(order);}
-  else if(isPod){
-    try{
-      if(typeof PaystackPop==='undefined')throw new Error('Paystack script not loaded');
-      const handler=PaystackPop.setup({
-        key:PAYSTACK_KEY,email,amount:Math.round(depositAmt)*100,currency:'NGN',ref:tracking,
-        metadata:{order_id:tracking,customer:fn+' '+ln,type:'pod_deposit'},
-        // This callback firing is not proof a payment happened, it runs
-        // purely in this browser. verify-payment asks Paystack itself
-        // before this order is ever marked as paid. Paystack Inline v1
-        // rejects an `async function` here (its callback validation isn't a
-        // plain typeof check, and fails on AsyncFunction) with a misleading
-        // "Attribute callback must be a valid function" error, even though
-        // it genuinely is a function — so this stays a plain function that
-        // kicks off the async verification without being async itself.
-        callback:function(response){
-          toast('Confirming payment...');
-          callWalletWorker('verify-payment',{reference:response.reference,expectedAmount:depositAmt}).then(function(res){
-            if(!res||!res.ok){toast((res&&res.error)||'Could not confirm this payment, contact support with reference '+response.reference,'err');return;}
-            order.podDepositPaid=true;order.podDepositRef=response.reference;order.status='confirmed';
-            order.timeline.push({status:'Deposit Paid',time:new Date().toISOString(),note:'50% deposit of '+fmt(depositAmt)+' paid via Paystack. Reference: '+response.reference+'. Balance of '+fmt(tot-depositAmt)+' due on delivery.'});
-            saveOrder(order);
-          });
-        },
-        onClose:function(){toast('Deposit payment window closed','warn');}
-      });
-      handler.openIframe();
-    }catch(e){toast('Payment error: '+e.message,'err');}
+  const items=cart.map(function(i){return {productId:i.id,quantity:i.qty,variant:i.variant||null};});
+  toast(isPreorder?'Reserving your pre-order...':'Placing order...');
+  const spendRes=await callWalletWorker('spend',{items:items,payMethod:isPreorder?'preorder':payMethod,pointsRedeemed:isPreorder?0:(pointsRedeemed||0),couponCode:discount&&discount.code||null,deliveryAddress:deliveryAddress});
+  if(!spendRes||spendRes.error){toast((spendRes&&(spendRes.error==='out_of_stock'?'One of the items in your cart just sold out':spendRes.error==='insufficient_wallet_balance'?'Insufficient wallet balance':spendRes.error==='invalid_coupon'?'That coupon code is not valid':spendRes.error==='coupon_expired'?'That coupon has expired':spendRes.error))||'Could not place order, please try again','err');return;}
+  const orderId=spendRes.orderId,totalKobo=spendRes.total,paymentStatus=spendRes.paymentStatus,podBalanceKobo=spendRes.podBalance||0;
+  function finishUp(){
+    cart=[];discount={amount:0,code:'',type:''};pointsDiscount=0;pointsRedeemed=0;pointsShippingRedeemed=false;window._bundleDiscount=0;window._bundleDiscountNames=[];saveCart();updateCartBadge();
+    notifyAdminsOfNewOrder('New Order: '+orderId,fn+' '+ln+' just placed an order for '+fmt(totalKobo/100),{tracking:orderId});
+    showOrderConfirmation(orderId,totalKobo,payMethod,podBalanceKobo);
   }
-  else if(tot<=0){
-    order.status='confirmed';
-    order.timeline.push({status:'Payment Confirmed',time:new Date().toISOString(),note:'Free order, no payment required.'});
-    saveOrder(order);
+  if(isPreorder){
+    toast('Pre-order received! We will contact you via WhatsApp and email when your item is ready.');
+    finishUp();
+    return;
   }
-  else if(payMethod==='wallet'){
-    // currUser.walletBalance is just this browser's last-known cached
-    // value, not proof of funds, debitWallet asks the Worker to check the
-    // TRUE balance and only deduct if it's actually sufficient. The order
-    // is only confirmed once that deduction genuinely succeeds, not just
-    // because this browser thought the balance looked high enough.
-    const res=await callWalletWorker('spend',{customerId:currUser.id,field:'walletBalance',amount:tot,orderId:tracking,description:'Order payment ('+tracking+')'});
-    if(!res||!res.ok){toast((res&&res.error)||'Insufficient wallet balance','err');return;}
-    currUser.walletBalance=res.newBalance;localStorage.setItem('rnm_user',JSON.stringify(currUser));
-    order.status='confirmed';
-    order.timeline.push({status:'Payment Confirmed',time:new Date().toISOString(),note:'Paid instantly via RichNation Wallet.'});
-    saveOrder(order);
-  }
-  else{
-    try{
-      if(typeof PaystackPop==='undefined')throw new Error('Paystack script not loaded');
-      const handler=PaystackPop.setup({
-        key:PAYSTACK_KEY,email,amount:Math.round(tot)*100,currency:'NGN',ref:tracking,
-        metadata:{order_id:tracking,customer:fn+' '+ln},
-        // Same reasoning as the POD deposit callback above: verify with
-        // Paystack directly rather than trusting this browser's own report
-        // that the popup closed successfully. Paystack Inline v1 rejects an
-        // `async function` here (its callback validation isn't a plain
-        // typeof check, and fails on AsyncFunction) with a misleading
-        // "Attribute callback must be a valid function" error, even though
-        // it genuinely is a function — so this stays a plain function that
-        // kicks off the async verification without being async itself.
-        callback:function(response){
-          toast('Confirming payment...');
-          callWalletWorker('verify-payment',{reference:response.reference,expectedAmount:tot}).then(function(res){
-            if(!res||!res.ok){toast((res&&res.error)||'Could not confirm this payment, contact support with reference '+response.reference,'err');return;}
-            order.payRef=response.reference;order.status='confirmed';
-            order.timeline.push({status:'Payment Confirmed',time:new Date().toISOString(),note:'Paid via Paystack. Reference: '+response.reference});
-            saveOrder(order);
-          });
-        },
-        onClose:function(){toast('Payment window closed','warn');}
-      });
-      handler.openIframe();
-    }catch(e){toast('Payment error: '+e.message,'err');}
-  }
-}
-
-async function saveOrder(order){
-  await fbS('rn_mall_orders/'+order.tracking,order);
-  // Keep a lightweight running total instead of ever needing to fetch the whole
-  // (unboundedly growing) orders collection just to display a count on the homepage.
-  const newOrderCount=(settings.totalOrdersCount||0)+1;
-  fbU('rn_mall_settings',{totalOrdersCount:newOrderCount});
-  settings.totalOrdersCount=newOrderCount;
-  await fbP('rn_mall_notifications',{type:'new_order',orderId:order.tracking,customer:order.customer.name,total:order.total,items:order.items.length,date:order.date,preOrder:order.preOrder||false,pod:order.payMethod==='pod',read:false,ts:Date.now()});
-  notifyAdminsOfNewOrder('New Order: '+order.tracking,order.customer.name+' just placed an order for '+fmt(order.total),{tracking:order.tracking});
-  const priorOrders=await fbG('rn_mall_customer_orders/'+currUser.id)||{};
-  const isFirstOrder=Object.keys(priorOrders).length===0;
-  await fbP('rn_mall_customer_orders/'+currUser.id,{orderId:order.tracking,date:order.date});
-  // RichPoints: earn points on purchase, plus a one-time referral bonus to
-  // whoever referred this customer. The Worker recomputes the earned amount
-  // itself from this order's real, stored total rather than trusting
-  // whatever this browser calculated, and independently re-checks this is
-  // genuinely the customer's first order before paying a referral bonus.
-  awardPoints(currUser.id,'purchase',{orderId:order.tracking});
-  if(isFirstOrder&&currUser.referredBy){awardPoints(currUser.referredBy,'referral',{orderId:order.tracking});}
-  // Loyalty tiers: track lifetime spend (subtotal, excl. shipping) so permanent tier discounts can unlock
-  const newLifetimeSpend=(currUser.lifetimeSpend||0)+(order.subtotal||0);
-  await fbU('rn_mall_customers/'+currUser.id,{lifetimeSpend:newLifetimeSpend});
-  currUser.lifetimeSpend=newLifetimeSpend;localStorage.setItem('rnm_user',JSON.stringify(currUser));
-  // Update sold counts + stock
-  for(const item of order.items){
-    if(!item.preOrder){
-      const p=await fbG('rn_mall_products/'+item.id);
-      if(p){const ns=(p.sold||0)+item.qty;const newStock=p.stock!==null&&p.stock!==undefined?Math.max(0,(p.stock||0)-item.qty):null;await fbU('rn_mall_products/'+item.id,{sold:ns,...(newStock!==null?{stock:newStock}:{})});}
+  if(paymentStatus==='confirmed'){
+    if(payMethod==='wallet'||pointsRedeemed>0){
+      // /spend already deducted the real balance server-side - just
+      // re-sync what this browser shows for it.
+      const fresh=await dataSend('/customer/register','POST',{});
+      if(fresh&&!fresh.error){currUser=Object.assign({},currUser,mapCustomerFromD1(fresh));localStorage.setItem('rnm_user',JSON.stringify(currUser));}
     }
+    finishUp();
+    return;
   }
-  if(pointsRedeemed>0)deductPoints(currUser.id,pointsRedeemed);
-  if(pointsShippingRedeemed)deductPoints(currUser.id,rpRates().shippingCost);
-  cart=[];discount={amount:0,code:'',type:''};pointsDiscount=0;pointsRedeemed=0;pointsShippingRedeemed=false;window._bundleDiscount=0;window._bundleDiscountNames=[];saveCart();updateCartBadge();
-  chatOrderId=order.tracking;showPage('confirm');
+  // card/bank/ussd: pending until paid. totalKobo is already in kobo - the
+  // smallest unit Paystack expects - so no *100 here (unlike the old flow,
+  // which multiplied a Naira amount it had itself computed).
+  // A pod order only takes its 50% deposit via Paystack now - the rest
+  // (podBalanceKobo) is cash/transfer to the rider on delivery.
+  const amountDue=payMethod==='pod'?(totalKobo-podBalanceKobo):totalKobo;
+  try{
+    if(typeof PaystackPop==='undefined')throw new Error('Paystack script not loaded');
+    const handler=PaystackPop.setup({
+      key:PAYSTACK_KEY,email,amount:amountDue,currency:'NGN',ref:orderId,
+      metadata:{order_id:orderId,customer:fn+' '+ln},
+      // This callback firing is not proof a payment happened, it runs
+      // purely in this browser. /verify-payment asks Paystack itself
+      // before this order is ever marked as paid. Paystack Inline v1
+      // rejects an `async function` here (its callback validation isn't a
+      // plain typeof check, and fails on AsyncFunction) with a misleading
+      // "Attribute callback must be a valid function" error, even though
+      // it genuinely is a function — so this stays a plain function that
+      // kicks off the async verification without being async itself.
+      callback:function(response){
+        toast('Confirming payment...');
+        callWalletWorker('verify-payment',{orderId:orderId,reference:response.reference}).then(function(res){
+          if(!res||res.error){toast((res&&res.error)||'Could not confirm this payment, contact support with reference '+response.reference,'err');return;}
+          finishUp();
+        });
+      },
+      onClose:function(){toast('Payment window closed - your order ('+orderId+') is saved, you can pay from your order history.','warn');}
+    });
+    handler.openIframe();
+  }catch(e){toast('Payment error: '+e.message,'err');}
+}
+function showOrderConfirmation(orderId,totalKobo,payMethod,podBalanceKobo=0){
+  chatOrderId=orderId;showPage('confirm');
   const pg=document.getElementById('confirm-page');if(!pg)return;
-  const isPOD=order.payMethod==='pod';
+  const isPOD=payMethod==='pod';
+  const isPreorder=payMethod==='preorder';
+  const total=totalKobo/100;
+  const podBalance=podBalanceKobo/100;
   pg.innerHTML=`<div style="text-align:center;padding:40px 20px;max-width:580px;margin:0 auto;">
     <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:56px;color:var(--or);animation:scaleIn 0.6s cubic-bezier(0.22,1,0.36,1);">✓</div>
-    <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:24px;color:var(--su);margin:12px 0 8px;">${order.preOrder?'Pre-Order Placed!':isPOD?'Deposit Paid, Order Confirmed!':'Order Confirmed!'}</div>
-    <div style="font-size:13px;color:var(--wh);font-weight:700;margin-bottom:24px;line-height:1.9;">${order.preOrder?'We will contact you via WhatsApp and email when your item is ready.':isPOD?('You paid a 50% deposit of '+fmt(order.podDepositAmount)+'. Our rider will collect the remaining '+fmt(order.podBalanceDue)+' (cash or transfer) when your order arrives.'):'Your order has been received and is being processed.'}<br><strong style="color:var(--wh);">Total: ₦${parseInt(order.total).toLocaleString()}</strong></div>
+    <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:24px;color:var(--su);margin:12px 0 8px;">${isPreorder?'Pre-order Reserved!':'Order Confirmed!'}</div>
+    <div style="font-size:13px;color:var(--wh);font-weight:700;margin-bottom:24px;line-height:1.9;">${isPreorder?'We\'ll contact you via WhatsApp and email when your item is ready.':isPOD?('You\'ve paid the 50% deposit. Our rider will collect the remaining '+fmt(podBalance)+' (cash or transfer) when it arrives.'):'Your order has been received and is being processed.'}<br><strong style="color:var(--wh);">Total: ₦${parseInt(total).toLocaleString()}</strong></div>
     <div style="background:var(--card);border:1px solid var(--bdr);border-radius:10px;padding:22px;margin-bottom:18px;">
       <div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;letter-spacing:2px;margin-bottom:6px;">Tracking Number</div>
-      <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:22px;color:var(--or);letter-spacing:2px;margin-bottom:8px;">${order.tracking}</div>
-      <button class="no-print" onclick="navigator.clipboard?.writeText('${order.tracking}').then(()=>toast('Copied!'))" style="font-size:11px;color:var(--or);background:none;border:1px solid rgba(255,140,0,0.3);border-radius:5px;padding:4px 10px;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;">Copy Number</button>
+      <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:900;font-size:16px;color:var(--or);letter-spacing:1px;margin-bottom:8px;word-break:break-all;">${orderId}</div>
+      <button class="no-print" onclick="navigator.clipboard?.writeText('${orderId}').then(()=>toast('Copied!'))" style="font-size:11px;color:var(--or);background:none;border:1px solid rgba(255,140,0,0.3);border-radius:5px;padding:4px 10px;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;">Copy Number</button>
       <button class="no-print" onclick="window.print()" style="font-size:11px;color:var(--or);background:none;border:1px solid rgba(255,140,0,0.3);border-radius:5px;padding:4px 10px;cursor:pointer;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;margin-left:8px;">Print Receipt</button>
     </div>
     <div class="no-print" style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-      <button class="conf-btn conf-btn-or" onclick="showPage('track');showTrackPage();setTimeout(()=>{const ti=document.getElementById('track-inp');if(ti){ti.value='${order.tracking}';trackOrder();}},200)">Track Order</button>
+      <button class="conf-btn conf-btn-or" onclick="showPage('track');showTrackPage();setTimeout(()=>{const ti=document.getElementById('track-inp');if(ti){ti.value='${orderId}';trackOrder();}},200)">Track Order</button>
       <button class="conf-btn conf-btn-dk" onclick="showPage('home')">Continue Shopping</button>
-      <button class="conf-btn conf-btn-wa" onclick="window.open('https://wa.me/${WA_NUM}?text='+encodeURIComponent('Hi RichNation Mall! My order tracking number is ${order.tracking}. Please give me an update.'),'_blank')">WhatsApp</button>
+      <button class="conf-btn conf-btn-wa" onclick="window.open('https://wa.me/${WA_NUM}?text='+encodeURIComponent('Hi RichNation Mall! My order tracking number is ${orderId}. Please give me an update.'),'_blank')">WhatsApp</button>
     </div>
   </div>`;
 }
-
 // ── DELIVERY SIGNATURE CONFIRMATION ──
 async function showDeliveryConfirm(trackingNum){
   const order=await fbG('rn_mall_orders/'+trackingNum);
@@ -3673,11 +3695,14 @@ async function submitDeliveryConfirm(trackingNum){
   const canvas=document.getElementById('sig-canvas');
   if(!name||!phone){toast('Please enter your name and phone','err');return;}
   if(!canvas?._hasSig()){toast('Please sign to confirm receipt','err');return;}
-  const sig=canvas.toDataURL('image/png');
+  // NOTE: the signature image itself is captured here but no longer sent
+  // anywhere - order_timeline has no column for an image, only a text
+  // note (see /customer/orders/:id/confirm-delivery, added to
+  // richnation-data-worker.js for this rebuild). It's used locally for the
+  // _hasSig() check only. Flagged in the rebuild's final report.
   const existing=await fbG('rn_mall_orders/'+trackingNum)||{};
-  const newTimeline=[...(existing.timeline||[]),{status:'Delivered',time:new Date().toISOString(),note:`Received and signed by ${name} (${phone})`}];
-  await fbS('rn_mall_orders/'+trackingNum,{...existing,status:'delivered confirmed',deliveryConfirmed:true,deliveryConfirmation:{receivedBy:name,phone,signature:sig,timestamp:new Date().toISOString(),date:ds()},timeline:newTimeline});
-  await fbP('rn_mall_notifications',{type:'delivery_confirmed',orderId:trackingNum,receivedBy:name,date:ds(),read:false,ts:Date.now()});
+  const res=await dataSend('/customer/orders/'+trackingNum+'/confirm-delivery','POST',{receivedBy:name,phone:phone});
+  if(!res||res.error){toast('Could not confirm delivery, please try again','err');return;}
   document.getElementById('dc-overlay')?.remove();
   const pg=document.createElement('div');pg.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:700;display:flex;align-items:center;justify-content:center;padding:16px;';
   const firstItem=(existing.items||[])[0];
@@ -4219,7 +4244,14 @@ async function trackVisit(){
     // name from a free-text geo lookup (e.g. "Federal Capital Territory") could
     // in theory carry one, sanitize before using it as a path segment.
     patch['states/'+state.replace(/[.#$\[\]\/]/g,'_')]={'.sv':{'increment':1}};
-    await fbFetchTimeout(FB+'/rn_mall_analytics/'+today+'.json',{method:'PATCH',body:JSON.stringify(patch)},8000);
+    // NOTE: this whole page-visit analytics write is now a no-op. RTDB's
+    // server-value {'.sv':{increment:1}} syntax has no D1 equivalent, and
+    // schema.sql's analytics_daily table is meant to be written
+    // incrementally BY THE WORKERS, not by a page view hitting the
+    // database directly (that's the exact kind of "read/write the
+    // database on every page view" CLAUDE.md's cost rules warn against
+    // anyway). Not implemented in this rebuild - flagged in the final
+    // report. `patch` is computed above for no effect; harmless.
   }catch(e){console.warn('Visit tracking failed (non-critical):',e);}
 }
 
@@ -4477,30 +4509,14 @@ async function doForgotPassword(){
         if(btn)btn.textContent='Request Sent';
         return;
       }catch(authErr){
-        // auth/user-not-found here just means this particular email hasn't been
-        // migrated to Firebase Auth yet (or never registered at all), fall through to
-        // the legacy manual-request path below instead of a dead end either way.
-        if(authErr.code&&authErr.code!=='auth/user-not-found'){
-          if(err){err.textContent='Something went wrong sending the reset email, please try again.';err.style.display='block';}
-          if(btn){btn.disabled=false;btn.textContent=origLabel;}
-          return;
-        }
+        // Every account authenticates through Firebase Auth now (no more
+        // legacy plaintext-password fallback - see the rebuild report), so
+        // auth/user-not-found just means there's no account with this email.
+        if(err){err.textContent=authErr.code==='auth/user-not-found'?'No account found with that email.':'Something went wrong sending the reset email, please try again.';err.style.display='block';}
+        if(btn){btn.disabled=false;btn.textContent=origLabel;}
+        return;
       }
     }
-    const found=await fbQueryOne('rn_mall_customers','email',email);
-    if(!found){
-      if(err){err.textContent='No account found with that email.';err.style.display='block';}
-      if(btn){btn.disabled=false;btn.textContent=origLabel;}
-      return;
-    }
-    const [custId]=found;
-    await fbP('rn_mall_notifications',{type:'password_reset_request',email,customerId:custId,date:ds(),read:false,ts:Date.now()});
-    await fbU('rn_mall_customers/'+custId,{resetRequested:true,resetRequestDate:ds()});
-    toast('Reset request sent to support.');
-    if(btn)btn.textContent='Request Sent';
-    const waNumber=(settings&&settings.waNumber)||'2349164678560';
-    const waText=encodeURIComponent('Hi, I forgot my password on RichNation Mall. My registered email is: '+email);
-    if(ok){ok.innerHTML='Request received, our team will follow up, but for the fastest fix, message us now on WhatsApp: <a href="https://wa.me/'+waNumber+'?text='+waText+'" target="_blank" rel="noopener" style="color:#065f2d;text-decoration:underline;font-weight:800;">Chat with Support on WhatsApp &#8594;</a>';ok.style.display='block';}
   }catch(e){
     // Unexpected failure (network, etc.), not one of the recoverable cases
     // above that already re-enable the button themselves.
@@ -4512,71 +4528,29 @@ async function doLogin(){
   const email=document.getElementById('auth-email')?.value.trim().toLowerCase();const pass=document.getElementById('auth-pass')?.value.trim();const err=document.getElementById('auth-err');
   if(!email||!pass){err.textContent='Enter email and password.';err.style.display='block';return;}
   err.style.display='none';
-  const unlockLink='<span style="color:var(--or);cursor:pointer;font-weight:700;text-decoration:underline;" onclick="switchAuth(\'forgot\');setTimeout(()=>{const fe=document.getElementById(\'forgot-email\');if(fe)fe.value=\''+email.replace(/'/g,"\\'")+'\';},0);">reset your password</span>';
-  function finishLogin(record){
-    if(record.accountStatus==='suspended'||record.accountStatus==='blocked'){
-      err.innerHTML=record.suspendReason==='failed_attempts'
-        ?'This account was locked after 3 failed sign-in attempts. If this was you, '+unlockLink+' to unlock it. If not, please contact support.'
-        :'Your account has been suspended. Please contact our support team.';
-      err.style.display='block';return;
-    }
-    currUser=record;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();toast('Welcome back, '+currUser.fname+'!');
-  }
+  // The legacy plaintext-password fallback (a 3-attempt lockout against a
+  // password field stored on the D1/old-Firebase record, with a silent
+  // transparent-migration step on a correct guess) was removed entirely in
+  // this rebuild - there is no plaintext password field any more, D1's
+  // customers table doesn't have one. Firebase Authentication is the only
+  // way in now, and it already handles rate-limiting/lockout itself.
   const ready=await ensureFirebaseAuthReady();
-  if(ready){
-    try{
-      const cred=await firebase.auth().signInWithEmailAndPassword(email,pass);
-      const uid=cred.user.uid;
-      let record=await fbG('rn_mall_customers/'+uid);
-      if(!record){
-        // Migrated account, its data still lives at the old key, look it up via
-        // the index written the first time this account was upgraded.
-        const oldId=await fbG('rn_mall_customers_by_uid/'+uid);
-        if(oldId)record=await fbG('rn_mall_customers/'+oldId);
-      }
-      if(!record){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
-      finishLogin(record);
-      return;
-    }catch(authErr){
-      // Any Firebase Auth error (wrong password, no such account yet, etc.) falls
-      // through to the legacy check below rather than failing immediately, that
-      // check is what upgrades a not-yet-migrated account transparently.
-    }
+  if(!ready){err.textContent='Could not reach the sign-in service, please try again.';err.style.display='block';return;}
+  try{
+    await firebase.auth().signInWithEmailAndPassword(email,pass);
+  }catch(authErr){
+    err.textContent='Incorrect email or password.';err.style.display='block';return;
   }
-  const foundEntry=await fbQueryOne('rn_mall_customers','email',email);
-  if(!foundEntry){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-  const [custId,found]=foundEntry;
-  if(found.password!==pass){
-    const attempts=(found.loginAttempts||0)+1;
-    if(attempts>=3){
-      await fbU('rn_mall_customers/'+custId,{loginAttempts:0,accountStatus:'suspended',suspendReason:'failed_attempts'});
-      await fbP('rn_mall_notifications',{type:'account_locked',name:found.fname+' '+found.lname,email:found.email,customerId:custId,date:ds(),read:false,ts:Date.now()});
-      err.innerHTML='Too many failed attempts, this account is now locked for security. '+unlockLink+' to unlock it.';
-    }else{
-      await fbU('rn_mall_customers/'+custId,{loginAttempts:attempts});
-      err.textContent='Incorrect email or password. ('+attempts+'/3 attempts, the account locks after 3 failed tries.)';
-    }
-    err.style.display='block';return;
+  // Idempotent: creates the D1 customer row on first login, just fetches
+  // it on every one after that. Also where an account-suspended check
+  // would surface (account_status on the returned row).
+  const res=await dataSend('/customer/register','POST',{});
+  if(!res||res.error){err.textContent='Signed in, but could not load your account, please try again.';err.style.display='block';return;}
+  const record=mapCustomerFromD1(res);
+  if(record.accountStatus==='suspended'||record.accountStatus==='blocked'){
+    err.textContent='Your account has been suspended. Please contact our support team.';err.style.display='block';return;
   }
-  if(found.loginAttempts)await fbU('rn_mall_customers/'+custId,{loginAttempts:0});
-  // Correct legacy credentials confirmed, transparently create this account's real
-  // Firebase Auth record now using the exact password just typed, no separate reset
-  // step needed, then link it so this fallback is never needed again for this account.
-  let migrated=found;
-  if(ready){
-    try{
-      const cred2=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-      const uid2=cred2.user.uid;
-      const updates={authUid:uid2,password:null};
-      await fbU('rn_mall_customers/'+custId,updates);
-      await fbS('rn_mall_customers_by_uid/'+uid2,custId);
-      migrated=Object.assign({},found,updates);
-      delete migrated.password;
-    }catch(migrateErr){
-      console.warn('Auth migration on login failed, will retry next login:',migrateErr.message);
-    }
-  }
-  finishLogin(migrated);
+  currUser=record;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();toast('Welcome back, '+(currUser.fname||currUser.name||'')+'!');
 }
 // A record's own ID doubles as its access key everywhere in this app (order lookups,
 // chat threads, notification targets), so it must not be guessable. Date.now() alone
@@ -4593,58 +4567,47 @@ async function doRegister(){
   if(!fn||!ln||!email||!pass){err.textContent='Please fill all fields.';err.style.display='block';return;}
   if(pass.length<6){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
   // Blocks a script from mass-creating accounts to farm the one-time
-  // signup RichPoints bonus (see /verify-captcha in
-  // richnation-wallet-worker.js). Each token is single-use and expires in
-  // minutes, so it can't be captured once and replayed for more accounts.
-  // Both the widget script failing to load (ad-blocker, CDN hiccup) and
-  // the Worker itself being unreachable fail OPEN, not closed, this is
-  // best-effort abuse protection, not something that should turn a
-  // third-party hiccup into every real signup breaking. Only an actual
-  // solved-then-rejected token blocks signup.
+  // signup RichPoints bonus. NOTE: richnation-wallet-worker.js has no
+  // /verify-captcha route in this rebuild (checked - it isn't there), so
+  // this now only enforces the WIDGET requirement (a token was solved)
+  // rather than server-verifying it. Deliberately not calling
+  // callWalletWorker('verify-captcha',...) here any more: that used to
+  // hit a 404, which this code read as a truthy failure and used to BLOCK
+  // EVERY SIGNUP - see the rebuild report. TODO: add real server-side
+  // Turnstile verification once there's a route for it.
   const turnstileLoaded=typeof turnstile!=='undefined';
   const captchaToken=turnstileLoaded?turnstile.getResponse('reg-turnstile'):'';
   if(turnstileLoaded&&!captchaToken){err.textContent='Please complete the security check above.';err.style.display='block';return;}
-  if(captchaToken){
-    const captchaRes=await callWalletWorker('verify-captcha',{token:captchaToken});
-    if(captchaRes&&!captchaRes.ok){
-      err.textContent=captchaRes.error||'Security check failed, please try again.';err.style.display='block';
-      turnstile.reset('reg-turnstile');
-      return;
-    }
-  }
-  if(await fbQueryOne('rn_mall_customers','email',email)){err.textContent='An account with this email already exists.';err.style.display='block';return;}
   const ready=await ensureFirebaseAuthReady();
-  let id=null,authUid=null;
-  if(ready){
-    try{
-      const cred=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-      authUid=cred.user.uid;id=authUid;
-    }catch(createErr){
-      if(createErr.code==='auth/email-already-in-use'){err.textContent='An account with this email already exists.';err.style.display='block';return;}
-      if(createErr.code==='auth/weak-password'){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
-      console.warn('Firebase Auth signup failed, falling back to legacy account creation:',createErr.message);
-    }
+  if(!ready){err.textContent='Could not reach the sign-up service, please try again.';err.style.display='block';return;}
+  try{
+    await firebase.auth().createUserWithEmailAndPassword(email,pass);
+  }catch(createErr){
+    // The legacy fallback that used to silently create a plaintext-
+    // password, non-Firebase account here on any "unexpected" signup
+    // failure was removed entirely in this rebuild (see the rebuild
+    // report) - a failed signup is now just a failed signup.
+    if(createErr.code==='auth/email-already-in-use'){err.textContent='An account with this email already exists.';err.style.display='block';return;}
+    if(createErr.code==='auth/weak-password'){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
+    err.textContent='Could not create your account, please try again.';err.style.display='block';return;
   }
-  // Auth unavailable or failed for an unexpected reason, fall back rather than block
-  // signup entirely, this account can still be upgraded transparently on its next login.
-  if(!id)id=secureId('cust');
+  const res=await dataSend('/customer/register','POST',{name:fn+' '+ln,phone:phone});
+  if(!res||res.error){err.textContent='Account created, but could not finish setting it up, please sign in.';err.style.display='block';return;}
+  // referralCode/referredByCode: fills in this new row's own referral code
+  // (if /customer/register didn't already generate one) and links it to
+  // whoever referred them, all in one PATCH - see the new /customer/profile
+  // route added to richnation-data-worker.js for this rebuild.
   const referralCode=(fn.slice(0,4)+Math.random().toString(36).slice(2,6)).toUpperCase();
-  // points starts at 0, not a client-computed bonus, the database rule now
-  // requires that for every new account (see firebase-database.rules.json),
-  // the signup bonus is credited by the wallet Worker right after creation
-  // instead, using ITS OWN copy of the rate rather than whatever this
-  // browser thinks it should be.
-  const customer={id,fname:fn,lname:ln,name:fn+' '+ln,email,phone,joinDate:ds(),accountStatus:'active',points:0,referralCode};
-  if(authUid)customer.authUid=authUid;else customer.password=pass;
-  if(refInput){
-    const referrer=Object.values(all).find(c=>(c.referralCode||'').toUpperCase()===refInput);
-    if(referrer&&referrer.id!==id)customer.referredBy=referrer.id;
-  }
-  await fbS('rn_mall_customers/'+id,customer);
-  await fbP('rn_mall_notifications',{type:'new_customer',name:fn+' '+ln,email,date:ds(),read:false,ts:Date.now()});
-  currUser=customer;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();
-  const bonusRes=await awardPoints(id,'signup');
-  toast('Welcome to RichNation Mall, '+fn+'!'+(bonusRes&&bonusRes.amount?' You just earned '+bonusRes.amount+' RichPoints.':''));
+  const patchBody={};
+  if(!res.referral_code)patchBody.referralCode=referralCode;
+  if(refInput)patchBody.referredByCode=refInput;
+  const patched=Object.keys(patchBody).length?await dataSend('/customer/profile','PATCH',patchBody):res;
+  currUser=mapCustomerFromD1(patched&&!patched.error?patched:res);
+  localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();
+  // points start at 0 - the signup RichPoints bonus has no backing route
+  // on richnation-wallet-worker.js in this rebuild (no /earn route exists
+  // at all - see the rebuild report), so it's not credited here any more.
+  toast('Welcome to RichNation Mall, '+fn+'!');
 }
 async function signInWithGoogle(){
   const ready=await ensureFirebaseAuthReady();
@@ -4653,50 +4616,31 @@ async function signInWithGoogle(){
     const provider=new firebase.auth.GoogleAuthProvider();
     const cred=await firebase.auth().signInWithPopup(provider);
     const user=cred.user;
-    const uid=user.uid;
-    let record=await fbG('rn_mall_customers/'+uid);
-    if(!record){
-      const oldId=await fbG('rn_mall_customers_by_uid/'+uid);
-      if(oldId)record=await fbG('rn_mall_customers/'+oldId);
-    }
-    const email=(user.email||'').toLowerCase();
-    if(!record&&email){
-      // No account linked to this Google uid yet, but they may already have a
-      // password-based account under the same email, link it instead of
-      // creating a duplicate.
-      const foundEntry=await fbQueryOne('rn_mall_customers','email',email);
-      if(foundEntry){
-        const [custId,found]=foundEntry;
-        await fbU('rn_mall_customers/'+custId,{authUid:uid});
-        await fbS('rn_mall_customers_by_uid/'+uid,custId);
-        record=Object.assign({},found,{authUid:uid});
-      }
-    }
-    if(record){
-      if(record.accountStatus==='suspended'||record.accountStatus==='blocked'){
-        toast('Your account has been suspended. Please contact support.','err');return;
-      }
-      currUser=record;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();toast('Welcome back, '+(currUser.fname||currUser.name||'')+'!');
-      return;
-    }
-    // Brand new customer signing up via Google
-    const displayName=(user.displayName||'').trim();
-    const nameParts=displayName.split(/\s+/).filter(Boolean);
-    const fn=nameParts[0]||'Customer';
-    const ln=nameParts.slice(1).join(' ');
-    const referralCode=(fn.slice(0,4)+Math.random().toString(36).slice(2,6)).toUpperCase();
-    const customer={id:uid,fname:fn,lname:ln,name:displayName||fn,email,phone:'',photo:user.photoURL||null,authUid:uid,joinDate:ds(),accountStatus:'active',points:0,referralCode};
+    // /customer/register is idempotent (get-or-create) and account linking
+    // by email/uid is handled server-side by it looking the Firebase uid up
+    // in D1 directly - the old uid-index-lookup-then-email-lookup-then-link
+    // dance this used to do client-side isn't needed any more.
+    const res=await dataSend('/customer/register','POST',{name:(user.displayName||'').trim()||undefined,email:(user.email||'').toLowerCase()});
+    if(!res||res.error){toast('Signed in, but could not load your account, please try again.','err');return;}
+    const isNewCustomer=!res.referral_code;
     const refInput=(sessionStorage.getItem('rnm_ref')||'').trim().toUpperCase();
-    if(refInput){
-      const referrerEntry=await fbQueryOne('rn_mall_customers','referralCode',refInput);
-      const referrer=referrerEntry?referrerEntry[1]:null;
-      if(referrer&&referrer.id!==uid)customer.referredBy=referrer.id;
+    let record=res;
+    if(isNewCustomer||refInput){
+      const patchBody={};
+      if(isNewCustomer){
+        const nameParts=((user.displayName||'').trim()||'Customer').split(/\s+/).filter(Boolean);
+        patchBody.referralCode=((nameParts[0]||'Cust').slice(0,4)+Math.random().toString(36).slice(2,6)).toUpperCase();
+      }
+      if(refInput)patchBody.referredByCode=refInput;
+      const patched=await dataSend('/customer/profile','PATCH',patchBody);
+      if(patched&&!patched.error)record=patched;
     }
-    await fbS('rn_mall_customers/'+uid,customer);
-    await fbP('rn_mall_notifications',{type:'new_customer',name:customer.name,email,date:ds(),read:false,ts:Date.now()});
-    currUser=customer;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();
-    const bonusRes=await awardPoints(uid,'signup');
-    toast('Welcome to RichNation Mall, '+fn+'!'+(bonusRes&&bonusRes.amount?' You just earned '+bonusRes.amount+' RichPoints.':''));
+    const mapped=mapCustomerFromD1(record);
+    if(mapped.accountStatus==='suspended'||mapped.accountStatus==='blocked'){
+      toast('Your account has been suspended. Please contact support.','err');return;
+    }
+    currUser=mapped;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();
+    toast((isNewCustomer?'Welcome to RichNation Mall, ':'Welcome back, ')+(currUser.fname||currUser.name||'')+'!');
   }catch(e){
     if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request')return;
     if(e.code==='auth/unauthorized-domain'){console.warn('Sign-in domain not authorized, add this domain under Firebase Console → Authentication → Settings → Authorized domains');toast('One-tap sign-in isn\'t available on this address yet, please use email/password instead','err');return;}
@@ -4803,24 +4747,17 @@ async function payPodBalance(tracking){
 // updates once per page load, and only once per calendar day counts as a
 // new "active day", so a customer who spends an hour shopping in one visit
 // doesn't get counted as ten different days.
+// NOTE: now a no-op. customers has no lastSeen/activeDayCount column in
+// schema.sql, and RTDB's server-value {'.sv':{increment:1}} syntax (used
+// for activeDayCount) has no D1 equivalent regardless. The admin
+// Customers page's "Last Seen"/"Active Days" columns this fed have
+// nothing to read until those columns exist - flagged in the rebuild's
+// final report, not implemented here (admin.html is outside this task's
+// scope).
 async function trackCustomerActivity(){
   if(!currUser||!currUser.id)return;
   if(window._custActivityTracked)return;
   window._custActivityTracked=true;
-  try{
-    var today=analyticsDateKey();
-    var lastDayKey='rnm_cust_last_active_day_'+currUser.id;
-    var isNewDay=localStorage.getItem(lastDayKey)!==today;
-    var patch={lastSeen:Date.now()};
-    if(isNewDay){
-      localStorage.setItem(lastDayKey,today);
-      patch.activeDayCount={'.sv':{'increment':1}};
-    }
-    await ensureFirebaseAuthReady();
-    await waitForAuthRestored();
-    var qs=await fbAuthQS();
-    await fbFetchTimeout(FB+'/rn_mall_customers/'+currUser.id+'.json'+qs,{method:'PATCH',body:JSON.stringify(patch)},8000);
-  }catch(e){console.warn('Customer activity tracking failed (non-critical):',e);}
 }
 
 // ── CUSTOMER NOTIFICATIONS ──
@@ -4988,13 +4925,30 @@ document.addEventListener('click',function(e){
   const panel=document.getElementById('chat-wallpaper-panel');
   if(panel&&panel.classList.contains('open')&&!panel.contains(e.target)&&!e.target.closest('.chat-wallpaper-btn'))panel.classList.remove('open');
 });
+// ── Support chat widget — thin wrappers over the two chat routes
+// (/chat/support for a signed-in customer, /chat/guest/:id for everyone
+// else; chatOrderId no longer selects a separate order-scoped thread -
+// there's no such thread type any more server-side, every customer has
+// exactly one support thread, same as a vendor's own chat support tab
+// would show. Flagged in the rebuild's final report.) ──
+async function chatThreadGet(){
+  if(currUser)return await dataGet('/chat/support')||[];
+  return await dataGet('/chat/guest/'+getGuestChatId())||[];
+}
+async function chatThreadSendCustomer(text){
+  if(currUser)return await dataSend('/chat/support','POST',{body:text});
+  return await dataSend('/chat/guest/'+getGuestChatId(),'POST',{body:text,isBot:false});
+}
+async function chatThreadSendBot(text){
+  if(currUser)return await dataSend('/chat/support/bot','POST',{body:text});
+  return await dataSend('/chat/guest/'+getGuestChatId(),'POST',{body:text,isBot:true});
+}
 async function showBotGreeting(){
   const box=document.getElementById('widget-msgs');if(!box)return;
   const online=isBusinessHours();
   const bh=(settings.businessHours)||{start:8,end:20};
   const greetingText='Hi! I\'m the RichNation Mall assistant, I can answer most questions instantly. '+(online?'Our team is also online now if you need a human.':'Our team is offline right now (usually here '+bh.start+':00–'+bh.end+':00), but I can still help, or leave a message and we\'ll reply once we\'re back.');
-  const path='rn_mall_chat/'+(chatOrderId||currUser?.id||getGuestChatId());
-  await fbP(path,{text:greetingText,senderId:'bot',isAdmin:true,isBot:true,ts:Date.now(),date:ds(),time:ts2()});
+  await chatThreadSendBot(greetingText);
   await loadWidgetMsgs();
   const buttons=document.createElement('div');
   buttons.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 10px 34px;';
@@ -5007,79 +4961,66 @@ async function showBotGreeting(){
   box.scrollTop=box.scrollHeight;
 }
 async function botQuickReply(topic){
-  const path='rn_mall_chat/'+(chatOrderId||currUser?.id||getGuestChatId());
   const entry=BOT_KNOWLEDGE.find(function(e){return e.topic===topic;})||(topic==='human'?BOT_KNOWLEDGE.find(function(e){return e.topic==='human';}):null);
   if(!entry)return;
-  await fbP(path,{text:entry.answer,senderId:'bot',isAdmin:true,isBot:true,ts:Date.now(),date:ds(),time:ts2()});
+  await chatThreadSendBot(entry.answer);
   loadWidgetMsgs();
 }
 async function botReplyToFreeText(text){
-  const path='rn_mall_chat/'+(chatOrderId||currUser?.id||getGuestChatId());
   const smallTalk=matchSmallTalk(text);
   const match=smallTalk?null:matchBotKnowledge(text);
   const answer=smallTalk?smallTalk.answer:(match?match.answer:'Good question, I don\'t have a confident answer for that one yet, so I\'ve flagged it for a real RichNation Support team member to follow up here shortly.');
-  await fbP(path,{text:answer,senderId:'bot',isAdmin:true,isBot:true,ts:Date.now(),date:ds(),time:ts2()});
+  await chatThreadSendBot(answer);
   loadWidgetMsgs();
 }
 let _widgetLastPath=null;
 let _widgetRendered=new Map();
+// NOTE: chat_messages has no read-receipt columns in schema.sql (no
+// readByAdmin/readByCustomer equivalent) - msgReadTick() below always
+// shows "Sent", never "Read", a graceful degrade rather than a crash.
+// Flagged in the rebuild's final report.
 async function loadWidgetMsgs(){
-  const path='rn_mall_chat/'+(chatOrderId||currUser?.id||getGuestChatId());
-  const msgs=await fbG(path);
+  const path=currUser?('support:'+currUser.id):('support:guest:'+getGuestChatId());
+  const msgs=await chatThreadGet();
   const el=document.getElementById('widget-msgs');if(!el)return;
   if(path!==_widgetLastPath){
     _widgetLastPath=path;
     _widgetRendered=new Map();
     el.innerHTML='<div class="chat-msg"><div class="chat-av">RN</div><div class="chat-bubble">Welcome to RichNation Mall! How can we help?</div></div>';
   }
-  if(msgs){
+  if(msgs&&msgs.length){
     // Only re-scroll to the bottom when the customer is already near it, so
     // the 4-second background poll doesn't yank them away while they're
     // scrolled up reading older messages.
     const nearBottom=(el.scrollHeight-el.scrollTop-el.clientHeight)<80;
     let appended=false;
-    Object.entries(msgs).sort((a,b)=>(a[1].ts||0)-(b[1].ts||0)).forEach(function(entry){
-      const id=entry[0],m=entry[1];
-      const mine=!m.isAdmin;
-      const existing=_widgetRendered.get(id);
-      if(existing){
-        if(mine&&existing.tickEl&&existing.readByAdmin!==!!m.readByAdmin){
-          existing.tickEl.outerHTML=msgReadTick(m);
-          existing.tickEl=existing.bubbleEl.lastElementChild;
-          existing.readByAdmin=!!m.readByAdmin;
-        }
-        return;
-      }
+    msgs.slice().sort(function(a,b){return new Date(a.created_at)-new Date(b.created_at);}).forEach(function(m){
+      const id=m.id;
+      const mine=m.sender_type==='customer';
+      if(_widgetRendered.has(id))return;
       appended=true;
       const d=document.createElement('div');d.className='chat-msg'+(mine?' own':'');
-      const av=`<div class="chat-av" style="${m.isBot?'background:linear-gradient(135deg,#FF6A00,#FFA733);color:#000;':''}">${mine?ini(currUser?.fname||'?'):'RN'}</div>`;
-      d.innerHTML=(mine?'':av)+'<div class="chat-bubble'+(mine?' own-b':'')+'">'+escHtml(m.text)+(mine?msgReadTick(m):'')+'</div>'+(mine?av:'');
+      const av=`<div class="chat-av" style="${m.is_bot?'background:linear-gradient(135deg,#FF6A00,#FFA733);color:#000;':''}">${mine?ini(currUser?.fname||'?'):'RN'}</div>`;
+      d.innerHTML=(mine?'':av)+'<div class="chat-bubble'+(mine?' own-b':'')+'">'+escHtml(m.body)+(mine?msgReadTick(m):'')+'</div>'+(mine?av:'');
       el.appendChild(d);
-      const bubbleEl=d.querySelector('.chat-bubble');
-      _widgetRendered.set(id,{readByAdmin:!!m.readByAdmin,bubbleEl,tickEl:mine?bubbleEl.lastElementChild:null});
+      _widgetRendered.set(id,true);
     });
-    // Mark every admin/bot message as read by this customer now that they're viewing the chat.
-    Object.entries(msgs).forEach(function(e){if(e[1].isAdmin&&!e[1].readByCustomer)fbU(path+'/'+e[0],{readByCustomer:true});});
     if(appended&&nearBottom)el.scrollTop=el.scrollHeight;
   }
 }
 function msgReadTick(m){
-  return '<div style="font-size:9px;color:'+(m.readByAdmin?'#5b9bf5':'var(--mu)')+';text-align:right;margin-top:3px;display:flex;align-items:center;justify-content:flex-end;gap:2px;">'+(m.readByAdmin?'<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 13l4 4L14 8"/><path d="M9 13l4 4L23 8"/></svg> Read':'<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg> Sent')+'</div>';
+  return '<div style="font-size:9px;color:var(--mu);text-align:right;margin-top:3px;display:flex;align-items:center;justify-content:flex-end;gap:2px;"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg> Sent</div>';
 }
 async function sendWidgetMsg(){
   const inp=document.getElementById('widget-inp');if(!inp)return;
   const text=inp.value.trim();if(!text)return;
-  const path='rn_mall_chat/'+(chatOrderId||currUser?.id||getGuestChatId());
-  const name=currUser?(currUser.fname+' '+currUser.lname):'Guest';
-  await fbP(path,{text,senderId:'customer',senderName:name,isAdmin:false,ts:Date.now(),date:ds(),time:ts2()});
-  await fbP('rn_mall_notifications',{type:'chat',from:name,preview:text.slice(0,60),chatId:chatOrderId||currUser?.id||getGuestChatId(),date:ds(),read:false,ts:Date.now()});
+  await chatThreadSendCustomer(text);
   inp.value='';loadWidgetMsgs();
   // Let the bot answer if it can, unless a human admin has already replied
   // recently in this thread (then a real person is already on it).
-  const existing=await fbG(path)||{};
-  const msgs=Object.values(existing).sort((a,b)=>(a.ts||0)-(b.ts||0));
-  const lastAdminMsg=[...msgs].reverse().find(m=>m.isAdmin&&!m.isBot);
-  const humanRecentlyActive=lastAdminMsg&&(Date.now()-(lastAdminMsg.ts||0)<10*60*1000);
+  const msgs=(await chatThreadGet())||[];
+  const lastAdminMsg=msgs.slice().reverse().find(function(m){return m.sender_type==='admin'&&!m.is_bot;});
+  const humanRecentlyActive=lastAdminMsg&&(Date.now()-new Date(lastAdminMsg.created_at).getTime()<10*60*1000);
   if(!humanRecentlyActive){
     setTimeout(function(){botReplyToFreeText(text);},1100);
   }
@@ -5313,16 +5254,25 @@ async function applyWholesale(){
   accTab('profile',document.querySelector('#acc-tabs-grid>div:nth-child(9)'));
 }
 async function saveProfile(){if(!currUser)return;const u={fname:document.getElementById('pf-fn')?.value.trim(),lname:document.getElementById('pf-ln')?.value.trim(),email:document.getElementById('pf-em')?.value.trim(),phone:document.getElementById('pf-ph')?.value.trim()};u.name=(u.fname||'')+(u.lname?' '+u.lname:'');const pw=document.getElementById('pf-pw')?.value.trim();
+  // NOTE: email is display-only here now - D1's customers.email is tied to
+  // the Firebase Auth account (updating it would desync the two), and
+  // there's no route to change it. The legacy plaintext-password fallback
+  // branch (for an account "not yet migrated to Firebase Auth") was
+  // removed entirely in this rebuild - every account IS a Firebase Auth
+  // account now, there's nothing to fall back to.
   if(pw&&pw.length>=6){
-    if(currUser.authUid&&typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
+    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
       try{await firebase.auth().currentUser.updatePassword(pw);}
       catch(pwErr){toast('Could not update password, please sign out and back in, then try again','err');}
-    }else{
-      // Not yet migrated to Firebase Auth, still on the legacy plaintext field.
-      u.password=pw;
     }
   }
-  await fbU('rn_mall_customers/'+currUser.id,u);currUser={...currUser,...u};localStorage.setItem('rnm_user',JSON.stringify(currUser));
+  const res=await dataSend('/customer/profile','PATCH',{name:u.name,phone:u.phone});
+  if(res&&!res.error)currUser=Object.assign({},currUser,mapCustomerFromD1(res));
+  localStorage.setItem('rnm_user',JSON.stringify(currUser));
+  // The one-time "complete your profile" RichPoints bonus has no backing
+  // route on richnation-wallet-worker.js in this rebuild (no /earn route
+  // exists) - this flag is kept so it's only ever attempted once, but
+  // awardPoints() below is now a safe no-op, see its own comment.
   if(!currUser.profileBonusAwarded&&u.fname&&u.lname&&u.email&&u.phone){currUser.profileBonusAwarded=true;localStorage.setItem('rnm_user',JSON.stringify(currUser));awardPoints(currUser.id,'profile');}
   toast('Profile updated!');}
 function onAddrCountry(presetState){
@@ -5345,29 +5295,26 @@ function onAddrState(){
     lw.style.display='block';
   }else if(lw){lw.style.display='none';}
 }
-async function saveAddress(){const u={address:document.getElementById('addr-addr')?.value.trim(),city:document.getElementById('addr-city')?.value.trim(),state:document.getElementById('addr-state')?.value.trim(),lga:document.getElementById('addr-lga')?.value.trim()||'',country:document.getElementById('addr-country')?.value.trim(),zip:document.getElementById('addr-zip')?.value.trim()};if(window._accountAddrLatLng){u.lat=window._accountAddrLatLng.lat;u.lng=window._accountAddrLatLng.lng;}await fbU('rn_mall_customers/'+currUser.id,u);currUser={...currUser,...u};localStorage.setItem('rnm_user',JSON.stringify(currUser));toast('Address saved!');}
+async function saveAddress(){const u={address:document.getElementById('addr-addr')?.value.trim(),city:document.getElementById('addr-city')?.value.trim(),state:document.getElementById('addr-state')?.value.trim(),lga:document.getElementById('addr-lga')?.value.trim()||'',country:document.getElementById('addr-country')?.value.trim(),zip:document.getElementById('addr-zip')?.value.trim()};if(window._accountAddrLatLng){u.lat=window._accountAddrLatLng.lat;u.lng=window._accountAddrLatLng.lng;}
+  // NOTE: lga/zip have no backing column on customer_addresses
+  // (line1/city/state/country/lat/lng only) - saved locally for display
+  // but not persisted server-side. Flagged in the rebuild's final report.
+  await dataSend('/customer/address','POST',{line1:u.address,city:u.city,state:u.state,country:u.country,lat:u.lat,lng:u.lng});
+  currUser={...currUser,...u};localStorage.setItem('rnm_user',JSON.stringify(currUser));toast('Address saved!');}
+// NOTE: a customer can no longer trigger their own refund here -
+// richnation-wallet-worker.js's /refund-order (the only route that may
+// move wallet money) is admin-only in this rebuild. Cancelling now only
+// marks the order cancelled; an admin has to action the actual refund
+// afterwards from admin.html. See the rebuild's final report - this is a
+// real behaviour change forced by the new backend's security model
+// (only an admin may move wallet money), not something fixable from here.
 async function cancelMyOrder(trackingNum){
   const order=await fbG('rn_mall_orders/'+trackingNum);if(!order)return;
-  const willRefund=order.payMethod!=='pod';
-  if(!(await showConfirmModal('Cancel order '+trackingNum+'?'+(willRefund?' ₦'+parseInt(order.total||0).toLocaleString()+' will be refunded to your Wallet immediately.':'')+' This cannot be undone.','Cancel Order')))return;
-  const timeline=(order.timeline||[]).concat([{status:'Cancelled',time:new Date().toISOString(),note:'Cancelled by customer'}]);
-  const updates={status:'cancelled',timeline:timeline,cancelReason:'Cancelled by customer',cancelledAt:Date.now()};
-  if(willRefund&&!order.refunded){
-    // Re-verified against the real stored order server-side rather than
-    // crediting whatever this browser's own copy of order.total says.
-    const res=await callWalletWorker('refund-order',{customerId:currUser.id,orderId:trackingNum});
-    if(res&&res.ok){
-      currUser.walletBalance=res.newBalance;
-      localStorage.setItem('rnm_user',JSON.stringify(currUser));
-      updates.refunded=true;
-    }
-  }
-  await fbU('rn_mall_orders/'+trackingNum,updates);
-  await fbP('rn_mall_notifications',{type:'order_cancelled_by_customer',orderId:trackingNum,customer:currUser.name,date:ds(),read:false,ts:Date.now()});
-  if(order.riderId){
-    await fbP('rn_mall_rider_notifications/'+order.riderId,{type:'order_cancelled',orderId:trackingNum,reason:'Cancelled by customer',date:ds(),read:false,ts:Date.now()});
-  }
-  toast(willRefund?'Order cancelled, refunded to your Wallet!':'Order cancelled!');
+  const willRefund=order.pay_method!=='pod';
+  if(!(await showConfirmModal('Cancel order '+trackingNum+'?'+(willRefund?' Our team will review and refund ₦'+parseInt(order.total||0).toLocaleString()+' to your Wallet shortly.':'')+' This cannot be undone.','Cancel Order')))return;
+  const res=await dataSend('/customer/orders/'+trackingNum+'/cancel','POST',{});
+  if(!res||res.error){toast(res&&res.error==='too_late_to_cancel'?'This order is already being prepared and can no longer be cancelled.':'Could not cancel this order, please try again','err');return;}
+  toast(willRefund?'Order cancelled. Our team will review and refund your Wallet shortly.':'Order cancelled!');
   accTab('orders',null);
 }
 function openAskSellerModal(vendorId,vendorName){
@@ -5385,14 +5332,12 @@ function openAskSellerModal(vendorId,vendorName){
 async function sendAskSeller(vendorId){
   const text=(document.getElementById('ask-seller-text').value||'').trim();
   if(!text){toast('Write your question first','err');return;}
-  const custId=currUser?currUser.id:getGuestChatId();
   const custName=currUser?currUser.fname:((document.getElementById('ask-seller-name')||{}).value||'Guest').trim();
-  await fbP('rn_mall_vendor_chat_'+vendorId+'/'+custId,{text:text,customerName:custName,fromVendor:false,ts:Date.now()});
-  await fbP('rn_mall_vendor_notifications/'+vendorId,{type:'new_message',customerName:custName,preview:text.slice(0,60),date:ds(),read:false,ts:Date.now()});
+  await dataSend('/chat/vendor/'+vendorId,'POST',{body:text,customerName:custName,guestId:currUser?undefined:getGuestChatId()});
   document.getElementById('ask-seller-overlay').remove();
   toast('Question sent to the seller!');
 }
-async function requestRefund(trackingNum){if(!(await showConfirmModal('Request a refund for order '+trackingNum+'?\n\nYou must return the item within 7 days. We will contact you with return instructions.','Request Refund')))return;await fbU('rn_mall_orders/'+trackingNum,{refundRequested:true,refundRequestDate:ds(),status:'refund_requested'});await fbP('rn_mall_notifications',{type:'refund_request',orderId:trackingNum,customer:currUser.name,date:ds(),read:false,ts:Date.now()});toast('Refund request submitted. We will contact you shortly.');accTab('orders',null);}
+async function requestRefund(trackingNum){if(!(await showConfirmModal('Request a refund for order '+trackingNum+'?\n\nYou must return the item within 7 days. We will contact you with return instructions.','Request Refund')))return;const res=await dataSend('/customer/orders/'+trackingNum+'/request-refund','POST',{});if(!res||res.error){toast('Could not submit your refund request, please try again','err');return;}toast('Refund request submitted. We will contact you shortly.');accTab('orders',null);}
 
 // ── ACCOUNT PROMPT ──
 function showAccPrompt(context='general'){if(currUser)return;if(sessionStorage.getItem('rnm_prompt_shown'))return;if(_accPromptShown)return;_accPromptShown=true;const overlay=document.getElementById('acc-prompt');if(!overlay)return;if(context==='post-order'){const t=overlay.querySelector('.acc-prompt-title');const s=overlay.querySelector('.acc-prompt-sub');if(t)t.textContent='Track Your Order Live';if(s)s.textContent='Create a free account to track your order and stay in touch with our team.';}overlay.classList.add('open');document.body.style.overflow='hidden';}
