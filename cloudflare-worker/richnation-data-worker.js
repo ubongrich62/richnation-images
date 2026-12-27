@@ -107,6 +107,12 @@ async function requireAdmin(request, env) {
   const row = await env.DB.prepare('SELECT id FROM admins WHERE firebase_uid = ?').bind(user.uid).first();
   return row ? { uid: user.uid } : null;
 }
+async function requireCustomer(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id FROM customers WHERE firebase_uid = ?').bind(user.uid).first();
+  return row ? { uid: user.uid, customerId: row.id } : null;
+}
 
 export default {
   async fetch(request, env) {
@@ -200,6 +206,84 @@ export default {
           await env.DB.prepare(`UPDATE products SET approval_status = 'rejected', visible = 0, rejection_reason = ?, updated_at = datetime('now') WHERE id = ?`).bind(body.reason || null, productId).run();
         }
         return json({ ok: true }, 200, headers);
+      }
+
+      // ── Customer: own orders (used by order history + order tracking) ──
+      if (url.pathname === '/customer/orders' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 50').bind(customer.customerId).all();
+        return json(results, 200, headers);
+      }
+      const orderMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)$/);
+      if (orderMatch && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND customer_id = ?').bind(orderMatch[1], customer.customerId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const { results: items } = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(orderMatch[1]).all();
+        const { results: timeline } = await env.DB.prepare('SELECT * FROM order_timeline WHERE order_id = ? ORDER BY created_at').bind(orderMatch[1]).all();
+        let riderLocation = null;
+        if (order.rider_id) {
+          riderLocation = await env.DB.prepare(`SELECT lat, lng, heading, updated_at FROM rider_locations WHERE rider_id = ? AND updated_at > datetime('now', '-2 minutes')`).bind(order.rider_id).first();
+        }
+        return json({ ...order, items, timeline, riderLocation: riderLocation || null }, 200, headers);
+      }
+
+      // ── Customer: notifications feed ──
+      if (url.pathname === '/customer/notifications' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT * FROM notifications WHERE recipient_type = 'customer' AND recipient_id = ? ORDER BY created_at DESC LIMIT 30`).bind(customer.customerId).all();
+        return json(results, 200, headers);
+      }
+      const readMatch = url.pathname.match(/^\/customer\/notifications\/(\d+)\/read$/);
+      if (readMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND recipient_type = 'customer' AND recipient_id = ?`).bind(readMatch[1], customer.customerId).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Support chat (one thread per customer: 'support:<customerId>') ──
+      if (url.pathname === '/chat/support' && request.method === 'GET') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 100').bind(`support:${customer.customerId}`).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/chat/support' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { body: messageBody } = await request.json();
+        if (!messageBody) return json({ error: 'empty_message' }, 400, headers);
+        await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+          .bind(`support:${customer.customerId}`, customer.customerId, 'customer', messageBody).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Reviews ──
+      const reviewsMatch = url.pathname.match(/^\/products\/([^/]+)\/reviews$/);
+      if (reviewsMatch && request.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM reviews WHERE product_id = ? ORDER BY created_at DESC LIMIT 50').bind(reviewsMatch[1]).all();
+        return json(results, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+      }
+      if (reviewsMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json();
+        if (!body.rating || body.rating < 1 || body.rating > 5) return json({ error: 'invalid_rating' }, 400, headers);
+        await env.DB.prepare('INSERT INTO reviews (product_id, customer_id, rating, comment) VALUES (?, ?, ?, ?)')
+          .bind(reviewsMatch[1], customer.customerId, body.rating, body.comment || null).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Settings (public, non-secret fields only) ──
+      if (url.pathname === '/settings' && request.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+        const out = {};
+        for (const row of results) { try { out[row.key] = JSON.parse(row.value); } catch { out[row.key] = row.value; } }
+        return json(out, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS * 5}` });
       }
 
       return json({ error: 'not_found' }, 404, headers);

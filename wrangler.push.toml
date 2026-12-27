@@ -1,0 +1,12 @@
+name = "richnation-push"
+main = "cloudflare-worker/richnation-push-worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "richnation-db"
+database_id = "409a12d0-e1f8-4222-a2fe-835df3406b10"
+
+# Secret (set once with `npx wrangler secret put FIREBASE_SERVICE_ACCOUNT -c wrangler.push.toml`,
+# never written to this file): the entire contents of the Firebase service
+# account .json file (Project settings -> Service accounts -> Generate new private key).

@@ -1,0 +1,16 @@
+name = "richnation-wallet"
+main = "cloudflare-worker/richnation-wallet-worker.js"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "richnation-db"
+database_id = "409a12d0-e1f8-4222-a2fe-835df3406b10"
+
+[vars]
+FIREBASE_PROJECT_ID = "richnation-mall-71294"
+
+# Secrets (set once with `npx wrangler secret put <NAME> -c wrangler.wallet.toml`,
+# never written to this file):
+#   ADMIN_KEY            - long random string, proves an admin-only call is real
+#   PAYSTACK_SECRET_KEY  - from Paystack dashboard -> Settings -> API Keys & Webhooks
