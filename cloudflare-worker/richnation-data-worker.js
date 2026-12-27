@@ -1,253 +1,210 @@
-// RichNation Mall — Cloudflare Worker, Phase 1 + Phase 2a of the move toward
-// a real backend (see the architecture discussion this shipped alongside).
+// RichNation Mall — Cloudflare Worker, catalog API (rebuild version).
 //
-// PHASE 1 (already live): serves cached, paginated reads of products and
-// categories, instead of the customer site fetching the entire raw Firebase
-// table directly. Firebase was only ever contacted here, server-side, on a
-// cache miss.
+// WHAT CHANGED FROM THE OLD VERSION: the old data-worker cached Firebase
+// product/category reads in D1, falling back to Firebase on a cache miss.
+// In this rebuild, Firebase is auth-only — there is no Firebase database to
+// fall back to. D1 is simply the product catalog now, full stop. A page
+// load never touches Firebase for data, only for "who is logged in."
 //
-// PHASE 2a (this version): products/categories now live in Cloudflare D1 (a
-// real SQL database) as the actual source of truth for READS. Admin still
-// writes to Firebase Realtime Database directly, completely unchanged, so
-// admin's own workflow has zero risk from this change. A sync step (either
-// the /admin/sync endpoint below, called once by hand, or the scheduled()
-// Cron handler at the bottom, called automatically every few minutes) pulls
-// admin's Firebase writes into D1. If D1 has no data yet (before the first
-// sync ever runs) or a D1 read fails for any reason, this Worker falls back
-// to reading Firebase directly, the exact Phase 1 behavior, so the
-// storefront never breaks during the cutover.
+// This Worker is the ONLY way any page reads or writes a product or
+// category. A vendor's own browser can only ever see/change rows where
+// vendor_id matches their own Firebase uid; approving a product for public
+// listing is an admin-only action.
 //
-// PHASE 2b (a later, separate piece, NOT done here): move admin's actual
-// write path to D1 directly (authenticated Worker endpoints admin.html
-// calls instead of writing to Firebase). That's the point where Firebase's
-// role for this data actually ends. Until then, Firebase stays the place
-// admin edits land, and D1 stays a synced read replica.
-//
-// rn_mall_settings is still deliberately NOT served by this Worker - it
-// likely has a few fields mixed in (worker URLs, API keys) that need a
-// careful, explicit allow-list before anything reads it through a cached
-// public endpoint, rather than guessing at what's safe.
-//
-// ── HOW TO DEPLOY / UPGRADE FROM PHASE 1 ──
-// 1. Cloudflare dashboard -> Storage & databases -> D1 SQL Database ->
-//    Create Database. Name it something like richnation-db, Create.
-//    (Skip this step if you already have one you want to reuse.)
-// 2. Go to Compute -> Workers -> richnation-data -> Settings -> Bindings ->
-//    Add binding -> type "D1 database" -> Variable name: DB -> D1 database:
-//    richnation-db -> Save/Deploy.
-// 3. Same Worker -> Settings -> Variables and Secrets -> Add -> type Secret
-//    -> Name: ADMIN_SYNC_KEY (must match exactly) -> Value: make up any
-//    long random string, this is just a password only you know, to stop
-//    randoms from triggering a resync -> Save.
-// 4. Click "Edit code", replace everything with this entire file, Deploy.
-// 5. Trigger the first sync by hand: visit, in your own browser,
-//    https://richnation-data.<your-subdomain>.workers.dev/admin/sync?key=<the secret you picked in step 3>
-//    You should get back JSON like {"ok":true,"products":18,"categories":8,"syncedAt":...}.
-// 6. Check /products and /categories still return the same data as before,
-//    now sourced from D1 - should look identical from the storefront's side.
-// 7. (Recommended) Set up automatic resyncing so future admin edits in
-//    Firebase keep flowing into D1 without you visiting /admin/sync by
-//    hand every time: same Worker page -> Triggers (or Settings -> Trigger
-//    Events) -> Cron Triggers -> Add Cron Trigger -> e.g. "*/5 * * * *"
-//    (every 5 minutes) is a reasonable starting point.
+// ── HOW TO DEPLOY ──
+// 1. Cloudflare dashboard -> Storage & databases -> D1 -> create a database
+//    (or reuse one), then run schema.sql against it once:
+//    npx wrangler d1 execute <your-db-name> --remote --file=./schema.sql
+// 2. Compute -> Workers -> create this Worker -> Settings -> Bindings ->
+//    add a D1 database binding, variable name DB, pointing at that database.
+// 3. Settings -> Variables and Secrets -> add a plain (non-secret) variable
+//    FIREBASE_PROJECT_ID set to your new Firebase project's ID (find it in
+//    Firebase console -> gear icon -> Project settings -> Project ID).
+// 4. Paste this file in via "Edit code", Deploy.
+// 5. Check GET /categories and GET /products return [] cleanly (empty is
+//    correct before any products exist) rather than an error.
 
-const FIREBASE_DB_URL = 'https://richnation-portal-default-rtdb.firebaseio.com';
 const CACHE_SECONDS = 60;
+const PAGE_SIZE_DEFAULT = 24;
+const PAGE_SIZE_MAX = 60;
 
 const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
-function pickAllowOrigin(originHeader) {
-  return ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
-}
-function corsHeaders(origin) {
+function corsHeaders(originHeader) {
+  const origin = ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Vary': 'Origin'
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization',
+    'Vary': 'Origin',
   };
 }
-function json(body, status, origin) {
-  return new Response(JSON.stringify(body), {
+function json(data, status, extraHeaders) {
+  return new Response(JSON.stringify(data), {
     status: status || 200,
-    headers: Object.assign(
-      { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=' + CACHE_SECONDS },
-      corsHeaders(origin)
-    )
+    headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
   });
 }
 
-async function fetchAllProductsFromFirebase() {
-  const res = await fetch(FIREBASE_DB_URL + '/rn_mall_products.json');
-  if (!res.ok) throw new Error('Firebase fetch failed: ' + res.status);
-  const data = (await res.json()) || {};
-  return Object.keys(data)
-    .map(function (id) { return Object.assign({ id: id }, data[id]); })
-    .filter(function (p) { return p.visible !== false; });
+// ── Firebase ID token verification (no Firebase network call except the
+// one-time public-key fetch, which is cached in memory for this isolate) ──
+let _jwksCache = null, _jwksCacheAt = 0;
+async function fetchGoogleJWKS() {
+  if (_jwksCache && Date.now() - _jwksCacheAt < 3600_000) return _jwksCache;
+  const res = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  const data = await res.json();
+  const byKid = {};
+  for (const key of data.keys) byKid[key.kid] = key;
+  _jwksCache = byKid;
+  _jwksCacheAt = Date.now();
+  return byKid;
+}
+function b64urlToBytes(s) {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+async function verifyFirebaseIdToken(request, env) {
+  const auth = request.headers.get('Authorization') || '';
+  const m = auth.match(/^Bearer (.+)$/);
+  if (!m) return null;
+  const idToken = m[1];
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header, payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64urlToBytes(headerB64)));
+    payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(payloadB64)));
+  } catch { return null; }
+  if (header.alg !== 'RS256') return null;
+  if (payload.aud !== env.FIREBASE_PROJECT_ID) return null;
+  if (payload.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) return null;
+  if (!payload.exp || payload.exp * 1000 < Date.now()) return null;
+  if (!payload.sub) return null;
+
+  const jwks = await fetchGoogleJWKS();
+  const jwk = jwks[header.kid];
+  if (!jwk) return null;
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const signedData = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(sigB64), signedData);
+  if (!ok) return null;
+  return { uid: payload.sub, email: payload.email || null };
 }
 
-async function fetchAllCategoriesFromFirebase() {
-  const res = await fetch(FIREBASE_DB_URL + '/rn_mall_categories.json');
-  if (!res.ok) throw new Error('Firebase fetch failed: ' + res.status);
-  const data = (await res.json()) || {};
-  return Object.keys(data)
-    .map(function (id) { return Object.assign({ id: id }, data[id]); })
-    .filter(function (c) { return c.visible !== false; })
-    .sort(function (a, b) { return (a.order || 99) - (b.order || 99); });
+async function requireVendor(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, status FROM vendors WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  return { uid: user.uid, vendorId: row.id };
 }
-
-// The full product/category object is stored as one JSON blob per row
-// (rather than a fully normalized column-per-field schema) deliberately -
-// Firebase's documents are already schema-less (colors, sizes, images
-// arrays vary product to product), and hand-mapping every field into rigid
-// SQL columns is a separate, bigger project that doesn't need to block
-// getting this data into a real database at all. category/visible/order are
-// pulled into their own indexed columns since those are exactly what gets
-// filtered/sorted on every read.
-async function ensureSchema(env) {
-  await env.DB.batch([
-    env.DB.prepare(
-      'CREATE TABLE IF NOT EXISTS products (' +
-      'id TEXT PRIMARY KEY, category TEXT, visible INTEGER NOT NULL DEFAULT 1, ' +
-      'data TEXT NOT NULL, updated_at INTEGER NOT NULL)'
-    ),
-    env.DB.prepare(
-      'CREATE TABLE IF NOT EXISTS categories (' +
-      'id TEXT PRIMARY KEY, order_num INTEGER NOT NULL DEFAULT 99, visible INTEGER NOT NULL DEFAULT 1, ' +
-      'data TEXT NOT NULL, updated_at INTEGER NOT NULL)'
-    )
-  ]);
-}
-
-// Wipes and reinserts everything on each sync rather than diffing old vs
-// new rows - a mall-sized catalog is hundreds of items, not millions, so
-// this stays cheap and avoids needing separate delete-tracking logic for
-// products/categories admin removes in Firebase.
-async function syncFromFirebase(env) {
-  await ensureSchema(env);
-  const [products, categories] = await Promise.all([
-    fetchAllProductsFromFirebase(),
-    fetchAllCategoriesFromFirebase()
-  ]);
-  const now = Date.now();
-  const stmts = [env.DB.prepare('DELETE FROM products')];
-  for (const p of products) {
-    stmts.push(
-      env.DB.prepare('INSERT INTO products (id, category, visible, data, updated_at) VALUES (?,?,?,?,?)')
-        .bind(p.id, p.category || null, p.visible === false ? 0 : 1, JSON.stringify(p), now)
-    );
-  }
-  stmts.push(env.DB.prepare('DELETE FROM categories'));
-  for (const c of categories) {
-    stmts.push(
-      env.DB.prepare('INSERT INTO categories (id, order_num, visible, data, updated_at) VALUES (?,?,?,?,?)')
-        .bind(c.id, c.order || 99, c.visible === false ? 0 : 1, JSON.stringify(c), now)
-    );
-  }
-  await env.DB.batch(stmts);
-  return { products: products.length, categories: categories.length, syncedAt: now };
-}
-
-async function fetchProductsFromD1(env, category) {
-  const stmt = category
-    ? env.DB.prepare('SELECT data FROM products WHERE visible = 1 AND category = ?').bind(category)
-    : env.DB.prepare('SELECT data FROM products WHERE visible = 1');
-  const res = await stmt.all();
-  return res.results.map(function (r) { return JSON.parse(r.data); });
-}
-
-async function fetchCategoriesFromD1(env) {
-  const res = await env.DB.prepare('SELECT data FROM categories WHERE visible = 1 ORDER BY order_num').all();
-  return res.results.map(function (r) { return JSON.parse(r.data); });
+async function requireAdmin(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id FROM admins WHERE firebase_uid = ?').bind(user.uid).first();
+  return row ? { uid: user.uid } : null;
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
-    const allowOrigin = pickAllowOrigin(request.headers.get('Origin'));
-
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(allowOrigin) });
-
-    // Manual/on-demand sync trigger. Not customer-facing, only you would
-    // ever call this (e.g. right after deploying this version, or anytime
-    // you don't want to wait for the next scheduled Cron sync). Protected
-    // by a shared secret rather than left wide open, since it forces a
-    // real Firebase read + D1 rewrite each time it's called.
-    if (url.pathname === '/admin/sync') {
-      if (!env.ADMIN_SYNC_KEY || url.searchParams.get('key') !== env.ADMIN_SYNC_KEY) {
-        return json({ error: 'Unauthorized' }, 401, allowOrigin);
-      }
-      try {
-        const result = await syncFromFirebase(env);
-        return json(Object.assign({ ok: true }, result), 200, allowOrigin);
-      } catch (e) {
-        return json({ error: e.message }, 502, allowOrigin);
-      }
-    }
-
-    if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, allowOrigin);
-
-    // Cloudflare's own edge cache, keyed by the full request URL. This is
-    // what makes many customers hitting this Worker in the same ~60s window
-    // collapse into exactly ONE real D1/Firebase read, not one per visitor.
-    const cache = caches.default;
-    const cacheKey = new Request(url.toString(), request);
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
+    const origin = request.headers.get('Origin') || '';
+    const headers = corsHeaders(origin);
+    if (request.method === 'OPTIONS') return new Response(null, { headers });
 
     try {
-      let responseBody;
-
-      if (url.pathname === '/products') {
-        const category = url.searchParams.get('category');
-        const page = Math.max(1, parseInt(url.searchParams.get('page')) || 1);
-        const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit')) || 20));
-
-        let products;
-        try {
-          products = await fetchProductsFromD1(env, category);
-        } catch (d1Err) {
-          // D1 not bound/set up yet, or the first sync hasn't run yet -
-          // fall straight back to Phase 1's direct-Firebase behavior so the
-          // storefront never breaks mid-cutover.
-          console.warn('D1 products read failed, falling back to Firebase:', d1Err.message);
-          products = await fetchAllProductsFromFirebase();
-          if (category) products = products.filter(function (p) { return p.category === category; });
-        }
-
-        const total = products.length;
-        const start = (page - 1) * limit;
-        const pageItems = products.slice(start, start + limit);
-
-        responseBody = { products: pageItems, total: total, page: page, limit: limit };
-      } else if (url.pathname === '/categories') {
-        let categories;
-        try {
-          categories = await fetchCategoriesFromD1(env);
-        } catch (d1Err) {
-          console.warn('D1 categories read failed, falling back to Firebase:', d1Err.message);
-          categories = await fetchAllCategoriesFromFirebase();
-        }
-        responseBody = { categories: categories };
-      } else {
-        return json({ error: 'Not found. Try /products, /categories, or /admin/sync.' }, 404, allowOrigin);
+      // ── Public catalog reads ──
+      if (url.pathname === '/categories' && request.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT * FROM categories ORDER BY sort_order').all();
+        return json(results, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS * 5}` });
       }
 
-      const response = json(responseBody, 200, allowOrigin);
-      ctx.waitUntil(cache.put(cacheKey, response.clone()));
-      return response;
-    } catch (e) {
-      return json({ error: e.message }, 502, allowOrigin);
+      if (url.pathname === '/products' && request.method === 'GET') {
+        const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+        const limit = Math.min(PAGE_SIZE_MAX, Math.max(1, parseInt(url.searchParams.get('limit') || String(PAGE_SIZE_DEFAULT), 10)));
+        const category = url.searchParams.get('category');
+        const offset = (page - 1) * limit;
+
+        let sql = 'SELECT id, vendor_id, category_id, name, price, sale_price, stock, flash_sale, custom_badge FROM products WHERE visible = 1 AND approval_status = \'approved\'';
+        const binds = [];
+        if (category) { sql += ' AND category_id = ?'; binds.push(category); }
+        sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+        binds.push(limit, offset);
+
+        const { results } = await env.DB.prepare(sql).bind(...binds).all();
+        return json(results, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+      }
+
+      const productMatch = url.pathname.match(/^\/products\/([^/]+)$/);
+      if (productMatch && request.method === 'GET') {
+        const product = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND visible = 1').bind(productMatch[1]).first();
+        if (!product) return json({ error: 'not_found' }, 404, headers);
+        const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(productMatch[1]).all();
+        return json({ ...product, images: images.map(i => i.url) }, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+      }
+
+      // ── Vendor: manage own products ──
+      if (url.pathname === '/vendor/products' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM products WHERE vendor_id = ? ORDER BY created_at DESC').bind(vendor.vendorId).all();
+        return json(results, 200, headers);
+      }
+
+      if (url.pathname === '/vendor/products' && request.method === 'POST') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json();
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, visible, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending')`
+        ).bind(id, vendor.vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null, body.price, body.salePrice || null, body.stock || 0).run();
+        return json({ id }, 201, headers);
+      }
+
+      const vendorEditMatch = url.pathname.match(/^\/vendor\/products\/([^/]+)$/);
+      if (vendorEditMatch && request.method === 'PATCH') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const owns = await env.DB.prepare('SELECT id FROM products WHERE id = ? AND vendor_id = ?').bind(vendorEditMatch[1], vendor.vendorId).first();
+        if (!owns) return json({ error: 'not_found' }, 404, headers);
+        const body = await request.json();
+        // Editing resets approval — a vendor can't silently change an approved listing's price/stock story.
+        await env.DB.prepare(
+          `UPDATE products SET name = ?, description = ?, price = ?, sale_price = ?, stock = ?, approval_status = 'pending', visible = 0, updated_at = datetime('now') WHERE id = ?`
+        ).bind(body.name, body.description || '', body.price, body.salePrice || null, body.stock, vendorEditMatch[1]).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Admin: approval queue ──
+      if (url.pathname === '/admin/products/pending' && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT * FROM products WHERE approval_status = 'pending' ORDER BY created_at`).all();
+        return json(results, 200, headers);
+      }
+
+      const approveMatch = url.pathname.match(/^\/admin\/products\/([^/]+)\/(approve|reject)$/);
+      if (approveMatch && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const [, productId, action] = approveMatch;
+        if (action === 'approve') {
+          await env.DB.prepare(`UPDATE products SET approval_status = 'approved', visible = 1, updated_at = datetime('now') WHERE id = ?`).bind(productId).run();
+        } else {
+          const body = await request.json().catch(() => ({}));
+          await env.DB.prepare(`UPDATE products SET approval_status = 'rejected', visible = 0, rejection_reason = ?, updated_at = datetime('now') WHERE id = ?`).bind(body.reason || null, productId).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
+      return json({ error: 'not_found' }, 404, headers);
+    } catch (err) {
+      return json({ error: 'server_error', message: String(err && err.message || err) }, 500, headers);
     }
   },
-
-  // Cloudflare Cron Trigger handler (see step 7 in the deploy notes above) -
-  // keeps D1 in sync with whatever admin has been editing in Firebase,
-  // automatically, without anyone needing to visit /admin/sync by hand.
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(
-      syncFromFirebase(env).catch(function (e) {
-        console.error('Scheduled D1 sync failed:', e.message);
-      })
-    );
-  }
 };
