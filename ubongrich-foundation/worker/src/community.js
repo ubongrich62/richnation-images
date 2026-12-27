@@ -48,10 +48,14 @@ export const COMM_RULES = [
 const DEF_SET = { rules: COMM_RULES, badwords: [], links: 'block', minAge: 16, welcome: 'Welcome to the UbongRich Foundation community! Say hello in General.', look: { wall: 'brand', accent: 'orange' }, suggest: true, aiDaily: 100 };
 const SEED = [
   ['announcements', 'Announcements', 'News, outreach dates and appeals from the UbongRich Foundation team.', 'announce', 0, 1],
+  // Daily Word (release 2026.12.27.1): automatic Bible verses, greetings and reminders from the Foundation, read-only
+  ['daily', 'Daily Word', 'A Bible verse, prayer reminders and words of hope from the UbongRich Foundation, every day.', 'announce', 0, 1],
   ['general', 'General', 'Chat with everyone in the community. Say hello!', 'open', 1, 1],
   ['volunteers', 'Volunteers', 'For our volunteers: plans, shifts and outreach teams. Private: apply to join, and the team will look at your application.', 'request', 2, 0],
   ['men', "Men's Outreach", 'A place only for men: talk, plan, share the days you are free and tell us if you are coming to our men\'s programmes.', 'open', 3, 0],
 ];
+// a birthday is day and month only: 'MM-DD', '' to remove; false when not a real date (29 February is allowed)
+export const bdayOf = (v) => { const s = String(v == null ? '' : v).trim(); if (!s) return null; const x = /^(\d{2})-(\d{2})$/.exec(s); if (!x) return false; const mo = +x[1], d = +x[2]; return mo >= 1 && mo <= 12 && d >= 1 && d <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1] ? s : false; };
 const clean = (s, n) => String(s == null ? '' : s).replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/\n{4,}/g, '\n\n\n').trim().slice(0, n);
 const oneLine = (s, n) => clean(s, n).replace(/\s+/g, ' ');
 // a chat look: wallpaper + bubble colour (+ text size, bubble shape and an own wallpaper photo for members)
@@ -108,6 +112,9 @@ export function makeCommunity(H) {
     // rooms for one audience (men or women): added once, Men's Outreach is for men
     try { await env.DB.prepare('ALTER TABLE comm_rooms ADD COLUMN audience TEXT').run(); await env.DB.prepare("UPDATE comm_rooms SET audience = 'men' WHERE id = 'men'").run(); } catch { /* already added */ }
     try { await env.DB.prepare('ALTER TABLE comm_members ADD COLUMN gender TEXT').run(); } catch { /* already added */ }
+    // birthday as MM-DD only, no year (release 2026.12.27.1): given in the profile, or taken from a volunteer's date of birth
+    try { await env.DB.prepare('ALTER TABLE comm_members ADD COLUMN bday TEXT').run(); } catch { /* already added */ }
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_members_bday ON comm_members (bday)').run();
     try { await env.DB.prepare('ALTER TABLE comm_msgs ADD COLUMN poll TEXT').run(); } catch { /* already added */ }
     await env.DB.batch([
       env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_votes (msg INTEGER NOT NULL, member TEXT NOT NULL, opt INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (msg, member, opt))'),
@@ -116,6 +123,8 @@ export function makeCommunity(H) {
     // identity check for Volunteers: added once
     try { await env.DB.prepare('ALTER TABLE comm_rooms ADD COLUMN vet INTEGER NOT NULL DEFAULT 0').run(); await env.DB.prepare("UPDATE comm_rooms SET vet = 1 WHERE id = 'volunteers'").run(); } catch { /* already added */ }
     try { await env.DB.prepare('ALTER TABLE comm_room_members ADD COLUMN vid TEXT').run(); } catch { /* already added */ }
+    // birthdays from volunteers' date of birth (day and month only), for those who have not set one
+    try { await env.DB.prepare("UPDATE comm_members SET bday = (SELECT substr(json_extract(r.vid, '$.dob'), 6, 5) FROM comm_room_members r WHERE r.member = comm_members.id AND r.vid IS NOT NULL AND json_extract(r.vid, '$.dob') IS NOT NULL LIMIT 1) WHERE bday IS NULL AND id IN (SELECT member FROM comm_room_members WHERE vid IS NOT NULL AND json_extract(vid, '$.dob') IS NOT NULL)").run(); } catch (e) { console.error('comm bday', e.message); }
     await env.DB.batch([
       env.DB.prepare('CREATE TABLE IF NOT EXISTS comm_vfiles (id TEXT PRIMARY KEY, member TEXT NOT NULL, kind TEXT NOT NULL, room TEXT, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, drop_at INTEGER)'),
       env.DB.prepare('CREATE INDEX IF NOT EXISTS comm_vfiles_member ON comm_vfiles (member, room)'),
@@ -443,7 +452,7 @@ export function makeCommunity(H) {
       FROM comm_rooms r LEFT JOIN comm_room_members rm ON rm.room = r.id AND rm.member = ?1 WHERE r.archived = 0 ORDER BY r.sort, r.created`, uid);
     return L.filter((r) => r.kind !== 'invite' || r.state === 'member').map((r) => ({ id: r.id, name: r.name, about: r.about || '', kind: r.kind, slow: r.slow || 0, lastAt: r.last_at || null, state: r.state === 'removed' ? 'removed' : r.state || 'none', notify: r.kind === 'announce' ? 'all' : r.notify || 'all', unread: r.state === 'member' ? r.unread || 0 : 0, members: r.private && !r.show_count && !team ? null : r.members || 0, private: !!r.private, vet: !!r.vet, audience: r.audience || null, anon: !!r.anon, donate: r.donate == null ? r.id === 'general' : !!r.donate, look: lookOf(parseJ(r.look, null)) }));
   }
-  function meOut(m) { return { uid: m.id, email: m.email, name: m.name, photo: m.photo || '', bio: m.bio || '', town: m.town || '', team: !!m.team, hideOnline: !!m.hide_online, gender: m.gender || null, mutedUntil: m.muted_until && m.muted_until > now() ? m.muted_until : null, since: m.created, prefs: lookOf(parseJ(m.prefs, null), true) }; }
+  function meOut(m) { return { uid: m.id, email: m.email, name: m.name, photo: m.photo || '', bio: m.bio || '', town: m.town || '', team: !!m.team, hideOnline: !!m.hide_online, gender: m.gender || null, mutedUntil: m.muted_until && m.muted_until > now() ? m.muted_until : null, since: m.created, bday: m.bday || '', prefs: lookOf(parseJ(m.prefs, null), true) }; }
   async function me(req, env) {
     await rateLimit(env, req, 'cmme', 60, 60);
     await schema(env);
@@ -482,6 +491,7 @@ export function makeCommunity(H) {
     const photo = b.photo === undefined ? m.photo : IMG_RE.test(b.photo || '') ? b.photo : null;
     const hide = b.hideOnline === undefined ? m.hide_online : b.hideOnline ? 1 : 0;
     if (b.prefs !== undefined) await run(env, 'UPDATE comm_members SET prefs = ?2 WHERE id = ?1', m.id, b.prefs ? JSON.stringify(lookOf(b.prefs, true)) : null);
+    if (b.bday !== undefined) { const bd = bdayOf(b.bday); if (bd === false) throw new HttpError(422, 'Please choose a real day and month for your birthday.'); await run(env, 'UPDATE comm_members SET bday = ?2 WHERE id = ?1', m.id, bd); }
     await run(env, 'UPDATE comm_members SET name = ?2, photo = ?3, bio = ?4, town = ?5, hide_online = ?6 WHERE id = ?1', m.id, name, photo, b.bio === undefined ? m.bio : clean(b.bio, 200), b.town === undefined ? m.town : oneLine(b.town, 40), hide);
     if (hide !== m.hide_online) await hubMember(env, ctx, m.id);
     return { ok: true, me: meOut(await one(env, 'SELECT * FROM comm_members WHERE id = ?1', m.id)) };
@@ -504,6 +514,7 @@ export function makeCommunity(H) {
         app = JSON.stringify({ why, skills: clean(a.skills, 400), when: oneLine(a.when, 120), town: oneLine(a.town, 60), phone, whatsapp, address: v.address, state: v.state, lga: v.lga, emergency: v.emergency, vet: true });
         vid = JSON.stringify({ dob: v.dob, idType: v.idType, idOther: v.idOther, idFile: v.idFile, faceFile: v.faceFile, consentAt: now() });
         files = [v.idFile, v.faceFile];
+        await run(env, 'UPDATE comm_members SET bday = ?2 WHERE id = ?1 AND bday IS NULL', m.id, v.dob.slice(5)).catch(() => {});
       } else app = JSON.stringify({ why, skills: clean(a.skills, 400), when: oneLine(a.when, 120), town: oneLine(a.town, 60), phone });
     }
     await run(env, 'INSERT INTO comm_room_members (room, member, state, notify, last_read, joined, app, vid) VALUES (?1, ?2, ?3, \'all\', ?4, ?5, ?6, ?7) ON CONFLICT(room, member) DO UPDATE SET state = ?3, app = COALESCE(?6, app), vid = COALESCE(?7, vid), joined = ?5', r.id, m.id, state, r.last_id, now(), app, vid);
@@ -1125,7 +1136,25 @@ export function makeCommunity(H) {
     if (!f) return null;
     return out(await f());
   }
-  return { route, schema, sweep };
+  // ---------- Daily Word (release 2026.12.27.1): the Foundation posts automatic messages in the read-only Daily Word room
+  // as "UbongRich Foundation". No phone alert from here: the app notification already goes out for the same message.
+  const SYS = 'ubf-daily';
+  async function autoPost(env, ctx, text) {
+    await schema(env);
+    const room = await one(env, "SELECT * FROM comm_rooms WHERE id = 'daily'");
+    if (!room || room.archived) return 0;
+    const t = now();
+    await run(env, "INSERT INTO comm_members (id, email, name, team, created, last_seen, rules_at, age_ok) VALUES (?1, '', 'UbongRich Foundation', 1, ?2, ?2, ?2, 1) ON CONFLICT(id) DO UPDATE SET team = 1, name = 'UbongRich Foundation'", SYS, t);
+    // everyone in the community is in Daily Word (members who joined before it existed are added once)
+    await run(env, "INSERT OR IGNORE INTO comm_room_members (room, member, state, notify, last_read, joined) SELECT 'daily', id, 'member', 'mentions', 0, ?1 FROM comm_members WHERE status = 'active'", t);
+    await run(env, 'INSERT INTO comm_msgs (room, member, text, at) VALUES (?1, ?2, ?3, ?4)', 'daily', SYS, clean(text, MAX_TEXT), t);
+    const row = await one(env, MSG_SQL + ' WHERE m.member = ?1 AND m.at = ?2 ORDER BY m.id DESC LIMIT 1', SYS, t);
+    await run(env, 'UPDATE comm_rooms SET last_id = ?2, last_at = ?3, msgs = msgs + 1 WHERE id = ?1', 'daily', row.id, t);
+    const [msg] = await shape(env, [row], null, true);
+    tell(env, ctx, 'daily', { t: 'msg', room: 'daily', m: msg });
+    return row.id;
+  }
+  return { route, schema, sweep, autoPost };
 }
 
 // ================= the live hub (one Durable Object for the whole community) =================

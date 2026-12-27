@@ -5,6 +5,7 @@ import { getRates, verifyIdToken, base32, HttpError, readJson, check, DONOR, rat
 import { receiptPdf, b64 } from './receipt.js';
 import { makeNews } from './news.js';
 import { makeCommunity } from './community.js';
+import { makeDevotion } from './devotion.js';
 export { CommunityHub } from './community.js';
 
 const DEFAULTS = {
@@ -729,6 +730,7 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/followup/')) return ['followups'];
   if (p.startsWith('/api/admin/news/')) return ['newsletter'];
   if (p.startsWith('/api/admin/community/')) return ['community'];
+  if (p.startsWith('/api/admin/devotion/')) return ['site'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);
@@ -2479,12 +2481,16 @@ const NEWS = makeNews({ who, json: null, headers, siteUrl, EDIT_ROLES, emailKey,
 const COMMUNITY = makeCommunity({ who, EDIT_ROLES, verifyIdToken, getDoc, rateLimit, readJson, HttpError, rnd, gToken, PUSH_ICON, PUSH_BADGE, sha256, hex, timingEq,
   alertTeam: (env, title, body) => Promise.all([pushNotify(env, title, body), telegram(env, '\u{1F514} ' + title + '\n' + body)]).catch((e) => console.error('community alert', e.message)) });
 
+// Daily Word (worker/src/devotion.js): automatic Bible verses, greetings, reminders, birthdays and milestones.
+const DEVOTION = makeDevotion({ who, EDIT_ROLES, readJson, HttpError, rateLimit, gToken, PUSH_ICON, PUSH_BADGE, rnd, appSchema, audit, DEV_ID, sendEmail, emailShell, esc, getNews: () => NEWS, getCommunity: () => COMMUNITY });
+
 export default {
   // Cron trigger (every minute, wrangler.jsonc): sends waiting and scheduled email updates in batches.
   async scheduled(event, env, ctx) {
     // book emails that could not be sent go first, so they are not crowded out by email updates
     ctx.waitUntil(mailRetryRun(env).catch((e) => console.error('mail retry run', e.message)).then(() => NEWS.pump(env, 5)).catch((e) => console.error('news pump', e.message)));
     ctx.waitUntil(COMMUNITY.sweep(env));
+    ctx.waitUntil(DEVOTION.tick(env, ctx).catch((e) => console.error('daily word', e.message)));
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -2494,6 +2500,10 @@ export default {
       if (req.method === 'GET' && url.pathname.startsWith('/api/media/')) return await mediaGet(req, env, ctx, decodeURIComponent(url.pathname.slice(11)));
       if (url.pathname.startsWith('/api/news/') || url.pathname.startsWith('/api/admin/news/')) {
         const r = await NEWS.route(req, env, ctx, url, (d, extra) => json(req, env, d, 200, extra));
+        if (r) return r;
+      }
+      if (url.pathname.startsWith('/api/devotion/') || url.pathname.startsWith('/api/admin/devotion/')) {
+        const r = await DEVOTION.route(req, env, ctx, url, (d, extra) => json(req, env, d, 200, extra || { 'cache-control': 'no-store' }));
         if (r) return r;
       }
       if (url.pathname.startsWith('/api/community/') || url.pathname.startsWith('/api/admin/community/')) {

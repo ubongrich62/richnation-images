@@ -726,5 +726,16 @@ export function makeNews(H) {
     if (!f) return null;
     return json2(await f(), p.startsWith('/api/admin/') ? { 'cache-control': 'no-store' } : undefined);
   }
-  return { route, pump, add, activate, renderEmail, schema };
+  // Daily Word (release 2026.12.27.1): the weekly "Word for the week" email goes to every active subscriber like any
+  // email update, with its unsubscribe link, made and queued here by the scheduler instead of by a person.
+  async function autoSend(env, subject, preheader, design) {
+    if (!env.DB || !env.RESEND_API_KEY || !env.EMAIL_FROM) return 0;
+    await schema(env);
+    const id = campId(), now = Date.now();
+    await env.DB.prepare("INSERT INTO news_camps (id, subject, preheader, design, audience, status, by, created, updated) VALUES (?1, ?2, ?3, ?4, ?5, 'draft', 'Daily Word (automatic)', ?6, ?6)").bind(id, String(subject).slice(0, 150), String(preheader || '').slice(0, 200), JSON.stringify(cleanDesign(design)), JSON.stringify(cleanAudience({})), now).run();
+    const n = await enqueue(env, id);
+    if (!n) await env.DB.prepare("UPDATE news_camps SET status = 'sent', finished = ?2 WHERE id = ?1").bind(id, now).run();
+    return n;
+  }
+  return { route, pump, add, activate, renderEmail, schema, autoSend };
 }

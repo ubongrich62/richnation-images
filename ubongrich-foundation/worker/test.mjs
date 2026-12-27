@@ -974,4 +974,8 @@ for (let i = 0; i < 12; i++) r = await call('POST', '/api/in-kind-donations', {}
   const { execFileSync } = await import('node:child_process');
   try { execFileSync(process.execPath, ['--no-warnings', new URL('./test-community.mjs', import.meta.url).pathname], { stdio: 'inherit' }); } catch { fails++; console.log('FAIL community tests'); }
 }
+{ // Daily Word has its own test file (worker/test-devotion.mjs)
+  const { execFileSync } = await import('node:child_process');
+  try { execFileSync(process.execPath, ['--no-warnings', new URL('./test-devotion.mjs', import.meta.url).pathname], { stdio: 'inherit' }); } catch { fails++; console.log('FAIL daily word tests'); }
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
