@@ -10,7 +10,7 @@ database_id = "409a12d0-e1f8-4222-a2fe-835df3406b10"
 [vars]
 FIREBASE_PROJECT_ID = "richnation-mall-71294"
 
-# Secrets (set once with `npx wrangler secret put <NAME> -c wrangler.wallet.toml`,
-# never written to this file):
-#   ADMIN_KEY            - long random string, proves an admin-only call is real
-#   PAYSTACK_SECRET_KEY  - from Paystack dashboard -> Settings -> API Keys & Webhooks
+# Secret (set once with `npx wrangler secret put PAYSTACK_SECRET_KEY -c wrangler.wallet.toml`,
+# never written to this file): from Paystack dashboard -> Settings -> API Keys & Webhooks.
+# Admin-only routes authenticate via the caller's own Firebase login
+# checked against the `admins` D1 table — no separate admin secret needed.

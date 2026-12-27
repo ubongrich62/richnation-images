@@ -25,9 +25,11 @@
 //    too, same variable name DB.
 // 2. Settings -> Variables and Secrets:
 //    - plain variable FIREBASE_PROJECT_ID = your new Firebase project ID
-//    - secret ADMIN_KEY = any long random string (admin-only actions)
 //    - secret PAYSTACK_SECRET_KEY = from Paystack dashboard -> Settings ->
 //      API Keys & Webhooks (starts "sk_")
+//    (Admin-only routes check the caller's own Firebase login against the
+//    admins table — same as everywhere else — so there's no separate admin
+//    secret to configure here.)
 // 3. Paste this file in, Deploy.
 
 const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
@@ -96,8 +98,18 @@ async function requireCustomer(request, env) {
   const row = await env.DB.prepare('SELECT * FROM customers WHERE firebase_uid = ?').bind(user.uid).first();
   return row || null;
 }
-function requireAdminKey(request, env) {
-  return request.headers.get('X-Admin-Key') === env.ADMIN_KEY && !!env.ADMIN_KEY;
+// Admin-only routes authenticate the same way as everywhere else — the
+// caller's own Firebase login, checked against the admins table — rather
+// than a separate shared secret. A shared secret has to be typed into the
+// admin panel's settings by someone who already knows its value, which
+// creates an awkward distribution problem; checking "is this uid an admin"
+// has no such problem, since it's the same thing every admin login already
+// proves.
+async function requireAdmin(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id FROM admins WHERE firebase_uid = ?').bind(user.uid).first();
+  return row ? { uid: user.uid } : null;
 }
 
 // Writes a wallet_transactions row AND updates the account's balance in one
@@ -231,7 +243,7 @@ export default {
 
       // ── Admin-only: manual wallet correction, refunds, payouts ──
       if (url.pathname === '/adjust') {
-        if (!requireAdminKey(request, env)) return json({ error: 'unauthorized' }, 401, headers);
+        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const { accountType, accountId, amount, reason } = await request.json();
         const tableByType = { customer: 'customers', vendor: 'vendors', staff: 'staff', rider: 'riders', investor: 'investors' };
         const tableName = tableByType[accountType];
@@ -241,7 +253,7 @@ export default {
       }
 
       if (url.pathname === '/refund-order') {
-        if (!requireAdminKey(request, env)) return json({ error: 'unauthorized' }, 401, headers);
+        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const { orderId, reason } = await request.json();
         const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first();
         if (!order) return json({ error: 'order_not_found' }, 404, headers);
@@ -251,7 +263,7 @@ export default {
       }
 
       if (url.pathname === '/payout') {
-        if (!requireAdminKey(request, env)) return json({ error: 'unauthorized' }, 401, headers);
+        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const { accountType, accountId, amount, period } = await request.json();
         const tableByType = { vendor: 'vendor_payouts', staff: null, rider: null, investor: 'investor_payouts' };
         // Staff/rider payouts are salary, tracked on their own tables instead of a ledger debit.
