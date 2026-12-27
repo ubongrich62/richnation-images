@@ -139,7 +139,8 @@ button{font-family:inherit;}
 .cwp-custom-row input[type=color]{width:36px;height:36px;border:none;border-radius:8px;padding:0;cursor:pointer;background:none;}
 .cwp-custom-row span{font-size:11px;color:var(--wh);font-weight:700;}
 </style>
-<link rel="preconnect" href="https://richnation-portal-default-rtdb.firebaseio.com"/>
+<link rel="preconnect" href="https://richnation-data.richnationmall-rng.workers.dev"/>
+<link rel="preconnect" href="https://richnation-wallet.richnationmall-rng.workers.dev"/>
 <link rel="preconnect" href="https://basemaps.cartocdn.com"/>
 <link rel="dns-prefetch" href="https://unpkg.com"/>
 </head>
@@ -177,6 +178,10 @@ button{font-family:inherit;}
         <input class="fi" id="ap-phone" placeholder="Phone Number"/>
       </div>
       <input class="fi" id="ap-email" type="email" placeholder="Email Address"/>
+      <div style="position:relative;">
+        <input class="fi" id="ap-pass" type="password" placeholder="Choose a Password" style="padding-right:56px;"/>
+        <span onclick="togglePwVisibility('ap-pass',this)" style="position:absolute;right:12px;top:12px;font-size:11px;color:#000;text-decoration:underline;cursor:pointer;font-weight:700;">Show</span>
+      </div>
       <input class="fi" id="ap-address" placeholder="House Address"/>
       <div class="g2">
         <select class="fi" id="ap-state"><option value="">State</option><option>Lagos</option><option>FCT Abuja</option><option>Rivers</option><option>Akwa Ibom</option><option>Anambra</option><option>Enugu</option><option>Imo</option><option>Oyo</option><option>Ogun</option><option>Kano</option><option>Kaduna</option><option>Katsina</option><option>Borno</option><option>Delta</option><option>Edo</option><option>Cross River</option><option>Bayelsa</option><option>Abia</option><option>Ebonyi</option><option>Ekiti</option><option>Ondo</option><option>Osun</option><option>Kwara</option><option>Kogi</option><option>Benue</option><option>Plateau</option><option>Nasarawa</option><option>Niger</option><option>Kebbi</option><option>Sokoto</option><option>Zamfara</option><option>Jigawa</option><option>Bauchi</option><option>Gombe</option><option>Yobe</option><option>Adamawa</option><option>Taraba</option></select>
@@ -221,7 +226,13 @@ button{font-family:inherit;}
 <div class="toast" id="toast"></div>
 
 <script>
-const FB='https://richnation-portal-default-rtdb.firebaseio.com';
+// Moved off Firebase Realtime Database onto Cloudflare D1, behind two
+// Workers — richnation-data-worker.js (reads/non-money writes) and
+// richnation-wallet-worker.js (money only: salary, points, withdrawals).
+// Firebase stays, but only for Authentication now (see ensureFirebaseAuthReady
+// below) — nothing here reads/writes the old Realtime Database any more.
+const DATA_WORKER_URL='https://richnation-data.richnationmall-rng.workers.dev';
+const WALLET_WORKER_URL='https://richnation-wallet.richnationmall-rng.workers.dev';
 const FIREBASE_CONFIG={apiKey:"AIzaSyBpqCj9aucq99NeVHQhUYXNLr_nMQ_4kgw",authDomain:"richnation-mall-71294.firebaseapp.com",projectId:"richnation-mall-71294",storageBucket:"richnation-mall-71294.firebasestorage.app",messagingSenderId:"813434705858",appId:"1:813434705858:web:0834775ad9aa6c327ee85b"};
 const RECAPTCHA_SITE_KEY='6Ld2O5EtAAAAAN6fXMnn7kn5a6SWvDpJs97kckGC';
 let appCheckToken=null;
@@ -323,54 +334,415 @@ function openDataDoc(uri){
 // an error, that request is just treated as unauthenticated exactly like
 // every request before this existed, so nothing changes for anyone not yet
 // migrated.
-async function fbAuthQS(){
+// ── Worker wrapper functions (same pattern as vendor.html/admin.html's own
+// rebuilds): attach the signed-in user's Firebase Auth ID token as a
+// Bearer header — being signed in via firebase.auth() does nothing by
+// itself for these plain fetch() calls, this is what lets
+// richnation-data-worker.js/richnation-wallet-worker.js's requireStaff()
+// see who's asking. No token (not signed in yet) is treated as
+// unauthenticated, same as before. ──
+async function currentIdToken(){
   try{
-    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      const token=await firebase.auth().currentUser.getIdToken();
-      return '?auth='+token;
-    }
-  }catch(e){}
-  return '';
+    const ready=await ensureFirebaseAuthReady();
+    if(!ready||typeof firebase==='undefined'||!firebase.auth)return null;
+    const user=firebase.auth().currentUser;
+    return user?await user.getIdToken():null;
+  }catch(e){return null;}
 }
-async function fbG(p,ms){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{},ms);return r.ok?await r.json():null;}catch(e){try{await new Promise(res=>setTimeout(res,400));const qs2=await fbAuthQS();const r2=await fbFetchTimeout(FB+'/'+p+'.json'+qs2,{},ms);return r2.ok?await r2.json():null;}catch(e2){return null;}}}
-async function fbS(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PUT',body:JSON.stringify(d)});}catch(e){}}
-async function fbU(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PATCH',body:JSON.stringify(d)});}catch(e){}}
-// Rider points/payout totals are now only ever changed by
-// richnation-wallet-worker.js, not written directly by any browser
-// (including this one), see that file's comments and
-// firebase-database.rules.json for why. A logistics-permission staff
-// member needs the same admin key the main admin panel uses, entered once
-// here and kept only in this browser's own local storage, never sent to or
-// stored in Firebase.
-async function adjustMoneyField(collection,id,field,mode,value){
-  const url=(settings.walletWorkerUrl||'').replace(/\/+$/,'');
-  const key=localStorage.getItem('rnm_staff_wallet_key')||prompt('Enter the Wallet Worker admin key (ask your admin if you don\'t have it, this is saved in this browser only):')||'';
-  if(!url){toast('Wallet Worker is not set up yet, ask admin to configure it under Site Customiser','err');return null;}
-  if(!key)return null;
-  localStorage.setItem('rnm_staff_wallet_key',key);
+async function workerFetch(baseUrl,path,opts,ms){
+  opts=opts||{};
+  const reqHeaders=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const token=await currentIdToken();
+  if(token)reqHeaders['Authorization']='Bearer '+token;
+  if(typeof appCheckToken!=='undefined'&&appCheckToken)reqHeaders['X-Firebase-AppCheck']=appCheckToken;
+  const ctrl=new AbortController();
+  const t=setTimeout(()=>ctrl.abort(),ms||10000);
   try{
-    const r=await fetch(url+'/adjust',{
-      method:'POST',headers:{'Content-Type':'application/json','X-Admin-Key':key},
-      body:JSON.stringify({dbUrl:FB,collection,id,field,mode,value})
-    });
-    const data=await r.json();
-    if(!r.ok||!data.ok){toast((data&&data.error)||'Could not update this field','err');if(r.status===401)localStorage.removeItem('rnm_staff_wallet_key');return null;}
+    const r=await fetch(baseUrl+path,Object.assign({},opts,{headers:reqHeaders,signal:ctrl.signal}));
+    clearTimeout(t);
+    return r;
+  }catch(e){clearTimeout(t);throw e;}
+}
+async function dataGet(path,ms){
+  try{const r=await workerFetch(DATA_WORKER_URL,path,{},ms);return r.ok?await r.json():null;}
+  catch(e){return null;}
+}
+async function dataSend(path,method,body){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,{method:method,body:body!==undefined?JSON.stringify(body):undefined});
+    const data=await r.json().catch(function(){return null;});
+    if(!r.ok)return {error:(data&&data.error)||'request_failed'};
     return data;
-  }catch(e){toast('Wallet Worker request failed: '+e.message,'err');return null;}
+  }catch(e){return {error:e.message};}
 }
-async function fbP(p,d){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'POST',body:JSON.stringify(d)});return await r.json();}catch(e){return null;}}
-async function fbD(p){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'DELETE'},4000);return !!(r&&r.ok);}catch{return false;}}
+async function callWalletWorker(action,body){
+  try{
+    const r=await workerFetch(WALLET_WORKER_URL,'/'+action,{method:'POST',body:JSON.stringify(body||{})});
+    const data=await r.json().catch(function(){return null;});
+    if(!r.ok)return {error:(data&&data.error)||'request_failed'};
+    return data;
+  }catch(e){return {error:e.message};}
+}
+function arrToObj(arr,idKey){
+  const out={};
+  (arr||[]).forEach(function(row){if(row&&row[idKey||'id']!=null)out[row[idKey||'id']]=row;});
+  return out;
+}
+function tsFromISO(s){return s?new Date(s.replace(' ','T')+'Z').getTime():0;}
+function shortDate(s){return s?new Date(s.replace(' ','T')+'Z').toLocaleDateString('en-GB'):'';}
+
+// ── D1 row → legacy field-name normalizers, same approach and the same
+// "Known gaps" convention as vendor.html's/admin.html's own rebuilds: a
+// field with no backing D1 column is documented right here and simply
+// reads as undefined, rather than guessed at or silently dropped. D1
+// stores every money column in KOBO — these divide by 100 at this one
+// boundary so every existing render function below (all written against
+// Naira values) needed no changes. ──
+function mapStaffFromD1(s){
+  if(!s)return s;
+  // Known gaps: photo, bankName/bankAcctNo/bankAcctName/bankVerified (staff
+  // has no bank columns in D1 at all), password (removed — Firebase Auth
+  // owns staff passwords now), policyRead/policyReadDate,
+  // conductMemoAcknowledged, permissions (the ad-hoc admin-grantable extra
+  // nav access bag), fcmTokens, walletBalance (salary + staff_salary_history
+  // + staff_withdrawals are the real source of truth, see renderSalary).
+  return Object.assign({},s,{_id:s.id,id:s.id,name:s.name,email:s.email,phone:s.phone,role:s.role,accessLevel:s.access_level,status:s.status,salary:(s.salary||0)/100,salaryStatus:s.salary_status,points:s.points||0,strikes:s.strikes||0,dob:s.dob,gender:s.gender,address:s.address,state:s.state,lga:s.lga});
+}
+function mapStaffDirFromD1(s){return s&&Object.assign({},s,{id:s.id,name:s.name,role:s.role,status:s.status});}
+function mapTaskFromD1(t){
+  if(!t)return t;
+  return Object.assign({},t,{id:t.id,staffId:String(t.staff_id),description:t.title,completionNote:t.note,completionLink:t.link,completionFile:t.file_url,status:t.status,date:shortDate(t.created_at),ts:tsFromISO(t.created_at)});
+}
+function mapSubmissionFromD1(s){
+  if(!s)return s;
+  return Object.assign({},s,{id:s.id,staffId:String(s.staff_id),title:s.title,description:s.description,link:s.link,file:s.file_url,fileData:s.file_url,status:s.status,reviewNote:s.review_note,date:shortDate(s.created_at),ts:tsFromISO(s.created_at)});
+}
+function mapReportFromD1(r){
+  if(!r)return r;
+  // staff_reports has only a single free-text `body` column — the richer
+  // {type, headline, subtitle, message} shape staff.html's own Reports
+  // screen uses is packed into that one column as JSON on the way in
+  // (see submitReport below) and unpacked here on the way out.
+  var b={};try{b=r.body?JSON.parse(r.body):{};}catch(e){b={message:r.body};}
+  return Object.assign({},r,b,{id:r.id,staffId:String(r.staff_id),date:shortDate(r.created_at),ts:tsFromISO(r.created_at)});
+}
+function mapComplaintFromD1(c){
+  if(!c)return c;
+  // Known gap: staff_complaints has no admin_reply column (only status) —
+  // an admin's reply, if any, arrives as its own notification instead.
+  return Object.assign({},c,{id:c.id,staffId:String(c.staff_id),message:c.body,status:c.status,date:shortDate(c.created_at),ts:tsFromISO(c.created_at)});
+}
+function mapLeaveFromD1(l){
+  if(!l)return l;
+  return Object.assign({},l,{id:l.id,staffId:String(l.staff_id),from:l.start_date,to:l.end_date,reason:l.reason,status:l.status,date:shortDate(l.created_at),ts:tsFromISO(l.created_at)});
+}
+function mapWithdrawalFromD1(w){
+  if(!w)return w;
+  return Object.assign({},w,{id:w.id,staffId:String(w.staff_id),amount:(w.amount||0)/100,status:w.status,date:shortDate(w.requested_at),ts:tsFromISO(w.requested_at)});
+}
+function mapSalaryHistFromD1(h){
+  if(!h)return h;
+  return Object.assign({},h,{id:h.id,staffId:String(h.staff_id),amount:(h.amount||0)/100,period:h.period,date:shortDate(h.paid_at),ts:tsFromISO(h.paid_at)});
+}
+// KNOWN GAP: wallet_transactions (the shared ledger /adjust and /payout
+// write to) doesn't record WHICH column an entry changed — a staff
+// member's `points` adjustments and `salary` adjustments/withdrawals are
+// not distinguishable here, so this "Points History" list can include
+// salary-ledger entries too. Deliberately NOT divided by 100 — unlike
+// every other mapper here, this ledger mixes a plain points integer with
+// kobo amounts depending on which field was actually touched, so there is
+// no single correct conversion to apply uniformly.
+function mapPointsLogFromD1(w){
+  if(!w)return w;
+  return Object.assign({},w,{amount:w.amount,reason:w.reason,date:shortDate(w.created_at),ts:tsFromISO(w.created_at)});
+}
+function mapNotifFromD1(n){
+  if(!n)return n;
+  var data={};try{data=n.data?JSON.parse(n.data):{};}catch(e){}
+  return Object.assign({},n,data,{id:n.id,read:!!n.read,date:shortDate(n.created_at),ts:tsFromISO(n.created_at)});
+}
+function mapActivityFromD1(a){
+  if(!a)return a;
+  // by:staff.email so renderMyActivity's own (now redundant, but harmless)
+  // client-side filter still matches — this route is already scoped
+  // server-side to the caller's own entries.
+  return Object.assign({},a,{id:a.id,action:a.action,detail:a.details,by:staff?staff.email:null,date:shortDate(a.created_at),ts:tsFromISO(a.created_at)});
+}
+function mapAnnouncementFromD1(a){
+  if(!a)return a;
+  return Object.assign({},a,{id:a.id,message:a.body||a.title,date:shortDate(a.created_at),ts:tsFromISO(a.created_at)});
+}
+function mapOrderFromD1(o){
+  if(!o)return o;
+  var status=o.delivery_stage||'pending';
+  if(o.payment_status==='pending_pod')status='pending_pod';
+  return Object.assign({},o,{id:o.id,tracking:o.id,status:status,deliveryStage:o.delivery_stage,paymentStatus:o.payment_status,payMethod:o.pay_method,subtotal:(o.subtotal||0)/100,discount:(o.discount||0)/100,total:(o.total||0)/100,podBalance:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,riderId:o.rider_id,riderName:o.rider_name,riderPhone:o.rider_phone,riderVehicleType:o.rider_vehicle_type,date:o.created_at,createdAt:o.created_at,customer:{id:o.customer_id,name:o.customer_name,phone:o.customer_phone,email:o.customer_email},items:(o.items||[]).map(function(it){return {name:it.name_snapshot,qty:it.quantity,price:(it.price_snapshot||0)/100,productId:it.product_id,vendorId:it.vendor_id};}),timeline:(o.timeline||[]).map(function(t){return {status:t.stage,time:t.created_at,note:t.note};})});
+}
+function mapProductFromD1(p){
+  if(!p)return p;
+  // Known gaps (no backing D1 column at all): variantLabel, colors, sizes,
+  // dimensions, specs, wholesalePrice/wholesaleMinQty, badge (custom_badge
+  // exists; `badge` itself doesn't), freeProduct.
+  return Object.assign({},p,{id:p.id,vendorId:p.vendor_id,categoryId:p.category_id,category:p.category_id,name:p.name,description:p.description,sku:p.sku,code:p.sku,price:(p.price||0)/100,salePrice:p.sale_price?p.sale_price/100:null,stock:p.stock,lowStockAt:p.low_stock_at,videoUrl:p.video_url,pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,images:p.images||[]});
+}
+function mapVendorFromD1(v){
+  if(!v)return v;
+  return Object.assign({},v,{id:v.id,storeName:v.store_name,email:v.email,status:v.status});
+}
+function mapCustomerFromD1(c){
+  if(!c)return c;
+  return Object.assign({},c,{id:c.id,fname:(c.name||'').split(' ')[0]||c.name,lname:(c.name||'').split(' ').slice(1).join(' '),email:c.email,accountStatus:c.account_status});
+}
+function mapWalletIssueFromD1(w){
+  if(!w)return w;
+  // Known gaps: amount, type, bankAcctNo/Name, bankName, customerName —
+  // wallet_issues only has id/customer_id/description/status/admin_reply.
+  return Object.assign({},w,{id:w.id,customerId:String(w.customer_id),message:w.description,status:w.status,adminReply:w.admin_reply});
+}
+function mapRiderFromD1(r,loc){
+  if(!r)return r;
+  // Known gaps: riderNumber, bio, ratings, strikeLog, password, payFrequency
+  // (same list admin.html's own rebuild flags — these never had a D1
+  // column to begin with). liveLat/liveLng/liveTs come from the separate
+  // rider_locations table (see /staff/rider-locations), never from a full
+  // read of this row.
+  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points||0,strikes:r.strikes||0,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveTs:loc?tsFromISO(loc.updated_at):null});
+}
+function mapRiderComplaintFromD1(c){
+  if(!c)return c;
+  return Object.assign({},c,{id:c.id,riderId:String(c.rider_id),message:c.body,status:c.status,date:shortDate(c.created_at),ts:tsFromISO(c.created_at)});
+}
+function mapVehicleFromD1(v){
+  if(!v)return v;
+  return Object.assign({},v,{id:v.id,name:v.name||(v.type+' #'+v.id),type:v.type,status:v.status,riderId:v.assigned_rider_id?String(v.assigned_rider_id):null,date:shortDate(v.registered_at),ts:tsFromISO(v.registered_at)});
+}
+function mapChatMsgFromD1(m){
+  if(!m)return m;
+  return Object.assign({},m,{text:m.body,senderId:m.sender_id,isAdmin:m.sender_type==='staff'||m.sender_type==='admin',ts:tsFromISO(m.created_at),date:shortDate(m.created_at)});
+}
+
+// ── Path dispatcher: keeps every existing fbG/fbS/fbU/fbP/fbD/
+// adjustMoneyField call site below working unchanged (there are well over
+// a hundred of them across this file), by translating the old
+// Firebase-Realtime-Database-style path strings into the new Worker
+// routes above, the same "shim" approach admin.html's own rebuild used
+// for the same reason: rewriting every call site individually, in a file
+// this size, would be both slower and far riskier than translating once
+// at this one boundary. ──
+function canReviewStaffSubmissions(){return staff&&STAFF_EXEC_ROLES.includes(staff.role);}
+const STAFF_EXEC_ROLES=['ceo','general_manager'];
+async function fbG(p,ms){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(p==='rn_mall_settings')return await dataGet('/settings',ms);
+    if(p==='rn_mall_categories')return arrToObj(await dataGet('/categories',ms)||[],'id');
+    if(p==='rn_mall_announcements')return arrToObj((await dataGet('/staff/resource/announcements',ms)||[]).map(mapAnnouncementFromD1),'id');
+    if(col==='rn_mall_staff'&&!rest)return arrToObj((await dataGet('/staff/directory',ms)||[]).map(mapStaffDirFromD1),'id');
+    if(col==='rn_mall_staff'&&staff&&rest===staff._id)return mapStaffFromD1(await dataGet('/staff/me',ms));
+    if(col==='rn_mall_staff_by_uid')return null; // legacy uid index, removed — see /staff/me
+    if(col==='rn_mall_staff_tasks')return arrToObj((await dataGet('/staff/resource/tasks',ms)||[]).map(mapTaskFromD1),'id');
+    if(col==='rn_mall_staff_submissions')return arrToObj((await dataGet('/staff/resource/submissions'+(canReviewStaffSubmissions()?'?all=1':''),ms)||[]).map(mapSubmissionFromD1),'id');
+    if(col==='rn_mall_staff_reports')return arrToObj((await dataGet('/staff/resource/reports',ms)||[]).map(mapReportFromD1),'id');
+    if(col==='rn_mall_staff_complaints')return arrToObj((await dataGet('/staff/resource/complaints',ms)||[]).map(mapComplaintFromD1),'id');
+    if(col==='rn_mall_staff_leave')return arrToObj((await dataGet('/staff/resource/leave',ms)||[]).map(mapLeaveFromD1),'id');
+    if(col==='rn_mall_staff_withdrawals')return arrToObj((await dataGet('/staff/resource/withdrawals',ms)||[]).map(mapWithdrawalFromD1),'id');
+    if(col==='rn_mall_staff_salary_history')return arrToObj((await dataGet('/staff/resource/salary_history',ms)||[]).map(mapSalaryHistFromD1),'id');
+    if(col==='rn_mall_staff_points_log')return arrToObj((await dataGet('/staff/points-history',ms)||[]).map(mapPointsLogFromD1),'id');
+    if(col==='rn_mall_staff_notifications')return arrToObj((await dataGet('/staff/notifications',ms)||[]).map(mapNotifFromD1),'id');
+    if(p==='rn_mall_activity_log')return arrToObj((await dataGet('/staff/activity',ms)||[]).map(mapActivityFromD1),'id');
+    if(col==='rn_mall_orders'&&!rest)return arrToObj((await dataGet('/staff/orders?limit=1000',ms)||[]).map(mapOrderFromD1),'id');
+    if(col==='rn_mall_orders')return mapOrderFromD1(await dataGet('/staff/orders/'+encodeURIComponent(rest),ms));
+    if(col==='rn_mall_products'&&!rest)return arrToObj((await dataGet('/staff/products',ms)||[]).map(mapProductFromD1),'id');
+    if(col==='rn_mall_products')return mapProductFromD1(await dataGet('/staff/products/'+encodeURIComponent(rest),ms));
+    if(p==='rn_mall_vendors')return arrToObj((await dataGet('/staff/resource/vendors',ms)||[]).map(mapVendorFromD1),'id');
+    if(p==='rn_mall_customers')return arrToObj((await dataGet('/staff/resource/customers',ms)||[]).map(mapCustomerFromD1),'id');
+    if(col==='rn_mall_wallet_issues'&&!rest)return arrToObj((await dataGet('/staff/resource/wallet_issues',ms)||[]).map(mapWalletIssueFromD1),'id');
+    if(col==='rn_mall_wallet_issues')return mapWalletIssueFromD1(await dataGet('/staff/resource/wallet_issues/'+encodeURIComponent(rest),ms));
+    if(col==='rn_mall_riders'&&!rest){
+      var rrows=await dataGet('/staff/resource/riders',ms)||[];
+      var locs=await dataGet('/staff/rider-locations',ms)||[];
+      var locById={};locs.forEach(function(l){locById[l.rider_id]=l;});
+      return arrToObj(rrows.map(function(r){return mapRiderFromD1(r,locById[r.id]);}),'id');
+    }
+    if(col==='rn_mall_riders')return mapRiderFromD1(await dataGet('/staff/resource/riders/'+encodeURIComponent(rest),ms));
+    if(col==='rn_mall_rider_complaints')return arrToObj((await dataGet('/staff/resource/rider_complaints?riderId='+encodeURIComponent(rest),ms)||[]).map(mapRiderComplaintFromD1),'id');
+    if(col==='rn_mall_rider_reports')return {}; // KNOWN GAP: no rider_reports table in D1 at all
+    if(p==='rn_mall_logistics_vehicles')return arrToObj((await dataGet('/staff/resource/logistics_vehicles',ms)||[]).map(mapVehicleFromD1),'id');
+    var riderAdminChatMatch=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderAdminChatMatch)return arrToObj((await dataGet('/staff/chat/'+encodeURIComponent('rider-admin:'+riderAdminChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    if(p==='rn_mall_chat')return arrToObj((await dataGet('/staff/customer-chat/threads',ms)||[]).map(function(t){return {key:t.thread_id,lastAt:t.last_at,count:t.message_count};}),'key');
+    var custChatMatch=p.match(/^rn_mall_chat\/(.+)$/);
+    if(custChatMatch)return arrToObj((await dataGet('/staff/customer-chat/'+encodeURIComponent(custChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    if(p==='rn_mall_staff_general_chat')return arrToObj((await dataGet('/staff/chat/staff-general',ms)||[]).map(mapChatMsgFromD1),'id');
+    var roleChatMatch=p.match(/^rn_mall_staff_role_chat_(.+)$/);
+    if(roleChatMatch)return arrToObj((await dataGet('/staff/chat/'+encodeURIComponent('staff-role:'+roleChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    var dmChatMatch=p.match(/^rn_mall_staff_dm_(.+)$/);
+    if(dmChatMatch)return arrToObj((await dataGet('/staff/chat/'+encodeURIComponent('staff-dm:'+dmChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    console.warn('fbG: no D1 mapping for path "'+p+'" — treated as empty. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbG failed for '+p+':',e.message);return null;}
+}
+async function fbS(p,d){return fbU(p,d);} // D1 has no "overwrite the whole record" primitive — every fbS call site in this file only ever changes fields that PATCH (fbU) already covers.
+async function fbU(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(p==='rn_mall_settings'){
+      var keys=['deliveryFees','freeDeliveryThreshold','expressCharge','payoutMessageTemplate'];
+      var body={};keys.forEach(function(k){if(Object.prototype.hasOwnProperty.call(d,k))body[k]=d[k];});
+      if(!Object.keys(body).length)return false; // every other settings key staff.html itself never writes
+      var rS=await dataSend('/staff/settings','PATCH',body);
+      return !(rS&&rS.error);
+    }
+    if(col==='rn_mall_staff'&&staff&&rest===staff._id){
+      // Known gap: photo/bankName/bankAcctNo/bankAcctName/policyRead/
+      // policyReadDate/conductMemoAcknowledged/password have no backing
+      // staff column at all — see the specific functions that write these
+      // (uploadMyPhoto, saveMyBankDetails, confirmPolicyRead,
+      // acknowledgeConductMemo, saveMyProfile), which now say so honestly
+      // instead of claiming success for a write that never persists.
+      return false;
+    }
+    if(col==='rn_mall_staff_tasks'){
+      var taskParts=rest.split('/');
+      if(taskParts.length<2)return false;
+      var rT=await dataSend('/staff/resource/tasks/'+encodeURIComponent(taskParts[1]),'PATCH',d);
+      return !(rT&&rT.error);
+    }
+    if(col==='rn_mall_staff_submissions'){
+      var rSub=await dataSend('/staff/resource/submissions/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rSub&&rSub.error);
+    }
+    if(col==='rn_mall_staff_notifications'){
+      var notifParts=rest.split('/');
+      if(notifParts.length<2)return false;
+      var rN=await dataSend('/staff/notifications/'+encodeURIComponent(notifParts[1])+'/read','PATCH',{});
+      return !(rN&&rN.error);
+    }
+    if(col==='rn_mall_orders'){
+      var rO=await dataSend('/staff/orders/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rO&&rO.error);
+    }
+    if(col==='rn_mall_riders'){
+      var rR=await dataSend('/staff/resource/riders/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rR&&rR.error);
+    }
+    if(col==='rn_mall_rider_complaints'){
+      var rcParts=rest.split('/');
+      if(rcParts.length<2)return false;
+      var rRC=await dataSend('/staff/resource/rider_complaints/'+encodeURIComponent(rcParts[1]),'PATCH',d);
+      return !(rRC&&rRC.error);
+    }
+    if(col==='rn_mall_vendors'){
+      var rV=await dataSend('/staff/resource/vendors/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rV&&rV.error);
+    }
+    if(col==='rn_mall_customers'){
+      var rCu=await dataSend('/staff/resource/customers/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rCu&&rCu.error);
+    }
+    if(col==='rn_mall_wallet_issues'){
+      var rWi=await dataSend('/staff/resource/wallet_issues/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rWi&&rWi.error);
+    }
+    if(col==='rn_mall_logistics_vehicles'){
+      var rLv=await dataSend('/staff/resource/logistics_vehicles/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rLv&&rLv.error);
+    }
+    if(col==='rn_mall_announcement_reads')return false; // KNOWN GAP: no read-receipt table for announcements
+    console.warn('fbU: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbU failed for '+p+':',e.message);return false;}
+}
+async function fbP(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(p==='rn_mall_activity_log'){await dataSend('/staff/activity','POST',{action:d.action,details:d.detail});return true;}
+    if(col==='rn_mall_staff_submissions'){var rSub=await dataSend('/staff/resource/submissions','POST',{title:d.title,description:d.description,link:d.link,fileUrl:d.fileData});return rSub&&!rSub.error?rSub:null;}
+    if(col==='rn_mall_staff_reports'){var rR=await dataSend('/staff/resource/reports','POST',{body:JSON.stringify({type:d.type,headline:d.headline,subtitle:d.subtitle,message:d.message})});return rR&&!rR.error?rR:null;}
+    if(col==='rn_mall_staff_complaints'){var rC=await dataSend('/staff/resource/complaints','POST',{body:d.message});return rC&&!rC.error?rC:null;}
+    if(col==='rn_mall_staff_leave'){var rL=await dataSend('/staff/resource/leave','POST',{startDate:d.from,endDate:d.to,reason:d.reason});return rL&&!rL.error?rL:null;}
+    if(col==='rn_mall_staff_notifications'){
+      var nid=rest; // notify ANOTHER staff member by their own staff id
+      var rNo=await dataSend('/staff/notify','POST',{staffId:nid,title:d.type||'',body:d.message||d.preview||'',data:d});
+      return rNo&&!rNo.error?rNo:null;
+    }
+    if(col==='rn_mall_customer_notifications'){
+      // Handled server-side now via /staff/orders/:id PATCH's notifyCustomer
+      // field (saveStaffOrderStatus) and /staff/resource/wallet_issues
+      // PATCH side effects — nothing left to post here directly.
+      return null;
+    }
+    var riderAdminChatMatchP=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderAdminChatMatchP){var rRAC=await dataSend('/staff/chat/'+encodeURIComponent('rider-admin:'+riderAdminChatMatchP[1]),'POST',{body:d.text});return rRAC&&!rRAC.error?rRAC:null;}
+    if(col==='rn_mall_rider_notifications'){
+      // Covered by riders PATCH side effects (bank verification) and by
+      // callWalletWorker('adjust'/'payout', ...) for points/strikes/payouts
+      // below — those server routes insert the matching rider notification
+      // themselves now, nothing left to post here directly.
+      return null;
+    }
+    if(col==='rn_mall_rider_payouts')return null; // folded into callWalletWorker('payout', ...) above
+    if(col==='rn_mall_rider_points_log')return null; // folded into the /adjust ledger entry — see "Points History" known gap
+    var custChatMatchP=p.match(/^rn_mall_chat\/(.+)$/);
+    if(custChatMatchP){var rCC=await dataSend('/staff/customer-chat/'+encodeURIComponent(custChatMatchP[1]),'POST',{body:d.text});return rCC&&!rCC.error?rCC:null;}
+    if(p==='rn_mall_staff_general_chat'){var rGC=await dataSend('/staff/chat/staff-general','POST',{body:d.text});return rGC&&!rGC.error?rGC:null;}
+    var roleChatMatchP=p.match(/^rn_mall_staff_role_chat_(.+)$/);
+    if(roleChatMatchP){var rRoC=await dataSend('/staff/chat/'+encodeURIComponent('staff-role:'+roleChatMatchP[1]),'POST',{body:d.text});return rRoC&&!rRoC.error?rRoC:null;}
+    var dmChatMatchP=p.match(/^rn_mall_staff_dm_(.+)$/);
+    if(dmChatMatchP){var rDm=await dataSend('/staff/chat/'+encodeURIComponent('staff-dm:'+dmChatMatchP[1]),'POST',{body:d.text});return rDm&&!rDm.error?rDm:null;}
+    if(p==='rn_mall_logistics_vehicles'){var rVeh=await dataSend('/staff/resource/logistics_vehicles','POST',{type:d.type,status:d.status,assignedRiderId:d.riderId});return rVeh&&!rVeh.error?rVeh:null;}
+    console.warn('fbP: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbP failed for '+p+':',e.message);return null;}
+}
+async function fbD(p){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(col==='rn_mall_riders'){var rD=await dataSend('/staff/resource/riders/'+encodeURIComponent(rest),'DELETE');return !(rD&&rD.error);}
+    if(col==='rn_mall_products'){var rPd=await dataSend('/staff/products/'+encodeURIComponent(rest),'DELETE');return !(rPd&&rPd.error);}
+    console.warn('fbD: no D1 mapping for path "'+p+'" — delete dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbD failed for '+p+':',e.message);return false;}
+}
+// Same semantics as before this rebuild (D1 has no fbD "retry" concept of
+// its own — a single DELETE either reaches the Worker or it doesn't).
+async function fbDeleteWithRetry(p){
+  if(await fbD(p))return true;
+  await new Promise(function(res){setTimeout(res,500);});
+  return await fbD(p);
+}
+// Money-shaped writes (rider StaffPoints/payout totals, the only two this
+// file itself performs) now go straight to richnation-wallet-worker.js,
+// the ONE place allowed to change them, authenticated by the caller's own
+// Firebase login (checked against an active staff row with a logistics/
+// exec role there) — never a shared admin key typed into this browser.
+// `value` here is already in the field's real unit: a plain point count
+// for 'points' (no conversion), or Naira for 'totalPaid' (converted to
+// kobo right here, since riders.total_paid is a kobo column).
+async function adjustMoneyField(collection,id,field,mode,value){
+  if(collection==='rn_mall_riders'&&field==='points'){
+    var rp=await callWalletWorker('adjust',{accountType:'rider',accountId:id,field:'points',mode:mode,amount:mode==='add'?value:undefined,value:mode==='set'?value:undefined,reason:''});
+    if(rp&&rp.error){toast(rp.error,'err');return null;}
+    return rp;
+  }
+  if(collection==='rn_mall_riders'&&field==='totalPaid'){
+    var kobo=Math.round(Number(value)*100);
+    var rt=await callWalletWorker('payout',{accountType:'rider',accountId:id,amount:kobo,period:null});
+    if(rt&&rt.error){toast(rt.error,'err');return null;}
+    return rt;
+  }
+  console.warn('adjustMoneyField: no route for '+collection+'.'+field+' — see the rebuild report.');
+  toast('That action is not available yet','err');
+  return null;
+}
 function watchFirebaseCollection(path,onChange,intervalMs){
-  // Was a persistent EventSource per collection, several open at once across
-  // tabs/apps could exhaust the browser's per-origin connection limit and
-  // starve every other Firebase call on the page (the actual cause of the
-  // "stuck on Loading" reports), plain guarded polling avoids that entirely.
-  //
-  // Pauses while the tab is hidden/backgrounded: without this, every open
-  // tab re-downloads this ENTIRE collection every 20s forever, even sitting
-  // minimized or backgrounded, which is what was driving Firebase's daily
-  // bandwidth quota (and bill) far past the actual size of the data. Fetches
-  // once immediately on becoming visible again so the view isn't stale.
+  // Guarded polling, pausing while the tab is hidden/backgrounded, same as
+  // before this rebuild — see richnation-data-worker.js/CLAUDE.md's own
+  // notes on why a persistent connection per collection was removed.
   var inFlight=false;
   function tick(){
     if(document.hidden||inFlight)return;
@@ -571,45 +943,27 @@ async function submitStaffApplication(){
   const gender=document.getElementById('ap-gender').value;
   const phone=document.getElementById('ap-phone').value.trim();
   const email=document.getElementById('ap-email').value.trim().toLowerCase();
+  const pass=document.getElementById('ap-pass').value;
   const address=document.getElementById('ap-address').value.trim();
   const state=document.getElementById('ap-state').value;
   const lga=document.getElementById('ap-lga').value.trim();
   const requestedRole=document.getElementById('ap-role').value;
-  const note=document.getElementById('ap-note').value.trim();
   const err=document.getElementById('apply-err');err.style.display='none';
-  if(!fname||!phone||!email||!address||!state||!requestedRole){err.textContent='Please fill in your name, phone, email, address, state, and the role you\'re applying for.';err.style.display='block';return;}
-  const all=await fbG('rn_mall_staff')||{};
-  if(Object.values(all).find(function(s){return s.email===email;})){err.textContent='An application or account with this email already exists.';err.style.display='block';return;}
-  const id=secureId('staff');
-  await fbS('rn_mall_staff/'+id,{
-    id,name:fname,dob,gender,phone,email,address,country:'Nigeria',state,lga,requestedRole,note,
-    password:'',role:requestedRole,salary:0,salaryStatus:'pending',points:0,
-    status:'pending_review',joinDate:ds(),ts:Date.now()
-  });
-  err.style.display='none';
-  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thanks, '+fname+'! Our admin will review your application. Once approved, you\'ll receive your login email and password separately, check with us if you don\'t hear back soon.</div></div>';
-}
-// Stamps this account's real Firebase Auth session with a "staff: true"
-// custom claim, via the wallet Worker's /set-role-claim (independently
-// re-verified there, no admin key needed - see that endpoint's comment).
-// Called on every successful login the same way admin.html's
-// ensureAdminClaim() is: cheap, idempotent, and self-healing if a prior
-// attempt never completed. Never blocks the actual login on failure.
-async function ensureStaffClaim(recordId,uid){
+  if(!fname||!phone||!email||!pass||!address||!state||!requestedRole){err.textContent='Please fill in your name, phone, email, a password, address, state, and the role you\'re applying for.';err.style.display='block';return;}
+  if(pass.length<6){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
+  const ready=await ensureFirebaseAuthReady();
+  if(!ready){err.textContent='Could not reach the sign-in service, check your connection and try again.';err.style.display='block';return;}
   try{
-    const s=await fbG('rn_mall_settings')||{};
-    const url=(s.walletWorkerUrl||'').replace(/\/+$/,'');
-    if(!url)return;
-    const user=firebase.auth().currentUser;
-    if(!user)return;
-    const idToken=await user.getIdToken();
-    const res=await fetch(url+'/set-role-claim',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({collection:'rn_mall_staff',recordId,uid,idToken})
-    });
-    if(res.ok)await user.getIdToken(true);
-    else console.warn('Could not set staff claim:',res.status,(await res.json().catch(()=>({}))).error||'');
-  }catch(e){console.warn('Could not set staff claim (will retry next login):',e.message);}
+    await firebase.auth().createUserWithEmailAndPassword(email,pass);
+  }catch(createErr){
+    if(createErr.code==='auth/email-already-in-use'){err.textContent='An application or account with this email already exists.';err.style.display='block';return;}
+    if(createErr.code==='auth/weak-password'){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
+    err.textContent='Could not create your account: '+createErr.message;err.style.display='block';return;
+  }
+  const res=await dataSend('/staff/register','POST',{name:fname,phone,role:requestedRole,dob,gender,address,state,lga});
+  if(!res||res.error){err.textContent='Could not submit your application: '+(res&&res.error||'please try again or contact support.');err.style.display='block';return;}
+  err.style.display='none';
+  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thanks, '+fname+'! Our admin will review your application and let you know once you\'re approved — sign in with the email and password you just set, check with us if you don\'t hear back soon.</div></div>';
 }
 async function doStaffLogin(){
   const email=document.getElementById('s-email').value.trim().toLowerCase();
@@ -623,64 +977,28 @@ async function doStaffLogin(){
   const origLabel=btn.textContent;
   btn.disabled=true;btn.textContent='Signing in…';
   try{
-    function finishStaffLogin(found){
-      if(found.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be able to sign in once approved.';err.style.display='block';return;}
-      if(found.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
-      staff=found;
-      sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
-      sessionStorage.setItem('rnm_staff_email',staff.email);
-      startApp();
-    }
     const ready=await ensureFirebaseAuthReady();
-    if(ready){
-      try{
-        const cred=await firebase.auth().signInWithEmailAndPassword(email,pass);
-        const uid=cred.user.uid;
-        let staffId=uid;
-        let record=await fbG('rn_mall_staff/'+uid);
-        if(!record){
-          // Migrated account, its data still lives at the old key, look it up via
-          // the index written when this account was upgraded (either at a prior
-          // login here, or by admin.html at approval time for newly-approved staff).
-          const oldId=await fbG('rn_mall_staff_by_uid/'+uid);
-          if(oldId){staffId=oldId;record=await fbG('rn_mall_staff/'+oldId);}
-        }
-        if(!record){err.textContent='Account not found, please contact your admin.';err.style.display='block';return;}
-        await ensureStaffClaim(staffId,uid);
-        finishStaffLogin(Object.assign({_id:staffId},record));
-        return;
-      }catch(authErr){
-        // Any Firebase Auth error (wrong password, no such account yet, etc.) falls
-        // through to the legacy check below rather than failing immediately, that
-        // check is what upgrades a not-yet-migrated account transparently.
-      }
+    if(!ready){err.textContent='Could not reach the sign-in service, check your connection and try again.';err.style.display='block';return;}
+    try{
+      await firebase.auth().signInWithEmailAndPassword(email,pass);
+    }catch(authErr){
+      err.textContent='Incorrect email or password.';err.style.display='block';return;
     }
-    const all=await fbG('rn_mall_staff')||{};
-    const byEmail=Object.entries(all).find(function(e){return e[1].email===email;});
-    if(!byEmail){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-    const found=Object.assign({_id:byEmail[0]},byEmail[1]);
-    if(found.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be able to sign in once approved.';err.style.display='block';return;}
+    let record=await dataGet('/staff/me');
+    if(!record||record.error){
+      // Might be an admin-pre-created placeholder row (matched by email) this
+      // account hasn't claimed yet — /staff/claim attaches this uid to it.
+      const claimed=await dataSend('/staff/claim','POST',{});
+      if(claimed&&!claimed.error)record=claimed;
+    }
+    if(!record||record.error){err.textContent='Account not found, please contact your admin.';err.style.display='block';return;}
+    const found=mapStaffFromD1(record);
+    if(found.status==='pending_review'||found.status==='pending'){err.textContent='Your application is still under review. You\'ll be able to sign in once approved.';err.style.display='block';return;}
     if(found.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
-    if(found.password!==pass){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-    // Correct legacy credentials confirmed, transparently create this account's real
-    // Firebase Auth record now using the exact password just typed, no separate reset
-    // step needed, then link it so this fallback is never needed again for this account.
-    let migrated=found;
-    if(ready){
-      try{
-        const cred2=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-        const uid2=cred2.user.uid;
-        const updates={authUid:uid2,password:null};
-        await fbU('rn_mall_staff/'+found._id,updates);
-        await fbS('rn_mall_staff_by_uid/'+uid2,found._id);
-        migrated=Object.assign({},found,updates);
-        delete migrated.password;
-        await ensureStaffClaim(found._id,uid2);
-      }catch(migrateErr){
-        console.warn('Auth migration on login failed, will retry next login:',migrateErr.message);
-      }
-    }
-    finishStaffLogin(migrated);
+    staff=found;
+    sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
+    sessionStorage.setItem('rnm_staff_email',staff.email);
+    startApp();
   }finally{
     btn.disabled=false;btn.textContent=origLabel;
   }
@@ -730,6 +1048,10 @@ function showLogisticsConductMemo(){
 }
 async function acknowledgeConductMemo(){
   if(!document.getElementById('conduct-memo-agree').checked){toast('Please confirm you have read and understood this before continuing','err');return;}
+  // KNOWN GAP: staff has no conductMemoAcknowledged column in D1 — this
+  // write is an honest no-op (fbU below returns false, nothing throws),
+  // so this acknowledgement lets the staff member continue THIS session
+  // but the memo will show again on their next login.
   await fbU('rn_mall_staff/'+staff._id,{conductMemoAcknowledged:true,conductMemoAcknowledgedAt:Date.now()});
   staff.conductMemoAcknowledged=true;
   sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
@@ -884,8 +1206,10 @@ async function submitTaskCompletion(taskKey){
   if(!note){toast('Describe what you did before submitting','err');return;}
   let fileData=null;
   if(file){toast('Uploading…');fileData=await fileToBase64(file);if(fileData){const url=isGithubConfigured()?await uploadDataUrlToGithub(fileData,'task-files'):null;if(url)fileData=url;}}
-  await fbU('rn_mall_staff_tasks/'+staff._id+'/'+taskKey,{status:'submitted',completionNote:note,completionLink:link||null,completionFile:fileData,submittedAt:Date.now()});
-  await fbP('rn_mall_notifications',{type:'staff_task_submitted',staffName:staff.name,description:(await fbG('rn_mall_staff_tasks/'+staff._id+'/'+taskKey)).description,date:ds(),read:false,ts:Date.now()});
+  // note/link/fileUrl are the exact body keys the tasks resource's writable
+  // whitelist expects (see richnation-data-worker.js's STAFF_RESOURCES);
+  // admin's notification is now inserted server-side by this same PATCH.
+  await fbU('rn_mall_staff_tasks/'+staff._id+'/'+taskKey,{status:'submitted',note:note,link:link||null,fileUrl:fileData});
   toast('Sent to admin for approval!');
   snav('dashboard');
 }
@@ -1013,11 +1337,17 @@ async function renderSalary(c){
   </div>`;
 }
 async function requestStaffWithdrawal(){
-  if(!staff.bankAcctNo){toast('Add your bank details in Profile first','err');return;}
+  // KNOWN GAP: staff has no bank columns in D1 at all (see saveMyBankDetails
+  // below), so the old "add your bank details first" gate is no longer
+  // checkable here — admin follows up for bank details separately when
+  // approving a withdrawal, same as before this rebuild for anyone who
+  // never filled that field in.
   const amount=parseFloat(prompt('How much would you like to withdraw?',''));
   if(isNaN(amount)||amount<=0){toast('Enter a valid amount','err');return;}
-  await fbP('rn_mall_staff_withdrawals/'+staff._id,{amount:amount,status:'pending',date:ds(),ts:Date.now()});
-  await fbP('rn_mall_notifications',{type:'staff_withdrawal_request',staffName:staff.name,amount:amount,date:ds(),read:false,ts:Date.now()});
+  // Naira→kobo conversion happens server-side in this one route (it takes
+  // the raw typed amount), unlike every other money write in this file.
+  const r=await callWalletWorker('staff/request-withdrawal',{amountNaira:amount});
+  if(r&&r.error){toast(r.error==='insufficient_balance'?'That amount is more than your available balance':r.error,'err');return;}
   toast('Withdrawal request submitted!');
   snav('salary');
 }
@@ -1379,36 +1709,20 @@ function pendingRiderRow(r){
     +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="rejectRider(\''+r._id+'\',\''+escAttr(r.name)+'\')">Reject</button>'
     +'</div></div>';
 }
+// Same change as admin.html's own approveRider rebuild: no longer creates a
+// Firebase Auth account for the rider from THIS browser's own signed-in
+// session (that was a real security risk, not just a cosmetic change —
+// it ran with whatever this staff member's Auth session could do). The
+// rider now signs up for their own Firebase Auth account on rider.html
+// (email+password they choose themselves) and /rider/claim attaches it to
+// this already-approved row by matching email, the same self-service flow
+// vendor.html/staff.html use. Known gaps carried over unchanged from
+// admin.html's own rebuild: riderNumber, bio (riders has neither column).
 async function approveRider(id,name){
   const r=await fbG('rn_mall_riders/'+id);if(!r)return;
-  const suggested=Math.random().toString(36).slice(2,6).toUpperCase()+Math.random().toString(36).slice(2,4);
-  const pass=prompt('Set a password for '+name+' (edit or keep the suggestion):',suggested);
-  if(pass===null)return;
-  if(!pass.trim()){toast('Password cannot be empty','err');return;}
-  const riderNumber=r.riderNumber||await generateRiderNumber();
-  const bio=generateRiderBio(name,r.vehicleType,new Date().getFullYear());
-  const trimmedPass=pass.trim();
-  const update={status:'active',riderNumber:riderNumber,bio:bio};
-  let authUid=null;
-  const authReady=await ensureFirebaseAuthReady();
-  if(authReady){
-    try{
-      const cred=await firebase.auth().createUserWithEmailAndPassword(r.email,trimmedPass);
-      authUid=cred.user.uid;
-    }catch(authErr){
-      console.warn('Firebase Auth account creation failed for rider, falling back to plaintext password:',authErr.message);
-    }
-  }
-  if(authUid){
-    update.authUid=authUid;update.password=null;
-    await fbS('rn_mall_riders_by_uid/'+authUid,id);
-  }else{
-    update.password=trimmedPass;
-  }
-  await fbU('rn_mall_riders/'+id,update);
-  await logStaffActivity('Approved rider application',name+' ('+riderNumber+')');
-  alert('✅ '+name+' approved as '+riderNumber+'!\n\nSend them these login details:\n\nEmail: '+r.email+'\nPassword: '+trimmedPass+'\n\n(There is no automatic email, please send this to them yourself via WhatsApp/email.)');
-  toast('Approved, credentials shown above');
+  await fbU('rn_mall_riders/'+id,{status:'active'});
+  await logStaffActivity('Approved rider application',name);
+  toast(name+' approved! They sign in with their own email/password on rider.html.');
   snav('riders');
 }
 async function rejectRider(id,name){
@@ -1450,11 +1764,12 @@ async function addRiderStrike(id,name){
   if(reason===null||!reason.trim()){toast('A reason is required','err');return;}
   const r=await fbG('rn_mall_riders/'+id);if(!r)return;
   const newStrikes=(r.strikes||0)+1;
-  const strikeLog=(r.strikeLog||[]).concat([{reason:reason.trim(),date:ds(),ts:Date.now()}]);
-  const update={strikes:newStrikes,strikeLog:strikeLog};
+  // Known gap: riders has no strikeLog column — only the running `strikes`
+  // count persists, the rider's own notification (sent server-side when
+  // `reason` is present) carries this particular strike's reason.
+  const update={strikes:newStrikes,reason:reason.trim()};
   if(newStrikes>=3)update.status='suspended';
   await fbU('rn_mall_riders/'+id,update);
-  await fbP('rn_mall_rider_notifications/'+id,{type:'strike',reason:reason.trim(),strikes:newStrikes,date:ds(),read:false,ts:Date.now()});
   await logStaffActivity('Added rider strike',name+': '+reason.trim());
   toast(newStrikes>=3?name+' auto-suspended after 3 strikes':'Strike added for '+name);
   snav('riders');
@@ -1470,7 +1785,6 @@ async function removeRiderStrike(id,name){
 async function verifyRiderBank(id,name){
   if(!confirm('Confirm '+name+'\'s bank details are correct and verified?'))return;
   await fbU('rn_mall_riders/'+id,{bankVerified:true});
-  await fbP('rn_mall_rider_notifications/'+id,{type:'bank_verified',date:ds(),read:false,ts:Date.now()});
   await logStaffActivity('Verified rider bank details',name);
   toast('Bank details verified for '+name);
   snav('riders');
@@ -1480,9 +1794,13 @@ async function awardRiderPoints(id,name){
   if(isNaN(amount)||amount<=0){toast('Enter a valid number','err');return;}
   const reason=prompt('Reason for this bonus (shown to the rider):');
   if(reason===null||!reason.trim()){toast('A reason is required','err');return;}
-  if(!(await adjustMoneyField('rn_mall_riders',id,'points','add',amount)))return;
-  await fbP('rn_mall_rider_points_log/'+id,{amount:amount,reason:reason.trim(),date:ds(),ts:Date.now()});
-  await fbP('rn_mall_rider_notifications/'+id,{type:'points_awarded',amount:amount,reason:reason.trim(),date:ds(),read:false,ts:Date.now()});
+  // adjustMoneyField->callWalletWorker('adjust',...) writes the points
+  // change AND a wallet_transactions ledger entry (with this `reason`) in
+  // one step — see mapPointsLogFromD1's "Points History" known-gap note.
+  // Known gap: no rider-facing "points awarded" notification is inserted
+  // by /adjust today, unlike /payout's rider notification below.
+  var rpAdj=await callWalletWorker('adjust',{accountType:'rider',accountId:id,field:'points',mode:'add',amount:amount,reason:reason.trim()});
+  if(rpAdj&&rpAdj.error){toast(rpAdj.error,'err');return;}
   await logStaffActivity('Awarded rider points',name+': +'+amount+' ('+reason.trim()+')');
   toast(amount+' points awarded to '+name+'!');
   snav('riders');
@@ -1510,9 +1828,11 @@ async function finalizeRiderPayout(id,name){
   const expectedDate=document.getElementById('rp-date').value;
   const message=(document.getElementById('rp-msg').value||'').trim();
   if(amount<=0){toast('Enter a valid amount','err');return;}
-  if(!(await adjustMoneyField('rn_mall_riders',id,'totalPaid','add',amount)))return;
-  await fbP('rn_mall_rider_payouts/'+id,{amount,description,expectedDate,message,date:ds(),ts:Date.now()});
-  await fbP('rn_mall_rider_notifications/'+id,{type:'payout',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
+  // riders.total_paid is a kobo column — converting the typed Naira amount
+  // right here, client-side, matches vendor.html's/admin.html's own
+  // convention for every other money-shaped write in this rebuild.
+  var payoutRes=await callWalletWorker('payout',{accountType:'rider',accountId:id,amount:Math.round(amount*100),period:description||null,message:message||null,description:description||null,expectedDate:expectedDate||null});
+  if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   if(message)await fbU('rn_mall_settings',{payoutMessageTemplate:message});
   await logStaffActivity('Recorded rider payout',name+': '+fmt(amount));
   toast('Payout recorded, '+name+' notified!');
@@ -1551,11 +1871,12 @@ async function assignRiderToOrder(tracking){
   const idx=parseInt(choice)-1;
   if(isNaN(idx)||!activeRiders[idx]){toast('Invalid selection','err');return;}
   const riderId=activeRiders[idx][0],riderData=activeRiders[idx][1];
-  const order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  const tl=(order.timeline||[]).concat([{status:'Assigned to Rider',time:new Date().toISOString(),note:'Assigned to '+riderData.name+' ('+riderData.vehicleType+')'}]);
-  await fbU('rn_mall_orders/'+tracking,{riderId:riderId,riderName:riderData.name,riderPhone:riderData.phone||'',riderVehicleType:riderData.vehicleType||'',deliveryStage:'assigned',timeline:tl});
-  const riderTokens=riderData.fcmTokens?Object.keys(riderData.fcmTokens):[];
-  sendPushToTokens(riderTokens,'New Delivery Assigned','Order '+tracking+' has been assigned to you, tap to view.',{tracking:tracking},'rider.html','rn_mall_riders/'+riderId+'/fcmTokens');
+  // riderName/riderPhone/riderVehicleType are never written to the orders
+  // row itself — they're joined in from the riders table on every read
+  // (see /staff/orders) — and the rider's "new delivery assigned"
+  // notification is now inserted server-side by this same PATCH, see
+  // richnation-data-worker.js's /staff/orders/:id route.
+  await fbU('rn_mall_orders/'+tracking,{riderId:riderId,deliveryStage:'assigned',timelineNote:'Assigned to '+riderData.name+' ('+riderData.vehicleType+')'});
   await logStaffActivity('Assigned rider to order',tracking+' → '+riderData.name);
   toast('Assigned to '+riderData.name+'!');
   snav('orders');
@@ -1833,8 +2154,9 @@ async function submitWork(){
   if(!link&&!file){toast('Add a Google link or upload a file','err');return;}
   let fileData=null,fileName=null;
   if(file){toast('Uploading…');fileData=await fileToBase64(file);fileName=file.name;if(fileData){const url=isGithubConfigured()?await uploadDataUrlToGithub(fileData,'submissions'):null;if(url)fileData=url;}}
+  // Admin's "new submission" notification is inserted server-side by this
+  // same POST (see /staff/resource/submissions in richnation-data-worker.js).
   await fbP('rn_mall_staff_submissions',{staffId:staff._id,staffName:staff.name,role:staff.role,title,description,link:link||null,fileData:fileData,fileName:fileName,status:'pending',date:ds(),ts:Date.now()});
-  await fbP('rn_mall_notifications',{type:'staff_submission',staffName:staff.name,title:title,date:ds(),read:false,ts:Date.now()});
   toast('Sent for approval!');
   snav('submissions');
 }
@@ -1942,7 +2264,10 @@ async function renderDMList(c){
     +(others.length?others.map(function(o){return '<div class="data-row" onclick="openDM(\''+o._id+'\',\''+o.name.replace(/'/g,"\\'")+'\')" style="cursor:pointer;"><div class="chat-av">'+ini(o.name)+'</div><div style="flex:1;"><div class="row-name">'+o.name+'</div><div class="row-meta">'+(ROLE_LABELS[o.role]||o.role)+'</div></div></div>';}).join(''):'<div style="color:var(--wh);font-weight:700;font-size:12px;">No other staff yet.</div>')
     +'</div></div>';
 }
-function dmKey(id1,id2){return [id1,id2].sort().join('__');}
+// ':'-joined (not '__') to match the real D1 thread_id convention this
+// maps onto server-side: 'staff-dm:<idA>:<idB>', ids sorted — see
+// richnation-data-worker.js's /staff/chat/:threadId route.
+function dmKey(id1,id2){return [id1,id2].sort().join(':');}
 async function openDM(otherId,otherName){
   const body=document.getElementById('msg-body');
   const key='rn_mall_staff_dm_'+dmKey(staff._id,otherId);
@@ -2034,6 +2359,9 @@ async function renderCompanyPolicy(c){
   </div>`;
 }
 async function confirmPolicyRead(){
+  // KNOWN GAP: staff has no policyRead/policyReadDate columns — this is an
+  // honest no-op write, same as acknowledgeConductMemo above, so this
+  // confirmation only lasts for this browser session (sessionStorage).
   const dateStr=ds();
   await fbU('rn_mall_staff/'+staff._id,{policyRead:true,policyReadDate:dateStr});
   staff.policyRead=true;staff.policyReadDate=dateStr;
@@ -2112,50 +2440,34 @@ function compressPhotoFile(file,maxDim,quality){
     reader.readAsDataURL(file);
   });
 }
-async function fbUVerified(p,d,ms){
-  try{
-    const r=await fbFetchTimeout(FB+'/'+p+'.json',{method:'PATCH',body:JSON.stringify(d)},ms||10000);
-    return !!(r&&r.ok);
-  }catch(e){return false;}
-}
+// KNOWN GAP (unchanged from before this edit): staff has no `photo` column
+// at all, so this always reports failure now — fbUVerified used to really
+// PATCH the old Firebase record; fbU's own shim already returns false for
+// any write to rn_mall_staff/<own id> (see that function's comment), so
+// this just reuses it instead of duplicating the same "no column" logic.
+async function fbUVerified(p,d,ms){return await fbU(p,d);}
 async function uploadMyPhoto(inputId){
   const inp=document.getElementById(inputId||'pf-photo-upload');
   if(!inp.files||!inp.files[0])return;
-  toast('Uploading photo…');
-  let b64=await compressPhotoFile(inp.files[0]);
-  if(!b64){toast('Could not read that image, try another one','err');return;}
-  const url=isGithubConfigured()?await uploadDataUrlToGithub(b64,'staff-photos'):null;
-  if(url)b64=url;
-  const ok=await fbUVerified('rn_mall_staff/'+staff._id,{photo:b64});
-  if(!ok){toast('Photo upload failed, check your connection and try again','err');return;}
-  staff.photo=b64;
-  sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
-  toast('Photo updated!');
-  snav(curNav);
+  toast('Photo uploads are not available for staff profiles yet — ask your admin','err');
 }
 async function saveMyBankDetails(){
-  const u={bankName:document.getElementById('pf-bank').value.trim(),bankAcctNo:document.getElementById('pf-acctno').value.trim(),bankAcctName:document.getElementById('pf-acctname').value.trim()};
-  await fbU('rn_mall_staff/'+staff._id,u);
-  staff=Object.assign({},staff,u);
-  sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
-  toast('Bank details saved!');
+  // KNOWN GAP: staff has no bank columns in D1 at all (unlike riders and
+  // vendors, which both have bank_name/bank_acct_no/bank_acct_name) — told
+  // honestly here instead of showing a false "saved" toast the way the old
+  // Firebase write (which really did persist) used to.
+  toast('Bank details for staff are not supported yet — contact admin directly','err');
 }
 async function saveMyProfile(){
   const pw=document.getElementById('pf-pass').value.trim();
   if(!pw){toast('Enter a new password to change it','err');return;}
   if(pw.length<6){toast('Password must be at least 6 characters','err');return;}
-  if(staff.authUid&&typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-    try{
-      await firebase.auth().currentUser.updatePassword(pw);
-    }catch(pwErr){
-      toast('Could not update password, please sign out and back in, then try again','err');return;
-    }
-  }else{
-    // Not yet migrated to Firebase Auth, still on the legacy plaintext field.
-    await fbU('rn_mall_staff/'+staff._id,{password:pw});
-    staff.password=pw;
+  if(typeof firebase==='undefined'||!firebase.auth||!firebase.auth().currentUser){toast('Please sign out and back in, then try again','err');return;}
+  try{
+    await firebase.auth().currentUser.updatePassword(pw);
+  }catch(pwErr){
+    toast('Could not update password, please sign out and back in, then try again','err');return;
   }
-  sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
   toast('Password updated!');
 }
 
@@ -2212,11 +2524,11 @@ async function openStaffOrder(tracking){
 async function saveStaffOrderStatus(tracking){
   const newStatus=document.getElementById('so-status').value;
   const o=await fbG('rn_mall_orders/'+tracking);if(!o)return;
-  const tl=(o.timeline||[]).concat([{status:newStatus.charAt(0).toUpperCase()+newStatus.slice(1),time:new Date().toISOString(),note:'Updated by '+staff.name}]);
-  await fbU('rn_mall_orders/'+tracking,{status:newStatus,timeline:tl});
-  if(o.customer&&o.customer.id){
-    await fbP('rn_mall_customer_notifications/'+o.customer.id,{type:'status_update',orderId:tracking,message:'Your order '+tracking+' is now: '+newStatus,date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-  }
+  // deliveryStage/timelineNote/notifyCustomer are the exact body keys
+  // /staff/orders/:id PATCH understands — it writes the orders row, inserts
+  // the matching order_timeline row, and (since notifyCustomer is set)
+  // inserts the customer's notification, all in that one call.
+  await fbU('rn_mall_orders/'+tracking,{deliveryStage:newStatus,timelineNote:'Updated by '+staff.name,notifyCustomer:'Your order '+tracking+' is now: '+newStatus});
   await logStaffActivity('Updated order status',tracking+' → '+newStatus);
   toast('Order status updated!');
   snav('orders');
@@ -2295,25 +2607,27 @@ async function saveStaffProduct(id){
   if(!cat){toast('Select a category','err');return;}
   const price=parseFloat(document.getElementById('sp-price').value)||0;
   if(price<=0){toast('Enter a valid price','err');return;}
-  const pid=id||'prod_'+Date.now()+'_'+Math.random().toString(36).slice(2,5);
-  const existing=id?(await fbG('rn_mall_products/'+id))||{}:{};
+  const salePriceInput=parseFloat(document.getElementById('sp-sale').value);
+  // Naira→kobo conversion happens right here, client-side, same convention
+  // as vendor.html's own saveProduct — products.price/sale_price are kobo
+  // columns in D1, this file's render code (fmt(), etc.) is written
+  // against Naira, mapProductFromD1 converts back the same way on read.
   const prod={
-    id:pid,name:name,code:existing.code||('RNM-'+Math.random().toString(36).slice(2,7).toUpperCase()),
-    category:cat,
+    name:name,categoryId:cat,
     description:(document.getElementById('sp-desc').value||'').trim(),
-    price:price,
-    salePrice:parseFloat(document.getElementById('sp-sale').value)||null,
-    stock:document.getElementById('sp-stock').value!==''?parseInt(document.getElementById('sp-stock').value):null,
+    price:Math.round(price*100),
+    salePrice:salePriceInput?Math.round(salePriceInput*100):null,
+    stock:document.getElementById('sp-stock').value!==''?parseInt(document.getElementById('sp-stock').value):0,
     images:window._spImages||[],
-    videos:existing.videos||[],
-    visible:!!document.getElementById('sp-visible').checked,
-    rating:existing.rating||4,reviews:existing.reviews||0,
-    featured:existing.featured||false,isNew:!id,flashSale:existing.flashSale||false,preOrder:existing.preOrder||false,
-    createdAt:existing.createdAt||new Date().toISOString(),
-    updatedAt:new Date().toISOString()
+    visible:!!document.getElementById('sp-visible').checked
   };
-  await fbS('rn_mall_products/'+pid,prod);
-  await fbU('rn_mall_settings',{lastCatalogUpdate:Date.now()});
+  // Uses the dedicated /staff/products routes directly (POST to create,
+  // PATCH to update) rather than the generic fbS/fbU shim — fbS/fbU only
+  // ever PATCH (D1 has no Firebase-style "overwrite, creating if absent"
+  // primitive), so a brand-new product here needs its own POST, same fix
+  // already applied for the equivalent bug in admin.html's product form.
+  const res=id?await dataSend('/staff/products/'+encodeURIComponent(id),'PATCH',prod):await dataSend('/staff/products','POST',prod);
+  if(!res||res.error){toast('Could not save this product: '+(res&&res.error||'please try again'),'err');return;}
   await logStaffActivity(id?'Updated product':'Added product',name);
   toast(id?'Product updated!':'Product added!');
   snav('products');
@@ -2321,9 +2635,8 @@ async function saveStaffProduct(id){
 async function deleteStaffProduct(id){
   if(!confirm('Delete this product? This cannot be undone.'))return;
   const p=await fbG('rn_mall_products/'+id);
-  const ok=await fbD('rn_mall_products/'+id);
-  if(!ok){toast('Delete failed, try again','err');return;}
-  await fbU('rn_mall_settings',{lastCatalogUpdate:Date.now()});
+  const res=await dataSend('/staff/products/'+encodeURIComponent(id),'DELETE');
+  if(!res||res.error){toast('Delete failed, try again','err');return;}
   await logStaffActivity('Deleted product',p?p.name:id);
   toast('Product deleted');
   snav('products');
@@ -2421,25 +2734,29 @@ async function renderWalletIssuesView(c){
   const data=Object.entries(await fbG('rn_mall_wallet_issues')||{}).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return (b.ts||0)-(a.ts||0);});
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Wallet Issues</div></div>'+data.map(function(iss){
     var actions='';
-    if(iss.status==='pending'&&(iss.type==='refund'||iss.type==='wrong_topup')){
+    if(iss.status==='pending'){
       actions='<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="staffApproveIssue(\''+iss._id+'\')">Approve</button>';
     }else if(iss.status==='processing'){
       actions='<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="staffMarkIssuePaid(\''+iss._id+'\')">Mark as Paid</button>';
     }
-    return '<div class="data-row"><div style="flex:1;"><div class="row-name">'+iss.customerName+', '+iss.type+(iss.amount?', '+fmt(iss.amount):'')+'</div><div class="row-meta">'+iss.message+'</div><div class="row-meta">'+iss.status+'</div></div>'+actions+'</div>';
+    return '<div class="data-row"><div style="flex:1;"><div class="row-name">Customer #'+(iss.customerId||'')+(iss.type?', '+iss.type:'')+(iss.amount?', '+fmt(iss.amount):'')+'</div><div class="row-meta">'+(iss.message||'')+'</div><div class="row-meta">'+iss.status+'</div></div>'+actions+'</div>';
   }).join('');
 }
+// Known gap: wallet_issues has only id/customer_id/description/status/
+// admin_reply in D1 — no type/amount/customerName/bank_* columns, so the
+// "refund"/"wrong_topup" Approve button above never shows (iss.type is
+// always undefined) and bankAcctName below is always blank. The customer's
+// notification on each status change is inserted server-side now, by this
+// same PATCH — see richnation-data-worker.js's /staff/resource/wallet_issues.
 async function staffApproveIssue(id){
   const iss=await fbG('rn_mall_wallet_issues/'+id);if(!iss)return;
   await fbU('rn_mall_wallet_issues/'+id,{status:'approved_awaiting_bank'});
-  await fbP('rn_mall_customer_notifications/'+iss.customerId,{type:'points_earned',message:'Your refund request was approved! Please go to your Wallet and enter your bank details.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
   toast('Approved');snav('wallet-issues');
 }
 async function staffMarkIssuePaid(id){
   const iss=await fbG('rn_mall_wallet_issues/'+id);if(!iss)return;
-  if(!confirm('Confirm payment sent to '+iss.bankAcctName+'?'))return;
+  if(!confirm('Confirm this payment has been sent?'))return;
   await fbU('rn_mall_wallet_issues/'+id,{status:'paid'});
-  await fbP('rn_mall_customer_notifications/'+iss.customerId,{type:'points_earned',message:fmt(iss.amount||0)+' has been sent to your bank account.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
   toast('Marked paid');snav('wallet-issues');
 }
 

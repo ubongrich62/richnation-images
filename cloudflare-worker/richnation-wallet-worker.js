@@ -122,6 +122,20 @@ async function requireAdmin(request, env) {
   const row = await env.DB.prepare('SELECT id FROM admins WHERE firebase_uid = ?').bind(user.uid).first();
   return row ? { uid: user.uid } : null;
 }
+// Added for staff.html's rebuild. Same shape as requireAdmin above, but
+// against the `staff` table, and only ever used for the narrow slice of
+// money routes staff.html itself needs (see /adjust, /payout and
+// /staff/request-withdrawal below) — never a blanket "staff can do
+// anything admin can" grant.
+async function requireStaff(request, env, allowedRoles) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, role, status FROM staff WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  if (allowedRoles && !allowedRoles.includes(row.role)) return null;
+  return { uid: user.uid, staffId: row.id, role: row.role };
+}
+const STAFF_LOGISTICS_ROLES = ['ceo', 'general_manager', 'logistics_manager'];
 
 // Writes a wallet_transactions row AND updates the account's balance in one
 // D1 batch — the two must never get out of sync.
@@ -351,13 +365,24 @@ export default {
       // (they're paid out via vendor_payouts through /payout below, not a
       // standing balance), so a vendor /adjust is always rejected. ──
       if (url.pathname === '/adjust') {
-        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const body = await request.json();
         const { accountType, accountId, reason } = body;
+        const field = body.field || 'wallet_balance';
+        // Admin can adjust anything in allowedFields below. staff.html
+        // only ever needs to award rider StaffPoints (see awardRiderPoints
+        // there) — logistics/exec roles only, and only that one field —
+        // so that's the one case also allowed on a staff (not admin)
+        // login, rather than widening this to "staff can do what admin
+        // can."
+        const admin = await requireAdmin(request, env);
+        let authorized = !!admin;
+        if (!authorized && accountType === 'rider' && field === 'points') {
+          authorized = !!(await requireStaff(request, env, STAFF_LOGISTICS_ROLES));
+        }
+        if (!authorized) return json({ error: 'unauthorized' }, 401, headers);
         const tableByType = { customer: 'customers', vendor: 'vendors', staff: 'staff', rider: 'riders', investor: 'investors' };
         const allowedFields = { customer: ['wallet_balance', 'points'], staff: ['salary', 'points'], rider: ['points'], investor: ['wallet_balance'], vendor: [] };
         const tableName = tableByType[accountType];
-        const field = body.field || 'wallet_balance';
         if (!tableName || !(allowedFields[accountType] || []).includes(field)) return json({ error: 'invalid_field' }, 400, headers);
         let amount;
         if (body.mode === 'set') {
@@ -407,6 +432,39 @@ export default {
         return json({ error: 'invalid_account_type' }, 400, headers);
       }
 
+      // ── Staff: self-service withdrawal request (staff.html's own
+      // requestStaffWithdrawal). This only ever INSERTS a pending
+      // staff_withdrawals row — it does NOT touch staff.salary or write a
+      // ledger entry itself; that only happens later, when an admin
+      // approves it through the existing /resolve-withdrawal route above.
+      // `amountNaira` is what the staff member actually typed (the UI
+      // prompts "How much would you like to withdraw?" in ₦) — converted
+      // to kobo HERE, server-side, before it ever touches the database,
+      // since staff_withdrawals.amount (like every money column in
+      // schema.sql) is kobo and /resolve-withdrawal later debits
+      // staff.salary — also kobo — by this exact same stored amount. ──
+      if (url.pathname === '/staff/request-withdrawal') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { amountNaira } = await request.json().catch(() => ({}));
+        const amountKobo = Math.round(Number(amountNaira) * 100);
+        if (!amountKobo || amountKobo <= 0) return json({ error: 'invalid_amount' }, 400, headers);
+        const row = await env.DB.prepare('SELECT salary FROM staff WHERE id = ?').bind(staff.staffId).first();
+        if (!row) return json({ error: 'account_not_found' }, 404, headers);
+        const { results: priorPaid } = await env.DB.prepare(
+          `SELECT COALESCE(SUM(amount), 0) as paid FROM staff_salary_history WHERE staff_id = ?`
+        ).bind(staff.staffId).all();
+        const { results: pendingWithdrawals } = await env.DB.prepare(
+          `SELECT COALESCE(SUM(amount), 0) as pending FROM staff_withdrawals WHERE staff_id = ? AND status = 'pending'`
+        ).bind(staff.staffId).all();
+        const available = (row.salary || 0) - (priorPaid[0].paid || 0) - (pendingWithdrawals[0].pending || 0);
+        if (amountKobo > available) return json({ error: 'insufficient_balance' }, 400, headers);
+        const result = await env.DB.prepare(`INSERT INTO staff_withdrawals (staff_id, amount, status) VALUES (?, ?, 'pending')`).bind(staff.staffId, amountKobo).run();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Staff withdrawal request', ?, ?)`)
+          .bind(`₦${(amountKobo / 100).toLocaleString()} requested`, JSON.stringify({ type: 'staff_withdrawal_request', staffId: staff.staffId, amount: amountKobo })).run();
+        return json({ ok: true, id: result.meta && result.meta.last_row_id }, 201, headers);
+      }
+
       if (url.pathname === '/refund-order') {
         if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const { orderId, reason } = await request.json();
@@ -418,14 +476,34 @@ export default {
       }
 
       if (url.pathname === '/payout') {
-        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
-        const { accountType, accountId, amount, period } = await request.json();
+        const body = await request.json();
+        const { accountType, accountId, amount, period } = body;
+        // Same carve-out as /adjust above: staff.html's own Fleet/Riders
+        // screen records rider payouts (finalizeRiderPayout), so logistics/
+        // exec staff can do THAT one thing here without being admin —
+        // every other accountType below still needs a real admin login.
+        const admin = await requireAdmin(request, env);
+        let authorized = !!admin;
+        if (!authorized && accountType === 'rider') {
+          authorized = !!(await requireStaff(request, env, STAFF_LOGISTICS_ROLES));
+        }
+        if (!authorized) return json({ error: 'unauthorized' }, 401, headers);
         const tableByType = { vendor: 'vendor_payouts', staff: null, rider: null, investor: 'investor_payouts' };
         // Staff/rider payouts are salary, tracked on their own tables instead of a ledger debit.
         if (accountType === 'staff') {
           await env.DB.prepare('INSERT INTO staff_salary_history (staff_id, amount, period) VALUES (?, ?, ?)').bind(accountId, amount, period || null).run();
         } else if (accountType === 'rider') {
           await env.DB.prepare('UPDATE riders SET total_paid = total_paid + ? WHERE id = ?').bind(amount, accountId).run();
+          // KNOWN GAP: there is no rider_payouts table in schema.sql (only
+          // vendor_payouts/investor_payouts), so a per-payout log with its
+          // own description/expected-arrival-date/message, the way
+          // staff.html's old rn_mall_rider_payouts collection worked,
+          // isn't persisted anywhere queryable later — only the running
+          // total_paid above. The rider still gets notified of THIS
+          // payout's details below, same as the old Firebase write did.
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Payment recorded', ?, ?)`)
+            .bind(accountId, body.message || `A payout of ₦${((amount || 0) / 100).toLocaleString()} was recorded.`,
+              JSON.stringify({ type: 'payout', amount, period: period || null, description: body.description || null, expectedDate: body.expectedDate || null })).run();
         } else {
           const payoutTable = tableByType[accountType];
           if (!payoutTable) return json({ error: 'invalid_account_type' }, 400, headers);

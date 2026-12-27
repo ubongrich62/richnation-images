@@ -117,6 +117,49 @@ async function requireCustomer(request, env) {
   const row = await env.DB.prepare('SELECT id FROM customers WHERE firebase_uid = ?').bind(user.uid).first();
   return row ? { uid: user.uid, customerId: row.id } : null;
 }
+// Added for staff.html's rebuild off Firebase Realtime Database. Same shape
+// as requireVendor/requireAdmin above — a matching, ACTIVE row in `staff`
+// for the caller's own Firebase uid. `allowedRoles`, when given, further
+// restricts to those staff.role values (the same enum documented on
+// schema.sql's staff table) rather than any active staff member — e.g. a
+// delivery fee change should only be reachable by exec/logistics roles,
+// not every signed-in staff account.
+async function requireStaff(request, env, allowedRoles) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, role, status FROM staff WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  if (allowedRoles && !allowedRoles.includes(row.role)) return null;
+  return { uid: user.uid, staffId: row.id, role: row.role };
+}
+// Role groupings mirroring staff.html's own client-side accessFor()/
+// ACCESS_NAV categories, but now also enforced server-side — gating by
+// `role` (which matches schema.sql's documented enum exactly) rather than
+// by `access_level` (whose own documented enum doesn't actually cover every
+// role staff.html's UI groups together, e.g. logistics_manager/warehouse_
+// manager/marketer/etc), so these lists are the authoritative source of
+// "who can do this," not just a UI-nav convenience.
+const STAFF_EXEC_ROLES = ['ceo', 'general_manager'];
+const STAFF_LOGISTICS_ROLES = STAFF_EXEC_ROLES.concat(['logistics_manager']);
+const STAFF_PRODUCT_ROLES = STAFF_EXEC_ROLES.concat(['warehouse_manager', 'product_manager']);
+const STAFF_SUPPORT_ROLES = STAFF_EXEC_ROLES.concat(['customer_service']);
+const STAFF_ACCOUNTANT_ROLES = STAFF_EXEC_ROLES.concat(['accountant']);
+const STAFF_HR_ROLES = STAFF_EXEC_ROLES.concat(['hr_manager']);
+const STAFF_WALLET_ISSUE_ROLES = STAFF_EXEC_ROLES.concat(['customer_service', 'accountant', 'logistics_manager']);
+// A product created directly by staff (not a vendor) still needs a
+// vendor_id — products.vendor_id is NOT NULL and references vendors(id),
+// and schema.sql has no separate "house/in-house" product concept. Rather
+// than loosen that constraint or special-case every product read, this
+// lazily creates one fixed, already-active vendor row the first time staff
+// add a product, and reuses it from then on. Flagged in the rebuild report
+// as a deliberate design choice, not a silent workaround.
+const HOUSE_VENDOR_ID = 'house';
+async function ensureHouseVendorId(env) {
+  await env.DB.prepare(
+    `INSERT INTO vendors (id, firebase_uid, email, store_name, owner_name, status) VALUES (?, ?, ?, ?, ?, 'active') ON CONFLICT(id) DO NOTHING`
+  ).bind(HOUSE_VENDOR_ID, 'house_vendor_no_login', 'house@richnationmall.com', 'RichNation Mall', 'RichNation Mall Staff').run();
+  return HOUSE_VENDOR_ID;
+}
 
 export default {
   async fetch(request, env) {
@@ -1223,17 +1266,532 @@ export default {
         }, 200, headers);
       }
 
+      // ──────────────────────────────────────────────────────────────
+      // Everything below here was added for staff.html's rebuild off
+      // Firebase Realtime Database. See the rebuild's final report for
+      // the full route list and reasoning. requireStaff() above checks
+      // the caller has an ACTIVE row in `staff` for their own Firebase
+      // uid; a route that also passes allowedRoles restricts further to
+      // those staff.role values. Nothing here ever touches a money/
+      // points/salary/payout column — those stay exclusive to
+      // richnation-wallet-worker.js, same rule as the admin section above.
+      // ──────────────────────────────────────────────────────────────
+
+      if (url.pathname === '/staff/me' && request.method === 'GET') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM staff WHERE id = ?').bind(staff.staffId).first();
+        return json(row, 200, headers);
+      }
+
+      // Minimal staff directory for internal messaging (DM target list,
+      // resolving a sender id to a name/role) — deliberately only the
+      // columns needed for that, not salary/dob/address/etc, since any
+      // active staff member can call this about every OTHER staff member.
+      if (url.pathname === '/staff/directory' && request.method === 'GET') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT id, name, role, status FROM staff WHERE status = 'active' ORDER BY name`).all();
+        return json(results, 200, headers);
+      }
+
+      // Own activity log: scoped server-side to the caller's own staff_id
+      // (actor_id), never the whole table — the old Firebase version read
+      // every entry in rn_mall_activity_log and filtered client-side by
+      // actor email, which was both a cost problem and a privacy leak
+      // (every other staff/admin's activity visible in the response).
+      if (url.pathname === '/staff/activity' && request.method === 'GET') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM activity_log WHERE actor_type = 'staff' AND actor_id = ? ORDER BY created_at DESC LIMIT 200`
+        ).bind(staff.staffId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/staff/activity' && request.method === 'POST') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        await env.DB.prepare('INSERT INTO activity_log (actor_type, actor_id, action, details) VALUES (\'staff\', ?, ?, ?)')
+          .bind(staff.staffId, body.action || null, body.details || null).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // Own notifications (unified `notifications` table, recipient_type
+      // 'staff') — replaces the old rn_mall_staff_notifications/<id>
+      // collection. PATCH marks one read; POST lets any active staff
+      // member notify ANOTHER active staff member (used by the internal
+      // chat below), deliberately not open to notify any account type.
+      if (url.pathname === '/staff/notifications' && request.method === 'GET') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM notifications WHERE recipient_type = 'staff' AND recipient_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(staff.staffId).all();
+        return json(results, 200, headers);
+      }
+      const staffNotifReadMatch = url.pathname.match(/^\/staff\/notifications\/([^/]+)\/read$/);
+      if (staffNotifReadMatch && request.method === 'PATCH') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND recipient_type = 'staff' AND recipient_id = ?`)
+          .bind(staffNotifReadMatch[1], staff.staffId).run();
+        return json({ ok: true }, 200, headers);
+      }
+      if (url.pathname === '/staff/notify' && request.method === 'POST') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.staffId) return json({ error: 'missing_staff_id' }, 400, headers);
+        const target = await env.DB.prepare(`SELECT id FROM staff WHERE id = ? AND status = 'active'`).bind(body.staffId).first();
+        if (!target) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.prepare('INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES (\'staff\', ?, ?, ?, ?)')
+          .bind(body.staffId, body.title || null, body.body || null, body.data ? JSON.stringify(body.data) : null).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // Internal chat: General Discussion ('staff-general'), per-role team
+      // channels ('staff-role:<role>'), staff-to-staff DMs
+      // ('staff-dm:<idA>:<idB>', ids sorted), and logistics' own
+      // rider-admin threads ('rider-admin:<riderId>') — all thread_id
+      // shapes already anticipated in schema.sql's chat_messages comment.
+      // Scoped per thread type below rather than letting a caller read any
+      // thread_id the way /admin/chat/thread/:id can.
+      const staffChatMatch = url.pathname.match(/^\/staff\/chat\/([^/]+)$/);
+      if (staffChatMatch) {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const threadId = decodeURIComponent(staffChatMatch[1]);
+        let allowed = false;
+        if (threadId === 'staff-general') allowed = true;
+        else if (threadId === `staff-role:${staff.role}`) allowed = true;
+        else if (threadId.startsWith('staff-dm:')) {
+          const parts = threadId.slice('staff-dm:'.length).split(':');
+          allowed = parts.includes(staff.staffId);
+        } else if (threadId.startsWith('rider-admin:')) {
+          allowed = STAFF_LOGISTICS_ROLES.includes(staff.role);
+        }
+        if (!allowed) return json({ error: 'forbidden' }, 403, headers);
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(threadId).all();
+          return json(results, 200, headers);
+        }
+        if (request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+          await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, \'staff\', ?)')
+            .bind(threadId, staff.staffId, String(body.body)).run();
+          // Rider-admin threads: let the rider's own Notifications feed
+          // show "Admin replied", same event the old Firebase write
+          // notified on (admin.html's own vendor/rider-admin chat routes
+          // do the same thing for their threads).
+          const riderAdminMatch = threadId.match(/^rider-admin:(.+)$/);
+          if (riderAdminMatch) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Admin replied', ?, ?)`)
+              .bind(riderAdminMatch[1], `Admin replied: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'admin_reply', preview: String(body.body).slice(0, 60) })).run();
+          }
+          return json({ ok: true }, 201, headers);
+        }
+        return json({ error: 'method_not_allowed' }, 405, headers);
+      }
+
+      // Customer support chat, staff side — the real thread_id
+      // conventions documented on schema.sql's chat_messages table
+      // ('support:<customerId>', 'support:guest:<guestId>',
+      // 'order:<orderId>'), filtered to just those (never a staff-internal
+      // or rider/vendor/investor-admin thread), and gated to support-tier
+      // roles rather than every staff login.
+      if (url.pathname === '/staff/customer-chat/threads' && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_SUPPORT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT thread_id, MAX(created_at) as last_at, COUNT(*) as message_count FROM chat_messages
+           WHERE thread_id LIKE 'support:%' OR thread_id LIKE 'order:%' GROUP BY thread_id ORDER BY last_at DESC LIMIT 200`
+        ).all();
+        return json(results, 200, headers);
+      }
+      const staffCustChatMatch = url.pathname.match(/^\/staff\/customer-chat\/([^/]+)$/);
+      if (staffCustChatMatch) {
+        const staff = await requireStaff(request, env, STAFF_SUPPORT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const threadId = decodeURIComponent(staffCustChatMatch[1]);
+        if (!/^(support:|order:)/.test(threadId)) return json({ error: 'forbidden' }, 403, headers);
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(threadId).all();
+          return json(results, 200, headers);
+        }
+        if (request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+          await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, \'staff\', ?)')
+            .bind(threadId, staff.staffId, String(body.body)).run();
+          return json({ ok: true }, 201, headers);
+        }
+        return json({ error: 'method_not_allowed' }, 405, headers);
+      }
+
+      // Delivery/catalog settings staff are allowed to change — a narrow
+      // key whitelist (not the free-form /admin/settings PATCH), and
+      // role-gated to exec/logistics, since this is the same `settings`
+      // free-form key/value store admin.html's own delivery-fee screen
+      // writes to (deliveryFees, freeDeliveryThreshold, expressCharge,
+      // payoutMessageTemplate) plus lastCatalogUpdate (bumped whenever a
+      // product changes, same as admin.html's bumpCatalogUpdate()).
+      const STAFF_SETTINGS_KEYS = ['deliveryFees', 'freeDeliveryThreshold', 'expressCharge', 'payoutMessageTemplate', 'lastCatalogUpdate'];
+      if (url.pathname === '/staff/settings' && request.method === 'PATCH') {
+        const staff = await requireStaff(request, env, STAFF_LOGISTICS_ROLES.concat(STAFF_PRODUCT_ROLES));
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const statements = Object.keys(body).filter((k) => STAFF_SETTINGS_KEYS.includes(k)).map((key) =>
+          env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+            .bind(key, JSON.stringify(body[key]))
+        );
+        if (statements.length) await env.DB.batch(statements);
+        return json({ ok: true }, 200, headers);
+      }
+
+      // Read-only: a rider's live location, from its own tiny table —
+      // never from the full `riders` row (see rider_locations' own comment
+      // in schema.sql on why it's split out). Used only for the Fleet map.
+      if (url.pathname === '/staff/rider-locations' && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_LOGISTICS_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT * FROM rider_locations WHERE updated_at >= datetime('now', '-30 minutes')`).all();
+        return json(results, 200, headers);
+      }
+
+      // Points/salary history, read-only. KNOWN GAP: wallet_transactions
+      // (the ledger /adjust and /payout write to) doesn't record WHICH
+      // column an entry changed, only the account and the amount — so a
+      // staff member's `points` adjustments and `salary` adjustments are
+      // not distinguishable from each other here. This returns every
+      // ledger entry for the caller's own staff account; staff.html's
+      // "Points History" screen will show salary-ledger entries mixed in
+      // alongside points-only ones until wallet_transactions records the
+      // column it touched.
+      if (url.pathname === '/staff/points-history' && request.method === 'GET') {
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM wallet_transactions WHERE account_type = 'staff' AND account_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(staff.staffId).all();
+        return json(results, 200, headers);
+      }
+
+      // Generic self-scoped / role-scoped CRUD for the handful of plain
+      // per-staff tables below, same whitelist-driven shape as the admin
+      // resource router above, but with its own auth: `scope: 'self'`
+      // resources are always filtered to the caller's own staff_id unless
+      // `reviewRoles` names a role group allowed to see/decide every row
+      // (staff_submissions' review flow); `scope: 'role'` resources are
+      // gated purely by staff.role, same list either way.
+      const STAFF_RESOURCES = {
+        tasks: { table: 'staff_tasks', scope: 'self', scopeCol: 'staff_id', order: 'created_at DESC', writable: ['status', 'note', 'link', 'file_url'] },
+        submissions: { table: 'staff_submissions', scope: 'self', scopeCol: 'staff_id', order: 'created_at DESC', creatable: ['title', 'description', 'link', 'file_url'], reviewRoles: STAFF_EXEC_ROLES, reviewWritable: ['status', 'review_note'] },
+        reports: { table: 'staff_reports', scope: 'self', scopeCol: 'staff_id', order: 'created_at DESC', creatable: ['body'] },
+        complaints: { table: 'staff_complaints', scope: 'self', scopeCol: 'staff_id', order: 'created_at DESC', creatable: ['body'] },
+        leave: { table: 'staff_leave_requests', scope: 'self', scopeCol: 'staff_id', order: 'created_at DESC', creatable: ['start_date', 'end_date', 'reason'] },
+        withdrawals: { table: 'staff_withdrawals', scope: 'self', scopeCol: 'staff_id', order: 'requested_at DESC' }, // read-only here; money -> /staff/request-withdrawal on the wallet worker
+        salary_history: { table: 'staff_salary_history', scope: 'self', scopeCol: 'staff_id', order: 'paid_at DESC' }, // written only via /payout on the wallet worker
+        riders: { table: 'riders', scope: 'role', allowedRoles: STAFF_LOGISTICS_ROLES, order: 'created_at DESC', writable: ['status', 'strikes', 'bank_verified'], deletable: true },
+        rider_complaints: { table: 'rider_complaints', scope: 'role', allowedRoles: STAFF_LOGISTICS_ROLES, filterCol: 'rider_id', order: 'created_at DESC', writable: ['status'] },
+        vendors: { table: 'vendors', scope: 'role', allowedRoles: STAFF_EXEC_ROLES, order: 'created_at DESC', writable: ['status'] },
+        customers: { table: 'customers', scope: 'role', allowedRoles: STAFF_EXEC_ROLES, order: 'created_at DESC', writable: ['account_status'] },
+        wallet_issues: { table: 'wallet_issues', scope: 'role', allowedRoles: STAFF_WALLET_ISSUE_ROLES, order: 'created_at DESC', writable: ['status', 'admin_reply'] },
+        logistics_vehicles: { table: 'logistics_vehicles', scope: 'role', allowedRoles: STAFF_LOGISTICS_ROLES, order: 'registered_at DESC', writable: ['status', 'assigned_rider_id'], creatable: ['type', 'status', 'assigned_rider_id'] },
+        // Read-only for any active staff member — the same company-wide
+        // announcements admin.html's own /admin/resource/announcements
+        // writes to; staff.html only ever reads these, never creates one.
+        announcements: { table: 'announcements', scope: 'any', order: 'created_at DESC' },
+      };
+      const staffResMatch = url.pathname.match(/^\/staff\/resource\/([a-z_]+)(?:\/(.+))?$/);
+      if (staffResMatch) {
+        const [, resName, rawId] = staffResMatch;
+        const id = rawId !== undefined ? decodeURIComponent(rawId) : undefined;
+        const cfg = STAFF_RESOURCES[resName];
+        if (!cfg) return json({ error: 'unknown_resource' }, 404, headers);
+        const staff = await requireStaff(request, env);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const isReviewer = !!(cfg.reviewRoles && cfg.reviewRoles.includes(staff.role));
+        if (cfg.scope === 'role' && !(cfg.allowedRoles || []).includes(staff.role)) return json({ error: 'forbidden' }, 403, headers);
+        // scope 'any': readable/writable by any active staff member, no
+        // further role check (e.g. company-wide announcements).
+        const pk = 'id';
+        if (request.method === 'GET' && id === undefined) {
+          const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10)));
+          let sql = `SELECT * FROM ${cfg.table}`;
+          const binds = [];
+          if (cfg.scope === 'self' && !(isReviewer && url.searchParams.get('all') === '1')) {
+            sql += ` WHERE ${cfg.scopeCol} = ?`; binds.push(staff.staffId);
+          } else if (cfg.filterCol && url.searchParams.get(cfg.filterCol)) {
+            sql += ` WHERE ${cfg.filterCol} = ?`; binds.push(url.searchParams.get(cfg.filterCol));
+          }
+          sql += ` ORDER BY ${cfg.order} LIMIT ?`; binds.push(limit);
+          const { results } = await env.DB.prepare(sql).bind(...binds).all();
+          return json(results, 200, headers);
+        }
+        if (request.method === 'GET' && id !== undefined) {
+          const row = await env.DB.prepare(`SELECT * FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).first();
+          if (!row) return json({ error: 'not_found' }, 404, headers);
+          if (cfg.scope === 'self' && !isReviewer && String(row[cfg.scopeCol]) !== String(staff.staffId)) return json({ error: 'forbidden' }, 403, headers);
+          return json(row, 200, headers);
+        }
+        if (request.method === 'POST' && id === undefined) {
+          if (!cfg.creatable) return json({ error: 'not_creatable' }, 400, headers);
+          const body = await request.json().catch(() => ({}));
+          const cols = [], placeholders = [], binds = [];
+          if (cfg.scope === 'self') { cols.push(cfg.scopeCol); placeholders.push('?'); binds.push(staff.staffId); }
+          for (const col of cfg.creatable) {
+            const camel = snakeToCamel(col);
+            const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+            if (!has) continue;
+            cols.push(col); placeholders.push('?'); binds.push(body[has]);
+          }
+          if (!cols.length) return json({ error: 'nothing_to_create' }, 400, headers);
+          const result = await env.DB.prepare(`INSERT INTO ${cfg.table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`).bind(...binds).run();
+          const newId = result.meta && result.meta.last_row_id;
+          // New submissions/reports/complaints/leave requests all land in
+          // admin's own inbox, same as the old direct-to-Firebase writes
+          // notifying rn_mall_notifications did.
+          if (cfg.scope === 'self' && resName !== 'tasks') {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', ?, ?, ?)`)
+              .bind(`New staff ${resName.slice(0, -1)}`, `From staff #${staff.staffId}`, JSON.stringify({ type: `staff_${resName}`, staffId: staff.staffId, id: newId })).run();
+          }
+          return json({ ok: true, id: newId }, 201, headers);
+        }
+        if (request.method === 'PATCH' && id !== undefined) {
+          const writable = isReviewer && cfg.reviewWritable ? cfg.reviewWritable : (cfg.writable || []);
+          if (!writable.length) return json({ error: 'not_writable' }, 400, headers);
+          if (cfg.scope === 'self' && !isReviewer) {
+            const owner = await env.DB.prepare(`SELECT ${cfg.scopeCol} as owner FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).first();
+            if (!owner || String(owner.owner) !== String(staff.staffId)) return json({ error: 'forbidden' }, 403, headers);
+          }
+          const body = await request.json().catch(() => ({}));
+          const sets = [], binds = [];
+          for (const col of writable) {
+            const camel = snakeToCamel(col);
+            const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+            if (!has) continue;
+            sets.push(`${col} = ?`); binds.push(body[has]);
+          }
+          if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
+          binds.push(id);
+          await env.DB.prepare(`UPDATE ${cfg.table} SET ${sets.join(', ')} WHERE ${pk} = ?`).bind(...binds).run();
+          // A task submitted for approval notifies admin, same event the
+          // old Firebase write (rn_mall_notifications) notified on.
+          if (resName === 'tasks' && !isReviewer && body.status === 'submitted') {
+            const task = await env.DB.prepare('SELECT title FROM staff_tasks WHERE id = ?').bind(id).first();
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Task submitted for approval', ?, ?)`)
+              .bind(`${staff.staffId}: "${(task && task.title) || ''}"`, JSON.stringify({ type: 'staff_task_submitted', staffId: staff.staffId, taskId: id })).run();
+          }
+          // A reviewed submission notifies the submitter back, same event
+          // the old Firebase write notified on.
+          if (resName === 'submissions' && isReviewer && (body.status === 'approved' || body.status === 'rejected')) {
+            const sub = await env.DB.prepare('SELECT staff_id, title FROM staff_submissions WHERE id = ?').bind(id).first();
+            if (sub) {
+              await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('staff', ?, ?, ?, ?)`)
+                .bind(sub.staff_id, body.status === 'approved' ? 'Submission approved' : 'Submission needs changes',
+                  `"${sub.title || ''}"${body.reviewNote ? ': ' + body.reviewNote : ''}`,
+                  JSON.stringify({ type: body.status === 'approved' ? 'submission_approved' : 'submission_rejected', title: sub.title, note: body.reviewNote || null })).run();
+            }
+          }
+          if (resName === 'wallet_issues' && (body.status === 'approved_awaiting_bank' || body.status === 'paid')) {
+            const issue = await env.DB.prepare('SELECT customer_id FROM wallet_issues WHERE id = ?').bind(id).first();
+            if (issue && issue.customer_id) {
+              const msg = body.status === 'approved_awaiting_bank'
+                ? 'Your refund request was approved! Please go to your Wallet and enter your bank details.'
+                : 'Your wallet issue has been resolved and paid.';
+              await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('customer', ?, 'Wallet issue update', ?, ?)`)
+                .bind(issue.customer_id, msg, JSON.stringify({ type: 'wallet_issue_' + body.status })).run();
+            }
+          }
+          if (resName === 'riders' && (body.bankVerified === true || body.bank_verified === true)) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Bank account verified', 'Your bank account details have been verified.', ?)`)
+              .bind(id, JSON.stringify({ type: 'bank_verified' })).run();
+          }
+          if (resName === 'riders' && (body.strikes !== undefined) && body.reason) {
+            // staff.html's addRiderStrike/removeRiderStrike both PATCH
+            // `strikes` directly (the only route there is to it), so a
+            // `reason` in the body is how this one call is told apart from
+            // a strike being removed (no reason sent) — only a strike
+            // ADDED notifies the rider, matching the old Firebase behavior.
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Strike added to your account', ?, ?)`)
+              .bind(id, String(body.reason), JSON.stringify({ type: 'strike', reason: body.reason, strikes: body.strikes })).run();
+          }
+          return json({ ok: true }, 200, headers);
+        }
+        if (request.method === 'DELETE' && id !== undefined) {
+          if (!cfg.deletable) return json({ error: 'not_deletable' }, 400, headers);
+          await env.DB.prepare(`DELETE FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).run();
+          return json({ ok: true }, 200, headers);
+        }
+        return json({ error: 'not_found' }, 404, headers);
+      }
+
+      // ── Staff: products. A separate, dedicated set of routes rather
+      // than folding into STAFF_RESOURCES above, because products.
+      // vendor_id is NOT NULL and references vendors(id) — a staff-added
+      // product still needs a real vendor row to point at, which
+      // ensureHouseVendorId() above lazily creates once. Gated to
+      // product-manager-tier roles; approval_status is set to 'approved'
+      // directly (staff with this access ARE the approval authority,
+      // mirroring how admin.html's own product form needs no separate
+      // approval step either). Price/sale price are expected ALREADY in
+      // kobo — staff.html converts from the Naira the staff member typed
+      // before calling this, same convention vendor.html's and admin.html's
+      // product forms already use. ──
+      if (url.pathname === '/staff/products' && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM products ORDER BY created_at DESC LIMIT 1000').all();
+        const imagesByProduct = await loadProductImages(env, results.map((r) => r.id));
+        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [] })), 200, headers);
+      }
+      const staffProductMatch = url.pathname.match(/^\/staff\/products\/([^/]+)$/);
+      if (staffProductMatch && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(staffProductMatch[1]).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(staffProductMatch[1]).all();
+        return json({ ...row, images: images.map((i) => i.url) }, 200, headers);
+      }
+      if (url.pathname === '/staff/products' && request.method === 'POST') {
+        const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.name || body.price == null) return json({ error: 'missing_fields' }, 400, headers);
+        const vendorId = await ensureHouseVendorId(env);
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, low_stock_at, video_url, visible, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
+        ).bind(
+          id, vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null,
+          body.price, body.salePrice || null, body.stock != null ? body.stock : 0, body.lowStockAt != null ? body.lowStockAt : 5,
+          body.videoUrl || null, body.visible ? 1 : 0
+        ).run();
+        if (body.images) await writeProductImages(env, id, body.images);
+        return json({ id }, 201, headers);
+      }
+      if (staffProductMatch && request.method === 'PATCH') {
+        const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT id FROM products WHERE id = ?').bind(staffProductMatch[1]).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        const body = await request.json().catch(() => ({}));
+        await env.DB.prepare(
+          `UPDATE products SET category_id = ?, name = ?, description = ?, sku = ?, price = ?, sale_price = ?, stock = ?, low_stock_at = ?, video_url = ?, visible = ?, updated_at = datetime('now') WHERE id = ?`
+        ).bind(
+          body.categoryId || null, body.name, body.description || '', body.sku || null, body.price, body.salePrice || null,
+          body.stock != null ? body.stock : 0, body.lowStockAt != null ? body.lowStockAt : 5, body.videoUrl || null,
+          body.visible ? 1 : 0, staffProductMatch[1]
+        ).run();
+        if (body.images) await writeProductImages(env, staffProductMatch[1], body.images);
+        return json({ ok: true }, 200, headers);
+      }
+      if (staffProductMatch && request.method === 'DELETE') {
+        const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT id, name FROM products WHERE id = ?').bind(staffProductMatch[1]).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(staffProductMatch[1]),
+          env.DB.prepare('DELETE FROM products WHERE id = ?').bind(staffProductMatch[1]),
+          env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)').bind(staffProductMatch[1], row.name, staff.uid, 'Deleted by staff'),
+        ]);
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Staff: orders. Read/update access mirrors /admin/orders above,
+      // gated to the roles that actually touch orders in staff.html
+      // (exec, logistics for delivery/rider assignment, support for
+      // customer-service status updates). ──
+      const STAFF_ORDER_ROLES = STAFF_EXEC_ROLES.concat(['logistics_manager', 'customer_service']);
+      if (url.pathname === '/staff/orders' && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_ORDER_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const limit = Math.min(1000, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10)));
+        const { results } = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, r.name as rider_name, r.phone as rider_phone, r.vehicle_type as rider_vehicle_type
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN riders r ON r.id = o.rider_id
+           ORDER BY o.created_at DESC LIMIT ?`
+        ).bind(limit).all();
+        return json(results, 200, headers);
+      }
+      const staffOrderMatch = url.pathname.match(/^\/staff\/orders\/([^/]+)$/);
+      if (staffOrderMatch && request.method === 'GET') {
+        const staff = await requireStaff(request, env, STAFF_ORDER_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, c.email as customer_email
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?`
+        ).bind(staffOrderMatch[1]).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const { results: items } = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(staffOrderMatch[1]).all();
+        const { results: timeline } = await env.DB.prepare('SELECT * FROM order_timeline WHERE order_id = ? ORDER BY created_at').bind(staffOrderMatch[1]).all();
+        return json({ ...order, items, timeline }, 200, headers);
+      }
+      if (staffOrderMatch && request.method === 'PATCH') {
+        const staff = await requireStaff(request, env, STAFF_ORDER_ROLES);
+        if (!staff) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const colMap = { deliveryStage: 'delivery_stage', riderId: 'rider_id', cancelledReason: 'cancelled_reason', paymentStatus: 'payment_status' };
+        const sets = ["updated_at = datetime('now')"], binds = [];
+        for (const key in colMap) {
+          if (Object.prototype.hasOwnProperty.call(body, key)) { sets.push(`${colMap[key]} = ?`); binds.push(body[key]); }
+        }
+        if (sets.length > 1) {
+          binds.push(staffOrderMatch[1]);
+          await env.DB.prepare(`UPDATE orders SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        }
+        if (body.timelineNote || body.deliveryStage) {
+          await env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, ?, ?, ?)`)
+            .bind(staffOrderMatch[1], body.deliveryStage || 'note', body.timelineNote || null, staff.uid).run();
+        }
+        if (body.notifyCustomer) {
+          const order = await env.DB.prepare('SELECT customer_id FROM orders WHERE id = ?').bind(staffOrderMatch[1]).first();
+          if (order && order.customer_id) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('customer', ?, 'Order update', ?, ?)`)
+              .bind(order.customer_id, String(body.notifyCustomer), JSON.stringify({ type: 'status_update', orderId: staffOrderMatch[1] })).run();
+          }
+        }
+        if (body.riderId) {
+          // assignRiderToOrder (staff.html) assigns a rider this way — the
+          // rider gets notified here server-side; riderName/riderPhone/
+          // riderVehicleType are never stored on the order row itself,
+          // they're served via the JOIN in GET /staff/orders above.
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'New delivery assigned', ?, ?)`)
+            .bind(body.riderId, `Order ${staffOrderMatch[1]} has been assigned to you, tap to view.`, JSON.stringify({ type: 'order_assigned', orderId: staffOrderMatch[1] })).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
       // ── Self-registration for vendor/staff/rider/investor, mirroring
-      // /customer/register's shape exactly. NOTE: as of this rebuild,
-      // vendor.html/staff.html/rider.html/investor.html themselves still
-      // write straight to Firebase Realtime Database (they were explicitly
-      // out of scope for this change) — these routes exist so admin.html's
-      // approval queues have somewhere a real application lands once those
-      // four pages are migrated in a future change. Until then, these are
-      // reachable but nothing calls them yet. ──
+      // /customer/register's shape exactly. vendor.html, and now
+      // staff.html, call this on their own apply/register flow;
+      // rider.html/investor.html are still out of scope for this change,
+      // so these two routes remain reachable but uncalled until those
+      // pages are migrated too. ──
+      // role -> access_level: schema.sql's staff.access_level column is
+      // NOT NULL with no default, and documents a DIFFERENT, narrower enum
+      // (exec | product_manager | accountant | hr | logistics | support |
+      // marketing) than the 14 roles staff.html itself offers — so this is
+      // computed server-side from the submitted role, rather than trusted
+      // from the client, both to satisfy the NOT NULL constraint on every
+      // signup and so a staff applicant can't hand-pick their own access
+      // tier by sending an arbitrary accessLevel value.
+      const STAFF_ROLE_ACCESS_LEVEL = {
+        ceo: 'exec', general_manager: 'exec',
+        warehouse_manager: 'product_manager', product_manager: 'product_manager',
+        accountant: 'accountant', hr_manager: 'hr',
+        logistics_manager: 'logistics', dispatch_rider: 'logistics',
+        customer_service: 'support',
+        marketer: 'marketing', social_media_manager: 'marketing', content_creator: 'marketing', graphic_designer: 'marketing',
+      };
       for (const [path, table, extraCols] of [
         ['/vendor/register', 'vendors', { storeName: 'store_name', ownerName: 'owner_name', deliveryMethod: 'delivery_method', idDocUrl: 'id_doc_url', businessRegUrl: 'business_reg_url' }],
-        ['/staff/register', 'staff', { role: 'role' }],
+        ['/staff/register', 'staff', { role: 'role', dob: 'dob', gender: 'gender', address: 'address', state: 'state', lga: 'lga' }],
         ['/rider/register', 'riders', { vehicleType: 'vehicle_type' }],
         ['/investor/register', 'investors', { planType: 'plan_type' }],
       ]) {
@@ -1247,6 +1805,10 @@ export default {
           const cols = ['id', 'firebase_uid', 'email', 'name', 'phone'];
           const binds = [id, user.uid, user.email || body.email || null, body.name || null, body.phone || null];
           for (const camel in extraCols) { cols.push(extraCols[camel]); binds.push(body[camel] || null); }
+          if (table === 'staff') {
+            cols.push('access_level');
+            binds.push(STAFF_ROLE_ACCESS_LEVEL[body.role] || 'support');
+          }
           await env.DB.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...binds).run();
           const created = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first();
           return json(created, 201, headers);
