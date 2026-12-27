@@ -1,22 +1,17 @@
 #!/usr/bin/env bash
-# Builds a clean, isolated copy of just the real public site files (the
-# same list .cpanel.yml already copies to the live cPanel host) into
-# .site-build/, then deploys THAT directory to Cloudflare Workers Static
-# Assets. Deliberately a physical copy into its own folder rather than
-# pointing Wrangler at the repo root with an ignore-pattern filter — for
-# something this security-sensitive (keeping .git, CLAUDE.md,
-# cloudflare-worker/, etc. off a public URL), a folder that can only ever
-# contain what we put in it is safer than trusting a pattern matcher.
+# Manual/local-only deploy path — NOT what production hosting actually
+# uses. Production hosting is a Git-connected Cloudflare Pages project
+# (auto-builds and deploys on every push to this branch/main, using
+# scripts/build-site.sh as its build command and .site-build/ as its
+# output directory — see wrangler.site.toml's comment for why). This
+# script is kept only for a one-off manual preview deploy from this
+# sandbox if ever needed; direct-upload deploys from here have been
+# unreliable (see commit history), so prefer letting Cloudflare's own
+# Git integration handle real deploys.
 #
 # Usage: ./scripts/deploy-site.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-rm -rf .site-build
-mkdir -p .site-build/images
-cp index.html admin.html vendor.html staff.html rider.html investor.html \
-   manifest.json sw.js robots.txt sitemap.xml 404.html privacy.html terms.html \
-   .site-build/
-cp -r images/* .site-build/images/
-
+./scripts/build-site.sh
 npx wrangler deploy -c wrangler.site.toml

@@ -1,18 +1,17 @@
-# Hosting for the six public pages, on Cloudflare Workers Static Assets —
-# the first-class, fully-supported Cloudflare feature that's replaced
-# "Cloudflare Pages" as the recommended way to serve a static site (classic
-# Pages project creation is being retired in favor of this; the practical
-# outcome for this project is identical — free, fast static hosting, same
-# custom-domain support).
+# This config is only for a manual/local preview deploy via
+# scripts/deploy-site.sh (direct-upload deploys from this sandbox hit an
+# unresolved Cloudflare-side auth error on the asset-upload endpoint, with
+# every API token permission combination tried — see commit history).
 #
-# Don't run `wrangler deploy -c wrangler.site.toml` directly — use
-# ./scripts/deploy-site.sh, which builds .site-build/ first (a clean copy
-# of only the real public files, matching .cpanel.yml's own list) before
-# deploying it. Points at .site-build/, not the repo root, on purpose:
-# nothing outside that folder (.git, CLAUDE.md, cloudflare-worker/, etc.)
-# can ever go out this way, no ignore-pattern matching to get wrong.
-# No Worker script at all here on purpose: this is pure static file
-# serving, nothing else.
+# Real production hosting is a Git-connected Cloudflare Pages project
+# (set up through the dashboard, not the CLI) that auto-builds and
+# deploys on every push, using:
+#   Build command:    bash scripts/build-site.sh
+#   Build output dir:  .site-build
+# That script copies only the real public files (matching .cpanel.yml's
+# own list) into .site-build/ fresh on every build — nothing else in the
+# repo (.git, CLAUDE.md, cloudflare-worker/ source, etc.) ever becomes
+# part of what's served, no ignore-pattern matching to get wrong.
 
 name = "richnationmall-site"
 compatibility_date = "2026-01-01"
