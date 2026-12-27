@@ -239,3 +239,4 @@ html[data-theme=dark] .cm-aud .cm-audt{background:#F58220;color:#111}
 .cm-apply select{height:auto!important;min-height:44px;padding:10px 12px!important;line-height:1.35}
 .cm-rsvp button{white-space:nowrap;font-size:.76rem;padding:0 4px}
 .cm-aud .cm-audt{display:table;margin:12px auto 2px}
+.cm-bd{display:flex;gap:8px;flex-wrap:wrap}.cm-bd select{flex:1 1 100px;min-width:0}.cm-bdn{margin:4px 0 10px!important}

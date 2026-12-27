@@ -714,8 +714,8 @@ const FIN = ['owner', 'admin', 'manager', 'finance'];
 // the team or payment settings. finance (accountant): donations and money only. editor: website content, books and chat.
 // viewer: can look but never change anything. A person may also be limited to chosen areas ("sections").
 const ROLES = ['owner', 'admin', 'manager', 'finance', 'editor', 'viewer'];
-const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'newsletter', 'community', 'donset', 'alerts', 'security', 'team', 'audit'];
-const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social'];
+const SECTIONS = ['dashboard', 'analytics', 'donations', 'supporters', 'inkind', 'corporate', 'finance', 'chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'newsletter', 'community', 'donset', 'alerts', 'security', 'team', 'audit', 'dailyword'];
+const CONTENT_SECTIONS = ['chat', 'books', 'partners', 'messages', 'ticker', 'pages', 'outreachm', 'stories', 'showroom', 'scriptures', 'popups', 'announce', 'style', 'effects', 'impact', 'site', 'appnotify', 'volunteers', 'followups', 'impactmap', 'proof', 'languages', 'greetings', 'social', 'dailyword'];
 const EDIT_ROLES = ['owner', 'admin', 'manager', 'editor'];
 // Which area each admin request belongs to, so a person limited to some areas is refused everywhere else.
 function areaOf(req) {
@@ -730,7 +730,7 @@ function areaOf(req) {
   if (p.startsWith('/api/admin/followup/')) return ['followups'];
   if (p.startsWith('/api/admin/news/')) return ['newsletter'];
   if (p.startsWith('/api/admin/community/')) return ['community'];
-  if (p.startsWith('/api/admin/devotion/')) return ['site'];
+  if (p.startsWith('/api/admin/devotion/')) return ['dailyword'];
   return null;
 }
 const limitedTo = (d) => (d && !['owner', 'admin'].includes(d.role) && Array.isArray(d.sections) && d.sections.length ? d.sections : null);

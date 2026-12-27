@@ -174,7 +174,7 @@ export function makeDevotion(H) {
     const link = site(env) + '/?source=push&word=1';
     return { ...target, notification: { title, body }, data: { link, tag: 'ubong-word', mid: mid || '' }, webpush: { headers: { Urgency: 'normal', TTL: '86400' }, notification: { tag: 'ubong-word', renotify: true, icon: PUSH_ICON, badge: PUSH_BADGE }, fcm_options: { link } } };
   };
-  const pushBody = (m) => clip(m.text, 150) + (m.verse ? ' · ' + m.verse.ref : '');
+  const pushBody = (m) => clip(m.text.startsWith(m.title) ? m.text.slice(m.title.length).trim() || m.text : m.text, 150) + (m.verse ? ' · ' + m.verse.ref : '');
   const postText = (m) => m.title + '\n\n' + m.text + (m.verse ? '\n\n"' + m.verse.text + '"\n' + m.verse.ref + ' (GNT)' : '');
   function emailDesign(env, m, heading) {
     const body = m.text + (m.verse ? '\n\n"' + m.verse.text + '"\n— ' + m.verse.ref + ' (Good News Translation)' : '') + '\n\nWith love and prayers,\nThe UbongRich Foundation\n\n' + GNT_CREDIT;

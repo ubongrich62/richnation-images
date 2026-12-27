@@ -331,4 +331,9 @@ ok('community admin: the team posts a programme card', s === 200 && j.msg.poll.k
 [s, j] = await J('POST', '/api/admin/community/action', { id: 'eno005', action: 'gender', gender: 'f' }, A('boss1')); ok('community admin: changing gender takes the person out of the men-only room', s === 200 && db.prepare("SELECT state FROM comm_room_members WHERE room = 'men' AND member = 'eno005'").get().state === 'removed');
 [s, j] = await J('POST', '/api/admin/community/flyer', { room: 'men' }, A('view1')); ok('community admin: the flyer kit gives the link and a QR code', s === 200 && j.link === 'https://site.test/#community/men' && /^<svg[^>]+><rect[^>]+\/><path d="M/.test(j.svg));
 
+// ---- birthday in the profile (Daily Word)
+[s, j] = await J('POST', '/api/community/profile', { bday: '02-30' }, A('ada001')); ok('community: an impossible birthday is refused', s === 422);
+[s, j] = await J('POST', '/api/community/profile', { bday: '03-15' }, A('ada001')); ok('community: a member saves a birthday (day and month)', s === 200 && j.me.bday === '03-15', j);
+[s, j] = await J('GET', '/api/community/members?room=general', undefined, A('ben002')); ok('community: other members never see the birthday', s === 200 && !JSON.stringify(j).includes('03-15'));
+
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

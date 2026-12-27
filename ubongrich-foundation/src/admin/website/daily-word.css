@@ -1,0 +1,23 @@
+/* Admin > Daily Word (release 2026.12.27.1) */
+.dw-state{font-size:.8rem;font-weight:800;padding:4px 10px;border-radius:999px;background:#333;color:#fff}.dw-state.on{background:#F58220;color:#111}
+.dw-prev{border-left:4px solid #F58220;padding:10px 14px;background:rgba(245,130,32,.07);border-radius:0 10px 10px 0}
+.dw-prev b{font-size:1.05rem}.dw-prev p{margin:6px 0 8px;line-height:1.5}
+.dw-prev blockquote{margin:0;font-style:italic;line-height:1.5}.dw-prev cite{display:block;font-style:normal;font-weight:700;color:#F58220;margin-top:4px}
+.dw-week{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.dw-day{border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:10px 12px;min-width:0}
+.dw-day ul{margin:6px 0 0;padding:0;list-style:none}.dw-day li{font-size:.85rem;line-height:1.4;margin:4px 0;overflow-wrap:anywhere}
+.dw-tm{display:inline-block;min-width:42px;font-weight:700;color:#F58220;font-variant-numeric:tabular-nums}
+.dw-ck{display:flex!important;gap:10px;align-items:flex-start;margin:10px 0;font-weight:400!important;cursor:pointer}
+.dw-ck input{width:18px;height:18px;flex:0 0 18px;margin-top:2px}.dw-ck span{min-width:0}.dw-ck small{display:block;opacity:.7;font-size:.82rem;line-height:1.4;margin-top:2px}
+.dw-ck.sm{margin:6px 0 0;font-size:.85rem}
+.dw-slots{display:grid;gap:4px}
+.dw-slot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid rgba(128,128,128,.18);padding:2px 0}
+.dw-slot .dw-ck{flex:1;min-width:220px}.dw-slot input[type=time]{width:auto;max-width:140px}
+.dw-grp{border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:8px 12px;margin:8px 0}
+.dw-grp summary{cursor:pointer;padding:4px 0}.dw-grp[open] summary{margin-bottom:6px}
+.dw-grp textarea,.dw-grp input:not([type=checkbox]){width:100%;box-sizing:border-box;margin-bottom:6px}
+.dw-vl{display:grid;gap:10px;margin-top:12px}
+.dw-v{border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:10px}.dw-v.off{opacity:.55}
+.dw-v textarea{width:100%;box-sizing:border-box;margin-top:6px}
+.dw-log{width:100%}.dw-log td{vertical-align:top}
+@media (max-width:600px){.dw-log thead{display:none}.dw-log tr{display:block;border-bottom:1px solid rgba(128,128,128,.2);padding:8px 0}.dw-log td{display:block;padding:2px 0}}
