@@ -431,6 +431,14 @@ export default {
           if (!payoutTable) return json({ error: 'invalid_account_type' }, 400, headers);
           await env.DB.prepare(`INSERT INTO ${payoutTable} (${accountType}_id, amount, period, status, paid_at) VALUES (?, ?, ?, 'paid', datetime('now'))`).bind(accountId, amount, period || null).run();
         }
+        // Lets the vendor's own Notifications feed show a recorded payout,
+        // the same event the old Firebase write notified on. Staff/rider
+        // payouts had no equivalent Firebase notification to preserve, so
+        // this is scoped to vendor only.
+        if (accountType === 'vendor') {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, 'Payout recorded', ?, ?)`)
+            .bind(accountId, `A payout of ₦${((amount || 0) / 100).toLocaleString()} was recorded${period ? ', ' + period : ''}.`, JSON.stringify({ type: 'payout', amount, period: period || null })).run();
+        }
         return json({ ok: true }, 200, headers);
       }
 

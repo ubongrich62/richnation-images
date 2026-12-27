@@ -174,37 +174,288 @@ export default {
       }
 
       // ── Vendor: manage own products ──
+      // Shared field list for the INSERT/UPDATE bodies below — every one of
+      // these has a real column on `products` (schema.sql). Dimensions and
+      // free-form specs do NOT (no backing column anywhere in schema.sql),
+      // same documented gap as index.html/admin.html's own product
+      // mappers already flag for colour/size-with-photo variants — see the
+      // rebuild's final report rather than inventing a column-less place to
+      // put them.
+      async function writeProductImages(env, productId, images) {
+        await env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(productId).run();
+        const urls = (Array.isArray(images) ? images : []).filter(Boolean).slice(0, 15);
+        if (!urls.length) return;
+        await env.DB.batch(urls.map((url, i) =>
+          env.DB.prepare('INSERT INTO product_images (product_id, url, sort_order) VALUES (?, ?, ?)').bind(productId, url, i)
+        ));
+      }
+      async function loadProductImages(env, productIds) {
+        if (!productIds.length) return {};
+        const placeholders = productIds.map(() => '?').join(',');
+        const { results } = await env.DB.prepare(`SELECT product_id, url FROM product_images WHERE product_id IN (${placeholders}) ORDER BY sort_order`).bind(...productIds).all();
+        const out = {};
+        for (const row of results) (out[row.product_id] = out[row.product_id] || []).push(row.url);
+        return out;
+      }
+
       if (url.pathname === '/vendor/products' && request.method === 'GET') {
         const vendor = await requireVendor(request, env);
         if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
         const { results } = await env.DB.prepare('SELECT * FROM products WHERE vendor_id = ? ORDER BY created_at DESC').bind(vendor.vendorId).all();
-        return json(results, 200, headers);
+        const imagesByProduct = await loadProductImages(env, results.map((r) => r.id));
+        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [] })), 200, headers);
+      }
+
+      const vendorProductMatch = url.pathname.match(/^\/vendor\/products\/([^/]+)$/);
+      if (vendorProductMatch && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND vendor_id = ?').bind(vendorProductMatch[1], vendor.vendorId).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(vendorProductMatch[1]).all();
+        return json({ ...row, images: images.map((i) => i.url) }, 200, headers);
       }
 
       if (url.pathname === '/vendor/products' && request.method === 'POST') {
         const vendor = await requireVendor(request, env);
         if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
         const body = await request.json();
+        if (!body.name || body.price == null) return json({ error: 'missing_fields' }, 400, headers);
         const id = crypto.randomUUID();
         await env.DB.prepare(
-          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, visible, approval_status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending')`
-        ).bind(id, vendor.vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null, body.price, body.salePrice || null, body.stock || 0).run();
+          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, wholesale_tiers, stock, low_stock_at, video_url, variants, pickup_available, free_shipping, custom_badge, preorder_note, visible, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending')`
+        ).bind(
+          id, vendor.vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null,
+          body.price, body.salePrice || null, body.wholesaleTiers ? JSON.stringify(body.wholesaleTiers) : null,
+          body.stock != null ? body.stock : 0, body.lowStockAt != null ? body.lowStockAt : 5, body.videoUrl || null,
+          body.variants ? JSON.stringify(body.variants) : null, body.pickupAvailable ? 1 : 0, body.freeShipping ? 1 : 0,
+          body.customBadge || null, body.preorderNote || null
+        ).run();
+        if (body.images) await writeProductImages(env, id, body.images);
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'New product pending review', ?, ?)`)
+          .bind(`${body.name} needs approval`, JSON.stringify({ productId: id })).run();
         return json({ id }, 201, headers);
       }
 
-      const vendorEditMatch = url.pathname.match(/^\/vendor\/products\/([^/]+)$/);
-      if (vendorEditMatch && request.method === 'PATCH') {
+      if (vendorProductMatch && request.method === 'PATCH') {
         const vendor = await requireVendor(request, env);
         if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
-        const owns = await env.DB.prepare('SELECT id FROM products WHERE id = ? AND vendor_id = ?').bind(vendorEditMatch[1], vendor.vendorId).first();
+        const owns = await env.DB.prepare('SELECT id FROM products WHERE id = ? AND vendor_id = ?').bind(vendorProductMatch[1], vendor.vendorId).first();
         if (!owns) return json({ error: 'not_found' }, 404, headers);
         const body = await request.json();
         // Editing resets approval — a vendor can't silently change an approved listing's price/stock story.
         await env.DB.prepare(
-          `UPDATE products SET name = ?, description = ?, price = ?, sale_price = ?, stock = ?, approval_status = 'pending', visible = 0, updated_at = datetime('now') WHERE id = ?`
-        ).bind(body.name, body.description || '', body.price, body.salePrice || null, body.stock, vendorEditMatch[1]).run();
+          `UPDATE products SET category_id = ?, name = ?, description = ?, sku = ?, price = ?, sale_price = ?, wholesale_tiers = ?, stock = ?, low_stock_at = ?, video_url = ?, variants = ?, pickup_available = ?, free_shipping = ?, custom_badge = ?, preorder_note = ?, approval_status = 'pending', visible = 0, updated_at = datetime('now') WHERE id = ?`
+        ).bind(
+          body.categoryId || null, body.name, body.description || '', body.sku || null, body.price, body.salePrice || null,
+          body.wholesaleTiers ? JSON.stringify(body.wholesaleTiers) : null, body.stock != null ? body.stock : 0,
+          body.lowStockAt != null ? body.lowStockAt : 5, body.videoUrl || null, body.variants ? JSON.stringify(body.variants) : null,
+          body.pickupAvailable ? 1 : 0, body.freeShipping ? 1 : 0, body.customBadge || null, body.preorderNote || null,
+          vendorProductMatch[1]
+        ).run();
+        if (body.images) await writeProductImages(env, vendorProductMatch[1], body.images);
         return json({ ok: true }, 200, headers);
+      }
+
+      if (vendorProductMatch && request.method === 'DELETE') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const owns = await env.DB.prepare('SELECT id, name FROM products WHERE id = ? AND vendor_id = ?').bind(vendorProductMatch[1], vendor.vendorId).first();
+        if (!owns) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(vendorProductMatch[1]),
+          env.DB.prepare('DELETE FROM products WHERE id = ?').bind(vendorProductMatch[1]),
+          env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)').bind(vendorProductMatch[1], owns.name, vendor.uid, 'Deleted by vendor'),
+        ]);
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Vendor: toggle Flash Sale on an already-approved listing. A
+      // dedicated, narrow route rather than folding this into the general
+      // PATCH above — a promo toggle shouldn't silently knock an approved,
+      // live listing back into the approval queue the way an actual content
+      // edit does. ──
+      const vendorFlashSaleMatch = url.pathname.match(/^\/vendor\/products\/([^/]+)\/flash-sale$/);
+      if (vendorFlashSaleMatch && request.method === 'PATCH') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const owns = await env.DB.prepare('SELECT id FROM products WHERE id = ? AND vendor_id = ?').bind(vendorFlashSaleMatch[1], vendor.vendorId).first();
+        if (!owns) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.prepare(`UPDATE products SET flash_sale = ? WHERE id = ?`).bind(body.flashSale ? 1 : 0, vendorFlashSaleMatch[1]).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Vendor: own account (profile/login). GET works for any status
+      // (pending/active/suspended) so the login screen can show the right
+      // message; PATCH requires an active account, same as every other
+      // /vendor/* route. Money/approval fields are deliberately absent from
+      // the writable list — commission_rate/status/rejection_reason/
+      // id_doc_url/business_reg_url stay admin-only (admin.html's existing
+      // /admin/resource/vendors route). ──
+      if (url.pathname === '/vendor/me' && request.method === 'GET') {
+        const user = await verifyFirebaseIdToken(request, env);
+        if (!user) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM vendors WHERE firebase_uid = ?').bind(user.uid).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        return json(row, 200, headers);
+      }
+      if (url.pathname === '/vendor/me' && request.method === 'PATCH') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const colMap = { storeName: 'store_name', ownerName: 'owner_name', email: 'email', phone: 'phone', logoUrl: 'logo_url', about: 'about', deliveryMethod: 'delivery_method', bankName: 'bank_name', bankAcctNo: 'bank_acct_no', bankAcctName: 'bank_acct_name' };
+        const sets = [], binds = [];
+        for (const key in colMap) {
+          if (Object.prototype.hasOwnProperty.call(body, key)) { sets.push(`${colMap[key]} = ?`); binds.push(body[key]); }
+        }
+        // Changing any bank detail re-requires admin verification, same rule
+        // the old Firebase write enforced client-side (bankVerified:false).
+        if (body.bankName !== undefined || body.bankAcctNo !== undefined || body.bankAcctName !== undefined) { sets.push('bank_verified = 0'); }
+        if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
+        binds.push(vendor.vendorId);
+        await env.DB.prepare(`UPDATE vendors SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        const updated = await env.DB.prepare('SELECT * FROM vendors WHERE id = ?').bind(vendor.vendorId).first();
+        return json(updated, 200, headers);
+      }
+
+      // ── Vendor: orders containing their own products. Scoped by the
+      // order_items.vendor_id index — never a full orders-table scan the way
+      // the old Firebase page (which fetched the ENTIRE orders collection
+      // and filtered client-side) did. ──
+      if (url.pathname === '/vendor/orders' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results: items } = await env.DB.prepare(
+          `SELECT oi.*, o.created_at as order_created_at FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.vendor_id = ? ORDER BY o.created_at DESC LIMIT 1000`
+        ).bind(vendor.vendorId).all();
+        const orderIds = [...new Set(items.map((i) => i.order_id))];
+        if (!orderIds.length) return json([], 200, headers);
+        const placeholders = orderIds.map(() => '?').join(',');
+        const { results: orders } = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id IN (${placeholders}) ORDER BY o.created_at DESC`
+        ).bind(...orderIds).all();
+        const itemsByOrder = {};
+        for (const it of items) (itemsByOrder[it.order_id] = itemsByOrder[it.order_id] || []).push(it);
+        return json(orders.map((o) => ({ ...o, items: itemsByOrder[o.id] || [] })), 200, headers);
+      }
+
+      // ── Vendor: reviews on their own products, with a reply route. One
+      // query joined to products(vendor_id) instead of the old Firebase
+      // page's N+1 (one read per product, then one more per product's
+      // reviews). ──
+      if (url.pathname === '/vendor/reviews' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT r.*, p.name as product_name, c.name as customer_name FROM reviews r
+           JOIN products p ON p.id = r.product_id LEFT JOIN customers c ON c.id = r.customer_id
+           WHERE p.vendor_id = ? ORDER BY r.created_at DESC LIMIT 200`
+        ).bind(vendor.vendorId).all();
+        return json(results, 200, headers);
+      }
+      const vendorReviewReplyMatch = url.pathname.match(/^\/vendor\/reviews\/(\d+)\/reply$/);
+      if (vendorReviewReplyMatch && request.method === 'POST') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.reply) return json({ error: 'empty_reply' }, 400, headers);
+        const owns = await env.DB.prepare(
+          `SELECT r.id FROM reviews r JOIN products p ON p.id = r.product_id WHERE r.id = ? AND p.vendor_id = ?`
+        ).bind(vendorReviewReplyMatch[1], vendor.vendorId).first();
+        if (!owns) return json({ error: 'not_found' }, 404, headers);
+        await env.DB.prepare(`UPDATE reviews SET vendor_reply = ?, vendor_reply_at = datetime('now') WHERE id = ?`).bind(body.reply, vendorReviewReplyMatch[1]).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Vendor: own payout history. Read-only — vendor_payouts is only
+      // ever written by richnation-wallet-worker.js's /payout route; see
+      // the rebuild's final report. ──
+      if (url.pathname === '/vendor/payouts' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM vendor_payouts WHERE vendor_id = ? ORDER BY created_at DESC').bind(vendor.vendorId).all();
+        return json(results, 200, headers);
+      }
+
+      // ── Vendor: own notifications feed, same shape as /customer/notifications. ──
+      if (url.pathname === '/vendor/notifications' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT * FROM notifications WHERE recipient_type = 'vendor' AND recipient_id = ? ORDER BY created_at DESC LIMIT 50`).bind(vendor.vendorId).all();
+        return json(results, 200, headers);
+      }
+      const vendorNotifReadMatch = url.pathname.match(/^\/vendor\/notifications\/(\d+)\/read$/);
+      if (vendorNotifReadMatch && request.method === 'POST') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND recipient_type = 'vendor' AND recipient_id = ?`).bind(vendorNotifReadMatch[1], vendor.vendorId).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Vendor <-> admin chat ('vendor-admin:<vendorId>', per
+      // schema.sql's own thread_id convention) and vendor <-> customer chat
+      // ('vendor:<vendorId>:<customerId>', matching the /chat/vendor/:id
+      // route customers post into above). Every route here is scoped to
+      // the CALLER's own vendorId, baked into the thread_id server-side —
+      // a vendor can never read or post into another vendor's thread. ──
+      if (url.pathname === '/vendor/chat/admin' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(`vendor-admin:${vendor.vendorId}`).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/vendor/chat/admin' && request.method === 'POST') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const storeRow = await env.DB.prepare('SELECT store_name FROM vendors WHERE id = ?').bind(vendor.vendorId).first();
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+            .bind(`vendor-admin:${vendor.vendorId}`, vendor.vendorId, 'vendor', body.body),
+          env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Vendor message', ?, ?)`)
+            .bind(`${(storeRow && storeRow.store_name) || 'A vendor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ vendorId: vendor.vendorId })),
+        ]);
+        return json({ ok: true }, 201, headers);
+      }
+      if (url.pathname === '/vendor/chat/customers' && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT thread_id, MAX(created_at) as last_at, COUNT(*) as message_count FROM chat_messages WHERE thread_id LIKE ? GROUP BY thread_id ORDER BY last_at DESC`
+        ).bind(`vendor:${vendor.vendorId}:%`).all();
+        const customerIds = results.map((r) => r.thread_id.split(':')[2]).filter(Boolean);
+        let namesById = {};
+        if (customerIds.length) {
+          const placeholders = customerIds.map(() => '?').join(',');
+          const { results: customers } = await env.DB.prepare(`SELECT id, name FROM customers WHERE id IN (${placeholders})`).bind(...customerIds).all();
+          for (const c of customers) namesById[c.id] = c.name;
+        }
+        return json(results.map((r) => ({ ...r, customerId: r.thread_id.split(':')[2], customerName: namesById[r.thread_id.split(':')[2]] || null })), 200, headers);
+      }
+      const vendorCustThreadMatch = url.pathname.match(/^\/vendor\/chat\/customer\/([^/]+)$/);
+      if (vendorCustThreadMatch && request.method === 'GET') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(`vendor:${vendor.vendorId}:${vendorCustThreadMatch[1]}`).all();
+        return json(results, 200, headers);
+      }
+      if (vendorCustThreadMatch && request.method === 'POST') {
+        const vendor = await requireVendor(request, env);
+        if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const storeRow = await env.DB.prepare('SELECT store_name FROM vendors WHERE id = ?').bind(vendor.vendorId).first();
+        const storeName = (storeRow && storeRow.store_name) || 'A vendor';
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+            .bind(`vendor:${vendor.vendorId}:${vendorCustThreadMatch[1]}`, vendor.vendorId, 'vendor', body.body),
+          env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('customer', ?, 'New reply', ?, ?)`)
+            .bind(vendorCustThreadMatch[1], `${storeName} replied: "${String(body.body).slice(0, 60)}"`, JSON.stringify({ vendorName: storeName })),
+        ]);
+        return json({ ok: true }, 201, headers);
       }
 
       // ── Admin: approval queue ──
@@ -220,11 +471,20 @@ export default {
         const admin = await requireAdmin(request, env);
         if (!admin) return json({ error: 'unauthorized' }, 401, headers);
         const [, productId, action] = approveMatch;
+        const product = await env.DB.prepare('SELECT vendor_id, name FROM products WHERE id = ?').bind(productId).first();
         if (action === 'approve') {
           await env.DB.prepare(`UPDATE products SET approval_status = 'approved', visible = 1, updated_at = datetime('now') WHERE id = ?`).bind(productId).run();
+          if (product) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, 'Product approved', ?, ?)`)
+              .bind(product.vendor_id, `"${product.name}" was approved and is now live on RichNation Mall.`, JSON.stringify({ type: 'product_approved', productName: product.name })).run();
+          }
         } else {
           const body = await request.json().catch(() => ({}));
           await env.DB.prepare(`UPDATE products SET approval_status = 'rejected', visible = 0, rejection_reason = ?, updated_at = datetime('now') WHERE id = ?`).bind(body.reason || null, productId).run();
+          if (product) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, 'Product not approved', ?, ?)`)
+              .bind(product.vendor_id, `"${product.name}" was not approved. Reason: ${body.reason || 'N/A'}`, JSON.stringify({ type: 'product_rejected', productName: product.name, reason: body.reason || null })).run();
+          }
         }
         return json({ ok: true }, 200, headers);
       }
@@ -746,6 +1006,12 @@ export default {
           if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
           binds.push(id);
           await env.DB.prepare(`UPDATE ${cfg.table} SET ${sets.join(', ')} WHERE ${pk} = ?`).bind(...binds).run();
+          // Vendor-specific side effect: tell the vendor their bank account
+          // was verified, same event the old Firebase write notified on.
+          if (name === 'vendors' && (body.bankVerified === true || body.bank_verified === true)) {
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, 'Bank account verified', 'Your bank account details have been verified by admin.', ?)`)
+              .bind(id, JSON.stringify({ type: 'bank_verified' })).run();
+          }
           return json({ ok: true }, 200, headers);
         }
         if (request.method === 'DELETE' && id !== undefined) {
@@ -856,8 +1122,17 @@ export default {
         if (!admin) return json({ error: 'unauthorized' }, 401, headers);
         const body = await request.json().catch(() => ({}));
         if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const threadId = decodeURIComponent(adminChatMatch[1]);
         await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
-          .bind(decodeURIComponent(adminChatMatch[1]), admin.uid, 'admin', body.body).run();
+          .bind(threadId, admin.uid, 'admin', body.body).run();
+        // Lets a vendor's own Notifications feed show "Admin replied" the
+        // same way the old Firebase write did — the chat message itself
+        // above already covers the actual conversation.
+        const vendorAdminMatch = threadId.match(/^vendor-admin:(.+)$/);
+        if (vendorAdminMatch) {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('vendor', ?, 'Admin replied', ?, ?)`)
+            .bind(vendorAdminMatch[1], `Admin replied: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'admin_reply', preview: String(body.body).slice(0, 60) })).run();
+        }
         return json({ ok: true }, 201, headers);
       }
 
@@ -957,7 +1232,7 @@ export default {
       // four pages are migrated in a future change. Until then, these are
       // reachable but nothing calls them yet. ──
       for (const [path, table, extraCols] of [
-        ['/vendor/register', 'vendors', { storeName: 'store_name', ownerName: 'owner_name' }],
+        ['/vendor/register', 'vendors', { storeName: 'store_name', ownerName: 'owner_name', deliveryMethod: 'delivery_method', idDocUrl: 'id_doc_url', businessRegUrl: 'business_reg_url' }],
         ['/staff/register', 'staff', { role: 'role' }],
         ['/rider/register', 'riders', { vehicleType: 'vehicle_type' }],
         ['/investor/register', 'investors', { planType: 'plan_type' }],
