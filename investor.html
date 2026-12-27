@@ -187,6 +187,7 @@ button{font-family:inherit;}
         <input class="fi" id="ap-phone" placeholder="Phone Number"/>
       </div>
       <input class="fi" id="ap-email" type="email" placeholder="Email Address"/>
+      <div style="position:relative;"><input class="fi" id="ap-pass" type="password" placeholder="Password (min 6 characters)" style="padding-right:56px;"/><span onclick="togglePwVisibility('ap-pass',this)" style="position:absolute;right:12px;top:12px;font-size:11px;color:#000;text-decoration:underline;cursor:pointer;font-weight:700;">Show</span></div>
       <input class="fi" id="ap-address" placeholder="House Address"/>
       <div class="g2">
         <select class="fi" id="ap-state"><option value="">State</option><option>Lagos</option><option>FCT Abuja</option><option>Rivers</option><option>Akwa Ibom</option><option>Anambra</option><option>Enugu</option><option>Imo</option><option>Oyo</option><option>Ogun</option><option>Kano</option><option>Kaduna</option><option>Katsina</option><option>Borno</option><option>Delta</option><option>Edo</option><option>Cross River</option><option>Bayelsa</option><option>Abia</option><option>Ebonyi</option><option>Ekiti</option><option>Ondo</option><option>Osun</option><option>Kwara</option><option>Kogi</option><option>Benue</option><option>Plateau</option><option>Nasarawa</option><option>Niger</option><option>Kebbi</option><option>Sokoto</option><option>Zamfara</option><option>Jigawa</option><option>Bauchi</option><option>Gombe</option><option>Yobe</option><option>Adamawa</option><option>Taraba</option></select>
@@ -243,7 +244,12 @@ button{font-family:inherit;}
 <div class="toast" id="toast"></div>
 
 <script>
-const FB='https://richnation-portal-default-rtdb.firebaseio.com';
+// This page's data now lives in Cloudflare D1, read/written through these two
+// Workers instead of the Firebase Realtime Database (the FB constant this
+// file used to point at the RTDB REST API with is gone). Firebase Auth
+// (below) is the one piece that stays on Firebase, per project rules.
+const DATA_WORKER_URL='https://richnation-data.richnationmall-rng.workers.dev';
+const WALLET_WORKER_URL='https://richnation-wallet.richnationmall-rng.workers.dev';
 const FIREBASE_CONFIG={apiKey:"AIzaSyBpqCj9aucq99NeVHQhUYXNLr_nMQ_4kgw",authDomain:"richnation-mall-71294.firebaseapp.com",projectId:"richnation-mall-71294",storageBucket:"richnation-mall-71294.firebasestorage.app",messagingSenderId:"813434705858",appId:"1:813434705858:web:0834775ad9aa6c327ee85b"};
 const RECAPTCHA_SITE_KEY='6Ld2O5EtAAAAAN6fXMnn7kn5a6SWvDpJs97kckGC';
 let appCheckToken=null;
@@ -327,78 +333,213 @@ function handleForegroundPush(payload){
   var n=(payload&&payload.notification)||{};
   toast((n.title?n.title+': ':'')+(n.body||'New notification'));
 }
-async function sendPushToTokens(tokens,title,body,data,url,tokenBasePath){
-  var list=(tokens||[]).filter(Boolean);
-  if(!list.length)return;
-  try{
-    var pushWorkerUrl=await fbG('rn_mall_settings/pushWorkerUrl');
-    if(!pushWorkerUrl)return;
-    const res=await fetch(pushWorkerUrl.replace(/\/+$/,''),{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({tokens:list,title:title,body:body,data:data||{},url:url||''})
-    });
-    // Prunes dead tokens the Worker itself already detected (FCM said
-    // NOT_FOUND/UNREGISTERED/INVALID_ARGUMENT) but that nothing ever used to
-    // act on, so a device's old token just sat there forever once its
-    // browser silently rotated to a new one. Left unpruned, a device with
-    // both its old and current token still on file gets the same push
-    // delivered twice; a pile of dead ones can also make delivery flaky.
-    if(tokenBasePath&&res.ok){
-      const out=await res.json().catch(function(){return null;});
-      const results=out&&out.results;
-      if(Array.isArray(results))results.forEach(function(r){if(r&&r.invalidToken&&r.token)fbD(tokenBasePath+'/'+r.token);});
-    }
-  }catch(e){console.warn('Push send failed:',e.message);}
-}
+// KNOWN GAP: unlike riders (rider_push_tokens), there is no
+// investor_push_tokens table in D1 at all, so real push notifications to
+// investors have nowhere to register a token — kept as an honest no-op
+// stub rather than silently pretending to work (same sendPushToTokens
+// dead function removed, same treatment rider.html's own rebuild gave its
+// now-gone customer-push call sites). Investors still see everything in
+// their own in-app Notifications feed either way.
 async function enableInvestorPushNotifications(){
-  const btn=document.getElementById('pf-push-enable-btn');
-  if(!('Notification' in window)){toast('Push notifications are not supported in this browser.');return;}
-  if(Notification.permission==='denied'){toast("Notifications are blocked for this site, allow them in your browser's site settings first.");return;}
-  const vapidKey=await fbG('rn_mall_settings/pushVapidKey');
-  if(!vapidKey){toast('Push notifications are not set up yet, ask admin to configure it.');return;}
-  if(btn)btn.disabled=true;
-  try{
-    const perm=await Notification.requestPermission();
-    if(perm!=='granted'){toast('Notifications permission was not granted.');if(btn)btn.disabled=false;return;}
-    const messaging=await ensureFirebaseMessagingReady();
-    if(!messaging){toast('Could not set up push notifications on this device.');if(btn)btn.disabled=false;return;}
-    const reg=await navigator.serviceWorker.register('sw.js');
-    const token=await messaging.getToken({vapidKey:vapidKey,serviceWorkerRegistration:reg});
-    if(!token){toast('Could not get a push token from this browser.');if(btn)btn.disabled=false;return;}
-    await fbS('rn_mall_investors/'+investor._id+'/fcmTokens/'+token,{ts:Date.now()});
-    toast('Push notifications enabled on this device!');
-    if(btn){btn.textContent='✅ Notifications Enabled';btn.disabled=true;}
-  }catch(e){
-    toast('Could not enable push notifications: '+e.message);
-    if(btn)btn.disabled=false;
-  }
+  toast('Push notifications are not supported yet, you\'ll still see everything in your Notifications feed above.','warn');
 }
-// A token can go stale on its own (service worker update, subscription rotation,
-// months of inactivity), and only ever fetching it once at click-time meant it
-// could silently stop working forever with no sign anything was wrong. Runs on
-// every login, re-saves the current valid token, no re-enabling ever needed.
-async function silentlyRefreshInvestorPushToken(){
-  try{
-    if(!investor||!('Notification' in window)||Notification.permission!=='granted')return;
-    const vapidKey=await fbG('rn_mall_settings/pushVapidKey');
-    if(!vapidKey)return;
-    const messaging=await ensureFirebaseMessagingReady();
-    if(!messaging)return;
-    const reg=await navigator.serviceWorker.register('sw.js');
-    const token=await messaging.getToken({vapidKey:vapidKey,serviceWorkerRegistration:reg});
-    if(token)await fbS('rn_mall_investors/'+investor._id+'/fcmTokens/'+token,{ts:Date.now()});
-  }catch(e){console.warn('Silent push token refresh failed:',e.message);}
-}
+async function silentlyRefreshInvestorPushToken(){}
 let investor=null;
 let curNav='dashboard';
 let currency=localStorage.getItem('rnm_currency')||'NGN';
 
-async function fbFetchTimeout(url,opts,ms){
-  ms=ms||8000;const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),ms);
+async function currentIdToken(){
+  try{
+    const ready=await ensureFirebaseAuthReady();
+    if(!ready||typeof firebase==='undefined'||!firebase.auth)return null;
+    const user=firebase.auth().currentUser;
+    return user?await user.getIdToken():null;
+  }catch(e){return null;}
+}
+async function workerFetch(baseUrl,path,opts,ms){
   opts=opts||{};
-  if(typeof appCheckToken!=='undefined'&&appCheckToken)opts=Object.assign({},opts,{headers:Object.assign({},opts.headers,{'X-Firebase-AppCheck':appCheckToken})});
-  try{const r=await fetch(url,Object.assign({},opts,{signal:ctrl.signal}));clearTimeout(t);return r;}
-  catch(e){clearTimeout(t);throw e;}
+  const reqHeaders=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const token=await currentIdToken();
+  if(token)reqHeaders['Authorization']='Bearer '+token;
+  if(typeof appCheckToken!=='undefined'&&appCheckToken)reqHeaders['X-Firebase-AppCheck']=appCheckToken;
+  const ctrl=new AbortController();
+  const t=setTimeout(()=>ctrl.abort(),ms||10000);
+  try{
+    const r=await fetch(baseUrl+path,Object.assign({},opts,{headers:reqHeaders,signal:ctrl.signal}));
+    clearTimeout(t);
+    return r;
+  }catch(e){clearTimeout(t);throw e;}
+}
+async function dataGet(path,ms){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,null,ms);
+    if(!r.ok)return null;
+    return await r.json();
+  }catch(e){console.warn('dataGet failed for '+path+':',e.message);return null;}
+}
+async function dataSend(path,method,body){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,{method:method,body:body!==undefined?JSON.stringify(body):undefined});
+    const out=await r.json().catch(function(){return null;});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||('HTTP '+r.status)},out||{});
+    return out||{ok:true};
+  }catch(e){console.warn('dataSend failed for '+path+':',e.message);return {error:'Network error, check your connection'};}
+}
+async function callWalletWorker(action,body){
+  try{
+    const r=await workerFetch(WALLET_WORKER_URL,'/'+action,{method:'POST',body:JSON.stringify(body||{})});
+    const out=await r.json().catch(function(){return {error:'bad_response'};});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||('HTTP '+r.status)},out||{});
+    return out;
+  }catch(e){console.warn('callWalletWorker failed ('+action+'):',e.message);return {error:'Network error, check your connection'};}
+}
+function arrToObj(arr,idKey){
+  const out={};
+  (arr||[]).forEach(function(row){if(row&&row[idKey||'id']!=null)out[row[idKey||'id']]=row;});
+  return out;
+}
+function tsFromISO(s){return s?new Date(s.replace(' ','T')+'Z').getTime():0;}
+function shortDate(s){return s?new Date(s.replace(' ','T')+'Z').toLocaleDateString('en-GB'):'';}
+
+// ── D1 row → legacy field-name normalizers. Converts once at the boundary
+// so every render function below keeps reading the same investor.name/
+// investor.investmentAmount/etc shape it always did. Each documents its
+// own known gaps, same convention as vendor.html's/staff.html's/
+// rider.html's own mapXFromD1 functions. ──
+function mapInvestorFromD1(r){
+  if(!r)return r;
+  const investmentAmount=(r.investment_amount||0)/100;
+  return {
+    // KNOWN GAPS (no backing D1 column at all): photo, bio, dob, gender,
+    // address, country, state, lga, investorNumber, agreementDoc,
+    // pendingSwitchRequest, planStartDate. bankName/bankAcctNo/
+    // bankAcctName/bankVerified have NO column either (unlike riders,
+    // which do) — see saveInvestorBankDetails's own comment. tier is
+    // recomputed here from investmentAmount rather than trusted from the
+    // stale D1 tier column, which nothing keeps in sync after a top-up
+    // (see confirmTopUp's own comment).
+    _id:r.id,id:r.id,name:r.name,email:r.email,phone:r.phone,
+    investmentAmount:investmentAmount,investmentOption:r.plan_type,tier:tierFor(investmentAmount),
+    equityPercent:r.equity_percent,walletBalance:(r.wallet_balance||0)/100,
+    totalPaid:(r.total_paid||0)/100,status:r.status,joinDate:shortDate(r.created_at)
+  };
+}
+function mapUpdateFromD1(u){
+  if(!u)return u;
+  return {id:u.id,message:(u.title?u.title+': ':'')+(u.body||''),date:shortDate(u.created_at),ts:tsFromISO(u.created_at)};
+}
+function mapPayoutFromD1(p){
+  if(!p)return p;
+  // investor_payouts has only amount/status/created_at — no description/
+  // message/expectedDate column, unlike the rider payout notifications
+  // this same shim produces for rider.html, so those stay undefined here
+  // (every render call site already treats a falsy value as "not set").
+  return {id:p.id,amount:(p.amount||0)/100,status:p.status,date:shortDate(p.created_at),ts:tsFromISO(p.created_at)};
+}
+function mapWithdrawalFromD1(w){
+  if(!w)return w;
+  return {id:w.id,amount:(w.amount||0)/100,status:w.status,date:shortDate(w.created_at),ts:tsFromISO(w.created_at)};
+}
+function mapWalletTxnFromD1(t){
+  if(!t)return t;
+  return {id:t.id,type:t.txn_type,description:t.reason,amount:(t.amount||0)/100,date:shortDate(t.created_at),ts:tsFromISO(t.created_at)};
+}
+function mapNotifFromD1(n){
+  if(!n)return n;
+  var data={};try{data=n.data?JSON.parse(n.data):{};}catch(e){}
+  // A 'payout'/'withdrawal_paid'/'withdrawal_declined' notification's
+  // amount is kobo (money) — divided down to Naira here so invNotifMsg's
+  // fmt(n.amount) call is never shown kobo by mistake.
+  if(data.amount!=null&&(data.type==='payout'||data.type==='withdrawal_paid'||data.type==='withdrawal_declined'))data=Object.assign({},data,{amount:data.amount/100});
+  return Object.assign({},n,data,{id:n.id,message:n.body,read:!!n.read,date:shortDate(n.created_at),ts:tsFromISO(n.created_at)});
+}
+function mapChatMsgFromD1(m){
+  if(!m)return m;
+  return {id:m.id,text:m.body,senderId:m.sender_id,isAdmin:m.sender_type==='staff'||m.sender_type==='admin',ts:tsFromISO(m.created_at),date:shortDate(m.created_at)};
+}
+
+// ── Path dispatcher: keeps every existing fbG/fbS/fbU/fbP/fbD call site
+// below working unchanged by translating the old Firebase-Realtime-
+// Database-style path strings into the new Worker routes above — the
+// same "shim" approach vendor.html's/staff.html's/rider.html's own
+// rebuilds used for the same reason: rewriting every one of this file's
+// many call sites individually would be both slower and far riskier than
+// translating once at this one boundary. ──
+async function fbG(p,ms){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(p==='rn_mall_settings')return await dataGet('/settings',ms);
+    if(col==='rn_mall_investors'&&investor&&rest===investor._id)return mapInvestorFromD1(await dataGet('/investor/me',ms));
+    if(col==='rn_mall_investors_by_uid')return null; // legacy uid index, removed — see /investor/me
+    if(col==='rn_mall_investor_updates')return arrToObj((await dataGet('/investor/updates',ms)||[]).map(mapUpdateFromD1),'id');
+    if(col==='rn_mall_investor_payouts')return arrToObj((await dataGet('/investor/payouts',ms)||[]).map(mapPayoutFromD1),'id');
+    if(col==='rn_mall_investor_withdrawals')return arrToObj((await dataGet('/investor/withdrawals',ms)||[]).map(mapWithdrawalFromD1),'id');
+    if(col==='rn_mall_wallet_transactions_investor')return arrToObj((await dataGet('/investor/wallet-history',ms)||[]).map(mapWalletTxnFromD1),'id');
+    if(col==='rn_mall_investor_notifications')return arrToObj((await dataGet('/investor/notifications',ms)||[]).map(mapNotifFromD1),'id');
+    var investorChatMatch=p.match(/^rn_mall_investor_chat_(.+)$/);
+    if(investorChatMatch)return arrToObj((await dataGet('/investor/chat/founder',ms)||[]).map(mapChatMsgFromD1),'id');
+    // renderStats' old full rn_mall_orders/rn_mall_customers/rn_mall_products
+    // reads are replaced wholesale by /investor/platform-stats' aggregate
+    // SQL below, called directly from renderStats rather than through
+    // this dispatcher (there's no 1:1 path mapping for a reshaped response).
+    console.warn('fbG: no D1 mapping for path "'+p+'" — treated as empty. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbG failed for '+p+':',e.message);return null;}
+}
+async function fbS(p,d){return fbU(p,d);} // D1 has no "overwrite the whole record" primitive — every fbS call site in this file only ever changes fields that PATCH (fbU) already covers.
+async function fbU(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(col==='rn_mall_investors'&&investor&&rest===investor._id){
+      var rI=await dataSend('/investor/me','PATCH',d);
+      return !(rI&&rI.error);
+    }
+    if(col==='rn_mall_investor_notifications'){
+      var notifParts=rest.split('/');
+      if(notifParts.length<2)return false;
+      var rN=await dataSend('/investor/notifications/'+encodeURIComponent(notifParts[1])+'/read','PATCH',{});
+      return !(rN&&rN.error);
+    }
+    console.warn('fbU: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbU failed for '+p+':',e.message);return false;}
+}
+async function fbP(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var investorChatMatchP=p.match(/^rn_mall_investor_chat_(.+)$/);
+    if(investorChatMatchP){var rC=await dataSend('/investor/chat/founder','POST',{body:d.text});return rC&&!rC.error?rC:null;}
+    if(col==='rn_mall_investor_withdrawals'){
+      // Replaced with the wallet Worker's own /investor/request-withdrawal
+      // (server-verified against the real wallet_balance minus pending
+      // requests) — see requestInvestorWithdrawal's own comment, the
+      // client-trusted-amount write this used to do is gone.
+      return null;
+    }
+    if(col==='rn_mall_investor_topups'){
+      // Replaced with the wallet Worker's own /verify-topup (server-side
+      // Paystack verification) — see confirmTopUp's own comment, the
+      // client-trusted-amount write this used to do is gone.
+      return null;
+    }
+    if(col==='rn_mall_notifications'){
+      // Admin notifications are now inserted server-side as a side effect
+      // of the route that caused them (chat POST, switch-request POST,
+      // the wallet worker's withdrawal-request route) — nothing left to
+      // post here directly.
+      return null;
+    }
+    console.warn('fbP: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbP failed for '+p+':',e.message);return null;}
+}
+async function fbD(p){
+  try{
+    console.warn('fbD: no D1 mapping for path "'+p+'" — delete dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbD failed for '+p+':',e.message);return false;}
 }
 function downloadDataDoc(uri,filename){
   if(!uri)return;
@@ -422,30 +563,6 @@ function downloadDataDoc(uri,filename){
 // visible content, without this a chat message containing something like
 // <img src=x onerror=...> would run as code in whoever reads it.
 function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
-// A permission-denied response from Firebase still arrives as a normal fetch
-// (fetch only throws on a real network failure, not on an HTTP error status),
-// so without checking r.ok that error body used to be returned as if it were
-// real data, crashing whatever rendered it and leaving the page stuck on its
-// loading placeholder forever with no visible error.
-// Attaches the signed-in user's Firebase Auth ID token to REST calls, so
-// database rules that check auth.uid/auth.token can actually see who's
-// asking — being signed in via firebase.auth() does nothing by itself for
-// these plain fetch() calls, unlike the Firebase JS SDK's own realtime
-// methods, which attach it automatically. No token (not signed in, or an
-// account that hasn't been through the login migration yet) is normal, not
-// an error, that request is just treated as unauthenticated exactly like
-// every request before this existed, so nothing changes for anyone not yet
-// migrated.
-async function fbAuthQS(){
-  try{
-    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      const token=await firebase.auth().currentUser.getIdToken();
-      return '?auth='+token;
-    }
-  }catch(e){}
-  return '';
-}
-async function fbG(p,ms){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{},ms);return r.ok?await r.json():null;}catch(e){try{await new Promise(res=>setTimeout(res,400));const qs2=await fbAuthQS();const r2=await fbFetchTimeout(FB+'/'+p+'.json'+qs2,{},ms);return r2.ok?await r2.json():null;}catch(e2){return null;}}}
 function watchFirebaseCollection(path,onChange,intervalMs){
   // Was a persistent EventSource per collection, several open at once across
   // tabs/apps could exhaust the browser's per-origin connection limit and
@@ -469,10 +586,6 @@ function watchFirebaseCollection(path,onChange,intervalMs){
 }
 let _settingsPromise=null;
 function getSettingsData(){if(!_settingsPromise)_settingsPromise=fbG('rn_mall_settings',6000);return _settingsPromise;}
-async function fbS(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PUT',body:JSON.stringify(d)});}catch(e){}}
-async function fbU(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PATCH',body:JSON.stringify(d)});}catch(e){}}
-async function fbD(p){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'DELETE'});}catch(e){console.warn('fbD failed for',p,':',e.message);}}
-async function fbP(p,d){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'POST',body:JSON.stringify(d)});return await r.json();}catch(e){return null;}}
 
 function toast(msg,type){
   const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';
@@ -607,12 +720,26 @@ function secureId(prefix){
   var hex=Array.prototype.map.call(bytes,function(b){return b.toString(16).padStart(2,'0');}).join('');
   return prefix+'_'+hex;
 }
+// KNOWN GAP: investors has no dob/gender/address/country/state/lga/note
+// column at all, and critically no column for the amount/option/payment
+// reference collected right here at application time either (only
+// plan_type, via /investor/register's own extraCols on the data worker —
+// investment_amount is ONLY ever written by the wallet Worker's own
+// verified /verify-topup, never by this registration route). The form
+// keeps collecting all of it (same layout/wording as before), but only
+// name/phone/email/option actually persist; the rest — including the
+// amount just paid and the Paystack reference — is shown back to the
+// applicant in the success message so it isn't silently lost, and admin
+// will need to confirm the paid amount with the investor directly (phone/
+// chat) before setting it, since there's nowhere in D1 to read it back
+// from automatically. See the rebuild's final report.
 async function submitInvestorApplication(){
   const fname=document.getElementById('ap-fname').value.trim();
   const dob=document.getElementById('ap-dob').value;
   const gender=document.getElementById('ap-gender').value;
   const phone=document.getElementById('ap-phone').value.trim();
   const email=document.getElementById('ap-email').value.trim().toLowerCase();
+  const pass=document.getElementById('ap-pass').value.trim();
   const address=document.getElementById('ap-address').value.trim();
   const state=document.getElementById('ap-state').value;
   const lga=document.getElementById('ap-lga').value.trim();
@@ -620,12 +747,15 @@ async function submitInvestorApplication(){
   const option=document.getElementById('ap-option').value;
   const note=document.getElementById('ap-note').value.trim();
   const err=document.getElementById('apply-err');err.style.display='none';
-  if(!fname||!phone||!email||!address||!state||!option){err.textContent='Please fill in your name, phone, email, address, state, and chosen option.';err.style.display='block';return;}
+  if(!fname||!phone||!email||!pass||!address||!state||!option){err.textContent='Please fill in your name, phone, email, password, address, state, and chosen option.';err.style.display='block';return;}
+  if(pass.length<6){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
   if(amount<200000){err.textContent='Minimum investment is ₦200,000.';err.style.display='block';return;}
   if(!document.getElementById('ap-agree').checked){err.textContent='Please confirm you\'ve read the Partnership Agreement to continue.';err.style.display='block';return;}
-  const all=await fbG('rn_mall_investors')||{};
-  if(Object.values(all).find(function(s){return s.email===email;})){err.textContent='An application or account with this email already exists.';err.style.display='block';return;}
-  const applicant={fname,dob,gender,phone,email,address,state,lga,amount,option,note};
+  // Firebase Auth's own auth/email-already-in-use check, plus D1's
+  // UNIQUE(email) constraint on investors, already cover the duplicate-
+  // email case, so the old full rn_mall_investors collection read just to
+  // pre-check that is gone too.
+  const applicant={fname,dob,gender,phone,email,pass,address,state,lga,amount,option,note};
   payAndSubmitApplication(applicant);
 }
 function payAndSubmitApplication(a){
@@ -643,106 +773,54 @@ function payAndSubmitApplication(a){
   }catch(e){if(err){err.textContent='Payment error: '+e.message;err.style.display='block';}}
 }
 async function finalizeInvestorApplication(a,paymentRef){
-  const id=secureId('inv');
-  const pkg=packageForAmount(a.amount);
-  await fbS('rn_mall_investors/'+id,{
-    id,name:a.fname,dob:a.dob,gender:a.gender,phone:a.phone,email:a.email,address:a.address,country:'Nigeria',state:a.state,lga:a.lga,
-    investmentAmount:a.amount,investmentOption:a.option,note:a.note,
-    package:pkg?pkg.id:null,packageRate:pkg?pkg.rate:null,
-    agreementAccepted:true,agreementAcceptedAt:Date.now(),
-    applicationPaymentRef:paymentRef,applicationPaid:true,
-    walletBalance:0,
-    password:'',status:'pending_review',joinDate:ds(),ts:Date.now()
-  });
-  await fbP('rn_mall_notifications',{type:'new_investor_application',name:a.fname,amount:a.amount,option:a.option,email:a.email,paymentRef:paymentRef,date:ds(),read:false,ts:Date.now()});
-  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Payment Received, Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thank you, '+a.fname+'! Your payment of '+fmt(a.amount)+' is confirmed (ref: '+paymentRef+'). Our team will review your application and activate your investor portal shortly.</div></div>';
-}
-// Stamps this account's real Firebase Auth session with an "investor: true"
-// custom claim, via the wallet Worker's /set-role-claim (independently
-// re-verified there, no admin key needed). Called on every successful
-// login, same idempotent/self-healing pattern as admin.html's
-// ensureAdminClaim(). Never blocks the actual login on failure.
-async function ensureInvestorClaim(recordId,uid){
+  const err=document.getElementById('apply-err');
+  const ready=await ensureFirebaseAuthReady();
+  if(!ready){err.textContent='Payment received (ref: '+paymentRef+'), but we could not reach the sign-in service to finish your application. Please contact support with this reference.';err.style.display='block';return;}
   try{
-    const s=await fbG('rn_mall_settings')||{};
-    const url=(s.walletWorkerUrl||'').replace(/\/+$/,'');
-    if(!url)return;
-    const user=firebase.auth().currentUser;
-    if(!user)return;
-    const idToken=await user.getIdToken();
-    const res=await fetch(url+'/set-role-claim',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({collection:'rn_mall_investors',recordId,uid,idToken})
-    });
-    if(res.ok)await user.getIdToken(true);
-    else console.warn('Could not set investor claim:',res.status,(await res.json().catch(()=>({}))).error||'');
-  }catch(e){console.warn('Could not set investor claim (will retry next login):',e.message);}
+    await firebase.auth().createUserWithEmailAndPassword(a.email,a.pass);
+  }catch(createErr){
+    if(createErr.code==='auth/email-already-in-use'){
+      // Most likely this applicant paid before, then closed the tab before
+      // /investor/register ran — their Firebase account already exists
+      // from that attempt, so sign in instead of failing outright, since
+      // the payment just succeeded and must not be stranded.
+      try{await firebase.auth().signInWithEmailAndPassword(a.email,a.pass);}
+      catch(signInErr){err.textContent='Payment received (ref: '+paymentRef+'), but an account with this email already exists with a different password. Please contact support with this reference to finish your application.';err.style.display='block';return;}
+    }else{
+      err.textContent='Payment received (ref: '+paymentRef+'), but we could not create your account: '+createErr.message+'. Please contact support with this reference.';err.style.display='block';return;
+    }
+  }
+  const res=await dataSend('/investor/register','POST',{name:a.fname,phone:a.phone,email:a.email,planType:a.option});
+  if(!res||res.error){err.textContent='Payment received (ref: '+paymentRef+'), but we could not submit your application: '+(res&&res.error||'please contact support with this reference.');err.style.display='block';return;}
+  err.style.display='none';
+  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Payment Received, Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thank you, '+a.fname+'! Your payment of '+fmt(a.amount)+' is confirmed (ref: '+paymentRef+'). Our team will review your application, confirm this payment, and activate your investor portal shortly, please keep this reference for your records.</div></div>';
 }
 async function doInvestorLogin(){
   const email=document.getElementById('in-email').value.trim().toLowerCase();
   const pass=document.getElementById('in-pass').value.trim();
   const err=document.getElementById('login-err');err.style.display='none';
   if(!email||!pass){err.textContent='Enter your email and password.';err.style.display='block';return;}
-  function finishInvestorLogin(record){
-    if(record.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be notified once your agreement is confirmed.';err.style.display='block';return;}
-    if(record.status==='suspended'){err.textContent='Your access has been suspended. Please contact us.';err.style.display='block';return;}
-    investor=record;
-    sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
-    startApp();
-  }
   const ready=await ensureFirebaseAuthReady();
-  if(ready){
-    try{
-      const cred=await firebase.auth().signInWithEmailAndPassword(email,pass);
-      const uid=cred.user.uid;
-      let record=await fbG('rn_mall_investors/'+uid);
-      if(record)record=Object.assign({_id:uid},record);
-      if(!record){
-        // Migrated account, its data still lives at the old key, look it up via
-        // the index written either at prior migration-on-login time, or by admin.html
-        // at approval time for newly-approved accounts.
-        const oldId=await fbG('rn_mall_investors_by_uid/'+uid);
-        if(oldId){
-          const rec=await fbG('rn_mall_investors/'+oldId);
-          if(rec)record=Object.assign({_id:oldId},rec);
-        }
-      }
-      if(!record){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
-      await ensureInvestorClaim(record._id,uid);
-      finishInvestorLogin(record);
-      return;
-    }catch(authErr){
-      // Any Firebase Auth error (wrong password, no such account yet, etc.) falls
-      // through to the legacy check below rather than failing immediately, that
-      // check is what upgrades a not-yet-migrated account transparently.
-    }
+  if(!ready){err.textContent='Could not reach the sign-in service, check your connection and try again.';err.style.display='block';return;}
+  try{
+    await firebase.auth().signInWithEmailAndPassword(email,pass);
+  }catch(authErr){
+    err.textContent='Incorrect email or password.';err.style.display='block';return;
   }
-  const all=await fbG('rn_mall_investors')||{};
-  const byEmail=Object.entries(all).find(function(e){return e[1].email===email;});
-  if(!byEmail){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-  const found=Object.assign({_id:byEmail[0]},byEmail[1]);
-  if(found.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be notified once your agreement is confirmed.';err.style.display='block';return;}
-  if(found.status==='suspended'){err.textContent='Your access has been suspended. Please contact us.';err.style.display='block';return;}
-  if(found.password!==pass){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-  // Correct legacy credentials confirmed, transparently create this account's real
-  // Firebase Auth record now using the exact password just typed, no separate reset
-  // step needed, then link it so this fallback is never needed again for this account.
-  let migrated=found;
-  if(ready){
-    try{
-      const cred2=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-      const uid2=cred2.user.uid;
-      const updates={authUid:uid2,password:null};
-      await fbU('rn_mall_investors/'+found._id,updates);
-      await fbS('rn_mall_investors_by_uid/'+uid2,found._id);
-      migrated=Object.assign({},found,updates);
-      delete migrated.password;
-      await ensureInvestorClaim(found._id,uid2);
-    }catch(migrateErr){
-      console.warn('Auth migration on login failed, will retry next login:',migrateErr.message);
-    }
+  let record=await dataGet('/investor/me');
+  if(!record||record.error){
+    // Might be an admin-pre-created placeholder row (matched by email) this
+    // account hasn't claimed yet — /investor/claim attaches this uid to it.
+    const claimed=await dataSend('/investor/claim','POST',{});
+    if(claimed&&!claimed.error)record=claimed;
   }
-  finishInvestorLogin(migrated);
+  if(!record||record.error){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
+  const inv=mapInvestorFromD1(record);
+  if(inv.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be notified once your agreement is confirmed.';err.style.display='block';return;}
+  if(inv.status==='suspended'){err.textContent='Your access has been suspended. Please contact us.';err.style.display='block';return;}
+  investor=inv;
+  sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
+  startApp();
 }
 function investorLogout(){sessionStorage.removeItem('rnm_investor_session');investor=null;document.getElementById('app').style.display='none';document.getElementById('login').style.display='flex';}
 function checkInvestorSession(){const s=sessionStorage.getItem('rnm_investor_session');if(s){try{investor=JSON.parse(s);startApp();}catch(e){}}}
@@ -833,7 +911,12 @@ async function inav(page){
   const fresh=await fbG('rn_mall_investors/'+investor._id,6000);
   if(fresh&&curNav===page){
     const changed=JSON.stringify(fresh)!==JSON.stringify(Object.assign({},investor,{_id:undefined}));
-    investor=Object.assign({_id:investor._id},fresh);
+    // bankName/bankAcctNo/bankAcctName/bankVerified and pendingSwitchRequest
+    // are session-local known gaps (see saveInvestorBankDetails'/
+    // submitSwitchRequest's own comments) — fbG never returns them, so
+    // without re-applying them here this background re-fetch would wipe
+    // them right back out on the very next nav.
+    investor=Object.assign({_id:investor._id},fresh,{bankName:investor.bankName,bankAcctNo:investor.bankAcctNo,bankAcctName:investor.bankAcctName,bankVerified:investor.bankVerified,pendingSwitchRequest:investor.pendingSwitchRequest});
     sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
     document.getElementById('tb-tier-badge').textContent=investor.tier||tierFor(investor.investmentAmount);
     if(changed)(routes[page]||renderDashboard)(c);
@@ -937,25 +1020,22 @@ function renderEarningsChart(payouts){
   }
 }
 
+// Replaced the old full rn_mall_orders/rn_mall_customers/rn_mall_products
+// reads with one aggregate-SQL call (/investor/platform-stats on the data
+// worker) — the client no longer downloads every order/customer/product
+// row just to count and sum them.
 async function renderStats(c){
   c.innerHTML='<div class="page-hdr-title">Live Mall Stats</div><div style="color:var(--wh);font-weight:700;margin-top:8px;">Loading...</div>';
-  const [ordersData,custsData,prodsData]=await Promise.all([fbG('rn_mall_orders',6000),fbG('rn_mall_customers',6000),fbG('rn_mall_products',6000)]);
-  const orders=Object.values(ordersData||{}).filter(function(o){return o.status!=='cancelled'&&o.status!=='deleted';});
-  const totalRev=orders.reduce(function(s,o){return s+(o.total||0);},0);
-  const custs=custsData||{};
-  const prods=prodsData||{};
+  const stats=await dataGet('/investor/platform-stats',6000)||{};
+  const totalRev=(stats.totalRevenue||0)/100;
   const now=new Date();
   const months=[];
   for(let i=5;i>=0;i--){
     const d=new Date(now.getFullYear(),now.getMonth()-i,1);
     const label=d.toLocaleDateString('en-GB',{month:'short',year:'2-digit'});
-    const start=new Date(d.getFullYear(),d.getMonth(),1),end=new Date(d.getFullYear(),d.getMonth()+1,0,23,59,59);
-    const rev=orders.filter(function(o){
-      const parts=(o.date||'').split('/');if(parts.length!==3)return false;
-      const od=new Date(parseInt(parts[2]),parseInt(parts[1])-1,parseInt(parts[0]));
-      return od>=start&&od<=end;
-    }).reduce(function(s,o){return s+(o.total||0);},0);
-    months.push({label,rev});
+    const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+    const row=(stats.monthlyRevenue||[]).find(function(m){return m.ym===ym;});
+    months.push({label,rev:row?(row.revenue||0)/100:0});
   }
   const maxRev=Math.max.apply(null,months.map(function(m){return m.rev;}).concat([1]));
   c.innerHTML=`
@@ -963,9 +1043,9 @@ async function renderStats(c){
   <div class="page-hdr-sub" style="margin-bottom:20px;">Real, unfiltered numbers, updated live.</div>
   <div class="stats-grid">
     <div class="stat-card"><div class="stat-num" style="color:var(--su);">${fmt(totalRev)}</div><div class="stat-lbl">Total Revenue</div></div>
-    <div class="stat-card"><div class="stat-num">${orders.length}</div><div class="stat-lbl">Total Orders</div></div>
-    <div class="stat-card"><div class="stat-num">${Object.keys(custs).length}</div><div class="stat-lbl">Total Customers</div></div>
-    <div class="stat-card"><div class="stat-num">${Object.keys(prods).length}</div><div class="stat-lbl">Live Products</div></div>
+    <div class="stat-card"><div class="stat-num">${stats.totalOrders||0}</div><div class="stat-lbl">Total Orders</div></div>
+    <div class="stat-card"><div class="stat-num">${stats.totalCustomers||0}</div><div class="stat-lbl">Total Customers</div></div>
+    <div class="stat-card"><div class="stat-num">${stats.liveProducts||0}</div><div class="stat-lbl">Live Products</div></div>
   </div>
   <div class="card">
     <div class="card-title">Monthly Revenue (Last 6 Months)</div>
@@ -1034,15 +1114,24 @@ function payTopUp(amount){
     handler.openIframe();
   }catch(e){toast('Payment error: '+e.message,'err');}
 }
+// MONEY-SAFETY FIX: this used to PATCH investmentAmount directly to a
+// client-computed newTotal — the browser calling Paystack's own
+// `callback` just takes Paystack's word for it that payment is complete,
+// so a crafted request to the old fbU call could credit any amount with
+// no real payment at all. Replaced with the wallet Worker's
+// /verify-topup, which independently re-verifies the reference against
+// Paystack's own API server-side, derives the real paid amount from that
+// (never the client's `amount` argument), credits wallet_balance via the
+// ledger, AND increments investment_amount atomically — all in one
+// already-built, already-deployed route this just needed to be pointed
+// at instead of writing to D1 directly.
 async function confirmTopUp(amount,paymentRef){
-  const newTotal=investor.investmentAmount+amount;
-  const newTier=tierFor(newTotal);
-  await fbU('rn_mall_investors/'+investor._id,{investmentAmount:newTotal,tier:newTier});
-  await fbP('rn_mall_investor_topups/'+investor._id,{amount:amount,newTotal:newTotal,paymentRef:paymentRef,date:ds(),ts:Date.now()});
-  await fbP('rn_mall_notifications',{type:'investor_topup',investorName:investor.name,amount:amount,newTotal:newTotal,paymentRef:paymentRef,date:ds(),read:false,ts:Date.now()});
-  investor.investmentAmount=newTotal;investor.tier=newTier;
+  const res=await callWalletWorker('verify-topup',{accountType:'investor',reference:paymentRef});
+  if(res&&res.error){toast('Payment received but could not be applied: '+res.error+'. Contact support with reference '+paymentRef,'err');return;}
+  const record=await dataGet('/investor/me');
+  if(record)investor=Object.assign({},investor,mapInvestorFromD1(record));
   sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
-  toast('Top-up successful! Your investment is now '+fmt(newTotal));
+  toast('Top-up successful! Your investment is now '+fmt(investor.investmentAmount));
   inav('topup');
 }
 async function renderSwitchPlan(c){
@@ -1124,11 +1213,21 @@ function payTopUpAndSubmitSwitch(newOption,newAmount){
     handler.openIframe();
   }catch(e){toast('Payment error: '+e.message,'err');}
 }
+// KNOWN GAP: investors has no pending_switch_request column at all, so
+// this is session-local only (sessionStorage, below) — a fresh login
+// loses the "pending" banner even though admin's own notification (sent
+// server-side by /investor/switch-request) still carries the request.
+// If this included a top-up payment, that payment is deliberately NOT
+// credited here (unlike confirmTopUp's own /verify-topup call) — a
+// switch's top-up only takes effect once admin approves the switch
+// itself, same "nothing changes until admin approves" rule the old code
+// already promised; admin verifies topUpPaymentRef with Paystack
+// themselves before approving.
 async function submitSwitchRequest(newOption,newAmount,paymentRef){
   const req={option:newOption,newAmount:newAmount,currentOption:investor.investmentOption,currentAmount:investor.investmentAmount,requestedAt:Date.now(),paymentConfirmed:newAmount<=investor.investmentAmount||!!paymentRef};
   if(paymentRef)req.topUpPaymentRef=paymentRef;
-  await fbU('rn_mall_investors/'+investor._id,{pendingSwitchRequest:req});
-  await fbP('rn_mall_notifications',{type:'investor_switch_request',investorName:investor.name,from:investor.investmentOption,to:newOption,topUp:newAmount>investor.investmentAmount?newAmount-investor.investmentAmount:0,paidOnline:!!paymentRef,date:ds(),read:false,ts:Date.now()});
+  const res=await dataSend('/investor/switch-request','POST',{option:newOption,newAmount:newAmount,topUpPaymentRef:paymentRef||null});
+  if(res&&res.error){toast('Could not submit switch request: '+res.error,'err');return;}
   investor.pendingSwitchRequest=req;
   sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
   toast(paymentRef?'Payment received, switch request sent to admin for approval.':'Switch request sent to admin for approval.');
@@ -1164,24 +1263,36 @@ async function renderInvestorWallet(c){
     <div style="margin-top:8px;">${txns.length?txns.map(function(t){return '<div style="padding:10px 0;border-top:1px solid var(--bdr);"><div style="display:flex;justify-content:space-between;"><span style="font-size:13px;color:var(--w2);">'+(t.description||t.type)+'</span><span style="font-weight:800;color:'+(t.type==='withdrawal'?'var(--re)':'var(--su)')+';">'+(t.type==='withdrawal'?'-':'+')+fmt(t.amount)+'</span></div><div style="font-size:10px;color:var(--wh);font-weight:700;margin-top:3px;">'+t.date+'</div></div>';}).join(''):'<div style="color:var(--wh);font-weight:700;font-size:12px;">No wallet activity yet.</div>'}</div>
   </div>`;
 }
+// KNOWN GAP: unlike riders (bank_name/bank_acct_no/bank_acct_name/
+// bank_verified columns all exist on riders), investors has NO bank
+// column at all — there's nowhere in D1 for this to be saved. Kept
+// session-local only (sessionStorage, same as rider.html's own
+// policyRead compromise) so the form doesn't look broken, with an honest
+// toast instead of a false "saved" claim. Admin needs to collect an
+// investor's bank details directly (Chat with Founder, phone) in order
+// to actually pay out a withdrawal, until this gets a real column.
 async function saveInvestorBankDetails(){
   const bankName=(document.getElementById('iw-bank').value||'').trim();
   const acctNo=(document.getElementById('iw-acctno').value||'').trim();
   const acctName=(document.getElementById('iw-acctname').value||'').trim();
   if(!bankName||!acctNo||!acctName){toast('Fill in all bank details','err');return;}
-  await fbU('rn_mall_investors/'+investor._id,{bankName:bankName,bankAcctNo:acctNo,bankAcctName:acctName,bankVerified:false});
   investor.bankName=bankName;investor.bankAcctNo=acctNo;investor.bankAcctName=acctName;investor.bankVerified=false;
   sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
-  toast('Bank details saved, awaiting admin verification.');
+  toast('Saved for this session, bank detail storage isn\'t supported yet, please also confirm your account via Chat with Founder.','warn');
   inav('wallet');
 }
+// MONEY-SAFETY FIX: this used to fbP a withdrawal row straight into D1
+// with the amount the browser itself typed in, and the only balance
+// check was also in the browser (bypassable) — a crafted request could
+// have asked for far more than was actually available. Replaced with the
+// wallet Worker's own /investor/request-withdrawal, which re-checks the
+// real wallet_balance (minus any already-pending withdrawals) server-side
+// before inserting anything.
 async function requestInvestorWithdrawal(){
-  if(!investor.bankAcctNo){toast('Add your bank details first','err');return;}
   const amount=parseFloat(prompt('How much would you like to withdraw? (Available: '+fmt(investor.walletBalance||0)+')',''));
   if(isNaN(amount)||amount<=0){toast('Enter a valid amount','err');return;}
-  if(amount>(investor.walletBalance||0)){toast('That\'s more than your available balance','err');return;}
-  await fbP('rn_mall_investor_withdrawals/'+investor._id,{amount:amount,status:'pending',date:ds(),ts:Date.now()});
-  await fbP('rn_mall_notifications',{type:'investor_withdrawal_request',investorName:investor.name,amount:amount,date:ds(),read:false,ts:Date.now()});
+  const res=await callWalletWorker('investor/request-withdrawal',{amountNaira:amount});
+  if(res&&res.error){toast('Could not submit withdrawal: '+(res.error==='insufficient_balance'?'that\'s more than your available balance.':res.error),'err');return;}
   toast('Withdrawal request submitted!');
   inav('wallet');
 }
@@ -1283,12 +1394,6 @@ function compressPhotoFile(file,maxDim,quality){
     reader.readAsDataURL(file);
   });
 }
-async function fbUVerified(p,d,ms){
-  try{
-    const r=await fbFetchTimeout(FB+'/'+p+'.json',{method:'PATCH',body:JSON.stringify(d)},ms||10000);
-    return !!(r&&r.ok);
-  }catch(e){return false;}
-}
 // Function name kept as "Github" for historical reasons, many call sites
 // already use it, it now uploads to Firebase Storage instead (same fix
 // already applied in admin.html and vendor.html), no token to configure.
@@ -1304,8 +1409,11 @@ async function uploadDataUrlToGithub(dataUrl,folder){
     // Once an admin saves a Cloudflare R2 Worker URL in Site Customiser, new
     // uploads go there instead, R2 has no download/bandwidth charge, that's
     // the real cost driver as a storefront's traffic grows. Falls back to
-    // Firebase Storage exactly as before if it's never been set.
-    const r2WorkerUrl=await fbG('rn_mall_settings/r2WorkerUrl');
+    // Firebase Storage exactly as before if it's never been set. Reads the
+    // already-loaded `window._settings` object directly (see startApp)
+    // rather than a separate fbG('rn_mall_settings/r2WorkerUrl') sub-path
+    // call — the shim only maps the WHOLE 'rn_mall_settings' path.
+    const r2WorkerUrl=(window._settings||{}).r2WorkerUrl;
     if(r2WorkerUrl){
       const base=r2WorkerUrl.replace(/\/+$/,'');
       const r2Res=await fetch(base+'/?path='+encodeURIComponent(path),{method:'POST',headers:{'Content-Type':contentType},body:blob});
@@ -1322,34 +1430,24 @@ async function uploadDataUrlToGithub(dataUrl,folder){
     return 'https://firebasestorage.googleapis.com/v0/b/'+FIREBASE_STORAGE_BUCKET+'/o/'+encodedPath+'?alt=media'+(token?'&token='+token:'');
   }catch(e){console.warn('Storage upload failed:',e);return null;}
 }
+// KNOWN GAP: investors has no photo column at all, so this is no longer
+// uploaded or persisted (same treatment as vendor.html's/rider.html's own
+// profile picture field).
 async function uploadMyPhoto(inputId){
   const inp=document.getElementById(inputId||'pf-photo-upload');
   if(!inp.files||!inp.files[0])return;
-  toast('Uploading photo…');
-  let b64=await compressPhotoFile(inp.files[0]);
-  if(!b64){toast('Could not read that image, try another one','err');return;}
-  const url=isGithubConfigured()?await uploadDataUrlToGithub(b64,'investor-photos'):null;
-  if(url)b64=url;
-  const ok=await fbUVerified('rn_mall_investors/'+investor._id,{photo:b64});
-  if(!ok){toast('Photo upload failed, check your connection and try again','err');return;}
-  investor.photo=b64;
-  sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
-  toast('Photo updated!');
-  inav(curNav);
+  toast('Profile pictures are not supported yet, we\'ll let you know when this ships.','warn');
 }
+// Password changes now go exclusively through Firebase Auth's own
+// updatePassword: every investor account exists via Firebase Auth already
+// (register/claim), so the old "not yet migrated, write plaintext
+// password to D1" fallback branch is dead code and has been removed.
 async function saveInvestorProfile(){
   const pw=document.getElementById('pf-pass').value.trim();
   if(!pw){toast('Enter a new password to change it','err');return;}
   if(pw.length<6){toast('Password must be at least 6 characters','err');return;}
-  if(investor.authUid&&typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-    try{await firebase.auth().currentUser.updatePassword(pw);}
-    catch(pwErr){toast('Could not update password, please sign out and back in, then try again','err');return;}
-  }else{
-    // Not yet migrated to Firebase Auth, still on the legacy plaintext field.
-    await fbU('rn_mall_investors/'+investor._id,{password:pw});
-    investor.password=pw;
-  }
-  sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
+  try{await firebase.auth().currentUser.updatePassword(pw);}
+  catch(pwErr){toast('Could not update password, please sign out and back in, then try again','err');return;}
   toast('Password updated!');
 }
 

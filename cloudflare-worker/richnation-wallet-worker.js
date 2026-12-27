@@ -136,6 +136,15 @@ async function requireStaff(request, env, allowedRoles) {
   return { uid: user.uid, staffId: row.id, role: row.role };
 }
 const STAFF_LOGISTICS_ROLES = ['ceo', 'general_manager', 'logistics_manager'];
+// Added for investor.html's rebuild. Same shape as requireCustomer above —
+// used only by /investor/request-withdrawal below, never a blanket grant.
+async function requireInvestor(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, status FROM investors WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  return { uid: user.uid, investorId: row.id };
+}
 
 // Writes a wallet_transactions row AND updates the account's balance in one
 // D1 batch — the two must never get out of sync.
@@ -465,6 +474,31 @@ export default {
         return json({ ok: true, id: result.meta && result.meta.last_row_id }, 201, headers);
       }
 
+      // Investor's own withdrawal request. Unlike staff.salary's
+      // lifetime-accrual semantics above, investors.wallet_balance is
+      // already a real, current spendable balance (credited by
+      // /verify-topup and debited by /resolve-withdrawal/applyLedgerEntry)
+      // — so "available" here is simply that balance minus whatever this
+      // investor already has pending, not an earned-minus-paid formula.
+      if (url.pathname === '/investor/request-withdrawal') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { amountNaira } = await request.json().catch(() => ({}));
+        const amountKobo = Math.round(Number(amountNaira) * 100);
+        if (!amountKobo || amountKobo <= 0) return json({ error: 'invalid_amount' }, 400, headers);
+        const row = await env.DB.prepare('SELECT wallet_balance, name FROM investors WHERE id = ?').bind(investor.investorId).first();
+        if (!row) return json({ error: 'account_not_found' }, 404, headers);
+        const { results: pendingWithdrawals } = await env.DB.prepare(
+          `SELECT COALESCE(SUM(amount), 0) as pending FROM investor_withdrawals WHERE investor_id = ? AND status = 'pending'`
+        ).bind(investor.investorId).all();
+        const available = (row.wallet_balance || 0) - (pendingWithdrawals[0].pending || 0);
+        if (amountKobo > available) return json({ error: 'insufficient_balance' }, 400, headers);
+        const result = await env.DB.prepare(`INSERT INTO investor_withdrawals (investor_id, amount, status) VALUES (?, ?, 'pending')`).bind(investor.investorId, amountKobo).run();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Investor withdrawal request', ?, ?)`)
+          .bind(`${row.name || 'An investor'}: ₦${(amountKobo / 100).toLocaleString()} requested`, JSON.stringify({ type: 'investor_withdrawal_request', investorId: investor.investorId, amount: amountKobo })).run();
+        return json({ ok: true, id: result.meta && result.meta.last_row_id }, 201, headers);
+      }
+
       if (url.pathname === '/refund-order') {
         if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
         const { orderId, reason } = await request.json();
@@ -504,6 +538,16 @@ export default {
           await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Payment recorded', ?, ?)`)
             .bind(accountId, body.message || `A payout of ₦${((amount || 0) / 100).toLocaleString()} was recorded.`,
               JSON.stringify({ type: 'payout', amount, period: period || null, description: body.description || null, expectedDate: body.expectedDate || null })).run();
+        } else if (accountType === 'investor') {
+          // investor_payouts has no period/paid_at column (unlike
+          // vendor_payouts, which has both) — a pre-existing mismatch in
+          // this route, fixed here as part of wiring up investor.html's
+          // own payout history read (GET /investor/payouts on the data
+          // worker), which depends on a write here actually succeeding.
+          await env.DB.prepare(`INSERT INTO investor_payouts (investor_id, amount, status) VALUES (?, ?, 'paid')`).bind(accountId, amount).run();
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('investor', ?, 'Payment recorded', ?, ?)`)
+            .bind(accountId, body.message || `A payment of ₦${((amount || 0) / 100).toLocaleString()} was recorded for you.`,
+              JSON.stringify({ type: 'payout', amount, description: body.description || null, expectedDate: body.expectedDate || null })).run();
         } else {
           const payoutTable = tableByType[accountType];
           if (!payoutTable) return json({ error: 'invalid_account_type' }, 400, headers);

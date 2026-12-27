@@ -149,6 +149,25 @@ async function requireStaff(request, env, allowedRoles) {
   if (allowedRoles && !allowedRoles.includes(row.role)) return null;
   return { uid: user.uid, staffId: row.id, role: row.role };
 }
+// Added for rider.html's / investor.html's rebuild off Firebase Realtime
+// Database. Same shape as requireVendor/requireStaff above — a matching,
+// ACTIVE row in `riders`/`investors` for the caller's own Firebase uid.
+// Neither table has a role column to further gate on, unlike staff.
+async function requireRider(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, status FROM riders WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  return { uid: user.uid, riderId: row.id };
+}
+async function requireInvestor(request, env) {
+  const user = await verifyFirebaseIdToken(request, env);
+  if (!user) return null;
+  const row = await env.DB.prepare('SELECT id, status FROM investors WHERE firebase_uid = ?').bind(user.uid).first();
+  if (!row || row.status !== 'active') return null;
+  return { uid: user.uid, investorId: row.id };
+}
+
 // Role groupings mirroring staff.html's own client-side accessFor()/
 // ACCESS_NAV categories, but now also enforced server-side — gating by
 // `role` (which matches schema.sql's documented enum exactly) rather than
@@ -1826,12 +1845,475 @@ export default {
         return json({ ok: true }, 200, headers);
       }
 
+      // ──────────────────────────────────────────────────────────────
+      // Everything below here was added for rider.html's / investor.html's
+      // rebuild off Firebase Realtime Database. requireRider()/
+      // requireInvestor() above check the caller has an ACTIVE row in
+      // `riders`/`investors` for their own Firebase uid. Nothing here ever
+      // touches a money/points/payout column — those stay exclusive to
+      // richnation-wallet-worker.js, same rule as every other section
+      // above. Riders have no self-service withdrawal (admin pays them
+      // proactively via /payout — see that Worker's own comment); investors
+      // do, via /investor/request-withdrawal on the wallet worker.
+      //
+      // KNOWN GAPS (fields the old Firebase-era pages wrote that have no
+      // backing D1 column — same "harmless no-op, not silently dropped
+      // without a trace" convention as vendor.html's/staff.html's own
+      // mapXFromD1 "Known gaps" comments): riders has no photo, bio,
+      // marker_color, pay_frequency, rider_number, ratings, policy_read or
+      // policy_read_date column — only name/email/phone/vehicle_type/
+      // online/bank_name/bank_acct_no/bank_acct_name/bank_verified are
+      // real, writable columns, see RIDER_SELF_WRITABLE below. investors is
+      // narrower still: it has NO bank_name/bank_acct_no/bank_acct_name/
+      // bank_verified/photo/bio columns at all (unlike riders, which does
+      // have bank_* columns) — an investor's Wallet page can still submit
+      // bank details for a withdrawal, but they are not persisted to D1
+      // here; adding those columns needs the owner's approval first, per
+      // CLAUDE.md's "D1 only for NEW features, and only if the owner
+      // approves" rule, since this is a live table. Also no
+      // investor_switch_requests or investor-documents table exists —
+      // handled below as a notify-admin-only action with no persisted
+      // request row, and as a read-only static agreement respectively,
+      // rather than inventing new tables for either.
+      // ──────────────────────────────────────────────────────────────
+
+      // GET deliberately does NOT use requireRider (which requires
+      // status==='active') — a just-registered or suspended rider still
+      // needs to see their OWN row's actual status (pending/active/
+      // suspended) so the login screen can show the right message, same
+      // pattern as /vendor/me's own GET above. PATCH below still requires
+      // an active account, same as every other /rider/* route.
+      if (url.pathname === '/rider/me' && request.method === 'GET') {
+        const user = await verifyFirebaseIdToken(request, env);
+        if (!user) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM riders WHERE firebase_uid = ?').bind(user.uid).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        return json(row, 200, headers);
+      }
+      const RIDER_SELF_WRITABLE = ['name', 'email', 'phone', 'vehicle_type', 'online', 'bank_name', 'bank_acct_no', 'bank_acct_name'];
+      if (url.pathname === '/rider/me' && request.method === 'PATCH') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const sets = [], binds = [];
+        for (const col of RIDER_SELF_WRITABLE) {
+          const camel = snakeToCamel(col);
+          const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+          if (!has) continue;
+          sets.push(`${col} = ?`); binds.push(body[has]);
+        }
+        // Changing any bank field resets verification — mirrors the old
+        // Firebase-era client write, enforced server-side here so a rider
+        // can never set their own account as verified.
+        if (body.bankName !== undefined || body.bankAcctNo !== undefined || body.bankAcctName !== undefined) sets.push('bank_verified = 0');
+        if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
+        binds.push(rider.riderId);
+        await env.DB.prepare(`UPDATE riders SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // A rider's live position, written far more often than any other
+      // field on their account — kept in its own tiny table precisely so
+      // this frequent write never touches the main `riders` row (see
+      // rider_locations' own comment in schema.sql).
+      if (url.pathname === '/rider/location' && request.method === 'POST') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        await env.DB.prepare(
+          `INSERT INTO rider_locations (rider_id, lat, lng, heading, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(rider_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, heading = excluded.heading, updated_at = excluded.updated_at`
+        ).bind(rider.riderId, body.lat != null ? body.lat : null, body.lng != null ? body.lng : null, body.heading != null ? body.heading : null).run();
+        return json({ ok: true }, 200, headers);
+      }
+      if (url.pathname === '/rider/location' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM rider_locations WHERE rider_id = ?').bind(rider.riderId).first();
+        return json(row || {}, 200, headers);
+      }
+
+      // Own assigned orders, never the whole orders table — the old
+      // Firebase version read EVERY order in rn_mall_orders and filtered
+      // client-side by riderId, exactly the full-collection read
+      // CLAUDE.md's cost rules call out.
+      if (url.pathname === '/rider/orders' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, c.address as customer_address, c.city as customer_city
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.rider_id = ? ORDER BY o.created_at DESC LIMIT 300`
+        ).bind(rider.riderId).all();
+        return json(results, 200, headers);
+      }
+      const riderOrderMatch = url.pathname.match(/^\/rider\/orders\/([^/]+)$/);
+      if (riderOrderMatch && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, c.address as customer_address, c.city as customer_city
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ? AND o.rider_id = ?`
+        ).bind(riderOrderMatch[1], rider.riderId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const { results: timeline } = await env.DB.prepare('SELECT * FROM order_timeline WHERE order_id = ? ORDER BY created_at').bind(riderOrderMatch[1]).all();
+        return json({ ...order, timeline }, 200, headers);
+      }
+      // A rider updating THEIR OWN assigned delivery — a much narrower
+      // field set than /staff/orders/:id PATCH (no riderId reassignment, no
+      // cancelledReason/paymentStatus), scoped to orders already assigned
+      // to them. Every call also logs to rider_activity_log server-side,
+      // replacing the old client-side fbP('rn_mall_rider_activity_log/...')
+      // write the rider's own browser used to do directly.
+      if (riderOrderMatch && request.method === 'PATCH') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const owned = await env.DB.prepare('SELECT id, customer_id FROM orders WHERE id = ? AND rider_id = ?').bind(riderOrderMatch[1], rider.riderId).first();
+        if (!owned) return json({ error: 'not_found' }, 404, headers);
+        const body = await request.json().catch(() => ({}));
+        if (body.deliveryStage) {
+          await env.DB.prepare(`UPDATE orders SET delivery_stage = ?, updated_at = datetime('now') WHERE id = ?`).bind(body.deliveryStage, riderOrderMatch[1]).run();
+          await env.DB.prepare('INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, ?, ?, ?)')
+            .bind(riderOrderMatch[1], body.deliveryStage, body.timelineNote || null, rider.uid).run();
+          await env.DB.prepare('INSERT INTO rider_activity_log (rider_id, action, order_id) VALUES (?, ?, ?)')
+            .bind(rider.riderId, body.activityAction || `Updated delivery status to ${body.deliveryStage}`, riderOrderMatch[1]).run();
+        } else if (body.timelineNote) {
+          // Incident report / general note, no stage change — folds the old
+          // rn_mall_orders/<id>.activeIncident write into the order's
+          // timeline instead, since orders has no activeIncident column.
+          // KNOWN GAP: the old UI's "active incident" banner, which read
+          // that field back on reload, won't persist across sessions —
+          // this timeline entry is the durable record of it, but nothing
+          // re-shows it as a dismissible banner once the page reloads.
+          await env.DB.prepare('INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, ?, ?, ?)')
+            .bind(riderOrderMatch[1], 'note', body.timelineNote, rider.uid).run();
+          await env.DB.prepare('INSERT INTO rider_activity_log (rider_id, action, order_id) VALUES (?, ?, ?)')
+            .bind(rider.riderId, body.activityAction || 'Reported an issue', riderOrderMatch[1]).run();
+        }
+        // notifyAdmin: an incident report used to also fan out to admin and
+        // every logistics_manager/ceo/general_manager staff member — folded
+        // here into one admin notification (admin.html's own notification
+        // feed is already shared across exec/logistics staff there, unlike
+        // this page, so a second per-staff-member notification isn't needed
+        // to reach them).
+        if (body.notifyAdmin) {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Delivery issue reported', ?, ?)`)
+            .bind(String(body.notifyAdmin), JSON.stringify({ type: 'delivery_incident', orderId: riderOrderMatch[1], riderId: rider.riderId })).run();
+        }
+        if (body.deliveryLat != null && body.deliveryLng != null) {
+          await env.DB.prepare('UPDATE orders SET delivery_lat = ?, delivery_lng = ? WHERE id = ?').bind(body.deliveryLat, body.deliveryLng, riderOrderMatch[1]).run();
+        }
+        if (body.podBalanceCollected) {
+          await env.DB.prepare('UPDATE orders SET pod_balance_collected = 1 WHERE id = ?').bind(riderOrderMatch[1]).run();
+        }
+        if (body.notifyCustomer && owned.customer_id) {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('customer', ?, 'Order update', ?, ?)`)
+            .bind(owned.customer_id, String(body.notifyCustomer), JSON.stringify({ type: body.notifyType || 'status_update', orderId: riderOrderMatch[1] })).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
+      // Own notifications/activity — same shape as /staff/notifications,
+      // /staff/activity above.
+      if (url.pathname === '/rider/notifications' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM notifications WHERE recipient_type = 'rider' AND recipient_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(rider.riderId).all();
+        return json(results, 200, headers);
+      }
+      const riderNotifReadMatch = url.pathname.match(/^\/rider\/notifications\/([^/]+)\/read$/);
+      if (riderNotifReadMatch && request.method === 'PATCH') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND recipient_type = 'rider' AND recipient_id = ?`)
+          .bind(riderNotifReadMatch[1], rider.riderId).run();
+        return json({ ok: true }, 200, headers);
+      }
+      if (url.pathname === '/rider/activity' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM rider_activity_log WHERE rider_id = ? ORDER BY created_at DESC LIMIT 100').bind(rider.riderId).all();
+        return json(results, 200, headers);
+      }
+      // KNOWN GAP: no rider_payouts table exists (see
+      // richnation-wallet-worker.js's /payout route for the same note) —
+      // only the running riders.total_paid column exists. Payout "history"
+      // here is reconstructed from the notifications /payout already
+      // writes (recipient_type='rider', data.type='payout'), the only
+      // record that a given payout ever happened.
+      if (url.pathname === '/rider/payouts' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM notifications WHERE recipient_type = 'rider' AND recipient_id = ? AND data LIKE '%"type":"payout"%' ORDER BY created_at DESC LIMIT 100`
+        ).bind(rider.riderId).all();
+        return json(results, 200, headers);
+      }
+      // Points history — same "mixed with salary-ledger entries" known gap
+      // documented on /staff/points-history above (wallet_transactions
+      // doesn't record which column an entry touched).
+      if (url.pathname === '/rider/points-history' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM wallet_transactions WHERE account_type = 'rider' AND account_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(rider.riderId).all();
+        return json(results, 200, headers);
+      }
+
+      // Chat with admin — thread_id 'rider-admin:<riderId>', the exact
+      // convention /staff/chat/:threadId and admin.html's own
+      // /admin/chat/thread/:id already use for this. Same shape as
+      // /vendor/chat/admin above.
+      if (url.pathname === '/rider/chat/admin' && request.method === 'GET') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(`rider-admin:${rider.riderId}`).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/rider/chat/admin' && request.method === 'POST') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const riderRow = await env.DB.prepare('SELECT name FROM riders WHERE id = ?').bind(rider.riderId).first();
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+            .bind(`rider-admin:${rider.riderId}`, rider.riderId, 'rider', body.body),
+          env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Rider message', ?, ?)`)
+            .bind(`${(riderRow && riderRow.name) || 'A rider'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ riderId: rider.riderId })),
+        ]);
+        return json({ ok: true }, 201, headers);
+      }
+
+      // Push token registration — rider_push_tokens exists in schema.sql
+      // (unlike vendor/staff/investor, which have no device-token table at
+      // all, see /admin/notify-device's own comment above), so this is a
+      // real route, not a stub.
+      if (url.pathname === '/rider/push-token' && request.method === 'POST') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.token) return json({ error: 'missing_token' }, 400, headers);
+        await env.DB.prepare('INSERT INTO rider_push_tokens (token, rider_id) VALUES (?, ?) ON CONFLICT(token) DO UPDATE SET rider_id = excluded.rider_id').bind(body.token, rider.riderId).run();
+        return json({ ok: true }, 201, headers);
+      }
+      if (url.pathname === '/rider/push-token' && request.method === 'DELETE') {
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (body.token) await env.DB.prepare('DELETE FROM rider_push_tokens WHERE token = ? AND rider_id = ?').bind(body.token, rider.riderId).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // Generic self-scoped resource router for riders — same shape as
+      // STAFF_RESOURCES above. "Reports" (old rn_mall_rider_reports) folds
+      // into rider_complaints below: there is no rider_reports table in
+      // schema.sql at all (confirmed — staff.html's own fbG shim returns
+      // {} for that path with a KNOWN GAP comment), and a free-text "how
+      // did today go" report is functionally the same shape as a
+      // complaint's single `body` column, just never urgent. rider_
+      // complaints has no `urgent` column either — the flag is kept out of
+      // the INSERT and used only to word the admin notification below.
+      const RIDER_RESOURCES = {
+        complaints: { table: 'rider_complaints', scopeCol: 'rider_id', order: 'created_at DESC', creatable: ['body'], label: 'complaint' },
+        leave: { table: 'rider_leave_requests', scopeCol: 'rider_id', order: 'created_at DESC', creatable: ['start_date', 'end_date', 'reason'], label: 'leave request' },
+      };
+      const riderResMatch = url.pathname.match(/^\/rider\/resource\/([a-z_]+)$/);
+      if (riderResMatch) {
+        const cfg = RIDER_RESOURCES[riderResMatch[1]];
+        if (!cfg) return json({ error: 'unknown_resource' }, 404, headers);
+        const rider = await requireRider(request, env);
+        if (!rider) return json({ error: 'unauthorized' }, 401, headers);
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare(`SELECT * FROM ${cfg.table} WHERE ${cfg.scopeCol} = ? ORDER BY ${cfg.order} LIMIT 200`).bind(rider.riderId).all();
+          return json(results, 200, headers);
+        }
+        if (request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          const cols = [cfg.scopeCol], placeholders = ['?'], binds = [rider.riderId];
+          for (const col of cfg.creatable) {
+            const camel = snakeToCamel(col);
+            const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+            if (!has) continue;
+            cols.push(col); placeholders.push('?'); binds.push(body[has]);
+          }
+          const result = await env.DB.prepare(`INSERT INTO ${cfg.table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`).bind(...binds).run();
+          const newId = result.meta && result.meta.last_row_id;
+          const riderRow = await env.DB.prepare('SELECT name FROM riders WHERE id = ?').bind(rider.riderId).first();
+          const urgent = riderResMatch[1] === 'complaints' && !!body.urgent;
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', ?, ?, ?)`)
+            .bind(urgent ? 'URGENT rider complaint' : `New rider ${cfg.label}`,
+              `${(riderRow && riderRow.name) || 'A rider'}: ${String(body.body || body.reason || '').slice(0, 60)}`,
+              JSON.stringify({ type: urgent ? 'urgent_rider_complaint' : `rider_${riderResMatch[1]}`, riderId: rider.riderId, id: newId })).run();
+          return json({ ok: true, id: newId }, 201, headers);
+        }
+        return json({ error: 'method_not_allowed' }, 405, headers);
+      }
+
+      // ── Investor routes ──
+
+      // GET deliberately does NOT use requireInvestor (which requires
+      // status==='active') — same reasoning as /rider/me's own GET above:
+      // a just-registered or suspended investor still needs to see their
+      // OWN row's actual status so the login screen can show the right
+      // message. PATCH below still requires an active account.
+      if (url.pathname === '/investor/me' && request.method === 'GET') {
+        const user = await verifyFirebaseIdToken(request, env);
+        if (!user) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM investors WHERE firebase_uid = ?').bind(user.uid).first();
+        if (!row) return json({ error: 'not_found' }, 404, headers);
+        // investors has no total_paid column (unlike riders) — derived here
+        // from investor_payouts rather than stored, see this block's header
+        // comment and /payout's own comment in richnation-wallet-worker.js.
+        const paid = await env.DB.prepare(`SELECT COALESCE(SUM(amount),0) as n FROM investor_payouts WHERE investor_id = ? AND status = 'paid'`).bind(row.id).first();
+        return json({ ...row, total_paid: paid.n }, 200, headers);
+      }
+      // investment_amount and wallet_balance are money columns, never
+      // writable here — only richnation-wallet-worker.js's /verify-topup,
+      // /adjust, /payout and /resolve-withdrawal touch those, same rule as
+      // every other account type. name/phone are the only real, writable
+      // self columns investors has; bank/photo/bio fields are a KNOWN GAP,
+      // see this block's header comment.
+      const INVESTOR_SELF_WRITABLE = ['name', 'phone'];
+      if (url.pathname === '/investor/me' && request.method === 'PATCH') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const sets = [], binds = [];
+        for (const col of INVESTOR_SELF_WRITABLE) {
+          const camel = snakeToCamel(col);
+          const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+          if (!has) continue;
+          sets.push(`${col} = ?`); binds.push(body[has]);
+        }
+        if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
+        binds.push(investor.investorId);
+        await env.DB.prepare(`UPDATE investors SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // Plan-switch request. KNOWN GAP: no investor_switch_requests table
+      // in schema.sql — this notifies admin only, same pattern as
+      // /staff/request-withdrawal notifying admin on the wallet worker.
+      // Admin follows up directly (Chat with Founder / editing the
+      // investor's plan_type and investment_amount in admin.html), there is
+      // no dedicated approve/deny queue.
+      if (url.pathname === '/investor/switch-request' && request.method === 'POST') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.option) return json({ error: 'missing_option' }, 400, headers);
+        const row = await env.DB.prepare('SELECT name, plan_type FROM investors WHERE id = ?').bind(investor.investorId).first();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Investor switch-plan request', ?, ?)`)
+          .bind(`${(row && row.name) || 'An investor'} wants to switch from ${(row && row.plan_type) || '?'} to ${body.option}`,
+            JSON.stringify({ type: 'investor_switch_request', investorId: investor.investorId, from: row && row.plan_type, to: body.option, newAmount: body.newAmount || null, topUpPaymentRef: body.topUpPaymentRef || null })).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // Read-only feed — admin.html writes these directly; investor.html
+      // only ever reads.
+      if (url.pathname === '/investor/updates' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM investor_updates ORDER BY created_at DESC LIMIT 100').all();
+        return json(results, 200, headers);
+      }
+      // investor_payouts IS a real table (unlike riders' payouts), written
+      // by /payout on the wallet worker, so this is a plain read.
+      if (url.pathname === '/investor/payouts' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM investor_payouts WHERE investor_id = ? ORDER BY created_at DESC LIMIT 100').bind(investor.investorId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/investor/withdrawals' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM investor_withdrawals WHERE investor_id = ? ORDER BY created_at DESC LIMIT 100').bind(investor.investorId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/investor/wallet-history' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM wallet_transactions WHERE account_type = 'investor' AND account_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(investor.investorId).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/investor/notifications' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT * FROM notifications WHERE recipient_type = 'investor' AND recipient_id = ? ORDER BY created_at DESC LIMIT 100`
+        ).bind(investor.investorId).all();
+        return json(results, 200, headers);
+      }
+      const investorNotifReadMatch = url.pathname.match(/^\/investor\/notifications\/([^/]+)\/read$/);
+      if (investorNotifReadMatch && request.method === 'PATCH') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND recipient_type = 'investor' AND recipient_id = ?`)
+          .bind(investorNotifReadMatch[1], investor.investorId).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // Chat with the founder — thread_id 'investor-founder:<investorId>',
+      // the exact convention admin.html's own investorChatMatch already
+      // uses (dataGet('/admin/chat/thread/investor-founder:'+id)) — matched
+      // here exactly, NOT the 'investor-admin:' naming other account types
+      // use, so both sides of the same conversation land in one thread_id.
+      if (url.pathname === '/investor/chat/founder' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(`investor-founder:${investor.investorId}`).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/investor/chat/founder' && request.method === 'POST') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        const invRow = await env.DB.prepare('SELECT name FROM investors WHERE id = ?').bind(investor.investorId).first();
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+            .bind(`investor-founder:${investor.investorId}`, investor.investorId, 'investor', body.body),
+          env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Investor message', ?, ?)`)
+            .bind(`${(invRow && invRow.name) || 'An investor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ investorId: investor.investorId })),
+        ]);
+        return json({ ok: true }, 201, headers);
+      }
+
+      // Platform-wide mall stats for the investor dashboard — aggregate SQL
+      // instead of the old client-side full read of rn_mall_orders /
+      // rn_mall_customers / rn_mall_products (see investor.html's old
+      // renderStats()), matching /admin/dashboard-stats' approach above.
+      // Monthly revenue is grouped server-side rather than fetched whole
+      // and bucketed in the browser.
+      if (url.pathname === '/investor/platform-stats' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const [revenue, orderCount, customerCount, liveProducts, monthly] = await Promise.all([
+          env.DB.prepare(`SELECT COALESCE(SUM(total),0) as n FROM orders WHERE payment_status = 'confirmed'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM orders`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM customers`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM products WHERE visible = 1 AND approval_status = 'approved'`).first(),
+          env.DB.prepare(
+            `SELECT strftime('%Y-%m', created_at) as ym, COALESCE(SUM(total),0) as revenue FROM orders
+             WHERE payment_status = 'confirmed' AND created_at >= datetime('now', '-6 months') GROUP BY ym ORDER BY ym`
+          ).all(),
+        ]);
+        return json({
+          totalRevenue: revenue.n, totalOrders: orderCount.n, totalCustomers: customerCount.n, liveProducts: liveProducts.n,
+          monthlyRevenue: monthly.results,
+        }, 200, headers);
+      }
+
       // ── Self-registration for vendor/staff/rider/investor, mirroring
-      // /customer/register's shape exactly. vendor.html, and now
-      // staff.html, call this on their own apply/register flow;
-      // rider.html/investor.html are still out of scope for this change,
-      // so these two routes remain reachable but uncalled until those
-      // pages are migrated too. ──
+      // /customer/register's shape exactly. vendor.html, staff.html, and
+      // now rider.html/investor.html too, all call this on their own
+      // apply/register flow. ──
       // role -> access_level: schema.sql's staff.access_level column is
       // NOT NULL with no default, and documents a DIFFERENT, narrower enum
       // (exec | product_manager | accountant | hr | logistics | support |

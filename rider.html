@@ -161,6 +161,7 @@ button{font-family:inherit;}
         <input class="fi" id="ap-phone" placeholder="Phone Number"/>
       </div>
       <input class="fi" id="ap-email" type="email" placeholder="Email Address"/>
+      <div style="position:relative;"><input class="fi" id="ap-pass" type="password" placeholder="Password (min 6 characters)" style="padding-right:56px;"/><span onclick="togglePwVisibility('ap-pass',this)" style="position:absolute;right:12px;top:12px;font-size:11px;color:#000;text-decoration:underline;cursor:pointer;font-weight:700;">Show</span></div>
       <input class="fi" id="ap-address" placeholder="House Address"/>
       <div class="g2">
         <select class="fi" id="ap-state"><option value="">State</option><option>Lagos</option><option>FCT Abuja</option><option>Rivers</option><option>Akwa Ibom</option><option>Anambra</option><option>Enugu</option><option>Imo</option><option>Oyo</option><option>Ogun</option><option>Kano</option><option>Kaduna</option><option>Katsina</option><option>Borno</option><option>Delta</option><option>Edo</option><option>Cross River</option><option>Bayelsa</option><option>Abia</option><option>Ebonyi</option><option>Ekiti</option><option>Ondo</option><option>Osun</option><option>Kwara</option><option>Kogi</option><option>Benue</option><option>Plateau</option><option>Nasarawa</option><option>Niger</option><option>Kebbi</option><option>Sokoto</option><option>Zamfara</option><option>Jigawa</option><option>Bauchi</option><option>Gombe</option><option>Yobe</option><option>Adamawa</option><option>Taraba</option></select>
@@ -219,8 +220,13 @@ button{font-family:inherit;}
 <div class="toast" id="toast"></div>
 
 <script>
-const FB='https://richnation-portal-default-rtdb.firebaseio.com';
 const FIREBASE_CONFIG={apiKey:"AIzaSyBpqCj9aucq99NeVHQhUYXNLr_nMQ_4kgw",authDomain:"richnation-mall-71294.firebaseapp.com",projectId:"richnation-mall-71294",storageBucket:"richnation-mall-71294.firebasestorage.app",messagingSenderId:"813434705858",appId:"1:813434705858:web:0834775ad9aa6c327ee85b"};
+// This page's data now lives in Cloudflare D1, read/written through these two
+// Workers instead of the Firebase Realtime Database (the FB constant this
+// file used to point at the RTDB REST API with is gone). Firebase Auth
+// (below) is the one piece that stays on Firebase, per project rules.
+const DATA_WORKER_URL='https://richnation-data.richnationmall-rng.workers.dev';
+const WALLET_WORKER_URL='https://richnation-wallet.richnationmall-rng.workers.dev';
 const RECAPTCHA_SITE_KEY='6Ld2O5EtAAAAAN6fXMnn7kn5a6SWvDpJs97kckGC';
 let appCheckToken=null;
 // Loads the Firebase Auth SDK on demand (the first time a login/password-change actually
@@ -312,27 +318,11 @@ function handleForegroundPush(payload){
   var n=(payload&&payload.notification)||{};
   toast((n.title?n.title+': ':'')+(n.body||'New notification'));
 }
-async function sendPushToTokens(tokens,title,body,data,url,tokenBasePath){
-  var list=(tokens||[]).filter(Boolean);
-  if(!list.length||!settings.pushWorkerUrl)return;
-  try{
-    const res=await fetch(settings.pushWorkerUrl.replace(/\/+$/,''),{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({tokens:list,title:title,body:body,data:data||{},url:url||''})
-    });
-    // Prunes dead tokens the Worker itself already detected (FCM said
-    // NOT_FOUND/UNREGISTERED/INVALID_ARGUMENT) but that nothing ever used to
-    // act on, so a device's old token just sat there forever once its
-    // browser silently rotated to a new one. Left unpruned, a device with
-    // both its old and current token still on file gets the same push
-    // delivered twice; a pile of dead ones can also make delivery flaky.
-    if(tokenBasePath&&res.ok){
-      const out=await res.json().catch(function(){return null;});
-      const results=out&&out.results;
-      if(Array.isArray(results))results.forEach(function(r){if(r&&r.invalidToken&&r.token)fbD(tokenBasePath+'/'+r.token);});
-    }
-  }catch(e){console.warn('Push send failed:',e.message);}
-}
+// sendPushToTokens (pushing to a customer's own FCM tokens directly from
+// this page) is gone — the new /rider/orders/:id PATCH's notifyCustomer
+// field puts the message in the customer's own in-app Notifications feed
+// server-side instead (see startNavigation's/advanceStage's own comments);
+// there's no embedded customer.fcmTokens to read from this side any more.
 async function enableRiderPushNotifications(){
   const btn=document.getElementById('pf-push-enable-btn');
   if(!('Notification' in window)){toast('Push notifications are not supported in this browser.');return;}
@@ -347,9 +337,9 @@ async function enableRiderPushNotifications(){
     const reg=await navigator.serviceWorker.register('sw.js');
     const token=await messaging.getToken({vapidKey:settings.pushVapidKey,serviceWorkerRegistration:reg});
     if(!token){toast('Could not get a push token from this browser.');if(btn)btn.disabled=false;return;}
-    await fbS('rn_mall_riders/'+rider._id+'/fcmTokens/'+token,{ts:Date.now()});
-    if(!rider.fcmTokens)rider.fcmTokens={};
-    rider.fcmTokens[token]={ts:Date.now()};
+    // rider_push_tokens is a real D1 table (unlike vendor/staff/investor,
+    // which have no device-token table at all) — a real route, not a stub.
+    await dataSend('/rider/push-token','POST',{token:token});
     toast('Push notifications enabled on this device!');
     if(btn){btn.textContent='✅ Notifications Enabled';btn.disabled=true;}
   }catch(e){
@@ -369,7 +359,7 @@ async function silentlyRefreshRiderPushToken(){
     if(!messaging)return;
     const reg=await navigator.serviceWorker.register('sw.js');
     const token=await messaging.getToken({vapidKey:settings.pushVapidKey,serviceWorkerRegistration:reg});
-    if(token)await fbS('rn_mall_riders/'+rider._id+'/fcmTokens/'+token,{ts:Date.now()});
+    if(token)await dataSend('/rider/push-token','POST',{token:token});
   }catch(e){console.warn('Silent push token refresh failed:',e.message);}
 }
 // Google Maps (map library) is only ever needed inside showDeliveryMapModal(), when a
@@ -416,41 +406,233 @@ let rider=null;
 let settings={};
 let currency=localStorage.getItem('rnm_currency')||'NGN';let exchangeRate=1600;
 
-async function fbFetchTimeout(url,opts,ms){
-  ms=ms||8000;const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),ms);
-  opts=opts||{};
-  if(typeof appCheckToken!=='undefined'&&appCheckToken)opts=Object.assign({},opts,{headers:Object.assign({},opts.headers,{'X-Firebase-AppCheck':appCheckToken})});
-  try{const r=await fetch(url,Object.assign({},opts,{signal:ctrl.signal}));clearTimeout(t);return r;}
-  catch(e){clearTimeout(t);throw e;}
-}
-// A permission-denied response from Firebase still arrives as a normal fetch
-// (fetch only throws on a real network failure, not on an HTTP error status),
-// so without checking r.ok that error body used to be returned as if it were
-// real data, crashing whatever rendered it and leaving the page stuck on its
-// loading placeholder forever with no visible error.
-// Attaches the signed-in user's Firebase Auth ID token to REST calls, so
-// database rules that check auth.uid/auth.token can actually see who's
-// asking — being signed in via firebase.auth() does nothing by itself for
-// these plain fetch() calls, unlike the Firebase JS SDK's own realtime
-// methods, which attach it automatically. No token (not signed in, or an
-// account that hasn't been through the login migration yet) is normal, not
-// an error, that request is just treated as unauthenticated exactly like
-// every request before this existed, so nothing changes for anyone not yet
-// migrated.
-async function fbAuthQS(){
+// ── Cloudflare Worker access (replaces the old Firebase RTDB REST helpers
+// fbFetchTimeout/fbAuthQS above) — same wrapper pattern used in
+// vendor.html's/staff.html's own rebuilds: attach the signed-in rider's
+// Firebase ID token as a Bearer header so richnation-data-worker.js's
+// requireRider() can verify who's asking and scope every query to this
+// rider's own rows server-side. ──
+async function currentIdToken(){
   try{
-    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      const token=await firebase.auth().currentUser.getIdToken();
-      return '?auth='+token;
-    }
-  }catch(e){}
-  return '';
+    const ready=await ensureFirebaseAuthReady();
+    if(!ready||typeof firebase==='undefined'||!firebase.auth)return null;
+    const user=firebase.auth().currentUser;
+    return user?await user.getIdToken():null;
+  }catch(e){return null;}
 }
-async function fbG(p,ms){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{},ms);return r.ok?await r.json():null;}catch(e){try{await new Promise(res=>setTimeout(res,400));const qs2=await fbAuthQS();const r2=await fbFetchTimeout(FB+'/'+p+'.json'+qs2,{},ms);return r2.ok?await r2.json():null;}catch(e2){return null;}}}
-async function fbS(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PUT',body:JSON.stringify(d)});}catch(e){}}
-async function fbU(p,d){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'PATCH',body:JSON.stringify(d)});}catch(e){}}
-async function fbD(p){try{const qs=await fbAuthQS();await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'DELETE'});}catch(e){console.warn('fbD failed for',p,':',e.message);}}
-async function fbP(p,d){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'POST',body:JSON.stringify(d)});return await r.json();}catch(e){return null;}}
+async function workerFetch(baseUrl,path,opts,ms){
+  opts=opts||{};
+  const reqHeaders=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const token=await currentIdToken();
+  if(token)reqHeaders['Authorization']='Bearer '+token;
+  if(typeof appCheckToken!=='undefined'&&appCheckToken)reqHeaders['X-Firebase-AppCheck']=appCheckToken;
+  const ctrl=new AbortController();
+  const t=setTimeout(()=>ctrl.abort(),ms||10000);
+  try{
+    const r=await fetch(baseUrl+path,Object.assign({},opts,{headers:reqHeaders,signal:ctrl.signal}));
+    clearTimeout(t);
+    return r;
+  }catch(e){clearTimeout(t);throw e;}
+}
+async function dataGet(path,ms){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,null,ms);
+    if(!r.ok)return null;
+    return await r.json();
+  }catch(e){console.warn('dataGet failed for '+path+':',e.message);return null;}
+}
+async function dataSend(path,method,body){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,{method:method,body:body!==undefined?JSON.stringify(body):undefined});
+    const out=await r.json().catch(function(){return null;});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||('HTTP '+r.status)},out||{});
+    return out||{ok:true};
+  }catch(e){console.warn('dataSend failed for '+path+':',e.message);return {error:'Network error, check your connection'};}
+}
+async function callWalletWorker(action,body){
+  try{
+    const r=await workerFetch(WALLET_WORKER_URL,'/'+action,{method:'POST',body:JSON.stringify(body||{})});
+    const out=await r.json().catch(function(){return {error:'bad_response'};});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||('HTTP '+r.status)},out||{});
+    return out;
+  }catch(e){console.warn('callWalletWorker failed ('+action+'):',e.message);return {error:'Network error, check your connection'};}
+}
+function arrToObj(arr,idKey){
+  const out={};
+  (arr||[]).forEach(function(row){if(row&&row[idKey||'id']!=null)out[row[idKey||'id']]=row;});
+  return out;
+}
+function tsFromISO(s){return s?new Date(s.replace(' ','T')+'Z').getTime():0;}
+function shortDate(s){return s?new Date(s.replace(' ','T')+'Z').toLocaleDateString('en-GB'):'';}
+
+// ── D1 row → legacy field-name normalizers. Converts once at the boundary
+// so every render function below keeps reading the same rider.name/
+// rider.vehicleType/rider.liveLat/etc shape it always did. Each documents
+// its own known gaps, same convention as vendor.html's/staff.html's own
+// mapXFromD1 functions. ──
+function mapRiderFromD1(r,loc){
+  if(!r)return r;
+  // KNOWN GAPS (no backing D1 column at all, so these are always
+  // undefined/falsy here, which every render function below already
+  // treats as "not set" — see maybeShowRiderWelcomeSetup, renderProfile,
+  // renderRiderPolicy): photo, bio, markerColor, payFrequency,
+  // riderNumber, ratings, policyRead, policyReadDate. liveLat/liveLng/
+  // liveHeading come from the separate rider_locations table (see
+  // GET /rider/location), never from a full read of this row.
+  return {
+    _id:r.id,id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,
+    status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points||0,strikes:r.strikes||0,
+    bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,
+    joinDate:r.created_at,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveHeading:loc?loc.heading:null
+  };
+}
+function mapOrderFromD1(o){
+  if(!o)return o;
+  return Object.assign({},o,{
+    tracking:o.id,riderId:o.rider_id?String(o.rider_id):null,deliveryStage:o.delivery_stage,payMethod:o.pay_method,
+    podBalanceDue:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,
+    deliveryLat:o.delivery_lat,deliveryLng:o.delivery_lng,createdAt:o.created_at,date:shortDate(o.created_at),
+    customer:{id:o.customer_id,name:o.customer_name,phone:o.customer_phone,address:o.customer_address,city:o.customer_city},
+    timeline:(o.timeline||[]).map(function(t){return {status:STAGE_TIMELINE_TEXT[t.stage]||t.note||t.stage,time:t.created_at,note:t.note};})
+    // KNOWN GAPS: activeIncident, navigationStartedAt, riderEtaSeconds/
+    // riderEtaUpdatedAt have no backing orders column — see
+    // submitIncidentReport's/startNavigation's own comments.
+  });
+}
+function mapPayoutNotifFromD1(n){
+  if(!n)return n;
+  var data={};try{data=JSON.parse(n.data||'{}');}catch(e){}
+  return {id:n.id,amount:(data.amount||0)/100,period:data.period||null,description:data.description||null,expectedDate:data.expectedDate||null,message:n.body,date:shortDate(n.created_at),ts:tsFromISO(n.created_at)};
+}
+function mapPointsLogFromD1(t){
+  if(!t)return t;
+  // KNOWN GAP: wallet_transactions mixes points and salary-ledger entries
+  // (points/strikes aren't columns this table even tags separately) — same
+  // gap staff.html's own mapPointsLogFromD1 documents.
+  return {id:t.id,amount:t.amount,reason:t.reason,date:shortDate(t.created_at),ts:tsFromISO(t.created_at)};
+}
+function mapComplaintFromD1(c){
+  if(!c)return c;
+  return {id:c.id,message:c.body,status:c.status,date:shortDate(c.created_at),ts:tsFromISO(c.created_at)};
+}
+function mapLeaveFromD1(l){
+  if(!l)return l;
+  return {id:l.id,from:l.start_date,to:l.end_date,reason:l.reason,status:l.status,date:shortDate(l.created_at),ts:tsFromISO(l.created_at)};
+}
+function mapActivityFromD1(a){
+  if(!a)return a;
+  return {id:a.id,action:a.action,detail:a.order_id?('Order '+a.order_id):'',date:shortDate(a.created_at),ts:tsFromISO(a.created_at)};
+}
+function mapNotifFromD1(n){
+  if(!n)return n;
+  var data={};try{data=n.data?JSON.parse(n.data):{};}catch(e){}
+  // A 'payout' notification's amount is kobo (money), same as every other
+  // money field at this boundary — divided down to Naira here so
+  // riderNotifMsg's fmt(n.amount) call is never shown kobo by mistake. A
+  // 'points_awarded' notification's amount is a plain RichPoints count,
+  // never money, so it's left unconverted.
+  if(data.type==='payout'&&data.amount!=null)data=Object.assign({},data,{amount:data.amount/100});
+  return Object.assign({},n,data,{id:n.id,message:n.body,read:!!n.read,date:shortDate(n.created_at),ts:tsFromISO(n.created_at)});
+}
+function mapChatMsgFromD1(m){
+  if(!m)return m;
+  return {id:m.id,text:m.body,senderId:m.sender_id,isAdmin:m.sender_type==='staff'||m.sender_type==='admin',ts:tsFromISO(m.created_at),date:shortDate(m.created_at)};
+}
+
+// ── Path dispatcher: keeps every existing fbG/fbS/fbU/fbP/fbD call site
+// below working unchanged by translating the old Firebase-Realtime-
+// Database-style path strings into the new Worker routes above — the
+// same "shim" approach vendor.html's/staff.html's own rebuilds used for
+// the same reason: rewriting every one of this file's many call sites
+// individually would be both slower and far riskier than translating
+// once at this one boundary. ──
+async function fbG(p,ms){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(p==='rn_mall_settings')return await dataGet('/settings',ms);
+    if(col==='rn_mall_riders'&&rider&&rest===rider._id){
+      var meRow=await dataGet('/rider/me',ms);
+      var loc=await dataGet('/rider/location',ms);
+      return mapRiderFromD1(meRow,loc);
+    }
+    if(col==='rn_mall_riders_by_uid')return null; // legacy uid index, removed — see /rider/me
+    if(col==='rn_mall_orders'&&!rest)return arrToObj((await dataGet('/rider/orders',ms)||[]).map(mapOrderFromD1),'tracking');
+    if(col==='rn_mall_orders')return mapOrderFromD1(await dataGet('/rider/orders/'+encodeURIComponent(rest),ms));
+    if(col==='rn_mall_rider_payouts')return arrToObj((await dataGet('/rider/payouts',ms)||[]).map(mapPayoutNotifFromD1),'id');
+    if(col==='rn_mall_rider_points_log')return arrToObj((await dataGet('/rider/points-history',ms)||[]).map(mapPointsLogFromD1),'id');
+    // "Reports" folds into the same rider_complaints table as "Complaints"
+    // below — there is no rider_reports table in D1 at all, see
+    // RIDER_RESOURCES in richnation-data-worker.js. A report submitted
+    // here now shows up on admin's own Rider Complaints view too, instead
+    // of nowhere.
+    if(col==='rn_mall_rider_reports')return arrToObj((await dataGet('/rider/resource/complaints',ms)||[]).map(mapComplaintFromD1),'id');
+    if(col==='rn_mall_rider_complaints')return arrToObj((await dataGet('/rider/resource/complaints',ms)||[]).map(mapComplaintFromD1),'id');
+    if(col==='rn_mall_rider_leave')return arrToObj((await dataGet('/rider/resource/leave',ms)||[]).map(mapLeaveFromD1),'id');
+    if(col==='rn_mall_rider_activity_log')return arrToObj((await dataGet('/rider/activity',ms)||[]).map(mapActivityFromD1),'id');
+    if(col==='rn_mall_rider_notifications')return arrToObj((await dataGet('/rider/notifications',ms)||[]).map(mapNotifFromD1),'id');
+    var riderAdminChatMatch=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderAdminChatMatch)return arrToObj((await dataGet('/rider/chat/admin',ms)||[]).map(mapChatMsgFromD1),'id');
+    if(col==='rn_mall_customers')return null; // KNOWN GAP: no embedded customer.fcmTokens available from this side any more, see startNavigation's own comment
+    console.warn('fbG: no D1 mapping for path "'+p+'" — treated as empty. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbG failed for '+p+':',e.message);return null;}
+}
+async function fbS(p,d){return fbU(p,d);} // D1 has no "overwrite the whole record" primitive — every fbS call site in this file only ever changes fields that PATCH (fbU) already covers.
+async function fbU(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    var rest=p.indexOf('/')===-1?'':p.slice(p.indexOf('/')+1);
+    if(col==='rn_mall_riders'&&rider&&rest===rider._id){
+      var rR=await dataSend('/rider/me','PATCH',d);
+      return !(rR&&rR.error);
+    }
+    if(col==='rn_mall_orders'){
+      var rO=await dataSend('/rider/orders/'+encodeURIComponent(rest),'PATCH',d);
+      return !(rO&&rO.error);
+    }
+    if(col==='rn_mall_rider_notifications'){
+      var notifParts=rest.split('/');
+      if(notifParts.length<2)return false;
+      var rN=await dataSend('/rider/notifications/'+encodeURIComponent(notifParts[1])+'/read','PATCH',{});
+      return !(rN&&rN.error);
+    }
+    console.warn('fbU: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbU failed for '+p+':',e.message);return false;}
+}
+async function fbP(p,d){
+  try{
+    var col=p.indexOf('/')===-1?p:p.slice(0,p.indexOf('/'));
+    if(col==='rn_mall_rider_activity_log'){
+      // Every remaining call site that used to write this directly has
+      // been replaced with a server-side side effect of the matching
+      // PATCH/POST route instead (see advanceStage, submitIncidentReport)
+      // — nothing left to post here directly.
+      return null;
+    }
+    if(col==='rn_mall_rider_reports'){var rRep=await dataSend('/rider/resource/complaints','POST',{body:d.message});return rRep&&!rRep.error?rRep:null;}
+    if(col==='rn_mall_rider_complaints'){var rC=await dataSend('/rider/resource/complaints','POST',{body:d.message,urgent:!!d.urgent});return rC&&!rC.error?rC:null;}
+    if(col==='rn_mall_rider_leave'){var rL=await dataSend('/rider/resource/leave','POST',{startDate:d.from,endDate:d.to,reason:d.reason});return rL&&!rL.error?rL:null;}
+    var riderAdminChatMatchP=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderAdminChatMatchP){var rRAC=await dataSend('/rider/chat/admin','POST',{body:d.text});return rRAC&&!rRAC.error?rRAC:null;}
+    if(col==='rn_mall_notifications'||col==='rn_mall_customer_notifications'||col==='rn_mall_staff_notifications'){
+      // Admin/customer/staff notifications are now inserted server-side as
+      // a side effect of the route that caused them (order PATCH's
+      // notifyCustomer/notifyAdmin, resource creates) — nothing left to
+      // post here directly.
+      return null;
+    }
+    console.warn('fbP: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbP failed for '+p+':',e.message);return null;}
+}
+async function fbD(p){
+  try{
+    console.warn('fbD: no D1 mapping for path "'+p+'" — delete dropped. See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbD failed for '+p+':',e.message);return false;}
+}
 function watchFirebaseCollection(path,onChange,intervalMs){
   // Was a persistent EventSource per collection, several open at once across
   // tabs/apps could exhaust the browser's per-origin connection limit and
@@ -579,115 +761,67 @@ function secureId(prefix){
   var hex=Array.prototype.map.call(bytes,function(b){return b.toString(16).padStart(2,'0');}).join('');
   return prefix+'_'+hex;
 }
+// KNOWN GAP: riders has no dob/gender/address/country/state/lga/idNumber/
+// note column at all (only vehicle_type, via /rider/register's own
+// extraCols on the data worker) — this form still collects them (keeping
+// the page's layout and wording exactly as before), but only name/phone/
+// email/vehicleType are actually persisted. See the rebuild's final
+// report.
 async function submitRiderApplication(){
   const fname=document.getElementById('ap-fname').value.trim();
-  const dob=document.getElementById('ap-dob').value;
-  const gender=document.getElementById('ap-gender').value;
   const phone=document.getElementById('ap-phone').value.trim();
   const email=document.getElementById('ap-email').value.trim().toLowerCase();
+  const pass=document.getElementById('ap-pass').value.trim();
   const address=document.getElementById('ap-address').value.trim();
   const state=document.getElementById('ap-state').value;
-  const lga=document.getElementById('ap-lga').value.trim();
   const vehicleType=document.getElementById('ap-vehicle').value;
   const idNumber=document.getElementById('ap-idnum').value.trim();
-  const note=document.getElementById('ap-note').value.trim();
   const err=document.getElementById('apply-err');err.style.display='none';
-  if(!fname||!phone||!email||!address||!state||!vehicleType||!idNumber){err.textContent='Please fill in your name, phone, email, address, state, vehicle type, and ID number.';err.style.display='block';return;}
+  if(!fname||!phone||!email||!pass||!address||!state||!vehicleType||!idNumber){err.textContent='Please fill in your name, phone, email, password, address, state, vehicle type, and ID number.';err.style.display='block';return;}
+  if(pass.length<6){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
   if(!document.getElementById('ap-conduct-agree').checked){err.textContent='Please confirm you have read and understood the founder\'s message before submitting.';err.style.display='block';return;}
-  const all=await fbG('rn_mall_riders')||{};
-  if(Object.values(all).find(function(s){return s.email===email;})){err.textContent='An application or account with this email already exists.';err.style.display='block';return;}
-  const id=secureId('rider');
-  await fbS('rn_mall_riders/'+id,{
-    id,name:fname,dob,gender,phone,email,address,country:'Nigeria',state,lga,vehicleType,idNumber,note,
-    password:'',status:'pending_review',joinDate:ds(),ts:Date.now(),
-    conductMemoAcknowledged:true,conductMemoAcknowledgedAt:Date.now()
-  });
-  await fbP('rn_mall_notifications',{type:'new_rider_application',name:fname,vehicleType,email,date:ds(),read:false,ts:Date.now()});
-  err.style.display='none';
-  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thanks, '+fname+'! Our admin will review your application. Once approved, you\'ll receive your login email and password separately.</div></div>';
-}
-// Stamps this account's real Firebase Auth session with a "rider: true"
-// custom claim, via the wallet Worker's /set-role-claim (independently
-// re-verified there, no admin key needed). Called on every successful
-// login, same idempotent/self-healing pattern as admin.html's
-// ensureAdminClaim(). Never blocks the actual login on failure.
-async function ensureRiderClaim(recordId,uid){
+  // Firebase Auth is now required to apply — its own auth/email-already-
+  // in-use check, plus D1's UNIQUE(email) constraint on riders, already
+  // cover the duplicate-email case, so the old full rn_mall_riders
+  // collection read just to pre-check that is gone too.
+  const ready=await ensureFirebaseAuthReady();
+  if(!ready){err.textContent='Could not reach the sign-in service, check your connection and try again.';err.style.display='block';return;}
   try{
-    const s=await fbG('rn_mall_settings')||{};
-    const url=(s.walletWorkerUrl||'').replace(/\/+$/,'');
-    if(!url)return;
-    const user=firebase.auth().currentUser;
-    if(!user)return;
-    const idToken=await user.getIdToken();
-    const res=await fetch(url+'/set-role-claim',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({collection:'rn_mall_riders',recordId,uid,idToken})
-    });
-    if(res.ok)await user.getIdToken(true);
-    else console.warn('Could not set rider claim:',res.status,(await res.json().catch(()=>({}))).error||'');
-  }catch(e){console.warn('Could not set rider claim (will retry next login):',e.message);}
+    await firebase.auth().createUserWithEmailAndPassword(email,pass);
+  }catch(createErr){
+    if(createErr.code==='auth/email-already-in-use'){err.textContent='A rider account with this email already exists, please sign in instead.';err.style.display='block';return;}
+    if(createErr.code==='auth/weak-password'){err.textContent='Password must be at least 6 characters.';err.style.display='block';return;}
+    err.textContent='Could not create your account: '+createErr.message;err.style.display='block';return;
+  }
+  const res=await dataSend('/rider/register','POST',{name:fname,phone:phone,email:email,vehicleType:vehicleType});
+  if(!res||res.error){err.textContent='Could not submit your application: '+(res&&res.error||'please try again or contact support.');err.style.display='block';return;}
+  err.style.display='none';
+  document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thanks, '+fname+'! Our admin will review your application and let you know once you\'re approved to start receiving deliveries.</div></div>';
 }
 async function doRiderLogin(){
   const email=document.getElementById('r-email').value.trim().toLowerCase();
   const pass=document.getElementById('r-pass').value.trim();
   const err=document.getElementById('login-err');err.style.display='none';
   if(!email||!pass){err.textContent='Enter your email and password.';err.style.display='block';return;}
-  function finishLogin(found){
-    if(found.status==='pending_review'){err.textContent='Your application is still under review.';err.style.display='block';return;}
-    if(found.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
-    rider=found;
-    sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
-    startApp();
-  }
   const ready=await ensureFirebaseAuthReady();
-  if(ready){
-    try{
-      const cred=await firebase.auth().signInWithEmailAndPassword(email,pass);
-      const uid=cred.user.uid;
-      let recId=uid,record=await fbG('rn_mall_riders/'+uid);
-      if(!record){
-        // Migrated account, its data still lives at the old key, look it up via
-        // the index written the first time this account was upgraded (either on a
-        // prior login here, or by admin.html at approval time for a newly-approved rider).
-        const oldId=await fbG('rn_mall_riders_by_uid/'+uid);
-        if(oldId){recId=oldId;record=await fbG('rn_mall_riders/'+oldId);}
-      }
-      if(!record){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
-      await ensureRiderClaim(recId,uid);
-      finishLogin(Object.assign({_id:recId},record));
-      return;
-    }catch(authErr){
-      // Any Firebase Auth error (wrong password, no such account yet, etc.) falls
-      // through to the legacy check below rather than failing immediately, that
-      // check is what upgrades a not-yet-migrated account transparently.
-    }
+  if(!ready){err.textContent='Could not reach the sign-in service, check your connection and try again.';err.style.display='block';return;}
+  try{
+    await firebase.auth().signInWithEmailAndPassword(email,pass);
+  }catch(authErr){
+    err.textContent='Incorrect email or password.';err.style.display='block';return;
   }
-  const all=await fbG('rn_mall_riders')||{};
-  const byEmail=Object.entries(all).find(function(e){return e[1].email===email;});
-  if(!byEmail){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-  const found=Object.assign({_id:byEmail[0]},byEmail[1]);
-  if(found.status==='pending_review'){err.textContent='Your application is still under review.';err.style.display='block';return;}
-  if(found.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
-  if(found.password!==pass){err.textContent='Incorrect email or password.';err.style.display='block';return;}
-  // Correct legacy credentials confirmed, transparently create this account's real
-  // Firebase Auth record now using the exact password just typed, no separate reset
-  // step needed, then link it so this fallback is never needed again for this account.
-  let migrated=found;
-  if(ready){
-    try{
-      const cred2=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-      const uid2=cred2.user.uid;
-      const updates={authUid:uid2,password:null};
-      await fbU('rn_mall_riders/'+found._id,updates);
-      await fbS('rn_mall_riders_by_uid/'+uid2,found._id);
-      migrated=Object.assign({},found,updates);
-      delete migrated.password;
-      await ensureRiderClaim(found._id,uid2);
-    }catch(migrateErr){
-      console.warn('Auth migration on login failed, will retry next login:',migrateErr.message);
-    }
+  let record=await dataGet('/rider/me');
+  if(!record||record.error){
+    // Might be an admin-pre-created placeholder row (matched by email) this
+    // account hasn't claimed yet — /rider/claim attaches this uid to it.
+    const claimed=await dataSend('/rider/claim','POST',{});
+    if(claimed&&!claimed.error)record=claimed;
   }
-  rider=migrated;
+  if(!record||record.error){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
+  const r=mapRiderFromD1(record);
+  if(r.status==='pending_review'){err.textContent='Your application is still under review.';err.style.display='block';return;}
+  if(r.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
+  rider=r;
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
   startApp();
 }
@@ -802,7 +936,11 @@ async function rnav(page){
   const fresh=await fbG('rn_mall_riders/'+rider._id,6000);
   if(fresh&&curRNav===page){
     const changed=JSON.stringify(fresh)!==JSON.stringify(Object.assign({},rider,{_id:undefined}));
-    rider=Object.assign({_id:rider._id},fresh);
+    // policyRead/policyReadDate are session-local known gaps (see
+    // confirmRiderPolicyRead's own comment) — fbG never returns them, so
+    // without re-applying them here this background re-fetch would wipe
+    // the confirmation right back out on the very next nav.
+    rider=Object.assign({_id:rider._id},fresh,{policyRead:rider.policyRead,policyReadDate:rider.policyReadDate});
     sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
     if(changed)(routes[page]||renderDashboard)(c);
   }
@@ -825,7 +963,10 @@ function startLiveLocationSharing(){
       // while actually moving, null when stationary or unsupported, drives
       // the small directional pointer on the rider's marker everywhere it's
       // shown, admin/customer/rider's own map alike.
-      fbU('rn_mall_riders/'+rider._id,{liveLat:pos.coords.latitude,liveLng:pos.coords.longitude,liveHeading:pos.coords.heading!=null&&!isNaN(pos.coords.heading)?pos.coords.heading:null,liveTs:Date.now()});
+      // Kept in its own tiny rider_locations table, written far more
+      // often than any other field on this account — see /rider/location
+      // on the data worker and its own comment in schema.sql.
+      dataSend('/rider/location','POST',{lat:pos.coords.latitude,lng:pos.coords.longitude,heading:pos.coords.heading!=null&&!isNaN(pos.coords.heading)?pos.coords.heading:null});
       const b=document.getElementById('live-loc-badge');if(b)b.style.display='flex';
     },
     function(err){
@@ -957,7 +1098,7 @@ function deliveryCard(o){
     +'<span class="stage-badge" style="background:rgba(255,255,255,0.06);color:'+STAGE_COLORS[stage]+';">'+STAGE_LABELS[stage]+'</span>'
     +'</div>'
     +'<div style="font-size:12px;color:var(--wh);font-weight:700;margin-bottom:10px;">'+iconBadge('pin',14)+' '+(o.customer?o.customer.address+', '+o.customer.city:'')+'</div>'
-    +(o.payMethod==='pod'&&o.podDepositAmount!=null&&!o.podBalanceCollected?'<div style="background:rgba(255,106,0,0.08);border:1px solid rgba(255,106,0,0.3);border-radius:7px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:var(--or);font-weight:700;">'+iconBadge('cash',14)+' Collect '+fmt(o.podBalanceDue)+' balance on delivery (Pay on Delivery order)</div>':'')
+    +(o.payMethod==='pod'&&!o.podBalanceCollected&&(o.podBalanceDue||0)>0?'<div style="background:rgba(255,106,0,0.08);border:1px solid rgba(255,106,0,0.3);border-radius:7px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:var(--or);font-weight:700;">'+iconBadge('cash',14)+' Collect '+fmt(o.podBalanceDue)+' balance on delivery (Pay on Delivery order)</div>':'')
     +(incType?'<div style="background:rgba(244,63,94,.08);border:1px solid rgba(244,63,94,.3);border-radius:7px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:var(--wh);font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px;"><span>'+incType.emoji+' Reported: '+incType.label+'</span><span style="color:var(--or);cursor:pointer;font-weight:800;" onclick="clearIncident(\''+o.tracking+'\')">Clear</span></div>':'')
     +'<div style="display:flex;gap:8px;margin-bottom:8px;">'
     +(stage==='assigned'
@@ -982,32 +1123,32 @@ function showReportIncidentModal(tracking){
     +'</div>';
   document.body.appendChild(overlay);
 }
+// KNOWN GAP: orders has no activeIncident column, so this is recorded as
+// an order_timeline note plus one admin notification (via notifyAdmin
+// below — folded from the old per-logistics-staff fan-out into a single
+// shared admin notification, see the data worker's own comment on this
+// route) and one customer notification, instead of a structured object
+// the "Clear"/active-incident banner used to read back on reload.
 async function submitIncidentReport(tracking,type){
   const noteEl=document.getElementById('incident-note');
   const note=(noteEl&&noteEl.value||'').trim();
-  const order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  const incident={type:type,note:note||null,ts:Date.now(),riderId:rider._id,riderName:rider.name};
-  await fbU('rn_mall_orders/'+tracking,{activeIncident:incident});
   const incType=INCIDENT_TYPES_RIDER[type];
-  if(order.customer&&order.customer.id){
-    await fbP('rn_mall_customer_notifications/'+order.customer.id,{type:'delivery_incident',orderId:tracking,incidentType:type,incidentLabel:incType.label,note:note||null,message:incType.emoji+' Your rider reported: '+incType.label+' for order '+tracking+(note?', "'+note+'"':'')+'.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-  }
-  await fbP('rn_mall_notifications',{type:'delivery_incident',orderId:tracking,incidentType:type,incidentLabel:incType.label,riderName:rider.name,note:note||null,date:ds(),read:false,ts:Date.now()});
-  try{
-    const allStaff=await fbG('rn_mall_staff')||{};
-    Object.entries(allStaff).forEach(function(e){
-      if(e[1].role==='logistics_manager'&&e[1].status!=='suspended'){
-        fbP('rn_mall_staff_notifications/'+e[0],{type:'delivery_incident',orderId:tracking,incidentType:type,incidentLabel:incType.label,riderName:rider.name,note:note||null,date:ds(),read:false,ts:Date.now()});
-      }
-    });
-  }catch(e){}
-  await fbP('rn_mall_rider_activity_log/'+rider._id,{action:'Reported delivery issue',detail:tracking+' → '+incType.label+(note?': '+note:''),date:ds(),ts:Date.now()});
+  const res=await dataSend('/rider/orders/'+encodeURIComponent(tracking),'PATCH',{
+    timelineNote:incType.label+(note?': '+note:''),
+    activityAction:'Reported delivery issue: '+incType.label+(note?': '+note:''),
+    notifyCustomer:incType.emoji+' Your rider reported: '+incType.label+' for order '+tracking+(note?', "'+note+'"':'')+'.',
+    notifyType:'delivery_incident',
+    notifyAdmin:(rider.name||'A rider')+' reported "'+incType.label+'" on order '+tracking+(note?': '+note:'')+'.'
+  });
+  if(res&&res.error){toast('Could not report this issue: '+res.error,'err');return;}
   const overlay=document.getElementById('rider-incident-overlay');if(overlay)overlay.remove();
   toast('Issue reported, customer and admin have been notified.');
   rnav('deliveries');
 }
-async function clearIncident(tracking){
-  await fbU('rn_mall_orders/'+tracking,{activeIncident:null});
+function clearIncident(tracking){
+  // No activeIncident column to clear (see the known-gap note above) — the
+  // banner this used to dismiss is itself gone now, kept only so any stray
+  // call site doesn't error.
   toast('Issue cleared.');
   rnav('deliveries');
 }
@@ -1084,14 +1225,20 @@ async function getRoadRouteRider(origin,dest,vehicleType){
 // order, distinct from just previewing the map before pickup. Records when
 // navigation actually began (once, first tap only) so admin/analytics can
 // see it, then opens the same live map + turn-by-turn view.
+// KNOWN GAP: orders has no navigationStartedAt column, so the "once, first
+// tap only" dedupe this used to persist to the order row is now a
+// client-side Set instead — it resets on page reload (another tab/reload
+// would notify the customer again), a small regression from the old
+// persisted version. The customer's own fcmTokens are no longer available
+// here either (the new /rider/orders response has no embedded customer
+// object) — notifyCustomer below still reaches the customer's in-app
+// Notifications feed (GET /customer/notifications on their own side) via
+// the order PATCH's own server-side insert, just not as a push.
+let _navigationStartedTracking=new Set();
 async function startNavigation(tracking){
-  const order=await fbG('rn_mall_orders/'+tracking);
-  if(order&&!order.navigationStartedAt){
-    await fbU('rn_mall_orders/'+tracking,{navigationStartedAt:Date.now()});
-    if(order.customer&&order.customer.id){
-      const custFcmTokens=await fbG('rn_mall_customers/'+order.customer.id+'/fcmTokens');
-      sendPushToTokens(custFcmTokens?Object.keys(custFcmTokens):[],'RichNation Mall','Your rider is on the way with order '+tracking+'! Track live.',{tracking:tracking},'index.html','rn_mall_customers/'+order.customer.id+'/fcmTokens');
-    }
+  if(!_navigationStartedTracking.has(tracking)){
+    _navigationStartedTracking.add(tracking);
+    await dataSend('/rider/orders/'+encodeURIComponent(tracking),'PATCH',{notifyCustomer:'Your rider is on the way with order '+tracking+'! Track live.',notifyType:'navigation_started'});
   }
   showDeliveryMapModal(tracking);
 }
@@ -1210,23 +1357,26 @@ async function showDeliveryMapModal(tracking){
 }
 async function advanceStage(tracking,newStage){
   const order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  const hasPodBalance=order.payMethod==='pod'&&order.podDepositAmount!=null&&!order.podBalanceCollected;
-  const update={deliveryStage:newStage};
+  const hasPodBalance=order.payMethod==='pod'&&!order.podBalanceCollected&&(order.podBalanceDue||0)>0;
+  const update={deliveryStage:newStage,activityAction:'Updated delivery status to '+STAGE_LABELS[newStage]};
   if(newStage==='delivered'&&hasPodBalance){
     if(!confirm('This order still has a Pay on Delivery balance of '+fmt(order.podBalanceDue)+' to collect. Confirm you have collected this balance (cash or transfer) from the customer, then mark as delivered?'))return;
     update.podBalanceCollected=true;
   }else{
     if(!confirm('Mark this delivery as "'+STAGE_LABELS[newStage]+'"?'))return;
   }
-  const tl=(order.timeline||[]).concat([{status:STAGE_TIMELINE_TEXT[newStage]||STAGE_LABELS[newStage],time:new Date().toISOString(),note:'Updated by dispatch rider '+rider.name+(update.podBalanceCollected?'. POD balance of '+fmt(order.podBalanceDue)+' collected.':'')}]);
-  update.timeline=tl;
-  await fbU('rn_mall_orders/'+tracking,update);
-  await fbP('rn_mall_rider_activity_log/'+rider._id,{action:'Updated delivery status',detail:tracking+' → '+STAGE_LABELS[newStage],date:ds(),ts:Date.now()});
-  if(order.customer&&order.customer.id){
-    await fbP('rn_mall_customer_notifications/'+order.customer.id,{type:'status_update',orderId:tracking,message:'Your order '+tracking+' is now: '+STAGE_LABELS[newStage],date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-    const custFcmTokens=await fbG('rn_mall_customers/'+order.customer.id+'/fcmTokens');
-    sendPushToTokens(custFcmTokens?Object.keys(custFcmTokens):[],'RichNation Mall','Your order '+tracking+' is now: '+STAGE_LABELS[newStage],{tracking:tracking},'index.html','rn_mall_customers/'+order.customer.id+'/fcmTokens');
-  }
+  // order_timeline and rider_activity_log entries are now written
+  // server-side by this same PATCH (see /rider/orders/:id on the data
+  // worker) — the client no longer builds/concats a timeline array or
+  // posts rn_mall_rider_activity_log/rn_mall_customer_notifications
+  // itself. Real push-to-customer (the old sendPushToTokens call) is a
+  // KNOWN GAP here, same as startNavigation's own comment above — the
+  // customer still sees this in their own in-app Notifications feed via
+  // notifyCustomer's server-side insert, just not as a push.
+  update.notifyCustomer='Your order '+tracking+' is now: '+STAGE_LABELS[newStage];
+  update.notifyType='status_update';
+  const res=await dataSend('/rider/orders/'+encodeURIComponent(tracking),'PATCH',update);
+  if(res&&res.error){toast('Could not update: '+res.error,'err');return;}
   toast('Updated to '+STAGE_LABELS[newStage]+'!');
   rnav('deliveries');
 }
@@ -1356,9 +1506,13 @@ async function renderRiderPolicy(c){
     ${rider.policyRead?`<div style="color:var(--su);font-weight:700;font-size:13px;">✔ You confirmed reading this on ${rider.policyReadDate||''}</div>`:`<button class="btn btn-or btn-lg" onclick="confirmRiderPolicyRead()">I've Read and Understood This Policy</button>`}
   </div>`;
 }
+// KNOWN GAP: riders has no policy_read/policy_read_date column at all, so
+// this confirmation only lives in sessionStorage for the rest of THIS
+// session (rnav's own background re-fetch of /rider/me would otherwise
+// wipe it on the next page change, since the server never has it to echo
+// back) — a fresh login loses it and shows the prompt again.
 async function confirmRiderPolicyRead(){
   const dateStr=ds();
-  await fbU('rn_mall_riders/'+rider._id,{policyRead:true,policyReadDate:dateStr});
   rider.policyRead=true;rider.policyReadDate=dateStr;
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
   toast('Thanks for confirming!');
@@ -1432,12 +1586,6 @@ function compressPhotoFile(file,maxDim,quality){
     reader.readAsDataURL(file);
   });
 }
-async function fbUVerified(p,d,ms){
-  try{
-    const r=await fbFetchTimeout(FB+'/'+p+'.json',{method:'PATCH',body:JSON.stringify(d)},ms||10000);
-    return !!(r&&r.ok);
-  }catch(e){return false;}
-}
 // Function name kept as "Github" for historical reasons, many call sites
 // already use it, it now uploads to Firebase Storage instead (same fix
 // already applied in admin.html and vendor.html), no token to configure.
@@ -1453,8 +1601,11 @@ async function uploadDataUrlToGithub(dataUrl,folder){
     // Once an admin saves a Cloudflare R2 Worker URL in Site Customiser, new
     // uploads go there instead, R2 has no download/bandwidth charge, that's
     // the real cost driver as a storefront's traffic grows. Falls back to
-    // Firebase Storage exactly as before if it's never been set.
-    const r2WorkerUrl=await fbG('rn_mall_settings/r2WorkerUrl');
+    // Firebase Storage exactly as before if it's never been set. Reads the
+    // already-loaded `settings` object directly (see startApp) rather than
+    // a separate fbG('rn_mall_settings/r2WorkerUrl') sub-path call — the
+    // shim only maps the WHOLE 'rn_mall_settings' path, same as vendor.html's own fix.
+    const r2WorkerUrl=settings.r2WorkerUrl;
     if(r2WorkerUrl){
       const base=r2WorkerUrl.replace(/\/+$/,'');
       const r2Res=await fetch(base+'/?path='+encodeURIComponent(path),{method:'POST',headers:{'Content-Type':contentType},body:blob});
@@ -1471,49 +1622,44 @@ async function uploadDataUrlToGithub(dataUrl,folder){
     return 'https://firebasestorage.googleapis.com/v0/b/'+FIREBASE_STORAGE_BUCKET+'/o/'+encodedPath+'?alt=media'+(token?'&token='+token:'');
   }catch(e){console.warn('Storage upload failed:',e);return null;}
 }
+// KNOWN GAP: riders has no photo column at all, so this is no longer
+// uploaded or persisted (same treatment as vendor.html's own profile
+// picture field) — honest about the limitation instead of claiming
+// success for a write that would have nowhere to go.
 async function uploadMyPhoto(inputId){
   const inp=document.getElementById(inputId||'pf-photo-upload');
   if(!inp.files||!inp.files[0])return;
-  toast('Uploading photo…');
-  let b64=await compressPhotoFile(inp.files[0]);
-  if(!b64){toast('Could not read that image, try another one','err');return;}
-  const url=isGithubConfigured()?await uploadDataUrlToGithub(b64,'rider-photos'):null;
-  if(url)b64=url;
-  const ok=await fbUVerified('rn_mall_riders/'+rider._id,{photo:b64});
-  if(!ok){toast('Photo upload failed, check your connection and try again','err');return;}
-  rider.photo=b64;
-  sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
-  toast('Photo updated!');
-  rnav(curRNav);
+  toast('Profile pictures are not supported yet, we\'ll let you know when this ships.','warn');
 }
+// KNOWN GAP: riders has no pay_frequency column at all, so this is no
+// longer persisted — honest about it instead of claiming it saved.
 async function saveRiderPayFreq(){
-  const freq=document.getElementById('pf-payfreq').value;
-  await fbU('rn_mall_riders/'+rider._id,{payFrequency:freq});
-  rider.payFrequency=freq;
-  sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
-  toast('Payment preference saved!');
+  toast('Payment frequency preference is not supported yet, pay runs follow the schedule your admin sets.','warn');
 }
 async function saveRiderBankDetails(){
   const u={bankName:document.getElementById('pf-bank').value.trim(),bankAcctNo:document.getElementById('pf-acctno').value.trim(),bankAcctName:document.getElementById('pf-acctname').value.trim()};
-  await fbU('rn_mall_riders/'+rider._id,u);
-  rider=Object.assign({},rider,u);
+  const res=await dataSend('/rider/me','PATCH',u);
+  if(res&&res.error){toast('Could not save bank details: '+res.error,'err');return;}
+  rider=Object.assign({},rider,u,{bankVerified:false});
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
   toast('Bank details saved!');
 }
+// markerColor has no backing D1 column (KNOWN GAP, dropped silently,
+// same as rider.html's map rendering always falling back to the settings
+// default colour) — the rest of this form maps to real columns. Password
+// changes now go exclusively through Firebase Auth's own updatePassword:
+// every rider account exists via Firebase Auth already (register/claim),
+// so the old "not yet migrated, write plaintext password to D1" fallback
+// branch is dead code and has been removed.
 async function saveRiderProfile(){
-  const useCustomColor=document.getElementById('pf-marker-color-custom').checked;
-  const u={name:document.getElementById('pf-name').value.trim(),email:document.getElementById('pf-email').value.trim().toLowerCase(),phone:document.getElementById('pf-phone').value.trim(),vehicleType:document.getElementById('pf-vehicle').value,markerColor:useCustomColor?document.getElementById('pf-marker-color').value:null};
+  const u={name:document.getElementById('pf-name').value.trim(),email:document.getElementById('pf-email').value.trim().toLowerCase(),phone:document.getElementById('pf-phone').value.trim(),vehicleType:document.getElementById('pf-vehicle').value};
   const pw=document.getElementById('pf-pass').value.trim();
   if(pw&&pw.length>=6){
-    if(rider.authUid&&typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      try{await firebase.auth().currentUser.updatePassword(pw);}
-      catch(pwErr){toast('Could not update password, please sign out and back in, then try again','err');}
-    }else{
-      // Not yet migrated to Firebase Auth, still on the legacy plaintext field.
-      u.password=pw;
-    }
+    try{await firebase.auth().currentUser.updatePassword(pw);}
+    catch(pwErr){toast('Could not update password, please sign out and back in, then try again','err');return;}
   }
-  await fbU('rn_mall_riders/'+rider._id,u);
+  const res=await dataSend('/rider/me','PATCH',u);
+  if(res&&res.error){toast('Could not update profile: '+res.error,'err');return;}
   rider=Object.assign({},rider,u);
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
   toast('Profile updated!');
