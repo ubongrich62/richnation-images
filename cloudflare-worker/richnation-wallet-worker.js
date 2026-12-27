@@ -43,7 +43,7 @@ const REFERRAL_BONUS_POINTS = 500;
 const FLAT_BONUS_POINTS = { review: 50, newsletter: 100, profile: 100, share: 20 };
 const POD_DEPOSIT_FRACTION = 0.5;
 
-const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
+const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com', 'https://rnm-web.richnationmall-rng.workers.dev'];
 function corsHeaders(originHeader) {
   const origin = ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
   return {

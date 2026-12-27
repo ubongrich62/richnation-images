@@ -68,7 +68,7 @@ const ANY_FILE_FOLDERS = new Set(['task-files','submissions','promo-ad-videos'])
 // as free file hosting for THEIR OWN content, off your R2 bucket. This
 // does NOT stop a direct script/curl call made outside a browser, CORS is
 // purely a browser-enforced mechanism.
-const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
+const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com', 'https://rnm-web.richnationmall-rng.workers.dev'];
 function pickAllowOrigin(originHeader){
   return ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
 }

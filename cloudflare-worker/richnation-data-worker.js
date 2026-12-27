@@ -32,7 +32,7 @@ const PAGE_SIZE_MAX = 60;
 // instead of a customer's browser ever reading another account's tokens.
 const PUSH_WORKER_URL = 'https://richnation-push.richnationmall-rng.workers.dev';
 
-const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
+const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com', 'https://rnm-web.richnationmall-rng.workers.dev'];
 function corsHeaders(originHeader) {
   const origin = ALLOWED_ORIGINS.includes(originHeader) ? originHeader : ALLOWED_ORIGINS[0];
   return {

@@ -20,7 +20,7 @@
 //    the entire contents of that .json file.
 // 5. Paste this file in, Deploy.
 
-const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com'];
+const ALLOWED_ORIGINS = ['https://richnationmall.com', 'https://www.richnationmall.com', 'https://rnm-web.richnationmall-rng.workers.dev'];
 function pickAllowOrigin(origin) { return ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0]; }
 function corsHeaders(origin) {
   return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin' };
