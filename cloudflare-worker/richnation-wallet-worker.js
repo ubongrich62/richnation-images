@@ -338,15 +338,72 @@ export default {
         return json({ ok: true, balanceAfter }, 200, headers);
       }
 
-      // ── Admin-only: manual wallet correction, refunds, payouts ──
+      // ── Admin-only: manual wallet correction, refunds, payouts. `field`
+      // and `mode` were added for admin.html's rebuild (it used to post
+      // straight to this same /adjust action for every money-shaped field
+      // — customer wallet/points, staff salary/points, rider points,
+      // investor wallet — not only a customer's wallet_balance, so the
+      // route needed a way to say WHICH column and whether `value` is an
+      // absolute new total ('set', e.g. "set this customer's wallet to
+      // ₦5,000") or a delta ('add', the original, still-default
+      // behaviour). Each account type only allows the exact columns that
+      // are genuinely money/points on it — vendors have neither here
+      // (they're paid out via vendor_payouts through /payout below, not a
+      // standing balance), so a vendor /adjust is always rejected. ──
       if (url.pathname === '/adjust') {
         if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
-        const { accountType, accountId, amount, reason } = await request.json();
+        const body = await request.json();
+        const { accountType, accountId, reason } = body;
         const tableByType = { customer: 'customers', vendor: 'vendors', staff: 'staff', rider: 'riders', investor: 'investors' };
+        const allowedFields = { customer: ['wallet_balance', 'points'], staff: ['salary', 'points'], rider: ['points'], investor: ['wallet_balance'], vendor: [] };
         const tableName = tableByType[accountType];
-        if (!tableName) return json({ error: 'invalid_account_type' }, 400, headers);
-        const balanceAfter = await applyLedgerEntry(env, { accountType, accountId, txnType: 'adjust', amount, reason, tableName, balanceColumn: 'wallet_balance' });
+        const field = body.field || 'wallet_balance';
+        if (!tableName || !(allowedFields[accountType] || []).includes(field)) return json({ error: 'invalid_field' }, 400, headers);
+        let amount;
+        if (body.mode === 'set') {
+          const row = await env.DB.prepare(`SELECT ${field} as v FROM ${tableName} WHERE id = ?`).bind(accountId).first();
+          if (!row) return json({ error: 'account_not_found' }, 404, headers);
+          amount = (body.value || 0) - row.v;
+        } else {
+          amount = body.amount != null ? body.amount : (body.value || 0);
+        }
+        const balanceAfter = await applyLedgerEntry(env, { accountType, accountId, txnType: 'adjust', amount, reason, tableName, balanceColumn: field });
         return json({ ok: true, balanceAfter }, 200, headers);
+      }
+
+      // ── Admin-only: approve or decline a staff/investor withdrawal
+      // request. Riders have no withdrawal-request table in schema.sql
+      // (only staff_withdrawals and investor_withdrawals exist) — admin
+      // pays riders proactively via /payout instead, there's nothing for
+      // a rider to request here. ──
+      if (url.pathname === '/resolve-withdrawal') {
+        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
+        const { accountType, withdrawalId, approve } = await request.json();
+        if (accountType === 'staff') {
+          const w = await env.DB.prepare('SELECT * FROM staff_withdrawals WHERE id = ?').bind(withdrawalId).first();
+          if (!w) return json({ error: 'not_found' }, 404, headers);
+          if (approve) {
+            await env.DB.batch([
+              env.DB.prepare(`UPDATE staff_withdrawals SET status = 'paid', processed_at = datetime('now') WHERE id = ?`).bind(withdrawalId),
+              env.DB.prepare(`INSERT INTO staff_salary_history (staff_id, amount, period) VALUES (?, ?, 'withdrawal')`).bind(w.staff_id, w.amount),
+            ]);
+          } else {
+            await env.DB.prepare(`UPDATE staff_withdrawals SET status = 'declined', processed_at = datetime('now') WHERE id = ?`).bind(withdrawalId).run();
+          }
+          return json({ ok: true }, 200, headers);
+        }
+        if (accountType === 'investor') {
+          const w = await env.DB.prepare('SELECT * FROM investor_withdrawals WHERE id = ?').bind(withdrawalId).first();
+          if (!w) return json({ error: 'not_found' }, 404, headers);
+          if (approve) {
+            const balanceAfter = await applyLedgerEntry(env, { accountType: 'investor', accountId: w.investor_id, txnType: 'payout', amount: -w.amount, reason: 'Withdrawal to bank', reference: String(withdrawalId), tableName: 'investors', balanceColumn: 'wallet_balance' });
+            await env.DB.prepare(`UPDATE investor_withdrawals SET status = 'paid' WHERE id = ?`).bind(withdrawalId).run();
+            return json({ ok: true, balanceAfter }, 200, headers);
+          }
+          await env.DB.prepare(`UPDATE investor_withdrawals SET status = 'declined' WHERE id = ?`).bind(withdrawalId).run();
+          return json({ ok: true }, 200, headers);
+        }
+        return json({ error: 'invalid_account_type' }, 400, headers);
       }
 
       if (url.pathname === '/refund-order') {

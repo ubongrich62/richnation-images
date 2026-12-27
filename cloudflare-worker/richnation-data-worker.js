@@ -632,6 +632,373 @@ export default {
         return json({ ok: true, notified: tokens.length > 0 }, 200, headers);
       }
 
+      // ──────────────────────────────────────────────────────────────
+      // Everything below here was added for admin.html's rebuild off
+      // Firebase Realtime Database (this file previously had no admin
+      // surface at all beyond the product-approval routes above). See the
+      // rebuild's final report for the full list and reasoning. Every
+      // route below is admin-only (requireAdmin) unless it says otherwise.
+      // ──────────────────────────────────────────────────────────────
+
+      if (url.pathname === '/admin/whoami') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT name, email FROM admins WHERE firebase_uid = ?').bind(admin.uid).first();
+        return json({ uid: admin.uid, name: row && row.name || null, email: row && row.email || null }, 200, headers);
+      }
+
+      // ── Generic admin CRUD over whichever D1 table a resource name maps
+      // to below. One router instead of dozens of near-identical routes —
+      // every resource's writable column list is an explicit whitelist
+      // (never raw client-supplied column names), and nothing here ever
+      // touches a money/points/salary/payout column: those stay exclusive
+      // to richnation-wallet-worker.js, enforced by simply leaving them out
+      // of every resource's `writable` list below. ──
+      const ADMIN_RESOURCES = {
+        staff: { table: 'staff', order: 'created_at DESC', writable: ['name', 'phone', 'role', 'access_level', 'status', 'strikes', 'dob', 'gender', 'address', 'state', 'lga'], creatable: ['email', 'name', 'phone', 'role', 'access_level'], needsPlaceholderUid: true },
+        staff_tasks: { table: 'staff_tasks', order: 'created_at DESC', filterCol: 'staff_id', writable: ['status', 'title', 'note', 'link', 'file_url'], creatable: ['staff_id', 'title', 'note', 'link', 'file_url'] },
+        staff_submissions: { table: 'staff_submissions', order: 'created_at DESC', filterCol: 'staff_id', writable: ['status', 'review_note'] },
+        staff_withdrawals: { table: 'staff_withdrawals', order: 'requested_at DESC', filterCol: 'staff_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
+        staff_salary_history: { table: 'staff_salary_history', order: 'paid_at DESC', filterCol: 'staff_id', writable: [] }, // written only via /payout on the wallet worker
+        riders: { table: 'riders', order: 'created_at DESC', writable: ['name', 'phone', 'vehicle_type', 'status', 'online', 'strikes', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified'], creatable: ['email', 'name', 'phone', 'vehicle_type'], needsPlaceholderUid: true },
+        rider_complaints: { table: 'rider_complaints', order: 'created_at DESC', filterCol: 'rider_id', writable: ['status'] },
+        vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
+        vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
+        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'tier', 'plan_type', 'equity_percent', 'status'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
+        investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'] },
+        investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
+        investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
+        customers: { table: 'customers', order: 'created_at DESC', writable: ['name', 'phone', 'account_status'] },
+        categories: { table: 'categories', order: 'sort_order', writable: ['name', 'image_url', 'sort_order'] },
+        products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id'] },
+        coupons: { table: 'coupons', pk: 'code', order: 'code', writable: ['discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], creatable: ['code', 'discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], deletable: true },
+        bundles: { table: 'bundles', order: 'id DESC', writable: ['name', 'product_ids', 'price', 'active'], creatable: ['name', 'product_ids', 'price', 'active'], deletable: true },
+        seasonal_promos: { table: 'seasonal_promos', order: 'id DESC', writable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], creatable: ['name', 'banner_url', 'starts_at', 'ends_at', 'active'], deletable: true },
+        announcements: { table: 'announcements', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
+        newsletter_subscribers: { table: 'newsletter_subscribers', pk: 'email', order: 'subscribed_at DESC', writable: [], deletable: true },
+        activity_log: { table: 'activity_log', order: 'created_at DESC', writable: [], creatable: ['actor_type', 'actor_id', 'action', 'details'] },
+        wallet_issues: { table: 'wallet_issues', order: 'created_at DESC', filterCol: 'customer_id', writable: ['status', 'admin_reply'] },
+        reviews: { table: 'reviews', order: 'created_at DESC', filterCol: 'product_id', writable: [], deletable: true },
+        admins: { table: 'admins', order: 'created_at DESC', writable: ['name'], creatable: ['firebase_uid', 'email', 'name'], deletable: true },
+      };
+      function snakeToCamel(s) { return s.replace(/_([a-z])/g, (_, c) => c.toUpperCase()); }
+      const resMatch = url.pathname.match(/^\/admin\/resource\/([a-z_]+)(?:\/(.+))?$/);
+      if (resMatch) {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const [, name, rawId] = resMatch;
+        const id = rawId !== undefined ? decodeURIComponent(rawId) : undefined;
+        const cfg = ADMIN_RESOURCES[name];
+        if (!cfg) return json({ error: 'unknown_resource' }, 404, headers);
+        const pk = cfg.pk || 'id';
+        if (request.method === 'GET' && id === undefined) {
+          const limit = Math.min(1000, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10)));
+          let sql = `SELECT * FROM ${cfg.table}`;
+          const binds = [];
+          if (cfg.filterCol && url.searchParams.get(cfg.filterCol)) {
+            sql += ` WHERE ${cfg.filterCol} = ?`;
+            binds.push(url.searchParams.get(cfg.filterCol));
+          }
+          sql += ` ORDER BY ${cfg.order} LIMIT ?`;
+          binds.push(limit);
+          const { results } = await env.DB.prepare(sql).bind(...binds).all();
+          return json(results, 200, headers);
+        }
+        if (request.method === 'GET' && id !== undefined) {
+          const row = await env.DB.prepare(`SELECT * FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).first();
+          return row ? json(row, 200, headers) : json({ error: 'not_found' }, 404, headers);
+        }
+        if (request.method === 'POST' && id === undefined) {
+          const body = await request.json().catch(() => ({}));
+          const cols = [], placeholders = [], binds = [];
+          for (const col of cfg.creatable || []) {
+            const camel = snakeToCamel(col);
+            const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+            if (!has) continue;
+            cols.push(col); placeholders.push('?'); binds.push(body[has]);
+          }
+          if (!cols.length) return json({ error: 'nothing_to_create' }, 400, headers);
+          let createdId;
+          if (pk === 'id' && !cols.includes('id')) {
+            createdId = crypto.randomUUID();
+            cols.unshift('id'); placeholders.unshift('?'); binds.unshift(createdId);
+          } else {
+            createdId = binds[cols.indexOf(pk)];
+          }
+          // Staff/vendor/rider/investor rows admin.html creates directly
+          // (rather than via the applicant's own self-registration) have no
+          // real Firebase uid yet — firebase_uid is NOT NULL UNIQUE, so this
+          // fills it with a placeholder the person's own first sign-in on
+          // their portal page later replaces, via /staff/claim etc above.
+          if (cfg.needsPlaceholderUid) { cols.push('firebase_uid'); placeholders.push('?'); binds.push('pending_' + createdId); }
+          await env.DB.prepare(`INSERT INTO ${cfg.table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`).bind(...binds).run();
+          return json({ ok: true, id: createdId }, 201, headers);
+        }
+        if (request.method === 'PATCH' && id !== undefined) {
+          const body = await request.json().catch(() => ({}));
+          const sets = [], binds = [];
+          for (const col of cfg.writable || []) {
+            const camel = snakeToCamel(col);
+            const has = Object.prototype.hasOwnProperty.call(body, camel) ? camel : (Object.prototype.hasOwnProperty.call(body, col) ? col : null);
+            if (!has) continue;
+            sets.push(`${col} = ?`); binds.push(body[has]);
+          }
+          if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
+          binds.push(id);
+          await env.DB.prepare(`UPDATE ${cfg.table} SET ${sets.join(', ')} WHERE ${pk} = ?`).bind(...binds).run();
+          return json({ ok: true }, 200, headers);
+        }
+        if (request.method === 'DELETE' && id !== undefined) {
+          if (!cfg.deletable) return json({ error: 'not_deletable' }, 400, headers);
+          await env.DB.prepare(`DELETE FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).run();
+          return json({ ok: true }, 200, headers);
+        }
+        return json({ error: 'not_found' }, 404, headers);
+      }
+
+      // ── Admin: orders. Dedicated (not the generic resource router above)
+      // because an order's own "status" is really two D1 columns
+      // (delivery_stage, payment_status) plus an append-only timeline
+      // table, not one free-text field the way Firebase's order record
+      // had. ──
+      if (url.pathname === '/admin/orders' && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const limit = Math.min(1000, Math.max(1, parseInt(url.searchParams.get('limit') || '500', 10)));
+        const { results } = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, r.name as rider_name, r.phone as rider_phone, r.vehicle_type as rider_vehicle_type
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN riders r ON r.id = o.rider_id
+           ORDER BY o.created_at DESC LIMIT ?`
+        ).bind(limit).all();
+        return json(results, 200, headers);
+      }
+      const adminOrderMatch = url.pathname.match(/^\/admin\/orders\/([^/]+)$/);
+      if (adminOrderMatch && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare(
+          `SELECT o.*, c.name as customer_name, c.phone as customer_phone, c.email as customer_email
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?`
+        ).bind(adminOrderMatch[1]).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        const { results: items } = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(adminOrderMatch[1]).all();
+        const { results: timeline } = await env.DB.prepare('SELECT * FROM order_timeline WHERE order_id = ? ORDER BY created_at').bind(adminOrderMatch[1]).all();
+        return json({ ...order, items, timeline }, 200, headers);
+      }
+      if (adminOrderMatch && request.method === 'PATCH') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const colMap = { deliveryStage: 'delivery_stage', riderId: 'rider_id', cancelledReason: 'cancelled_reason', podBalanceCollected: 'pod_balance_collected', deliveryLat: 'delivery_lat', deliveryLng: 'delivery_lng', paymentStatus: 'payment_status' };
+        const sets = ["updated_at = datetime('now')"], binds = [];
+        for (const key in colMap) {
+          if (Object.prototype.hasOwnProperty.call(body, key)) { sets.push(`${colMap[key]} = ?`); binds.push(body[key]); }
+        }
+        if (sets.length > 1) {
+          binds.push(adminOrderMatch[1]);
+          await env.DB.prepare(`UPDATE orders SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+        }
+        if (body.timelineNote || body.deliveryStage) {
+          await env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, ?, ?, ?)`)
+            .bind(adminOrderMatch[1], body.deliveryStage || 'note', body.timelineNote || null, admin.uid).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Admin: notifications. Reusing the one `notifications` table for
+      // every recipient type — the admin's own inbox (recipient_type
+      // 'admin') and admin-authored notifications TO any other account
+      // type, replacing the half-dozen separate
+      // rn_mall_{staff,vendor,rider,investor,customer}_notifications
+      // "collections" the old Firebase version wrote to individually. ──
+      if (url.pathname === '/admin/notifications' && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(`SELECT * FROM notifications WHERE recipient_type = 'admin' ORDER BY created_at DESC LIMIT 100`).all();
+        return json(results, 200, headers);
+      }
+      if (url.pathname === '/admin/notifications' && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.recipientType) return json({ error: 'missing_recipient_type' }, 400, headers);
+        await env.DB.prepare('INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES (?, ?, ?, ?, ?)')
+          .bind(body.recipientType, body.recipientId || null, body.title || null, body.body || null, body.data ? JSON.stringify(body.data) : null).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Admin: chat. Any thread_id, any sender — this is the one place
+      // in the system allowed to read/write every thread (every other chat
+      // route above is scoped to the caller's own thread). Covers the
+      // admin "Messages" inbox, per-order support chat, and the
+      // vendor/rider/investor "chat with admin" threads (thread_id
+      // conventions already documented on schema.sql's chat_messages
+      // table: 'vendor-admin:<id>', 'rider-admin:<id>',
+      // 'investor-founder:<id>', 'order:<orderId>'). ──
+      if (url.pathname === '/admin/chat/threads' && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare(
+          `SELECT thread_id, MAX(created_at) as last_at, COUNT(*) as message_count
+           FROM chat_messages GROUP BY thread_id ORDER BY last_at DESC LIMIT 200`
+        ).all();
+        return json(results, 200, headers);
+      }
+      const adminChatMatch = url.pathname.match(/^\/admin\/chat\/thread\/([^/]+)$/);
+      if (adminChatMatch && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const { results } = await env.DB.prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at LIMIT 200').bind(decodeURIComponent(adminChatMatch[1])).all();
+        return json(results, 200, headers);
+      }
+      if (adminChatMatch && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.body) return json({ error: 'empty_message' }, 400, headers);
+        await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
+          .bind(decodeURIComponent(adminChatMatch[1]), admin.uid, 'admin', body.body).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Admin: settings. The public GET /settings route above already
+      // exists; this is the admin-only write side of the same table —
+      // accepts any key, since settings is a free-form key/value store
+      // with nothing money-shaped in it. ──
+      if (url.pathname === '/admin/settings' && request.method === 'PATCH') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const statements = Object.keys(body).map((key) =>
+          env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+            .bind(key, JSON.stringify(body[key]))
+        );
+        if (statements.length) await env.DB.batch(statements);
+        return json({ ok: true }, 200, headers);
+      }
+      const settingsKeyMatch = url.pathname.match(/^\/admin\/settings\/([^/]+)$/);
+      if (settingsKeyMatch && request.method === 'DELETE') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(decodeURIComponent(settingsKeyMatch[1])).run();
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Admin: own device push-token registration (admin_push_tokens —
+      // already read by richnation-push-worker.js's notifyAudience:'admin',
+      // nothing had ever written a row into it from this rebuild). ──
+      if (url.pathname === '/admin/push-token' && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        if (!body.token) return json({ error: 'missing_token' }, 400, headers);
+        await env.DB.prepare('INSERT INTO admin_push_tokens (token) VALUES (?) ON CONFLICT(token) DO NOTHING').bind(body.token).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Admin: send a push to ONE specific account's own devices,
+      // without the admin's browser ever reading that account's device
+      // tokens itself (same server-side-lookup pattern as
+      // /customer/orders/:id/notify-rider-paid above). KNOWN GAP: only
+      // customer_push_tokens and rider_push_tokens exist in schema.sql —
+      // there is no staff/vendor/investor device-token table at all, so a
+      // push to those three account types is a harmless no-op here (the
+      // in-app notification from /admin/notifications above still lands
+      // either way; only the native device push is missing). ──
+      if (url.pathname === '/admin/notify-device' && request.method === 'POST') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const tokenTableByType = { customer: ['customer_push_tokens', 'customer_id'], rider: ['rider_push_tokens', 'rider_id'] };
+        const mapping = tokenTableByType[body.accountType];
+        if (!mapping || !body.accountId) return json({ ok: true, notified: false, reason: 'no_device_token_table_for_this_account_type' }, 200, headers);
+        const [table, col] = mapping;
+        const { results: tokenRows } = await env.DB.prepare(`SELECT token FROM ${table} WHERE ${col} = ?`).bind(body.accountId).all();
+        const tokens = tokenRows.map((r) => r.token);
+        if (tokens.length) {
+          await fetch(PUSH_WORKER_URL, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tokens, title: body.title || '', body: body.body || '', data: body.data || {}, url: body.url || '' }),
+          }).catch(() => {});
+        }
+        return json({ ok: true, notified: tokens.length > 0 }, 200, headers);
+      }
+
+      // ── Admin: dashboard stats, computed with small aggregate queries
+      // instead of the admin panel loading every order/product/customer
+      // row just to count them client-side. ──
+      if (url.pathname === '/admin/dashboard-stats' && request.method === 'GET') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const [orders, revenueToday, pendingVendors, pendingStaff, pendingRiders, pendingInvestors, pendingProducts, customerCount, vendorCount] = await Promise.all([
+          env.DB.prepare(`SELECT COUNT(*) as n FROM orders`).first(),
+          env.DB.prepare(`SELECT COALESCE(SUM(total),0) as n FROM orders WHERE payment_status = 'confirmed' AND created_at >= datetime('now','-1 day')`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM vendors WHERE status = 'pending'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM staff WHERE status = 'pending_review'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM riders WHERE status = 'pending_review'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM investors WHERE status = 'pending_review'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM products WHERE approval_status = 'pending'`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM customers`).first(),
+          env.DB.prepare(`SELECT COUNT(*) as n FROM vendors WHERE status = 'active'`).first(),
+        ]);
+        return json({
+          orderCount: orders.n, revenueLast24h: revenueToday.n, pendingVendors: pendingVendors.n, pendingStaff: pendingStaff.n,
+          pendingRiders: pendingRiders.n, pendingInvestors: pendingInvestors.n, pendingProducts: pendingProducts.n,
+          customerCount: customerCount.n, activeVendorCount: vendorCount.n,
+        }, 200, headers);
+      }
+
+      // ── Self-registration for vendor/staff/rider/investor, mirroring
+      // /customer/register's shape exactly. NOTE: as of this rebuild,
+      // vendor.html/staff.html/rider.html/investor.html themselves still
+      // write straight to Firebase Realtime Database (they were explicitly
+      // out of scope for this change) — these routes exist so admin.html's
+      // approval queues have somewhere a real application lands once those
+      // four pages are migrated in a future change. Until then, these are
+      // reachable but nothing calls them yet. ──
+      for (const [path, table, extraCols] of [
+        ['/vendor/register', 'vendors', { storeName: 'store_name', ownerName: 'owner_name' }],
+        ['/staff/register', 'staff', { role: 'role' }],
+        ['/rider/register', 'riders', { vehicleType: 'vehicle_type' }],
+        ['/investor/register', 'investors', { planType: 'plan_type' }],
+      ]) {
+        if (url.pathname === path && request.method === 'POST') {
+          const user = await verifyFirebaseIdToken(request, env);
+          if (!user) return json({ error: 'unauthorized' }, 401, headers);
+          const existing = await env.DB.prepare(`SELECT * FROM ${table} WHERE firebase_uid = ?`).bind(user.uid).first();
+          if (existing) return json(existing, 200, headers);
+          const body = await request.json().catch(() => ({}));
+          const id = crypto.randomUUID();
+          const cols = ['id', 'firebase_uid', 'email', 'name', 'phone'];
+          const binds = [id, user.uid, user.email || body.email || null, body.name || null, body.phone || null];
+          for (const camel in extraCols) { cols.push(extraCols[camel]); binds.push(body[camel] || null); }
+          await env.DB.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...binds).run();
+          const created = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first();
+          return json(created, 201, headers);
+        }
+      }
+
+      // ── Claim an admin-added account: for the handful of staff/vendor/
+      // rider/investor rows admin.html creates directly (not via the
+      // self-registration above), firebase_uid is unknown until that
+      // person actually signs in for the first time on their own portal
+      // page. Idempotent and self-scoped — it can only ever attach the
+      // CALLER's own uid, to the one row matching the CALLER's own email
+      // that's still waiting on a real account. ──
+      for (const [path, table] of [['/staff/claim', 'staff'], ['/vendor/claim', 'vendors'], ['/rider/claim', 'riders'], ['/investor/claim', 'investors']]) {
+        if (url.pathname === path && request.method === 'POST') {
+          const user = await verifyFirebaseIdToken(request, env);
+          if (!user || !user.email) return json({ error: 'unauthorized' }, 401, headers);
+          const already = await env.DB.prepare(`SELECT * FROM ${table} WHERE firebase_uid = ?`).bind(user.uid).first();
+          if (already) return json(already, 200, headers);
+          const pending = await env.DB.prepare(`SELECT * FROM ${table} WHERE email = ? AND firebase_uid LIKE 'pending_%'`).bind(user.email).first();
+          if (!pending) return json({ error: 'no_pending_account_for_this_email' }, 404, headers);
+          await env.DB.prepare(`UPDATE ${table} SET firebase_uid = ? WHERE id = ?`).bind(user.uid, pending.id).run();
+          const updated = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(pending.id).first();
+          return json(updated, 200, headers);
+        }
+      }
+
       return json({ error: 'not_found' }, 404, headers);
     } catch (err) {
       return json({ error: 'server_error', message: String(err && err.message || err) }, 500, headers);

@@ -527,7 +527,20 @@ html,body{color-scheme:dark;height:100%;font-family:'Inter',sans-serif;backgroun
 <div id="toast"></div>
 <script>
 
-const FB='https://richnation-portal-default-rtdb.firebaseio.com';
+// ============================================================
+// CLOUDFLARE BACKEND — admin.html talks to the same three Workers
+// index.html already talks to (same base URLs, don't invent new ones).
+// richnation-data-worker.js (D1-backed reads/writes, admin-only routes
+// under /admin/*), richnation-wallet-worker.js (the only Worker allowed
+// to move money — wallet/points/salary/payout fields), and
+// richnation-push-worker.js (FCM push, called indirectly through the
+// data worker's /admin/notify-device). Firebase Realtime Database is
+// gone from this file; Firebase stays ONLY for Authentication (and FCM
+// push + the old Storage bucket cleanup calls further down, both
+// explicitly kept per the project's own rules).
+// ============================================================
+const DATA_WORKER_URL='https://richnation-data.richnationmall-rng.workers.dev';
+const WALLET_WORKER_URL='https://richnation-wallet.richnationmall-rng.workers.dev';
 const FIREBASE_CONFIG={apiKey:"AIzaSyBpqCj9aucq99NeVHQhUYXNLr_nMQ_4kgw",authDomain:"richnation-mall-71294.firebaseapp.com",projectId:"richnation-mall-71294",storageBucket:"richnation-mall-71294.firebasestorage.app",messagingSenderId:"813434705858",appId:"1:813434705858:web:0834775ad9aa6c327ee85b"};
 const RECAPTCHA_SITE_KEY='6Ld2O5EtAAAAAN6fXMnn7kn5a6SWvDpJs97kckGC';
 let appCheckToken=null;
@@ -662,17 +675,29 @@ async function sendPushToTokens(tokens,title,body,data,url,tokenBasePath){
     }
   }catch(e){console.warn('Push send failed:',e.message);}
 }
-// Fetches a user's current fcmTokens and pushes to them in one call, used by every
-// admin action (wallet/points/salary/payout/bank/strike/etc) that already writes an
-// in-app notification for that user, so they also get a real device push for it.
+// Sends a push to one account's own devices, used by every admin action
+// (wallet/points/salary/payout/bank/strike/etc) that already writes an
+// in-app notification for that user, so they also get a real device push
+// for it. Rebuilt to call GET-free POST /admin/notify-device on
+// richnation-data-worker.js, which looks the device tokens up server-side
+// (there's no D1 equivalent of a {collection}/{id}/fcmTokens path for this
+// browser to read directly any more). KNOWN GAP: only customer_push_tokens
+// and rider_push_tokens exist in schema.sql — a push to staff/vendor/
+// investor is a harmless no-op here (the in-app notification created
+// alongside every call site below still lands either way).
 async function notifyUserPush(collection,id,title,body,data,page){
+  const typeByCollection={rn_mall_customers:'customer',rn_mall_riders:'rider',rn_mall_staff:'staff',rn_mall_vendors:'vendor',rn_mall_investors:'investor'};
+  const accountType=typeByCollection[collection];
+  if(!accountType)return;
   try{
-    const tokens=await fbG(collection+'/'+id+'/fcmTokens');
-    sendPushToTokens(tokens?Object.keys(tokens):[],title,body,data||{},page,collection+'/'+id+'/fcmTokens');
+    await dataSend('/admin/notify-device','POST',{accountType:accountType,accountId:id,title:title,body:body,data:data||{},url:page||''});
   }catch(e){console.warn('notifyUserPush failed:',e.message);}
 }
 const WA_NUM='2349164678560';
-const ADMIN_EMAILS=['richnationwbpt61@gmail.com','ubongrich62@gmail.com'];
+// ADMIN_EMAILS and the shared-password/custom-claims login system it backed
+// were removed in this rebuild — admin identity is now purely "does this
+// Firebase Auth uid have a matching row in D1's `admins` table", checked by
+// doLogin() via GET /admin/whoami, same as requireAdmin on every route.
 
 let curNav='dashboard';
 let navStack=[];
@@ -737,99 +762,326 @@ async function openDataDoc(uri){
     toast('Could not open this document','err');
   }
 }
-// Attaches the signed-in user's Firebase Auth ID token to REST calls, so
-// database rules that check auth.uid/auth.token can actually see who's
-// asking — being signed in via firebase.auth() does nothing by itself for
-// these plain fetch() calls, unlike the Firebase JS SDK's own realtime
-// methods, which attach it automatically. No token (not signed in, or an
-// account that hasn't been through the login migration yet) is normal, not
-// an error, that request is just treated as unauthenticated exactly like
-// every request before this existed, so nothing changes for anyone not yet
-// migrated.
-async function fbAuthQS(){
+// Every Worker checks "who is this" purely from a Firebase ID token sent
+// as Authorization: Bearer <token> — same auth model as index.html, no
+// custom claims, no database security rules, no ?auth= query string.
+async function currentIdToken(){
   try{
-    if(typeof firebase!=='undefined'&&firebase.auth&&firebase.auth().currentUser){
-      const token=await firebase.auth().currentUser.getIdToken();
-      return '?auth='+token;
-    }
-  }catch(e){}
-  return '';
+    const ready=await ensureFirebaseAuthReady();
+    if(!ready||typeof firebase==='undefined'||!firebase.auth)return null;
+    const user=firebase.auth().currentUser;
+    return user?await user.getIdToken():null;
+  }catch(e){return null;}
+}
+async function workerFetch(baseUrl,path,opts,ms){
+  opts=opts||{};
+  const reqHeaders=Object.assign({'Content-Type':'application/json'},opts.headers||{});
+  const token=await currentIdToken();
+  if(token)reqHeaders['Authorization']='Bearer '+token;
+  const timeout=new Promise(function(_,reject){setTimeout(function(){reject(new Error('timed out'));},ms||10000);});
+  return Promise.race([fetch(baseUrl+path,Object.assign({},opts,{headers:reqHeaders})),timeout]);
+}
+async function dataGet(path,ms){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,null,ms);
+    if(!r.ok)return null;
+    return await r.json();
+  }catch(e){console.warn('dataGet failed for '+path+':',e.message);return null;}
+}
+async function dataSend(path,method,body){
+  try{
+    const r=await workerFetch(DATA_WORKER_URL,path,{method:method,body:body!==undefined?JSON.stringify(body):undefined});
+    const out=await r.json().catch(function(){return null;});
+    if(!r.ok)return Object.assign({error:(out&&out.error)||'request_failed'},out||{});
+    return out||{ok:true};
+  }catch(e){console.warn('dataSend failed for '+path+':',e.message);return {error:'network_error'};}
+}
+// POST to richnation-wallet-worker.js — the only Worker allowed to move
+// money. Every admin money action in this file (adjustMoneyField, payout
+// recording, withdrawal approval) goes through this, never a raw dataSend.
+async function callWalletWorker(action,body){
+  try{
+    const r=await workerFetch(WALLET_WORKER_URL,'/'+action,{method:'POST',body:JSON.stringify(body||{})});
+    return await r.json().catch(function(){return {error:'bad_response'};});
+  }catch(e){console.warn('callWalletWorker failed ('+action+'):',e.message);return {error:'network_error'};}
+}
+// A D1 list route returns a plain JSON array, not a Firebase-shaped
+// {id: row} object map. Most of this file's render code already does
+// Object.values(collection)/.filter(...), which works unchanged on a
+// plain array — but several places read a real key back out via
+// Object.entries/Object.keys, so this reshapes a D1 array into the same
+// map a Firebase collection used to be, exactly as index.html's own
+// arrToObj does.
+function arrToObj(arr,idKey){
+  const out={};
+  (arr||[]).forEach(function(row){if(row&&row[idKey||'id']!=null)out[row[idKey||'id']]=row;});
+  return out;
+}
+// ── D1 row → legacy field-name normalizers ──
+// D1 stores money in kobo and uses snake_case columns; admin.html's render
+// code was written against Firebase's camelCase, Naira-valued shape. These
+// convert once at the boundary so the render functions below needed no
+// changes. Each comment notes fields with NO backing D1 column at all —
+// these are documented, flagged gaps (see the rebuild's final report),
+// not silent data loss: the admin UI simply shows nothing for that one
+// field instead of throwing.
+function mapStaffFromD1(s){
+  if(!s)return s;
+  // Known gaps: bank_* (staff has no bank columns in D1 at all), password
+  // (removed — Firebase Auth owns staff passwords now), staffNumber,
+  // companyDivision, department, bio, workingHours, adminPanelAccess,
+  // permissions, strikeLog, payFrequency.
+  return Object.assign({},s,{id:s.id,name:s.name,email:s.email,phone:s.phone,role:s.role,accessLevel:s.access_level,status:s.status,salary:s.salary,salaryStatus:s.salary_status,points:s.points,strikes:s.strikes,dob:s.dob,gender:s.gender,address:s.address,state:s.state,lga:s.lga});
+}
+function mapRiderFromD1(r){
+  if(!r)return r;
+  // Known gaps: riderNumber, bio, ratings, strikeLog, password, payFrequency.
+  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:r.total_paid,points:r.points,strikes:r.strikes,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified});
+}
+function mapVendorFromD1(v){
+  if(!v)return v;
+  // Known gap: password (removed). vendors have no wallet_balance column —
+  // vendors are paid via vendor_payouts, not a standing balance.
+  return Object.assign({},v,{id:v.id,storeName:v.store_name,ownerName:v.owner_name,email:v.email,phone:v.phone,logo:v.logo_url,about:v.about,deliveryMethod:v.delivery_method,commissionRate:v.commission_rate,bankName:v.bank_name,bankAcctNo:v.bank_acct_no,bankAcctName:v.bank_acct_name,bankVerified:!!v.bank_verified,status:v.status,rejectionReason:v.rejection_reason});
+}
+function mapInvestorFromD1(v){
+  if(!v)return v;
+  // Known gaps: investorNumber, bio, totalPaid (compute from investor_payouts
+  // instead of a stored column — see renderInvestors), bank_* (investors
+  // have no bank columns at all in D1), password (removed), the richer
+  // pendingSwitchRequest workflow (plan switching has only bare plan_type/
+  // equity_percent columns to land on, not a request-then-approve object).
+  return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:v.investment_amount,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:v.wallet_balance,status:v.status});
+}
+function mapCustomerFromD1(c){
+  if(!c)return c;
+  // Known gap: wholesaleStatus (no wholesale pricing column on customers).
+  return Object.assign({},c,{id:c.id,name:c.name,email:c.email,phone:c.phone,walletBalance:c.wallet_balance,points:c.points,referralCode:c.referral_code,lifetimeSpend:c.lifetime_spend,accountStatus:c.account_status});
+}
+function mapProductFromD1(p){
+  if(!p)return p;
+  // Known gaps (no backing D1 column at all): disabled, isNew, bestSeller,
+  // code, colors, podEligible — same list index.html's own rebuild flags.
+  return Object.assign({},p,{id:p.id,vendorId:p.vendor_id,categoryId:p.category_id,name:p.name,description:p.description,sku:p.sku,price:(p.price||0)/100,salePrice:p.sale_price?p.sale_price/100:null,stock:p.stock,lowStockAt:p.low_stock_at,videoUrl:p.video_url,pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,rejectionReason:p.rejection_reason,images:(p.images||[]).map(function(im){return im.url||im;})});
+}
+function mapCategoryFromD1(c){
+  if(!c)return c;
+  // Known gaps: icon, visible (categories has only id/name/image_url/sort_order).
+  return Object.assign({},c,{id:c.id,name:c.name,image:c.image_url,order:c.sort_order});
+}
+function mapCouponFromD1(c){
+  if(!c)return c;
+  // Known gap: minOrder (no min-order column on coupons).
+  return Object.assign({},c,{id:c.code,code:c.code,type:c.discount_type,value:c.discount_value,maxUses:c.max_uses,usedCount:c.used_count,expires:c.expires_at,active:!!c.active});
+}
+function mapOrderFromD1(o){
+  if(!o)return o;
+  var statusMap={pending:'pending',confirmed:'confirmed',packed:'packed',out_for_delivery:'out_for_delivery',delivered:'delivered',cancelled:'cancelled'};
+  var status=statusMap[o.delivery_stage]||o.delivery_stage||'pending';
+  if(o.payment_status==='pending_pod')status='pending_pod';
+  return Object.assign({},o,{id:o.id,tracking:o.id,status:status,deliveryStage:o.delivery_stage,paymentStatus:o.payment_status,payMethod:o.pay_method,subtotal:(o.subtotal||0)/100,discount:(o.discount||0)/100,total:(o.total||0)/100,podBalance:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,riderId:o.rider_id,riderName:o.rider_name,riderPhone:o.rider_phone,riderVehicleType:o.rider_vehicle_type,date:o.created_at,createdAt:o.created_at,customer:{id:o.customer_id,name:o.customer_name,phone:o.customer_phone,email:o.customer_email},items:(o.items||[]).map(function(it){return {name:it.name_snapshot,qty:it.quantity,price:(it.price_snapshot||0)/100,productId:it.product_id,vendorId:it.vendor_id};}),timeline:(o.timeline||[]).map(function(t){return {status:t.stage,time:t.created_at,note:t.note};})});
+}
+function mapNotificationFromD1(n){
+  if(!n)return n;
+  var data={};try{data=n.data?JSON.parse(n.data):{};}catch(e){}
+  return Object.assign({},n,data,{id:n.id,text:n.body,read:!!n.read,ts:n.created_at?new Date(n.created_at).getTime():Date.now(),date:n.created_at});
+}
+function mapWalletIssueFromD1(w){
+  if(!w)return w;
+  // Known gaps: amount, type, bankAcctNo/Name, bankName, customerName,
+  // date, message (wallet_issues has only id/customer_id/description/
+  // status/admin_reply — the richer Firebase shape was never backed by a
+  // real wallet-balance change either, see the rebuild's final report).
+  return Object.assign({},w,{id:w.id,customerId:w.customer_id,description:w.description,status:w.status,adminReply:w.admin_reply});
+}
+function mapChatMsgFromD1(m){
+  if(!m)return m;
+  return Object.assign({},m,{text:m.body,senderId:m.sender_id,isAdmin:m.sender_type==='admin',ts:m.created_at?new Date(m.created_at).getTime():Date.now(),date:m.created_at,time:m.created_at});
+}
+// Every staff/vendor/rider/investor/customer approval, payout, withdrawal,
+// product-approval and settings write below calls dataSend/dataGet/
+// callWalletWorker DIRECTLY instead of going through this dispatcher — see
+// the rebuild's final report. This dispatcher exists for the large bulk of
+// lower-risk reads/writes (lists, simple field edits, CRUD on categories/
+// coupons/bundles/promos/announcements/reviews/etc) where a generic
+// path-to-route mapping is safe, same approach as index.html's own
+// fbG/fbS/fbU/fbP/fbD rewrite.
+function adminResourceFromPath(p){
+  var m=p.match(/^rn_mall_(staff|riders|vendors|investors|customers|categories|coupons|bundles|seasonal_promos|announcements|activity_log|wallet_issues|reviews|newsletter|admins|products)(?:_(\w+))?(?:\/(.+))?$/);
+  if(!m)return null;
+  var base=m[1]==='newsletter'?'newsletter_subscribers':m[1];
+  var sub=m[2],rest=m[3];
+  if(sub==='tasks'&&base==='staff')return {name:'staff_tasks',rest:rest};
+  if(sub==='submissions'&&base==='staff')return {name:'staff_submissions',rest:rest};
+  if(sub==='withdrawals'&&base==='staff')return {name:'staff_withdrawals',rest:rest};
+  if(sub==='complaints'&&base==='riders')return {name:'rider_complaints',rest:rest};
+  if(sub==='payouts'&&base==='vendors')return {name:'vendor_payouts',rest:rest};
+  if(sub==='updates'&&base==='investors')return {name:'investor_updates',rest:rest};
+  if(sub==='payouts'&&base==='investors')return {name:'investor_payouts',rest:rest};
+  if(sub==='withdrawals'&&base==='investors')return {name:'investor_withdrawals',rest:rest};
+  if(sub)return null; // some other sub-collection (chat, notifications, points_log, ...) — handled separately below, not by this generic dispatcher
+  return {name:base,rest:rest};
+}
+const RESOURCE_MAPPERS={staff:mapStaffFromD1,riders:mapRiderFromD1,vendors:mapVendorFromD1,investors:mapInvestorFromD1,customers:mapCustomerFromD1,categories:mapCategoryFromD1,coupons:mapCouponFromD1,products:mapProductFromD1};
+// These five resources were nested two levels deep under their parent in
+// Firebase (rn_mall_X/{parentId} = that parent's own list,
+// rn_mall_X/{parentId}/{itemId} = one item) — D1 has no such nesting, each
+// row just carries its own parentCol foreign key, so GET for a parent
+// becomes a filtered list query (ADMIN_RESOURCES' filterCol on the
+// matching data-worker route) and a single item is addressed by its own
+// D1 id alone, with the parentId segment dropped once it's served its
+// purpose of distinguishing "list for this parent" from "one specific item".
+const NESTED_PARENT_RESOURCES={staff_tasks:'staffId',staff_withdrawals:'staffId',staff_salary_history:'staffId',investor_withdrawals:'investorId',rider_complaints:'riderId'};
+// Field-name translation for the nested resources above — D1's columns
+// for these don't match the old Firebase record shape (title/note vs
+// description, created_at vs date/ts, etc), so render code reading
+// t.description/t.date/t.message/w.date would otherwise see undefined.
+const NESTED_MAPPERS={
+  staff_tasks:function(t){return t&&Object.assign({},t,{description:t.title,completionNote:t.note,completionLink:t.link,completionFile:t.file_url,date:t.created_at,ts:t.created_at?new Date(t.created_at).getTime():0});},
+  staff_withdrawals:function(w){return w&&Object.assign({},w,{amount:w.amount,date:w.requested_at,ts:w.requested_at?new Date(w.requested_at).getTime():0});},
+  staff_salary_history:function(h){return h&&Object.assign({},h,{date:h.paid_at,ts:h.paid_at?new Date(h.paid_at).getTime():0});},
+  investor_withdrawals:function(w){return w&&Object.assign({},w,{date:w.created_at,ts:w.created_at?new Date(w.created_at).getTime():0});},
+  // Known gap: rider_complaints has no admin_reply column (only status).
+  rider_complaints:function(c){return c&&Object.assign({},c,{message:c.body,date:c.created_at,ts:c.created_at?new Date(c.created_at).getTime():0});},
+};
+function splitNestedRest(rest){
+  var slash=rest.indexOf('/');
+  return slash===-1?{parentId:rest,itemId:undefined}:{parentId:rest.slice(0,slash),itemId:rest.slice(slash+1)};
 }
 async function fbG(p,ms){
-  // r.json() must be awaited HERE, inside the try, not just returned, otherwise
-  // a response that arrives but fails to parse (a truncated body from a dropped
-  // connection, a non-JSON error page) rejects outside this try/catch instead of
-  // being caught by it, so a single bad response can crash a whole Promise.all
-  // boot sequence with nothing to catch it, freezing the page mid-load forever.
-  //
-  // fetch() only rejects on a real network failure, never on an HTTP error
-  // status, so a permission-denied response from Firebase (401/403, body like
-  // {"error":"Permission Denied"}) used to sail straight through as if it were
-  // real data, none of the collection/array code downstream expects an object
-  // shaped like that, so it threw partway through rendering and left the page
-  // stuck on its "Loading..." placeholder forever with no visible error at all.
   try{
-    const qs=await fbAuthQS();
-    const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,null,ms);
-    if(!r.ok){console.warn('fbG denied for',p,':',r.status);return null;}
-    return await r.json();
-  }
-  catch(e){
-    // Two automatic retries before giving up, a slow or unstable connection
-    // shouldn't make admin content (or a correct password) vanish outright.
-    for(let attempt=0;attempt<2;attempt++){
-      try{
-        await new Promise(res=>setTimeout(res,600));
-        const qs2=await fbAuthQS();
-        const r2=await fbFetchTimeout(FB+'/'+p+'.json'+qs2,null,ms);
-        if(!r2.ok){console.warn('fbG denied for',p,':',r2.status);return null;}
-        return await r2.json();
+    if(p==='rn_mall_settings')return await dataGet('/settings',ms);
+    if(p==='rn_mall_categories')return arrToObj((await dataGet('/categories',ms)||[]).map(mapCategoryFromD1),'id');
+    if(p==='rn_mall_products'){var rows=await dataGet('/admin/resource/products?limit=1000',ms);return arrToObj((rows||[]).map(function(x){return Object.assign({},x,{price:(x.price||0)/100,salePrice:x.sale_price?x.sale_price/100:null,vendorId:x.vendor_id,categoryId:x.category_id,approvalStatus:x.approval_status,visible:!!x.visible});}),'id');}
+    if(p==='rn_mall_orders'){var orows=await dataGet('/admin/orders?limit=1000',ms);return arrToObj((orows||[]).map(mapOrderFromD1),'id');}
+    var orderMatch=p.match(/^rn_mall_orders\/(.+)$/);
+    if(orderMatch)return mapOrderFromD1(await dataGet('/admin/orders/'+encodeURIComponent(orderMatch[1]),ms));
+    var res=adminResourceFromPath(p);
+    if(res&&NESTED_PARENT_RESOURCES[res.name]){
+      var parentCol=NESTED_PARENT_RESOURCES[res.name];
+      var nmapper=NESTED_MAPPERS[res.name]||function(x){return x;};
+      if(res.rest===undefined){
+        // Bare collection fetch across EVERY parent (only staff_tasks does
+        // this, renderStaffList's allTasks) — group the flat D1 list back
+        // into the nested {parentId:{itemId:row}} shape callers expect.
+        var allRows=await dataGet('/admin/resource/'+res.name+'?limit=2000',ms)||[];
+        var grouped={};
+        allRows.forEach(function(row){var pid=row[parentCol==='staffId'?'staff_id':parentCol==='investorId'?'investor_id':'rider_id'];(grouped[pid]=grouped[pid]||{})[row.id]=nmapper(row);});
+        return grouped;
       }
-      catch(e2){/* try next attempt */}
+      var split=splitNestedRest(res.rest);
+      if(split.itemId===undefined){
+        var colName=parentCol==='staffId'?'staff_id':parentCol==='investorId'?'investor_id':'rider_id';
+        var plist=await dataGet('/admin/resource/'+res.name+'?'+colName+'='+encodeURIComponent(split.parentId)+'&limit=500',ms);
+        return arrToObj((plist||[]).map(nmapper),'id');
+      }
+      return nmapper(await dataGet('/admin/resource/'+res.name+'/'+encodeURIComponent(split.itemId),ms));
     }
+    if(res){
+      var mapper=RESOURCE_MAPPERS[res.name];
+      if(res.rest===undefined){
+        var list=await dataGet('/admin/resource/'+res.name+'?limit=1000',ms);
+        return arrToObj((list||[]).map(mapper||function(x){return x;}),'id');
+      }
+      var row=await dataGet('/admin/resource/'+res.name+'/'+encodeURIComponent(res.rest),ms);
+      return mapper?mapper(row):row;
+    }
+    var chatMatch=p.match(/^rn_mall_chat\/(.+)$/);
+    if(chatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent('order:'+chatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    var vendorChatMatch=p.match(/^rn_mall_vendor_admin_chat_(.+)$/);
+    if(vendorChatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent('vendor-admin:'+vendorChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    var riderChatMatch=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderChatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent('rider-admin:'+riderChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    var investorChatMatch=p.match(/^rn_mall_investor_chat_(.+)$/);
+    if(investorChatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent('investor-founder:'+investorChatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
+    if(p==='rn_mall_admin_notifications'||p.match(/^rn_mall_admin_notifications/))return arrToObj((await dataGet('/admin/notifications',ms)||[]).map(mapNotificationFromD1),'id');
+    var walletIssueMatch=p.match(/^rn_mall_wallet_issues(?:\/(.+))?$/);
+    if(walletIssueMatch){
+      var wlist=await dataGet('/admin/resource/wallet_issues?limit=500',ms);
+      return arrToObj((wlist||[]).map(mapWalletIssueFromD1),'id');
+    }
+    var reviewsMatch=p.match(/^rn_mall_reviews\/(.+)$/);
+    if(reviewsMatch)return arrToObj(await dataGet('/admin/resource/reviews?product_id='+encodeURIComponent(reviewsMatch[1]),ms),'id');
+    console.warn('fbG: no D1 mapping for path "'+p+'" — treated as empty. See the rebuild report.');
     return null;
-  }
+  }catch(e){console.warn('fbG failed for '+p+':',e.message);return null;}
 }
-// A single dropped packet or slow response used to fail the whole save
-// outright (surfacing "Save failed" on the very first hiccup), even though
-// the connection was fine a moment later. Both retry twice with a short
-// backoff before actually giving up and telling the admin it failed.
-async function fbSaveWithRetry(method,p,d){
-  var lastReason=null;
-  for(var attempt=0;attempt<3;attempt++){
-    try{
-      const qs=await fbAuthQS();
-      const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:method,body:JSON.stringify(d)});
-      if(r&&r.ok)return true;
-      // Got an actual response, so this isn't a dropped connection, Firebase
-      // is explicitly refusing the write (permission denied by the security
-      // rules, or the record fails a .validate check). Retrying the exact
-      // same request will fail again every time, that's not what "check
-      // your connection" should ever be blamed for, surface the real reason
-      // and stop immediately instead of wasting two more attempts on it.
-      if(r){
-        var reasonText='';
-        try{var body=await r.json();reasonText=(body&&body.error)||'';}catch(parseErr){}
-        lastReason=(r.status===401||r.status===403||reasonText.toLowerCase().indexOf('permission')>-1)
-          ?'Save blocked by Firebase permissions, not a connection issue, check your database security rules'
-          :'Save rejected by the server ('+r.status+(reasonText?': '+reasonText:'')+')';
-        console.warn('fb'+method+' rejected for',p,':',r.status,reasonText);
-        break;
-      }
-    }catch(e){
-      lastReason='Save failed, check your connection and try again';
-      console.warn('fb'+method+' attempt',attempt+1,'failed for',p,':',e.message);
+async function fbS(p,d){return fbU(p,d);} // D1 has no "overwrite the whole record" primitive — PATCH (fbU) below covers every fbS call site in practice, since every full-object overwrite in this file still only changes fields that have a real D1 column.
+async function fbU(p,d){
+  try{
+    if(p==='rn_mall_settings'){var r=await dataSend('/admin/settings','PATCH',d);if(r&&!r.error&&typeof settings!=='undefined')Object.assign(settings,d);return !(r&&r.error);}
+    var res=adminResourceFromPath(p);
+    if(res&&NESTED_PARENT_RESOURCES[res.name]&&res.rest!==undefined){
+      var splitU=splitNestedRest(res.rest);
+      // A single-segment PATCH on a nested resource never happened in the
+      // old code (every PATCH site already supplies both parentId/itemId),
+      // so itemId missing here just means there's nothing addressable to
+      // update — treated as a no-op rather than guessing.
+      if(splitU.itemId===undefined)return false;
+      var r2b=await dataSend('/admin/resource/'+res.name+'/'+encodeURIComponent(splitU.itemId),'PATCH',d);
+      return !(r2b&&r2b.error);
     }
-    if(attempt<2)await new Promise(function(res){setTimeout(res,700*(attempt+1));});
-  }
-  toast(lastReason||'Save failed after several attempts, check your connection and try again','err');
-  return false;
+    if(res&&res.rest!==undefined){var r2=await dataSend('/admin/resource/'+res.name+'/'+encodeURIComponent(res.rest),'PATCH',d);return !(r2&&r2.error);}
+    var orderMatch=p.match(/^rn_mall_orders\/(.+)$/);
+    if(orderMatch){var r3=await dataSend('/admin/orders/'+encodeURIComponent(orderMatch[1]),'PATCH',d);return !(r3&&r3.error);}
+    console.warn('fbU: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    toast('That change could not be saved (no backing field) — see console','err');
+    return false;
+  }catch(e){console.warn('fbU failed for '+p+':',e.message);toast('Save failed, check your connection and try again','err');return false;}
 }
-async function fbS(p,d){return fbSaveWithRetry('PUT',p,d);}
-async function fbU(p,d){return fbSaveWithRetry('PATCH',p,d);}
-async function bumpCatalogUpdate(){try{await fbU('rn_mall_settings',{lastCatalogUpdate:Date.now()});if(typeof settings!=='undefined')settings.lastCatalogUpdate=Date.now();}catch(e){}}
-async function fbP(p,d){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'POST',body:JSON.stringify(d)});return await r.json();}catch{return null;}}
-async function fbD(p){try{const qs=await fbAuthQS();const r=await fbFetchTimeout(FB+'/'+p+'.json'+qs,{method:'DELETE'},4000);return !!(r&&r.ok);}catch{return false;}}
+async function bumpCatalogUpdate(){/* D1's /settings is cached for 60s at the edge already (richnation-data-worker.js CACHE_SECONDS) — there's no separate lastCatalogUpdate flag to bump any more, this is now a harmless no-op kept so every existing call site keeps working unchanged. */}
+async function fbP(p,d){
+  try{
+    if(p==='rn_mall_coupons'){var c=await dataSend('/admin/resource/coupons','POST',d);return c&&!c.error?c:null;}
+    var notifMatch=p.match(/^rn_mall_(\w+)_notifications\/(.+)$/);
+    if(notifMatch){
+      var recipientType=notifMatch[1]==='customer'?'customer':notifMatch[1]==='staff'?'staff':notifMatch[1]==='vendor'?'vendor':notifMatch[1]==='rider'?'rider':notifMatch[1]==='investor'?'investor':notifMatch[1];
+      var n=await dataSend('/admin/notifications','POST',{recipientType:recipientType,recipientId:notifMatch[2],title:d.type||'',body:d.message||d.preview||'',data:d});
+      return n&&!n.error?n:null;
+    }
+    var chatMatch2=p.match(/^rn_mall_chat\/(.+)$/);
+    if(chatMatch2){var cm=await dataSend('/admin/chat/thread/'+encodeURIComponent('order:'+chatMatch2[1]),'POST',{body:d.text});return cm&&!cm.error?cm:null;}
+    var vendorChatMatch2=p.match(/^rn_mall_vendor_admin_chat_(.+)$/);
+    if(vendorChatMatch2){var vcm=await dataSend('/admin/chat/thread/'+encodeURIComponent('vendor-admin:'+vendorChatMatch2[1]),'POST',{body:d.text});return vcm&&!vcm.error?vcm:null;}
+    var riderChatMatch2=p.match(/^rn_mall_rider_admin_chat_(.+)$/);
+    if(riderChatMatch2){var rcm=await dataSend('/admin/chat/thread/'+encodeURIComponent('rider-admin:'+riderChatMatch2[1]),'POST',{body:d.text});return rcm&&!rcm.error?rcm:null;}
+    var investorChatMatch2=p.match(/^rn_mall_investor_chat_(.+)$/);
+    if(investorChatMatch2){var icm=await dataSend('/admin/chat/thread/'+encodeURIComponent('investor-founder:'+investorChatMatch2[1]),'POST',{body:d.text});return icm&&!icm.error?icm:null;}
+    var res=adminResourceFromPath(p);
+    if(res&&NESTED_PARENT_RESOURCES[res.name]&&res.rest!==undefined&&res.rest.indexOf('/')===-1){
+      // fbP('rn_mall_staff_tasks/'+staffId, {...}) etc — the one path
+      // segment here is the PARENT id, folded into the body as the real
+      // foreign key column staff_tasks/staff_salary_history's `creatable`
+      // whitelist expects (assignStaffTask, addSalaryRecord).
+      var parentCol2=NESTED_PARENT_RESOURCES[res.name];
+      var colName2=parentCol2==='staffId'?'staff_id':parentCol2==='investorId'?'investor_id':'rider_id';
+      var body2=Object.assign({},d);body2[colName2]=res.rest;
+      // staff_tasks' D1 columns are title/note/link/file_url, not the old
+      // Firebase shape's description/dueDate/assignedBy — translate the
+      // one field that actually has a home (dueDate/assignedBy are known
+      // gaps, no backing column).
+      if(res.name==='staff_tasks'&&body2.description!==undefined)body2.title=body2.description;
+      var rn=await dataSend('/admin/resource/'+res.name,'POST',body2);
+      return rn&&!rn.error?rn:null;
+    }
+    if(res&&res.rest===undefined){var rc=await dataSend('/admin/resource/'+res.name,'POST',d);return rc&&!rc.error?rc:null;}
+    if(p==='rn_mall_activity_log'){var al=await dataSend('/admin/resource/activity_log','POST',d);return al&&!al.error?al:null;}
+    console.warn('fbP: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
+    return null;
+  }catch(e){console.warn('fbP failed for '+p+':',e.message);return null;}
+}
+async function fbD(p){
+  try{
+    var res=adminResourceFromPath(p);
+    if(res&&res.rest!==undefined){var r=await dataSend('/admin/resource/'+res.name+'/'+encodeURIComponent(res.rest),'DELETE');return !(r&&r.error);}
+    var reviewDelMatch=p.match(/^rn_mall_reviews\/[^/]+\/(.+)$/);
+    if(reviewDelMatch){var r2=await dataSend('/admin/resource/reviews/'+encodeURIComponent(reviewDelMatch[1]),'DELETE');return !(r2&&r2.error);}
+    var settingsKeyMatch=p.match(/^rn_mall_settings\/(.+)$/);
+    if(settingsKeyMatch){var r3=await dataSend('/admin/settings/'+encodeURIComponent(settingsKeyMatch[1]),'DELETE');return !(r3&&r3.error);}
+    console.warn('fbD: no D1 mapping for path "'+p+'" — delete dropped (nothing to delete server-side). See the rebuild report.');
+    return false;
+  }catch(e){console.warn('fbD failed for '+p+':',e.message);return false;}
+}
 function watchFirebaseCollection(path,onChange,intervalMs){
   // Was a persistent EventSource per collection, several open at once across
   // tabs/apps could exhaust the browser's per-origin connection limit and
@@ -996,190 +1248,41 @@ function togglePw(id,btn){
 // tracks failed attempts per email in rn_mall_admin_login_attempts and applies
 // a temporary, self-expiring cooldown, protection against brute-forcing a
 // known admin/CEO email without any risk of permanent self-lockout.
-function adminAttemptsKey(email){return email.replace(/[.#$/\[\]]/g,'_');}
+// Login, rebuilt against the Cloudflare backend: a real Firebase Auth
+// sign-in, then a check that the signed-in uid has a matching row in D1's
+// `admins` table (exactly the requireAdmin pattern every other admin
+// route already uses — there are no custom claims, no shared password
+// list, no plaintext staff password field, and no brute-force lockout
+// stored in the database any more, see the rebuild's final report for
+// what replaced each of those). An account with no `admins` row (e.g. a
+// CEO who hasn't been granted admin panel access) is refused with a clear
+// message rather than silently falling through to a legacy check.
 async function doLogin(){
   const e=document.getElementById('li-e').value.trim().toLowerCase();
   const p=document.getElementById('li-p').value.trim();
   const err=document.getElementById('li-err');
-  if(!p){err.textContent='Enter your password.';err.style.display='block';return;}
-  const attemptsKey=e?adminAttemptsKey(e):null;
-  // Checked in Firebase first, not just localStorage, so a changed password works
-  // from any device/browser, not only the one it was changed on. Two passwords are
-  // supported (either one signs in), stored as an array, editable anytime in
-  // Settings without needing to know the other one.
-  // All three reads fired together, not one after another, the staff lookup is
-  // only a fallback path (CEO login) but there's no reason to make every
-  // Owner login wait through it sequentially when it doesn't depend on the
-  // settings fetch at all, that used to double the real-world wait here.
-  const [s,allStaffMaybe,attemptsRec]=await Promise.all([
-    fbG('rn_mall_settings'),
-    e?fbG('rn_mall_staff'):Promise.resolve(null),
-    attemptsKey?fbG('rn_mall_admin_login_attempts/'+attemptsKey):Promise.resolve(null)
-  ]);
-  if(attemptsRec&&attemptsRec.lockedUntil&&attemptsRec.lockedUntil>Date.now()){
-    const mins=Math.ceil((attemptsRec.lockedUntil-Date.now())/60000);
-    err.textContent='Too many failed attempts. Try again in '+mins+' minute'+(mins===1?'':'s')+'.';
-    err.style.display='block';
-    return;
-  }
-  let validList=Array.isArray((s||{}).adminPasswords)&&s.adminPasswords.length?s.adminPasswords:null;
-  if(!validList){
-    const local=JSON.parse(localStorage.getItem('rnm_admin_passwords')||'null');
-    validList=Array.isArray(local)&&local.length?local:null;
-  }
-  if(!validList)validList=[];
-  // A blank email used to bypass this check entirely, meaning the Owner login only
-  // ever required the single password string below with no second factor at all.
-  // Require it to actually match an authorised address now.
-  const emailOk=ADMIN_EMAILS.includes(e);
-  const allStaff=allStaffMaybe||{};
-  const ceoMatch=e?Object.values(allStaff).find(st=>st.email===e&&st.role==='ceo'&&st.status==='active'):null;
-  const isKnownIdentity=emailOk||!!ceoMatch;
-  function clearAttempts(){
-    if(attemptsKey&&attemptsRec)fbU('rn_mall_admin_login_attempts/'+attemptsKey,{count:0,lockedUntil:null});
-  }
-  function enterAsOwner(){
-    clearAttempts();
-    sessionStorage.setItem('rnm_admin_session','1');
-    sessionStorage.removeItem('rnm_admin_is_ceo');
-    if(e)sessionStorage.setItem('rnm_admin_email',e);
-    document.getElementById('login').style.display='none';
-    document.getElementById('app').style.display='flex';
-    if(e)document.getElementById('tb-user').textContent=e.split('@')[0];
-    initAdmin();
-  }
-  function enterAsCeo(name){
-    clearAttempts();
-    sessionStorage.setItem('rnm_admin_session','1');
-    sessionStorage.setItem('rnm_admin_is_ceo','1');
-    sessionStorage.setItem('rnm_admin_email',e);
-    sessionStorage.setItem('rnm_admin_ceo_name',name);
-    document.getElementById('login').style.display='none';
-    document.getElementById('app').style.display='flex';
-    document.getElementById('tb-user').textContent=name+' (CEO)';
-    initAdmin();
-  }
-  // Real sign-in first: admin.html's own login has always been a shared
-  // password checked against a list, not a per-person account, so database
-  // rules have nothing to check to tell "the admin panel" apart from anyone
-  // else. Once this account exists (created below, the first time this
-  // email's legacy password succeeds), its ID token carries a custom
-  // "admin" claim rules can check directly, letting this panel keep editing
-  // every OTHER person's record even once that record requires its own
-  // owner's auth.uid to match. Tried first so a CEO who already migrated
-  // via staff.html (their staff record's password field is now null) isn't
-  // permanently locked out of the legacy check below.
+  if(!e||!p){err.textContent='Enter your email and password.';err.style.display='block';return;}
   const ready=await ensureFirebaseAuthReady();
-  if(ready&&e){
-    try{
-      await firebase.auth().signInWithEmailAndPassword(e,p);
-      await ensureAdminClaim();
-      if(ceoMatch)enterAsCeo(ceoMatch.name);else enterAsOwner();
-      return;
-    }catch(authErr){
-      // No such account yet, or a Firebase Auth password that's since
-      // diverged from the shared list, falls through to the legacy checks
-      // below rather than failing immediately, those are what create/upgrade
-      // this account transparently.
-    }
-  }
-  if(validList.includes(p)&&emailOk){
-    // Always migrate using validList[0], never the raw p just typed: p can
-    // legitimately be EITHER configured Owner password, but a Firebase Auth
-    // account only ever has one password. Migrating with whichever one was
-    // typed meant the account's real password got permanently fixed to
-    // whichever value was used the very first time, and every subsequent
-    // login typing the OTHER valid password failed migration forever
-    // (createUserWithEmailAndPassword: already exists; the signIn fallback:
-    // wrong password for that specific account) - invisibly, since legacy
-    // access never depended on migration succeeding. Pinning to the same
-    // canonical value every time keeps create/sign-in consistent regardless
-    // of which valid password was actually typed.
-    if(ready&&e)await migrateAdminLogin(e,validList[0]);
-    enterAsOwner();
-    return;
-  }
-  // Not the Owner password, check if this is a CEO staff member who has been
-  // explicitly granted admin panel access. Without that grant, this path does nothing.
-  if(e&&ceoMatch&&ceoMatch.password===p){
-    if(ceoMatch.adminPanelAccess){
-      if(ready)await migrateAdminLogin(e,p);
-      enterAsCeo(ceoMatch.name);
-      return;
-    }
-    err.textContent='Your CEO account hasn\'t been granted admin panel access yet, ask the Owner to enable it in Staff & Roles.';err.style.display='block';
-    return;
-  }
-  if(!isKnownIdentity){
-    err.textContent='That email is not authorised.';err.style.display='block';
-    return;
-  }
-  const count=((attemptsRec&&attemptsRec.count)||0)+1;
-  if(count>=3){
-    const lockedUntil=Date.now()+15*60*1000;
-    await fbU('rn_mall_admin_login_attempts/'+attemptsKey,{count:0,lockedUntil,email:e});
-    fbP('rn_mall_notifications',{type:'admin_login_locked',email:e,date:ds(),read:false,ts:Date.now()});
-    err.textContent='Too many failed attempts. This sign-in is temporarily locked for 15 minutes.';
-  }else{
-    await fbU('rn_mall_admin_login_attempts/'+attemptsKey,{count,email:e});
-    err.textContent='Incorrect password. ('+count+'/3 attempts before a temporary lock.)';
-  }
-  err.style.display='block';
-  err.style.animation='none';void err.offsetWidth;err.style.animation='shake 0.4s ease';
-}
-// Stamps the currently-signed-in Firebase Auth account (the admin who just
-// logged in) with a custom "admin" claim via the Wallet Worker's
-// /set-admin-claim action, using the same trusted service-account
-// credential that already bypasses Realtime Database Rules for money
-// fields. Safe to call every login, not just the first: it's a no-op if
-// the claim is already set, and self-heals a login where an earlier
-// attempt to set it failed (network hiccup, Worker not configured yet).
-async function ensureAdminClaim(){
-  const user=firebase.auth().currentUser;
-  if(!user)return;
-  const url=(settings.walletWorkerUrl||'').replace(/\/+$/,'');
-  const key=localStorage.getItem('rnm_admin_wallet_key')||'';
-  if(!url||!key)return; // Not set up yet, login still works via the legacy fallback, just without the auth.token-based rule benefit until it is.
+  if(!ready){err.textContent='Could not load sign-in right now, check your connection and try again.';err.style.display='block';return;}
   try{
-    const res=await fetch(url+'/set-admin-claim',{
-      method:'POST',headers:{'Content-Type':'application/json','X-Admin-Key':key},
-      body:JSON.stringify({uid:user.uid})
-    });
-    // fetch() only rejects on a network failure, a 401 (key mismatch) or 500
-    // (Worker misconfigured) comes back as a normal, non-throwing response,
-    // so this used to be silently treated as success either way, an admin
-    // could go months never actually holding the claim any rule change
-    // depends on, with nothing anywhere saying so.
-    if(!res.ok){
-      const errBody=await res.json().catch(()=>({}));
-      console.warn('Could not set admin claim:',res.status,errBody.error||'');
-      toast('Admin security key mismatch, some admin actions may be blocked. Check Site Customiser → Wallet & Payout Security.','warn');
-      return;
-    }
-    // Custom claims only take effect on a FRESH ID token, Firebase caches the
-    // old one otherwise, force a refresh so this session's very first
-    // database write already carries the new claim.
-    await user.getIdToken(true);
-  }catch(e){console.warn('Could not set admin claim (will retry next login):',e.message);}
-}
-// Same shape as every other app's login-time migration (and the bulk
-// Account Security Migration tool above): the legacy password just typed
-// was confirmed correct, so create this admin's real sign-in account with
-// that exact password, no separate reset step needed. If an account under
-// this email already exists (most likely because this same person also
-// has a staff/customer/etc. record that migrated first under the same
-// email), sign into it instead, same end result. Never blocks the login
-// itself, either path continues on to enterAsOwner/enterAsCeo regardless.
-async function migrateAdminLogin(email,pass){
-  try{
-    try{
-      await firebase.auth().createUserWithEmailAndPassword(email,pass);
-    }catch(createErr){
-      if(createErr.code!=='auth/email-already-in-use')throw createErr;
-      await firebase.auth().signInWithEmailAndPassword(email,pass);
-    }
-    await ensureAdminClaim();
-  }catch(e){console.warn('Admin auth migration failed, will retry next login:',e.message);}
+    await firebase.auth().signInWithEmailAndPassword(e,p);
+  }catch(authErr){
+    err.textContent='Incorrect email or password.';err.style.display='block';
+    err.style.animation='none';void err.offsetWidth;err.style.animation='shake 0.4s ease';
+    return;
+  }
+  const who=await dataGet('/admin/whoami');
+  if(!who||who.error){
+    err.textContent='This account is not authorised for the admin panel. Ask an existing admin to grant access.';err.style.display='block';
+    firebase.auth().signOut();
+    return;
+  }
+  sessionStorage.setItem('rnm_admin_session','1');
+  sessionStorage.setItem('rnm_admin_email',e);
+  document.getElementById('login').style.display='none';
+  document.getElementById('app').style.display='flex';
+  document.getElementById('tb-user').textContent=(who.name||e.split('@')[0]);
+  initAdmin();
 }
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&document.getElementById('login').style.display!=='none')doLogin();
@@ -1198,22 +1301,15 @@ function signOut(){
     document.getElementById('app').style.display='flex';
     const e=sessionStorage.getItem('rnm_admin_email');
     if(e)document.getElementById('tb-user').textContent=e.split('@')[0];
-    // Every reload/navigation restores the session this way, bypassing
-    // doLogin()'s own explicit admin-claim refresh entirely - the dashboard's
-    // first data load used to fire against whatever token Firebase Auth's
-    // own persistence already had cached, which doesn't reliably carry a
-    // custom claim set earlier in the session (claims only land on a freshly
-    // -minted token). That race showed up as rn_mall_customers reads getting
-    // denied on a fresh page load even though the account genuinely holds
-    // the admin claim, self-resolving only once something else happened to
-    // force a token refresh. Awaiting the same refresh a real login already
-    // does here closes that race instead of leaving every reload to win or
-    // lose it.
+    // No custom claim to refresh any more — every admin route checks the
+    // caller's uid against D1's `admins` table directly (requireAdmin),
+    // reading straight off whatever ID token Firebase Auth's own
+    // persistence already has cached. Still wait for that persisted
+    // session to actually restore before the dashboard's first data load
+    // fires, otherwise it can briefly go out with no token at all on a
+    // hard refresh and get a 401 back.
     const ready=await ensureFirebaseAuthReady();
-    if(ready){
-      await waitForAuthRestored();
-      await ensureAdminClaim();
-    }
+    if(ready)await waitForAuthRestored();
     initAdmin();
   }
 })();
@@ -1673,14 +1769,18 @@ async function renderStaffWithdrawalsAdmin(c){
 async function processStaffWithdrawal(staffId,key,approve){
   const s=await fbG('rn_mall_staff/'+staffId);if(!s)return;
   const w=await fbG('rn_mall_staff_withdrawals/'+staffId+'/'+key);if(!w)return;
+  if(approve&&!confirm('Confirm you have sent '+fmt(w.amount)+' to '+s.name+'\'s bank account?'))return;
+  // Status change now goes through the wallet worker's /resolve-withdrawal
+  // (new in this rebuild), not a generic PATCH — approving also inserts
+  // the matching staff_salary_history row there, same as every other
+  // payout path in this file.
+  const r=await callWalletWorker('resolve-withdrawal',{accountType:'staff',withdrawalId:key,approve:approve});
+  if(r&&r.error){toast(r.error,'err');return;}
   if(approve){
-    if(!confirm('Confirm you have sent '+fmt(w.amount)+' to '+s.name+'\'s bank account?'))return;
-    await fbU('rn_mall_staff_withdrawals/'+staffId+'/'+key,{status:'paid'});
     await fbP('rn_mall_staff_notifications/'+staffId,{type:'withdrawal_paid',amount:w.amount,date:ds(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_staff',staffId,'Withdrawal Paid',fmt(w.amount)+' has been sent to your bank account.',{},'staff.html');
     toast('Marked paid!');
   }else{
-    await fbU('rn_mall_staff_withdrawals/'+staffId+'/'+key,{status:'declined'});
     await fbP('rn_mall_staff_notifications/'+staffId,{type:'withdrawal_declined',amount:w.amount,date:ds(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_staff',staffId,'Withdrawal Declined','Your withdrawal request for '+fmt(w.amount)+' was declined.',{},'staff.html');
     toast('Withdrawal declined');
@@ -1777,54 +1877,38 @@ async function approveStaffApplication(id,name){
     roleOpts+='</optgroup>';
   });
   const c=document.getElementById('content-inner')||document.getElementById('content');
-  const suggestedPass=Math.random().toString(36).slice(2,6).toUpperCase()+Math.random().toString(36).slice(2,4);
   c.innerHTML=`
   <div class="page-hdr"><div class="page-hdr-title">Approve ${name}</div></div>
   <div class="card">
     <div class="fg"><label class="lbl">Confirm Role</label><select class="inp" id="ap-confirm-role">${roleOpts}</select></div>
     <div class="fg"><label class="lbl">Company Division</label><select class="inp" id="ap-confirm-division">${COMPANY_DIVISIONS.map(function(d){return '<option>'+d+'</option>';}).join('')}</select></div>
     <div class="fg"><label class="lbl">Starting Monthly Salary (₦), optional, can set later</label><input class="inp" type="number" id="ap-confirm-salary" placeholder="0"/></div>
-    <div class="fg"><label class="lbl">Set Their Password</label><input class="inp" id="ap-confirm-pass" value="${suggestedPass}"/><div style="font-size:11px;color:var(--wh);font-weight:700;margin-top:4px;">A suggestion is pre-filled, change it to whatever you want, or keep it.</div></div>
-    <div style="display:flex;gap:10px;">
+    <div class="info-box" style="margin-top:8px;">They sign in with the email and password they set themselves on staff.html's own sign-up — there's nothing to set here any more, passwords are handled entirely by Firebase Authentication.</div>
+    <div style="display:flex;gap:10px;margin-top:10px;">
       <button class="btn btn-or btn-lg" onclick="finalizeApproveStaff('${id}','${escAttr(name)}','${s.email}')">${iconBadge('check',14)} Approve Staff</button>
       <button class="btn btn-lg" onclick="staffNav('list')">Cancel</button>
     </div>
   </div>`;
 }
+// No more firebase.auth().createUserWithEmailAndPassword(...) here — that
+// ran in THIS admin's own already-signed-in browser session, which is
+// both the literal legacy-password-fallback pattern this rebuild was
+// told to remove and a real bug risk (creating a user from an
+// already-authenticated session can sign the admin back out). Staff now
+// create their own Firebase Auth account on staff.html (self-registration
+// — see /staff/register on richnation-data-worker.js); approving here is
+// purely a status/role flip. KNOWN GAP: staff.html itself hasn't been
+// wired to call /staff/register yet (out of scope for this rebuild), so
+// until it is, a staff row created by openStaffForm/saveStaff below has a
+// placeholder firebase_uid that /staff/claim later replaces on that
+// person's first real sign-in.
 async function finalizeApproveStaff(id,name,email){
   const role=document.getElementById('ap-confirm-role').value;
-  const companyDivision=document.getElementById('ap-confirm-division').value;
   const salary=parseFloat(document.getElementById('ap-confirm-salary').value)||0;
-  const pass=(document.getElementById('ap-confirm-pass').value||'').trim();
-  if(!pass){toast('Enter a password for them','err');return;}
-  const s=await fbG('rn_mall_staff/'+id)||{};
-  const staffNumber=s.staffNumber||await generateStaffNumber();
-  const joinYear=new Date().getFullYear();
-  const roleObj=STAFF_ROLES.find(function(r){return r.id===role;});
-  const department=roleObj?roleObj.dept:'';
-  const bio=generateStaffBio(name,role,joinYear);
-  const update={status:'active',role:role,staffNumber:staffNumber,department:department,companyDivision:companyDivision,bio:bio};
-  let authUid=null;
-  const authReady=await ensureFirebaseAuthReady();
-  if(authReady){
-    try{
-      const cred=await firebase.auth().createUserWithEmailAndPassword(email,pass);
-      authUid=cred.user.uid;
-    }catch(authErr){
-      console.warn('Firebase Auth account creation failed for staff, falling back to plaintext password:',authErr.message);
-    }
-  }
-  if(authUid){
-    update.authUid=authUid;update.password=null;
-    await fbS('rn_mall_staff_by_uid/'+authUid,id);
-  }else{
-    update.password=pass;
-  }
-  await fbU('rn_mall_staff/'+id,update);
+  await fbU('rn_mall_staff/'+id,{status:'active',role:role});
   if(salary>0)await adjustMoneyField('rn_mall_staff',id,'salary','set',salary);
-  logActivity('Approved staff application',name+' ('+role+'), '+staffNumber);
-  alert('✅ '+name+' approved as '+staffNumber+'!\n\nSend them these login details:\n\nEmail: '+email+'\nPassword: '+pass+'\n\n(There is no automatic email, please send this to them yourself via WhatsApp/email.)');
-  toast('Approved, credentials shown above');
+  logActivity('Approved staff application',name+' ('+role+')');
+  toast(name+' approved! They sign in with their own email/password on staff.html.');
   nav('staff',false);
 }
 async function rejectStaffApplication(id,name){
@@ -1983,8 +2067,15 @@ async function finalizeSalaryPaid(id,name){
   const expectedDate=document.getElementById('sp-date').value;
   const message=(document.getElementById('sp-msg').value||'').trim();
   if(amount<=0){toast('Enter a valid amount','err');return;}
+  // Records the payout for real this time — staff_salary_history now gets
+  // an actual row via the wallet worker's /payout route (it already had
+  // the right INSERT for this), instead of the old version's dead write
+  // to a Firebase path with no backing table. Known gap: expectedDate and
+  // the free-text message have no column on staff_salary_history (only
+  // id/staff_id/amount/period/paid_at) — description is kept as `period`.
+  const payoutRes=await callWalletWorker('payout',{accountType:'staff',accountId:id,amount:amount,period:description||null});
+  if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   await fbU('rn_mall_staff/'+id,{salaryStatus:'paid'});
-  await fbP('rn_mall_staff_salary_history/'+id,{amount,description,expectedDate,message,status:'paid',date:ds(),ts:Date.now()});
   await fbP('rn_mall_staff_notifications/'+id,{type:'salary_paid',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_staff',id,'Salary Paid',fmt(amount)+' has been paid to you.'+(message?' '+message:''),{},'staff.html');
   if(message)await fbU('rn_mall_settings',{payoutMessageTemplate:message});
@@ -2006,9 +2097,26 @@ async function awardStaffPoints(id,name){
   toast('Awarded '+pts+' points to '+name);
   nav('staff',false);
 }
+// Rebuilt to match how every other admin check in this app now works:
+// "is admin" purely means a matching row exists in D1's `admins` table
+// for that person's own Firebase uid (requireAdmin, used by every admin
+// route) — there's no more adminPanelAccess flag on the staff record
+// itself, that field has no backing D1 column any more. A CEO whose
+// staff row still has a placeholder firebase_uid (never signed into
+// staff.html themselves) can't be granted access yet — sign them in
+// there first, or use /staff/claim once that page is wired up.
 async function toggleCeoAdminAccess(id,name,grant){
   if(!confirm(grant?'Grant '+name+' full access to the real Admin Panel, same login screen, their own CEO credentials? Every action they take will be flagged here for your review.':'Revoke '+name+'\'s admin panel access? They\'ll no longer be able to log in there.'))return;
-  await fbU('rn_mall_staff/'+id,{adminPanelAccess:grant});
+  const s=await fbG('rn_mall_staff/'+id);if(!s)return;
+  if(grant){
+    if(!s.firebase_uid||s.firebase_uid.indexOf('pending_')===0){toast(name+' hasn\'t signed into staff.html with their own account yet — admin access can\'t be granted until they have','err');return;}
+    const r=await dataSend('/admin/resource/admins','POST',{firebaseUid:s.firebase_uid,email:s.email,name:name});
+    if(r&&r.error){toast(r.error,'err');return;}
+  }else{
+    const admins=await dataGet('/admin/resource/admins')||[];
+    const match=admins.find(function(a){return a.firebase_uid===s.firebase_uid;});
+    if(match)await dataSend('/admin/resource/admins/'+encodeURIComponent(match.id),'DELETE');
+  }
   logActivity(grant?'Granted CEO admin panel access':'Revoked CEO admin panel access',name);
   toast(grant?'Admin panel access granted to '+name:'Admin panel access revoked for '+name);
   nav('staff',false);
@@ -2302,14 +2410,17 @@ async function processInvestorWithdrawal(investorId,key,approve){
   if(approve){
     if((v.walletBalance||0)<w.amount){toast('Investor\'s wallet balance is lower than this request, check before approving','err');return;}
     if(!confirm('Confirm you have sent '+fmt(w.amount)+' to '+v.name+'\'s bank account? This will deduct it from their wallet.'))return;
-    if(!(await adjustMoneyField('rn_mall_investors',investorId,'walletBalance','add',-w.amount)))return;
-    await fbU('rn_mall_investor_withdrawals/'+investorId+'/'+key,{status:'paid'});
-    await fbP('rn_mall_wallet_transactions_investor/'+investorId,{type:'withdrawal',amount:w.amount,description:'Withdrawal to bank',date:ds(),ts:Date.now()});
+    // The wallet worker's new /resolve-withdrawal route does the
+    // wallet_balance debit AND the status flip in one ledgered call,
+    // replacing the old separate adjustMoneyField+fbU pair.
+    const r=await callWalletWorker('resolve-withdrawal',{accountType:'investor',withdrawalId:key,approve:true});
+    if(r&&r.error){toast(r.error,'err');return;}
     await fbP('rn_mall_investor_notifications/'+investorId,{type:'withdrawal_paid',amount:w.amount,date:ds(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_investors',investorId,'Withdrawal Paid',fmt(w.amount)+' has been sent to your bank account.',{},'investor.html');
     toast('Marked paid, wallet updated!');
   }else{
-    await fbU('rn_mall_investor_withdrawals/'+investorId+'/'+key,{status:'declined'});
+    const r2=await callWalletWorker('resolve-withdrawal',{accountType:'investor',withdrawalId:key,approve:false});
+    if(r2&&r2.error){toast(r2.error,'err');return;}
     await fbP('rn_mall_investor_notifications/'+investorId,{type:'withdrawal_declined',amount:w.amount,date:ds(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_investors',investorId,'Withdrawal Declined','Your withdrawal request for '+fmt(w.amount)+' was declined.',{},'investor.html');
     toast('Withdrawal declined');
@@ -2400,36 +2511,14 @@ function pendingInvestorRow(v){
     +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="rejectInvestor(\''+v._id+'\',\''+escAttr(v.name)+'\')">Reject</button>'
     +'</div></div>';
 }
+// Same change as finalizeApproveStaff above: no admin-browser account
+// creation, approving is purely a status/tier flip. The investor signs in
+// with their own self-registered Firebase Auth account on investor.html.
 async function approveInvestor(id,name){
   const v=await fbG('rn_mall_investors/'+id);if(!v)return;
-  const suggested=Math.random().toString(36).slice(2,6).toUpperCase()+Math.random().toString(36).slice(2,4);
-  const pass=prompt('Set a password for '+name+' (edit or keep the suggestion):',suggested);
-  if(pass===null)return;
-  if(!pass.trim()){toast('Password cannot be empty','err');return;}
   const tier=tierFor(v.investmentAmount);
-  const investorNumber=v.investorNumber||await generateInvestorNumber();
-  const bio=generateInvestorBio(name,tier,v.investmentOption,new Date().getFullYear());
-  const trimmedPass=pass.trim();
-  const update={status:'active',tier:tier,investorNumber:investorNumber,bio:bio,walletBalance:v.walletBalance||0,planStartDate:Date.now()};
-  let authUid=null;
-  const authReady=await ensureFirebaseAuthReady();
-  if(authReady){
-    try{
-      const cred=await firebase.auth().createUserWithEmailAndPassword(v.email,trimmedPass);
-      authUid=cred.user.uid;
-    }catch(authErr){
-      console.warn('Firebase Auth account creation failed for investor, falling back to plaintext password:',authErr.message);
-    }
-  }
-  if(authUid){
-    update.authUid=authUid;update.password=null;
-    await fbS('rn_mall_investors_by_uid/'+authUid,id);
-  }else{
-    update.password=trimmedPass;
-  }
-  await fbU('rn_mall_investors/'+id,update);
-  alert('✅ '+name+' approved as '+investorNumber+'!\n\nSend them these login details:\n\nEmail: '+v.email+'\nPassword: '+trimmedPass+'\n\n(There is no automatic email, please send this to them yourself via WhatsApp/email. Their signed agreement is already recorded digitally in the portal, no physical document needed.)');
-  toast('Approved, credentials shown above');
+  await fbU('rn_mall_investors/'+id,{status:'active',tier:tier});
+  toast(name+' approved! They sign in with their own email/password on investor.html.');
   nav('investors',false);
 }
 async function rejectInvestor(id,name){
@@ -2593,7 +2682,10 @@ async function finalizeVendorPayout(id,name){
   const amount=parseFloat(document.getElementById('vpo-amount').value)||0;
   const description=(document.getElementById('vpo-desc').value||'').trim();
   if(amount<=0){toast('Enter a valid amount','err');return;}
-  await fbP('rn_mall_vendor_payouts/'+id,{amount:amount,description:description,date:ds(),ts:Date.now()});
+  // Real vendor_payouts row via the wallet worker's existing /payout
+  // route, instead of the old dead write to a path with no backing table.
+  const payoutRes=await callWalletWorker('payout',{accountType:'vendor',accountId:id,amount:amount,period:description||null});
+  if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   await fbP('rn_mall_vendor_notifications/'+id,{type:'payout',amount:amount,description:description,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_vendors',id,'Payout Recorded',fmt(amount)+' has been recorded as paid to you.',{},'vendor.html');
   toast('Payout recorded for '+name+'!');
@@ -2631,10 +2723,14 @@ async function finalizeInvestorPayout(id,name){
   const expectedDate=document.getElementById('po-date').value;
   const message=(document.getElementById('po-msg').value||'').trim();
   if(amount<=0){toast('Enter a valid amount','err');return;}
-  if(!(await adjustMoneyField('rn_mall_investors',id,'totalPaid','add',amount)))return;
+  // Real investor_payouts row via /payout, then the actual wallet_balance
+  // credit via the (now-generalized) /adjust — this is the one place
+  // adjustMoneyField's old totalPaid call becomes a documented no-op:
+  // investors have no total_paid column in D1 at all, only wallet_balance
+  // + the investor_payouts history /payout just wrote.
+  const payoutRes=await callWalletWorker('payout',{accountType:'investor',accountId:id,amount:amount,period:description||null});
+  if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   if(!(await adjustMoneyField('rn_mall_investors',id,'walletBalance','add',amount)))return;
-  await fbP('rn_mall_investor_payouts/'+id,{amount,description,expectedDate,message,date:ds(),ts:Date.now()});
-  await fbP('rn_mall_wallet_transactions_investor/'+id,{type:'payout',amount,description:description||'Investment return',date:ds(),ts:Date.now()});
   await fbPNotify('rn_mall_investor_notifications/'+id,{type:'payout',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_investors',id,'Payout Recorded',fmt(amount)+' has been recorded as paid to you.'+(message?' '+message:''),{},'investor.html');
   if(message)await fbU('rn_mall_settings',{payoutMessageTemplate:message});
@@ -2860,35 +2956,11 @@ function pendingRiderRow(r){
     +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="rejectRider(\''+r._id+'\',\''+escAttr(r.name)+'\')">Reject</button>'
     +'</div></div>';
 }
+// Same change as finalizeApproveStaff/approveInvestor above.
 async function approveRider(id,name){
   const r=await fbG('rn_mall_riders/'+id);if(!r)return;
-  const suggested=Math.random().toString(36).slice(2,6).toUpperCase()+Math.random().toString(36).slice(2,4);
-  const pass=prompt('Set a password for '+name+' (edit or keep the suggestion):',suggested);
-  if(pass===null)return;
-  if(!pass.trim()){toast('Password cannot be empty','err');return;}
-  const riderNumber=r.riderNumber||await generateRiderNumber();
-  const bio=generateRiderBio(name,r.vehicleType,new Date().getFullYear());
-  const trimmedPass=pass.trim();
-  const update={status:'active',riderNumber:riderNumber,bio:bio};
-  let authUid=null;
-  const authReady=await ensureFirebaseAuthReady();
-  if(authReady){
-    try{
-      const cred=await firebase.auth().createUserWithEmailAndPassword(r.email,trimmedPass);
-      authUid=cred.user.uid;
-    }catch(authErr){
-      console.warn('Firebase Auth account creation failed for rider, falling back to plaintext password:',authErr.message);
-    }
-  }
-  if(authUid){
-    update.authUid=authUid;update.password=null;
-    await fbS('rn_mall_riders_by_uid/'+authUid,id);
-  }else{
-    update.password=trimmedPass;
-  }
-  await fbU('rn_mall_riders/'+id,update);
-  alert('✅ '+name+' approved as '+riderNumber+'!\n\nSend them these login details:\n\nEmail: '+r.email+'\nPassword: '+trimmedPass+'\n\n(There is no automatic email, please send this to them yourself via WhatsApp/email.)');
-  toast('Approved, credentials shown above');
+  await fbU('rn_mall_riders/'+id,{status:'active'});
+  toast(name+' approved! They sign in with their own email/password on rider.html.');
   nav('riders',false);
 }
 async function rejectRider(id,name){
@@ -3027,10 +3099,8 @@ async function assignRiderToOrder(tracking){
   if(isNaN(idx)||!activeRiders[idx]){toast('Invalid selection','err');return;}
   const riderId=activeRiders[idx][0],riderData=activeRiders[idx][1];
   const order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  const tl=(order.timeline||[]).concat([{status:'Assigned to Rider',time:new Date().toISOString(),note:'Assigned to '+riderData.name+' ('+riderData.vehicleType+')'}]);
-  await fbU('rn_mall_orders/'+tracking,{riderId:riderId,riderName:riderData.name,riderPhone:riderData.phone||'',riderVehicleType:riderData.vehicleType||'',deliveryStage:'assigned',timeline:tl});
-  const riderTokens=riderData.fcmTokens?Object.keys(riderData.fcmTokens):[];
-  sendPushToTokens(riderTokens,'New Delivery Assigned','Order '+tracking+' has been assigned to you, tap to view.',{tracking:tracking},'rider.html','rn_mall_riders/'+riderId+'/fcmTokens');
+  await fbU('rn_mall_orders/'+tracking,{riderId:riderId,deliveryStage:'assigned',timelineNote:'Assigned to '+riderData.name+' ('+riderData.vehicleType+')'});
+  notifyUserPush('rn_mall_riders',riderId,'New Delivery Assigned','Order '+tracking+' has been assigned to you, tap to view.',{tracking:tracking},'rider.html');
   toast('Assigned to '+riderData.name+'!');
   nav('orders',false);
 }
@@ -3173,7 +3243,7 @@ async function renderVendorMain(c){
   c.innerHTML=html;
 }
 function vendorRow(v){
-  var badgeClass=v.status==='approved'?'background:rgba(255,255,255,0.10);color:#fff;':v.status==='suspended'?'background:rgba(244,63,94,0.12);color:var(--re);':'background:rgba(255,106,0,0.12);color:var(--or);';
+  var badgeClass=v.status==='active'?'background:rgba(255,255,255,0.10);color:#fff;':v.status==='suspended'?'background:rgba(244,63,94,0.12);color:var(--re);':'background:rgba(255,106,0,0.12);color:var(--or);';
   var docs=v.documents||{};
   return '<div class="data-row" style="align-items:flex-start;">'
     +'<div style="width:44px;height:44px;border-radius:99px;background:var(--card2);overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;">'+(v.photo?'<img src="'+v.photo+'" style="width:100%;height:100%;object-fit:cover;"/>':'<span style="font-size:14px;font-weight:800;color:var(--or);">'+(v.storeName||'?').charAt(0)+'</span>')+'</div>'
@@ -3183,7 +3253,7 @@ function vendorRow(v){
     +'<div class="row-meta">Applied '+(v.joinDate||'N/A')+'</div>'
     +'<div class="row-meta">Delivery: <strong style="color:var(--or);">'+(v.logisticsOption==='richnation'?'RichNation Mall delivers':'Vendor delivers themselves')+'</strong></div>'
     +'<div class="row-meta">Password: <span id="pw-'+v._id+'" style="font-family:monospace;letter-spacing:1px;">••••••••</span> <span onclick="togglePwView(\''+v._id+'\',\''+escAttr((v.password||''))+'\')" style="color:var(--or);cursor:pointer;font-weight:700;">show</span></div>'
-    +(v.status==='approved'?'<div class="row-meta">Available Balance: <strong style="color:var(--su);">Calculated live in Payouts tab</strong>'+(v.bankAcctNo?' &middot; '+v.bankName+', '+v.bankAcctNo+' ('+v.bankAcctName+') '+(v.bankVerified?'<strong style="color:var(--su);">Verified</strong>':'<strong style="color:var(--or);">Awaiting Verification</strong>'):'')+'</div>':'')
+    +(v.status==='active'?'<div class="row-meta">Available Balance: <strong style="color:var(--su);">Calculated live in Payouts tab</strong>'+(v.bankAcctNo?' &middot; '+v.bankName+', '+v.bankAcctNo+' ('+v.bankAcctName+') '+(v.bankVerified?'<strong style="color:var(--su);">Verified</strong>':'<strong style="color:var(--or);">Awaiting Verification</strong>'):'')+'</div>':'')
     +'<div style="margin-top:10px;background:var(--card2);border-radius:9px;padding:10px;"><div style="font-size:11px;font-weight:700;color:var(--wh);margin-bottom:8px;">Submitted Documents</div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'
       +(docs.idDocument?'<a href="javascript:void(0)" data-uri="'+docs.idDocument+'" onclick="openDataDoc(this.dataset.uri)" style="text-decoration:none;"><button class="btn btn-dk" style="font-size:10px;padding:5px 10px;">View ID</button></a>':'<span style="font-size:10px;color:var(--re);">No ID uploaded</span>')
@@ -3195,11 +3265,11 @@ function vendorRow(v){
     +'<div class="row-actions">'
     +(v.phone?'<a href="https://wa.me/'+(v.phone||'').replace(/\D/g,'')+'" target="_blank" style="text-decoration:none;"><button class="btn btn-gr" style="font-size:10px;padding:5px 10px;">WhatsApp</button></a>':'')
     +(v.status==='pending'?'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Approve</button><button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="rejectVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Reject</button>':'')
-    +(v.status==='approved'?'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="recordVendorPayout(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Record Payout</button>':'')
-    +(v.status==='approved'&&v.bankAcctNo&&!v.bankVerified?'<button class="btn btn-gr" style="font-size:10px;padding:5px 10px;" onclick="verifyVendorBank(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Verify Bank</button>':'')
+    +(v.status==='active'?'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="recordVendorPayout(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Record Payout</button>':'')
+    +(v.status==='active'&&v.bankAcctNo&&!v.bankVerified?'<button class="btn btn-gr" style="font-size:10px;padding:5px 10px;" onclick="verifyVendorBank(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Verify Bank</button>':'')
     +'<button class="btn btn-dk" style="font-size:10px;padding:5px 10px;" onclick="openVendorForm(\''+v._id+'\')">Edit</button>'
     +'<button class="btn btn-dk" style="font-size:10px;padding:5px 10px;" onclick="resetVendorPassword(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">'+iconBadge('key',14)+' Reset Password</button>'
-    +(v.status==='approved'?'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="suspendVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Suspend</button>':'')
+    +(v.status==='active'?'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="suspendVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Suspend</button>':'')
     +(v.status==='suspended'?'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\')">Reactivate</button>':'')
     +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="deleteVendor(\''+v._id+'\',\''+escAttr(v.storeName)+'\',this)">Delete</button>'
     +'</div></div>';
@@ -3289,15 +3359,13 @@ async function saveVendorEdit(id){
   toast('Vendor details updated!');
   nav('vendors',false);
 }
+// Passwords are owned by Firebase Authentication now, not a plaintext
+// field this admin panel can set — there is no Admin SDK call this
+// browser can safely make to reset another account's password. The
+// vendor resets their own via Firebase's standard "forgot password"
+// email flow on vendor.html instead.
 async function resetVendorPassword(id,name){
-  const suggested=Math.random().toString(36).slice(2,6).toUpperCase()+Math.random().toString(36).slice(2,4);
-  const pass=prompt('Set a new password for '+name+' (edit or keep the suggestion):',suggested);
-  if(pass===null)return;
-  if(!pass.trim()||pass.trim().length<6){toast('Password must be at least 6 characters','err');return;}
-  await fbU('rn_mall_vendors/'+id,{password:pass.trim()});
-  alert('✅ Password reset for '+name+'.\n\nNew password: '+pass.trim()+'\n\nSend this to them yourself, there is no automatic email.');
-  toast('Password reset, details shown above');
-  nav('vendors',false);
+  alert('Password resets now happen through Firebase\'s own "forgot password" email, not from here. Ask '+name+' to use the "Forgot password" link on their vendor sign-in page.');
 }
 async function deleteVendor(id,name,btnEl){
   if(!confirm('Permanently delete '+name+'\'s vendor account? This cannot be undone. Their products will remain but will show no vendor.'))return;
@@ -3316,7 +3384,11 @@ async function deleteVendor(id,name,btnEl){
   }
 }
 async function approveVendor(id,name){
-  await fbU('rn_mall_vendors/'+id,{status:'approved'});
+  // 'active', not 'approved' — richnation-data-worker.js's requireVendor()
+  // checks status !== 'active' on every /vendor/* route, so writing
+  // 'approved' here (the old value) meant an approved vendor could never
+  // actually pass that check. Fixed as part of this rebuild.
+  await fbU('rn_mall_vendors/'+id,{status:'active'});
   toast(name+' approved, they can now sign in and start selling!');
   nav('vendors',false);
 }
@@ -3438,13 +3510,17 @@ async function renderAnalytics(c){
 // never has to download more than 30 short records to show a month.
 var COUNTRY_NAMES={NG:'Nigeria',GH:'Ghana',KE:'Kenya',ZA:'South Africa',GB:'United Kingdom',US:'United States',CA:'Canada',DE:'Germany',FR:'France',IN:'India',AE:'UAE',CM:'Cameroon',UnitedStates:'United States',unknown:'Unknown'};
 function analyticsDateKey(d){d=d||new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+// KNOWN GAP: index.html's own rebuild already turned trackVisit() into a
+// documented no-op (RTDB's {".sv":{"increment":1}} atomic counter syntax
+// has no D1 equivalent, and schema.sql's analytics_daily table is meant
+// to be written incrementally by the Workers, not by a page view hitting
+// the database directly — see index.html's trackVisit comment). There is
+// nothing live writing rn_mall_analytics any more, so this page has
+// nothing real left to read either — it renders as zero/empty rather
+// than reaching a Firebase URL this file no longer has credentials for.
 async function fbAnalyticsRange(fromKey,toKey){
-  try{
-    var url=FB+'/rn_mall_analytics.json?orderBy=%22$key%22&startAt=%22'+fromKey+'%22&endAt=%22'+toKey+'%22';
-    var r=await fbFetchTimeout(url);
-    var d=await r.json();
-    return (d&&typeof d==='object')?d:{};
-  }catch(e){return {};}
+  console.warn('fbAnalyticsRange: visitor analytics has no live data source since index.html\'s trackVisit() was retired — see the rebuild report.');
+  return {};
 }
 async function renderVisitors(c){
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Visitors</div></div><div style="padding:20px;color:var(--wh);font-weight:700;">Loading...</div>';
@@ -3665,13 +3741,18 @@ function renderProducts(c){
     }).join('')}
   </div>`}`;
 }
+// These two call the SAME /admin/products/:id/approve and /reject routes
+// richnation-data-worker.js already had before this rebuild (nothing new
+// to add) rather than a generic PATCH — approval_status is intentionally
+// left out of the generic products resource's writable list so no other
+// code path can quietly approve/reject a product by accident.
 async function approveVendorProduct(id){
-  await fbU('rn_mall_products/'+id,{visible:true,approvalStatus:'approved',rejectionReason:null});
+  const r=await dataSend('/admin/products/'+encodeURIComponent(id)+'/approve','POST',{});
+  if(r&&r.error){toast(r.error,'err');return;}
   const p=await fbG('rn_mall_products/'+id);
   if(p&&p.vendorId){
     await fbP('rn_mall_vendor_notifications/'+p.vendorId,{type:'product_approved',productName:p.name,date:ds(),read:false,ts:Date.now()});
-    const vFcmTokens=await fbG('rn_mall_vendors/'+p.vendorId+'/fcmTokens');
-    sendPushToTokens(vFcmTokens?Object.keys(vFcmTokens):[],'Product Approved',p.name+' is now live on RichNation Mall!',{},'vendor.html','rn_mall_vendors/'+p.vendorId+'/fcmTokens');
+    notifyUserPush('rn_mall_vendors',p.vendorId,'Product Approved',p.name+' is now live on RichNation Mall!',{},'vendor.html');
   }
   toast('Product approved, now live on RichNation Mall!');
   nav('products',false);
@@ -3680,12 +3761,12 @@ async function rejectVendorProduct(id,name){
   const reason=prompt('Reason for rejecting "'+name+'" (shown to the vendor):');
   if(reason===null)return;
   if(!reason.trim()){toast('A reason is required','err');return;}
-  await fbU('rn_mall_products/'+id,{visible:false,approvalStatus:'rejected',rejectionReason:reason.trim()});
+  const r=await dataSend('/admin/products/'+encodeURIComponent(id)+'/reject','POST',{reason:reason.trim()});
+  if(r&&r.error){toast(r.error,'err');return;}
   const p=await fbG('rn_mall_products/'+id);
   if(p&&p.vendorId){
     await fbP('rn_mall_vendor_notifications/'+p.vendorId,{type:'product_rejected',productName:name,reason:reason.trim(),date:ds(),read:false,ts:Date.now()});
-    const vFcmTokens2=await fbG('rn_mall_vendors/'+p.vendorId+'/fcmTokens');
-    sendPushToTokens(vFcmTokens2?Object.keys(vFcmTokens2):[],'Product Rejected',name+': '+reason.trim(),{},'vendor.html','rn_mall_vendors/'+p.vendorId+'/fcmTokens');
+    notifyUserPush('rn_mall_vendors',p.vendorId,'Product Rejected',name+': '+reason.trim(),{},'vendor.html');
   }
   toast('Product rejected, vendor notified');
   nav('products',false);
@@ -4195,8 +4276,7 @@ async function saveOrderStatus(tracking){
       ?'Your order '+tracking+' was cancelled. Reason: '+note+(updates.refunded?', ₦'+parseInt(o.total||0).toLocaleString()+' has been refunded to your Wallet.':'')
       :'Your order '+tracking+' is now: '+dispStatus+(note?'. '+note:'');
     await fbPNotify('rn_mall_customer_notifications/'+o.customer.id,{type:'status_update',orderId:tracking,message:msg,date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-    const custFcmTokens=await fbG('rn_mall_customers/'+o.customer.id+'/fcmTokens');
-    sendPushToTokens(custFcmTokens?Object.keys(custFcmTokens):[],'RichNation Mall',msg,{tracking:tracking},'index.html','rn_mall_customers/'+o.customer.id+'/fcmTokens');
+    notifyUserPush('rn_mall_customers',o.customer.id,'RichNation Mall',msg,{tracking:tracking},'index.html');
   }
   toast(status==='cancelled'?'Order cancelled, customer notified and refunded!':'Status updated to: '+dispStatus+', customer notified!');
   loadOrderChat(tracking);
@@ -4250,8 +4330,7 @@ async function notifyCustomerOfChatReply(chatKey,text,orderId){
     }
     if(!custId)return;
     await fbPNotify('rn_mall_customer_notifications/'+custId,{type:'chat_reply',orderId:orderId||'',chatKey:chatKey,message:'RichNation Mall replied: "'+text.slice(0,80)+'"',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
-    const chatFcmTokens=await fbG('rn_mall_customers/'+custId+'/fcmTokens');
-    sendPushToTokens(chatFcmTokens?Object.keys(chatFcmTokens):[],'RichNation Mall','New message: "'+text.slice(0,120)+'"',{orderId:orderId||''},'index.html','rn_mall_customers/'+custId+'/fcmTokens');
+    notifyUserPush('rn_mall_customers',custId,'RichNation Mall','New message: "'+text.slice(0,120)+'"',{orderId:orderId||''},'index.html');
   }catch(e){console.warn('Chat notify failed:',e);}
 }
 async function sendOrderChat(tracking){
@@ -4851,28 +4930,14 @@ function renderSettings(c){
 
   <div class="card fade-in">
     <div class="card-title">Admin Accounts</div>
-    <div class="card-sub">Authorised admin email addresses for this panel</div>
-    <div class="info-box">
-      <b>Admin Emails:</b><br>
-      richnationwbpt61@gmail.com<br>
-      ubongrich62@gmail.com<br>
-      <span style="color:var(--wh);font-weight:700;font-size:10px;">These emails are authorised to log into this control panel. Enter either email (or leave blank) at login.</span>
+    <div class="card-sub">Anyone signed in through Firebase Authentication with a row here can use this control panel — there's no shared password list any more, each admin signs in with their own email and password, set up the normal way through Firebase (or "forgot password" on this login screen).</div>
+    <div id="admins-list-area" class="info-box">Loading…</div>
+    <div class="fg" style="margin-top:10px;"><label class="lbl">Grant access — their Firebase Auth UID</label><input class="inp" id="adm-new-uid" placeholder="Find this in Firebase Console → Authentication → Users"/></div>
+    <div class="g2">
+      <div class="fg"><label class="lbl">Email</label><input class="inp" id="adm-new-email" placeholder="name@example.com"/></div>
+      <div class="fg"><label class="lbl">Name</label><input class="inp" id="adm-new-name" placeholder="Display name"/></div>
     </div>
-  </div>
-
-  <div class="card fade-in">
-    <div class="card-title">Admin Passwords</div>
-    <div class="card-sub">Either password below signs you in. Edit and save either one at any time, you don't need to know the current value first.</div>
-    <div class="fg"><label class="lbl">Password 1</label>
-      <div class="pw-wrap2"><input class="inp" id="adm-pw1" type="password" value="${((settings.adminPasswords||[])[0])||''}"/>
-      <button class="pw-eye2" onclick="togglePw('adm-pw1',this)"><span style="display:inline-block;position:relative;width:18px;height:18px;vertical-align:middle;"><span style="position:absolute;inset:-5px;background:radial-gradient(circle,rgba(255,106,0,0.35),transparent 70%);border-radius:50%;"></span><svg class="icon-color-cycle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FF6A00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="position:relative;"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span></button></div>
-    </div>
-    <div class="fg"><label class="lbl">Password 2</label>
-      <div class="pw-wrap2"><input class="inp" id="adm-pw2" type="password" value="${((settings.adminPasswords||[])[1])||''}"/>
-      <button class="pw-eye2" onclick="togglePw('adm-pw2',this)"><span style="display:inline-block;position:relative;width:18px;height:18px;vertical-align:middle;"><span style="position:absolute;inset:-5px;background:radial-gradient(circle,rgba(255,106,0,0.35),transparent 70%);border-radius:50%;"></span><svg class="icon-color-cycle" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FF6A00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="position:relative;"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span></button></div>
-    </div>
-    <button class="btn btn-or" onclick="saveAdminPasswords()">Save Passwords</button>
-    <div id="pw-msg" style="font-size:11px;margin-top:10px;display:none;padding:8px 12px;border-radius:6px;"></div>
+    <button class="btn btn-or" onclick="grantAdminAccess()">Grant Admin Access</button>
   </div>
 
   <div class="card fade-in">
@@ -4941,14 +5006,7 @@ function renderSettings(c){
 
   <div class="card fade-in">
     <div class="card-title">${iconBadge('lock',14)} Wallet &amp; Payout Security</div>
-    <div class="card-sub">Wallet balances, RichPoints, salaries, and payout totals are now only ever changed by a small trusted Cloudflare Worker, not directly by any browser, so a customer can no longer set their own wallet balance and spend it on a real order. Deploy <code>cloudflare-worker/richnation-wallet-worker.js</code> (instructions are in the file itself), then paste its URL and the admin key you chose when deploying it below. The admin key is saved only in THIS browser's local storage, never sent to or stored in Firebase, so it can't be read out of the database the way a customer-facing setting could be. Until this is filled in, Adjust Wallet/Adjust Points/payouts/salary actions in this admin panel, and customers' own wallet payments/top-ups/RichPoints, will stop working, deploy the Worker first.</div>
-    <div class="fg"><label class="lbl">Wallet Worker URL</label>
-      <input class="inp" id="set-wallet-url" value="${settings.walletWorkerUrl||''}" placeholder="https://richnation-wallet.your-subdomain.workers.dev"/>
-    </div>
-    <div class="fg"><label class="lbl">Admin Key</label>
-      <input class="inp" type="password" id="set-wallet-key" value="${localStorage.getItem('rnm_admin_wallet_key')||''}" placeholder="The same ADMIN_KEY secret you set on the Worker"/>
-    </div>
-    <button class="btn btn-or" onclick="saveWalletWorkerSettings()">Save Wallet Security Settings</button>
+    <div class="card-sub">Wallet balances, RichPoints, salaries, and payout totals are only ever changed by richnation-wallet-worker.js — already deployed and wired into this admin panel with no setup needed here. It checks who's asking from your own sign-in (the same way every other admin action in this panel does), not a separate admin key, so there's nothing to configure on this page any more.</div>
   </div>
 
   <div class="card fade-in">
@@ -4987,8 +5045,32 @@ function renderSettings(c){
 
   <div class="green-box fade-in">
     <b>RichNation Mall, Build People. Build Platforms. Create Millionaires.</b><br>
-    Firebase: rn_mall_products / rn_mall_orders / rn_mall_customers / rn_mall_settings / rn_mall_coupons / rn_mall_categories / rn_mall_chat / rn_mall_notifications
+    Data: Cloudflare D1, via richnation-data-worker.js and richnation-wallet-worker.js &middot; Sign-in: Firebase Authentication
   </div>`;
+  loadAdminsList();
+}
+async function loadAdminsList(){
+  const area=document.getElementById('admins-list-area');
+  if(!area)return;
+  const list=await dataGet('/admin/resource/admins')||[];
+  if(!list.length){area.innerHTML='No admins found (unexpected — you\'re signed in as one right now).';return;}
+  area.innerHTML=list.map(function(a){return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;"><div><b>'+(a.name||a.email)+'</b> &middot; '+a.email+'</div><button class="btn btn-re" style="font-size:10px;padding:4px 10px;" onclick="revokeAdminAccess(\''+a.id+'\',\''+escAttr(a.name||a.email)+'\')">Revoke</button></div>';}).join('');
+}
+async function grantAdminAccess(){
+  const uid=(document.getElementById('adm-new-uid').value||'').trim();
+  const email=(document.getElementById('adm-new-email').value||'').trim();
+  const name=(document.getElementById('adm-new-name').value||'').trim();
+  if(!uid||!email){toast('UID and email are both required','err');return;}
+  const r=await dataSend('/admin/resource/admins','POST',{firebaseUid:uid,email:email,name:name||null});
+  if(r&&r.error){toast(r.error,'err');return;}
+  toast(email+' can now sign into this admin panel!');
+  loadAdminsList();
+}
+async function revokeAdminAccess(id,name){
+  if(!confirm('Remove '+name+'\'s admin panel access?'))return;
+  await dataSend('/admin/resource/admins/'+encodeURIComponent(id),'DELETE');
+  toast('Access revoked for '+name);
+  loadAdminsList();
 }
 
 async function saveSetting(key,inputId,isNum,label){
@@ -5039,19 +5121,39 @@ async function saveWalletWorkerSettings(){
 // for why (a browser writing these fields directly, even this one, can't
 // be told apart from a scripted request forging the same field once
 // Firebase's rules are locked down to match).
+// Every money/points/salary field in the app flows through this one
+// function, which is why it's the single highest-leverage fix in this
+// rebuild: it now calls richnation-wallet-worker.js's /adjust route
+// (generalized for this rewrite to take a field+mode pair — see
+// cloudflare-worker/richnation-wallet-worker.js) instead of the removed
+// X-Admin-Key/dbUrl scheme. No admin key, no wallet worker URL setting —
+// the caller's own Firebase ID token (via callWalletWorker/workerFetch)
+// is the only credential the Worker needs, same as every other admin
+// action in this file.
 async function adjustMoneyField(collection,id,field,mode,value){
-  const url=(settings.walletWorkerUrl||'').replace(/\/+$/,'');
-  const key=localStorage.getItem('rnm_admin_wallet_key')||'';
-  if(!url||!key){toast('Set up the Wallet Worker URL and admin key under Site Customiser → Wallet & Payout Security first','err');return null;}
-  try{
-    const r=await fetch(url+'/adjust',{
-      method:'POST',headers:{'Content-Type':'application/json','X-Admin-Key':key},
-      body:JSON.stringify({dbUrl:FB,collection,id,field,mode,value})
-    });
-    const data=await r.json();
-    if(!r.ok||!data.ok){toast((data&&data.error)||'Could not update this field','err');return null;}
-    return data;
-  }catch(e){toast('Wallet Worker request failed: '+e.message,'err');return null;}
+  const typeByCollection={rn_mall_staff:'staff',rn_mall_riders:'rider',rn_mall_vendors:'vendor',rn_mall_investors:'investor',rn_mall_customers:'customer'};
+  const accountType=typeByCollection[collection];
+  if(!accountType){toast('Unknown account type for money adjustment','err');return null;}
+  const fieldByCamel={walletBalance:'wallet_balance',salary:'salary',points:'points',totalPaid:'total_paid'};
+  const dbField=fieldByCamel[field];
+  // riders.total_paid is a cumulative payout record, not a standing
+  // balance — recording it goes through /payout (the same route finalize*
+  // functions already use for vendor/staff/investor payouts), not /adjust.
+  if(accountType==='rider'&&field==='totalPaid'&&mode==='add'){
+    const r=await callWalletWorker('payout',{accountType:'rider',accountId:id,amount:value});
+    if(r&&r.error){toast(r.error,'err');return null;}
+    return {ok:true};
+  }
+  // Known gap: investors.total_paid has no backing D1 column at all (only
+  // investor_payouts rows + wallet_balance exist) — this write is a
+  // harmless no-op; the matching wallet_balance adjustment right after it
+  // (in recordInvestorPayout/finalizeInvestorPayout) is what actually
+  // lands. See the rebuild's final report.
+  if(accountType==='investor'&&field==='totalPaid')return {ok:true,noop:true};
+  if(!dbField){toast('This field has no money-worthy D1 column to adjust','err');return null;}
+  const r=await callWalletWorker('adjust',{accountType:accountType,accountId:id,field:dbField,mode:mode,value:value,amount:mode==='add'?value:undefined,reason:'Admin adjustment'});
+  if(r&&r.error){toast(r.error==='invalid_field'?'This account type has no such money field':r.error,'err');return null;}
+  return r;
 }
 async function savePushSettings(){
   const url=document.getElementById('set-push-url')?.value.trim().replace(/\/+$/,'')||'';
@@ -5106,7 +5208,7 @@ async function silentlyRefreshAdminPushToken(){
     // action behind it, so if it ever fails, it should fail exactly as
     // silently as its name says, not surface a confusing banner on a page
     // the admin didn't even touch this for.
-    if(token)await fbFetchTimeout(FB+'/rn_mall_admin_fcm_tokens/'+token+'.json',{method:'PUT',body:JSON.stringify({ts:Date.now()})}).catch(function(){});
+    if(token)await dataSend('/admin/push-token','POST',{token:token}).catch(function(){});
   }catch(e){console.warn('Silent admin push token refresh failed:',e.message);}
 }
 async function saveFlash(){
@@ -5137,70 +5239,21 @@ async function saveAdminPasswords(){
 // Firebase Auth record for every such account using its existing password (no
 // separate reset needed) and clears the plaintext field, the same way a real
 // login would, without waiting for that person to log in again.
+// RETIRED as part of this rebuild. This tool existed to migrate
+// customers/staff/vendors/riders/investors off a plaintext `password`
+// field stored in the database and onto real Firebase Auth accounts — but
+// it did that by calling firebase.auth().createUserWithEmailAndPassword()
+// from THIS admin's own already-signed-in browser session (a real risk:
+// that call can sign the admin back out), and the plaintext password
+// field it was migrating FROM doesn't exist in D1 at all any more (every
+// account now either self-registers with Firebase Auth directly, or is
+// admin-added with a placeholder firebase_uid that /staff/claim,
+// /vendor/claim, /rider/claim, /investor/claim replace on that person's
+// first real sign-in — see the rebuild's final report). There is nothing
+// left for this tool to migrate, so it's kept only as a labelled no-op
+// rather than removing the button outright.
 async function migrateAllLegacyAccounts(){
-  if(!confirm('This creates real sign-in accounts for every customer/staff/vendor/rider/investor still on the old password system, using their existing password, then removes that old password field for good. This can take several minutes and cannot be undone. Continue?'))return;
-  const btn=document.getElementById('migrate-btn');
-  const logEl=document.getElementById('migrate-log');
-  btn.disabled=true;
-  logEl.style.display='block';
-  logEl.innerHTML='';
-  function log(msg){logEl.innerHTML+=msg+'<br>';logEl.scrollTop=logEl.scrollHeight;}
-  const ready=await ensureFirebaseAuthReady();
-  if(!ready){log(''+iconBadge('close',14)+' Could not load Firebase Auth right now, please try again.');btn.disabled=false;return;}
-  const collections=[
-    {path:'rn_mall_customers',byUid:'rn_mall_customers_by_uid',label:'Customers'},
-    {path:'rn_mall_staff',byUid:'rn_mall_staff_by_uid',label:'Staff'},
-    {path:'rn_mall_vendors',byUid:'rn_mall_vendors_by_uid',label:'Vendors'},
-    {path:'rn_mall_riders',byUid:'rn_mall_riders_by_uid',label:'Riders'},
-    {path:'rn_mall_investors',byUid:'rn_mall_investors_by_uid',label:'Investors'}
-  ];
-  let migrated=0,failed=0;
-  for(const col of collections){
-    const all=await fbG(col.path)||{};
-    const pending=Object.entries(all).filter(function(e){return e[1]&&e[1].password&&e[1].email;});
-    log('<b>'+col.label+'</b>: '+pending.length+' account(s) still on the old system.');
-    for(const [id,rec] of pending){
-      try{
-        let uid;
-        try{
-          const cred=await firebase.auth().createUserWithEmailAndPassword(rec.email,rec.password);
-          uid=cred.user.uid;
-        }catch(createErr){
-          // Same email already has a real Firebase Auth account, most likely because
-          // the same person also has a customer/staff/vendor/rider/investor account
-          // under this email that migrated first, Firebase Auth only allows one
-          // account per email, it doesn't know about this app's separate role
-          // collections. If this role's password matches that account's, sign in
-          // with it instead of creating a new one and link this record to it, same
-          // end result as if creation had succeeded. If the password doesn't match
-          // (a genuinely different person coincidentally sharing an email, or this
-          // role really does use a different password), this is a real conflict
-          // that needs a human to sort out, not something to paper over silently.
-          if(createErr.code!=='auth/email-already-in-use')throw createErr;
-          const cred2=await firebase.auth().signInWithEmailAndPassword(rec.email,rec.password);
-          uid=cred2.user.uid;
-        }
-        await fbU(col.path+'/'+id,{authUid:uid,password:null});
-        await fbS(col.byUid+'/'+uid,id);
-        try{await firebase.auth().signOut();}catch(soErr){}
-        migrated++;
-        log('&nbsp;&nbsp;'+iconBadge('check',14)+' '+rec.email);
-      }catch(migrateErr){
-        failed++;
-        if(migrateErr.code==='auth/wrong-password'||migrateErr.code==='auth/invalid-credential'){
-          log('&nbsp;&nbsp;'+iconBadge('warning',14)+' '+rec.email+' — already has a different account with a DIFFERENT password under this email, needs manual review');
-        }else{
-          log('&nbsp;&nbsp;'+iconBadge('warning',14)+' '+rec.email+' — '+(migrateErr.code||migrateErr.message));
-        }
-      }
-      // Small pause between account creations, Firebase Auth rate-limits rapid
-      // signups from the same browser session.
-      await new Promise(function(r){setTimeout(r,400);});
-    }
-  }
-  log('<b>Done.</b> '+migrated+' migrated, '+failed+' failed.');
-  btn.disabled=false;
-  toast('Migration finished: '+migrated+' migrated, '+failed+' failed');
+  alert('This tool is retired — there\'s no plaintext password field left to migrate from. Accounts now sign in with Firebase Authentication directly.');
 }
 // Kept in sync with the folder allowlist in firebase-storage.rules, deletion
 // only ever targets folders the app itself created (and rules would reject
