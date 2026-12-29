@@ -861,8 +861,14 @@ function mapCustomerFromD1(c){
 function mapProductFromD1(p){
   if(!p)return p;
   // Known gaps (no backing D1 column at all): disabled, isNew, bestSeller,
-  // code, colors, podEligible — same list index.html's own rebuild flags.
-  return Object.assign({},p,{id:p.id,vendorId:p.vendor_id,categoryId:p.category_id,name:p.name,description:p.description,sku:p.sku,price:(p.price||0)/100,salePrice:p.sale_price?p.sale_price/100:null,stock:p.stock,lowStockAt:p.low_stock_at,videoUrl:p.video_url,pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,rejectionReason:p.rejection_reason,images:(p.images||[]).map(function(im){return im.url||im;})});
+  // featured, sizes, dimensions, specs, podEligible, a per-product
+  // pre-order flag (preorder_note TEXT exists, a boolean doesn't).
+  return Object.assign({},p,{id:p.id,vendorId:p.vendor_id,categoryId:p.category_id,name:p.name,description:p.description,sku:p.sku,price:(p.price||0)/100,salePrice:p.sale_price?p.sale_price/100:null,stock:p.stock,lowStockAt:p.low_stock_at,videoUrl:p.video_url,
+    // openProdForm/saveProd/the video-delete flow all read p.videos (an
+    // array), matching index.html's own equivalent mapper — video_url
+    // itself is a single column, this is purely the display convention.
+    videos:p.video_url?[p.video_url]:[],
+    pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,rejectionReason:p.rejection_reason,images:(p.images||[]).map(function(im){return im.url||im;})});
 }
 function mapCategoryFromD1(c){
   if(!c)return c;
@@ -3800,7 +3806,7 @@ function renderProducts(c){
         </div>
         <div style="flex:1;">
           <div class="row-name">${p.name}${p.vendorId?' <span style="font-size:9px;font-weight:700;color:var(--wh);">('+(p.vendorName||'Vendor')+')</span>':''}</div>
-          <div class="row-meta">${p.category||'Uncategorised'} &middot; Stock: ${p.stock!=null?p.stock:'Unlimited'} &middot; ${p.vendorId?(p.approvalStatus==='approved'?'<span style="color:var(--su);">Approved</span>':p.approvalStatus==='rejected'?'<span style="color:var(--re);">Rejected</span>':'<span style="color:var(--or);">Pending Approval</span>'):(p.visible!==false?'Visible':'Hidden')}</div>
+          <div class="row-meta">${(allCats[p.categoryId]&&allCats[p.categoryId].name)||'Uncategorised'} &middot; Stock: ${p.stock!=null?p.stock:'Unlimited'} &middot; ${p.vendorId?(p.approvalStatus==='approved'?'<span style="color:var(--su);">Approved</span>':p.approvalStatus==='rejected'?'<span style="color:var(--re);">Rejected</span>':'<span style="color:var(--or);">Pending Approval</span>'):(p.visible!==false?'Visible':'Hidden')}</div>
           <div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap;">
             ${p.featured?'<span class="bdg bdg-gold">Featured</span>':''}
             ${p.isNew?'<span class="bdg bdg-gr">New</span>':''}
@@ -7211,7 +7217,7 @@ function openProdForm(id){
     {id:'electronics',name:'Electronics'},{id:'mens_clothing',name:"Men's Clothing"},{id:'fashion',name:'Fashion'}
   ];
   var ci=document.getElementById('content-inner');
-  var catOpts=cats.map(function(c){return '<option value="'+c.id+'"'+(p.category===c.id?' selected':'')+'>'+c.name+'</option>';}).join('');
+  var catOpts=cats.map(function(c){return '<option value="'+c.id+'"'+(p.categoryId===c.id?' selected':'')+'>'+c.name+'</option>';}).join('');
   _currentImages=(p.images||[]).slice();
   var existImgs=renderExistImgsHTML();
 
@@ -7239,7 +7245,7 @@ function openProdForm(id){
     +'<div class="fg"><label class="lbl">Sale Price (NGN), optional</label><input class="inp" type="number" id="pf-sale" value="'+(p.salePrice||'')+'" placeholder="Leave blank if no sale"/></div>'
     +'<div class="fg"><label class="lbl">Stock Quantity</label><input class="inp" type="number" id="pf-stock" value="'+(p.stock!=null?p.stock:'')+'" placeholder="Blank = unlimited"/></div>'
     +'</div>'
-    +'<div class="fg"><label class="lbl">Low Stock Alert (qty)</label><input class="inp" type="number" id="pf-lowstock" value="'+(p.lowStock||5)+'" style="max-width:120px;"/></div>'
+    +'<div class="fg"><label class="lbl">Low Stock Alert (qty)</label><input class="inp" type="number" id="pf-lowstock" value="'+(p.lowStockAt||5)+'" style="max-width:120px;"/></div>'
     +'<div class="fg"><label class="lbl">Wholesale Pricing, optional</label>'
     +'<div class="g2">'
     +'<input class="inp" type="number" id="pf-wholesale-price" value="'+((p.wholesalePrice!=null)?p.wholesalePrice:'')+'" placeholder="Wholesale price (₦)"/>'
@@ -7309,8 +7315,8 @@ function openProdForm(id){
 
     +'<div class="sec-hdr">Badges & Visibility</div>'
     +'<div class="g2">'
-    +'<div class="fg"><label class="lbl">Custom Badge Text</label><input class="inp" id="pf-badge" value="'+(p.badge||'')+'" placeholder="e.g. HOT, LIMITED"/></div>'
-    +'<div class="fg"><label class="lbl">Pre-Order Note</label><input class="inp" id="pf-preorder-note" value="'+(p.preOrderNote||'')+'" placeholder="Ships in 2-3 weeks"/></div>'
+    +'<div class="fg"><label class="lbl">Custom Badge Text</label><input class="inp" id="pf-badge" value="'+(p.customBadge||'')+'" placeholder="e.g. HOT, LIMITED"/></div>'
+    +'<div class="fg"><label class="lbl">Pre-Order Note</label><input class="inp" id="pf-preorder-note" value="'+(p.preorderNote||'')+'" placeholder="Ships in 2-3 weeks"/></div>'
     +'</div>'
     +'<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:4px;">'
     +'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;color:var(--wh);"><input type="checkbox" id="pf-featured" '+(p.featured?'checked':'')+' style="accent-color:var(--or);"> Featured</label>'
@@ -7565,13 +7571,22 @@ async function saveProd(id){
 
   var prod={
     id:pid,name:name,code:code,
-    category:(document.getElementById('pf-cat')||{}).value||'',
+    // categoryId/lowStockAt/customBadge/preorderNote/videoUrl are the exact
+    // names mapProductFromD1 produces when reading a product back from D1,
+    // and the names the server's PATCH/create routes read off the body
+    // (snakeToCamel of category_id/low_stock_at/custom_badge/preorder_note/
+    // video_url) — these used to be called category/lowStock/badge/
+    // preOrderNote here, which matched neither, so a product's category,
+    // low-stock threshold, badge text, pre-order note and video link all
+    // silently failed to save (and the category dropdown never showed the
+    // product's actual current category when re-opened to edit).
+    categoryId:(document.getElementById('pf-cat')||{}).value||null,
     description:((document.getElementById('pf-desc')||{}).value||'').trim(),
     price:priceRaw,
     salePrice:salePrice,
     wholesalePrice:wholesalePrice,wholesaleMinQty:wholesaleMinQty,
     stock:stock,
-    lowStock:parseInt((document.getElementById('pf-lowstock')||{}).value)||5,
+    lowStockAt:parseInt((document.getElementById('pf-lowstock')||{}).value)||5,
     variantLabel:((document.getElementById('pf-varlbl')||{}).value||'').trim()||null,
     variants:variants,
     colors:colors,
@@ -7579,13 +7594,14 @@ async function saveProd(id){
     dimensions:dimensions,
     images:allImgs,
     videos:finalVideo?[finalVideo]:[],
+    videoUrl:finalVideo||null,
     specs:Object.keys(specs).length?specs:null,
-    badge:isFree?'FREE':((document.getElementById('pf-badge')||{}).value||null),
+    customBadge:isFree?'FREE':((document.getElementById('pf-badge')||{}).value||null),
     featured:!!(document.getElementById('pf-featured')||{}).checked,
     isNew:!!(document.getElementById('pf-new')||{}).checked,
     flashSale:!!(document.getElementById('pf-flash')||{}).checked,
     preOrder:!!(document.getElementById('pf-preorder')||{}).checked,
-    preOrderNote:((document.getElementById('pf-preorder-note')||{}).value||'').trim()||null,
+    preorderNote:((document.getElementById('pf-preorder-note')||{}).value||'').trim()||null,
     podEligible:!!(document.getElementById('pf-pod')||{}).checked,
     freeProduct:isFree,
     freeShipping:!!(document.getElementById('pf-free-ship')||{}).checked,
