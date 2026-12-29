@@ -318,3 +318,13 @@ Management (Owner, Admin, HR) send cards that make staff smile and show them wha
 - **Management → Did You Know? & Fun cards**: Library (send now, edit, switch off, delete), New card (type, topic, emoji or sticker, colour, question, answer and, for company facts, a “Show me how” page, with a live preview), Write with AI, Suggested by AI, Schedule, and Sent & reactions.
 - **Schedule** (12 noon Nigeria time, cron `0 11 * * *`): Monday and Wednesday a company fact, Tuesday and Thursday a curiosity question, Friday a joke. The card sent least often goes next. Every Monday the AI writes 3 suggestions; none is sent until Management approve it. AI company cards only reword the true facts in `src/fun-content.js`.
 - Company facts must be true for every staff member: no amounts or per-person limits. Jokes avoid tribe, religion, politics, gender and looks.
+
+
+## Network signal
+
+A bar under the top bar (staff and Management apps) shows the connection:
+- **Red – offline.** Staff can still read what is on screen. Anything that sends (withdrawals, repayments, chat messages, forms) is blocked with “You’re offline…”, so nothing is sent twice or lost. The portal checks `/api/health` every 8 seconds until the internet is back.
+- **Orange – slow.** Shown when a request takes over 4 seconds or the phone reports a 2G-type connection; a request still waiting after 6 seconds shows “Still working… please wait”. Two quick answers clear it.
+- **Green – back online** for 3 seconds; the page then refreshes its information (not while the person is typing or has a pop-up open).
+
+Code: `public/js/netstatus.js`, hooked into `api()` in `public/js/api.js`.

@@ -1,5 +1,6 @@
 // Login (Firebase Authentication — email + password only) and calls to the portal API.
 import { CONFIG } from './config.js';
+import { isOffline, requestStarted } from './netstatus.js';
 import { h, modal, toast } from './ui.js';
 import { seenVersion } from './update.js';
 
@@ -194,12 +195,19 @@ export async function api(method, path, body, { retry = true, raw = false, gate 
   let payload;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
+  // No internet: do not send anything (so money actions and messages are never sent twice or lost).
+  if (method !== 'GET' && isOffline()) {
+    throw new ApiError('You’re offline. Wait for your network to come back, then try again.', 0, 'network');
+  }
   let res;
+  const done = requestStarted();
   try {
     res = await fetch(CONFIG.API_BASE + path, { method, headers, body: payload, credentials: 'omit' });
   } catch {
-    throw new ApiError('No internet connection. Please try again.', 0, 'network');
+    done(false);
+    throw new ApiError(navigator.onLine === false ? 'You’re offline. Please check your data or Wi-Fi.' : 'No internet connection. Please try again.', 0, 'network');
   }
+  done(true);
   seenVersion(res.headers.get('x-app-version'));
   if (raw) return res;
   const data = await res.json().catch(() => ({}));

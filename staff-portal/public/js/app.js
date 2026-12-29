@@ -11,6 +11,7 @@ import {
   syncPassword, setBeforeLogout,
 } from './api.js';
 import { watchForUpdates } from './update.js';
+import { initNetStatus } from './netstatus.js';
 import { appGate, registerServiceWorker, unsubscribePush, setSwHandler, crystals, setupNeeded, setupPopup, refreshPush } from './pwa.js';
 import { commsRoutes, inboxPopup, refreshInboxCount } from './pages-comms.js';
 import { chatRoutes, applyChatLook } from './pages-chat.js';
@@ -731,4 +732,9 @@ setGateHandler((code, message) => showGate(code, message));
 setBeforeLogout(unsubscribePush);
 registerServiceWorker();
 watchForUpdates();
+// Back online: refresh the page's information, unless the person is typing or has a pop-up open.
+initNetStatus(() => {
+  const busy = document.querySelector('.modal-back') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (!busy && document.querySelector('.topbar')) { try { rerender(); } catch { /* ignore */ } }
+});
 initAuth((user) => start(user)).catch((e) => { hideSplash(); mount(app, blockedPage('Could not start the login service: ' + e.message)); });

@@ -6,10 +6,9 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-25',
+  id: '2026-12-29',
   notes: [
-    'New: “Did you know?” cards with fun facts, jokes and curious questions. Tap to see the answer and react!',
-    'Look for the orange “?” bubble on your dashboard when new cards arrive.',
+    'New: a network signal. A red bar means you are offline, orange means your network is slow, and green means you are back online. Stay on the page and the portal reconnects by itself.',
   ],
 };
 
