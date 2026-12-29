@@ -869,6 +869,13 @@ function mapCategoryFromD1(c){
   // Known gaps: icon, visible (categories has only id/name/image_url/sort_order).
   return Object.assign({},c,{id:c.id,name:c.name,image:c.image_url,order:c.sort_order});
 }
+function mapInvestorUpdateFromD1(u){
+  if(!u)return u;
+  // investor_updates (schema.sql) has title/body/created_at, not the old
+  // Firebase shape's message/date/ts — same combine investor.html's own
+  // mapUpdateFromD1 already does, so admin and investor show the same text.
+  return Object.assign({},u,{message:(u.title?u.title+': ':'')+(u.body||''),date:u.created_at,ts:u.created_at?new Date(u.created_at).getTime():0});
+}
 function mapCouponFromD1(c){
   if(!c)return c;
   // Known gap: minOrder (no min-order column on coupons).
@@ -907,22 +914,31 @@ function mapChatMsgFromD1(m){
 // path-to-route mapping is safe, same approach as index.html's own
 // fbG/fbS/fbU/fbP/fbD rewrite.
 function adminResourceFromPath(p){
-  var m=p.match(/^rn_mall_(staff|riders|vendors|investors|customers|categories|coupons|bundles|seasonal_promos|announcements|activity_log|wallet_issues|reviews|newsletter|admins|products|notifications)(?:_(\w+))?(?:\/(.+))?$/);
+  // Every real nested-resource call site below fuses the prefix singular
+  // (rn_mall_rider_complaints, rn_mall_investor_updates, ...), never plural
+  // — "riders"/"investors" are only ever the bare top-level list paths. The
+  // base alternation used to only accept the plural forms, so the singular
+  // ones never matched this regex at all (the sub-dispatch below was dead
+  // code for every riders/investors case). Accepting both and normalizing
+  // to the plural form keeps the bare-list paths and the existing
+  // base==='riders'/'investors' checks below working unchanged.
+  var m=p.match(/^rn_mall_(staff|rider|riders|vendors|investor|investors|customers|categories|coupons|bundles|seasonal_promos|announcements|activity_log|wallet_issues|reviews|newsletter|admins|products|notifications)(?:_(\w+))?(?:\/(.+))?$/);
   if(!m)return null;
-  var base=m[1]==='newsletter'?'newsletter_subscribers':m[1];
+  var base=m[1]==='newsletter'?'newsletter_subscribers':m[1]==='rider'?'riders':m[1]==='investor'?'investors':m[1];
   var sub=m[2],rest=m[3];
   if(sub==='tasks'&&base==='staff')return {name:'staff_tasks',rest:rest};
   if(sub==='submissions'&&base==='staff')return {name:'staff_submissions',rest:rest};
   if(sub==='withdrawals'&&base==='staff')return {name:'staff_withdrawals',rest:rest};
+  if(sub==='salary_history'&&base==='staff')return {name:'staff_salary_history',rest:rest};
   if(sub==='complaints'&&base==='riders')return {name:'rider_complaints',rest:rest};
   if(sub==='payouts'&&base==='vendors')return {name:'vendor_payouts',rest:rest};
   if(sub==='updates'&&base==='investors')return {name:'investor_updates',rest:rest};
   if(sub==='payouts'&&base==='investors')return {name:'investor_payouts',rest:rest};
   if(sub==='withdrawals'&&base==='investors')return {name:'investor_withdrawals',rest:rest};
-  if(sub)return null; // some other sub-collection (chat, notifications, points_log, ...) — handled separately below, not by this generic dispatcher
+  if(sub)return null; // some other sub-collection (chat, notifications, points_log, payouts on riders, switch_log, ...) — no backing D1 table/route for these, handled separately below (or not at all) rather than by this generic dispatcher
   return {name:base,rest:rest};
 }
-const RESOURCE_MAPPERS={staff:mapStaffFromD1,riders:mapRiderFromD1,vendors:mapVendorFromD1,investors:mapInvestorFromD1,customers:mapCustomerFromD1,categories:mapCategoryFromD1,coupons:mapCouponFromD1,products:mapProductFromD1};
+const RESOURCE_MAPPERS={staff:mapStaffFromD1,riders:mapRiderFromD1,vendors:mapVendorFromD1,investors:mapInvestorFromD1,customers:mapCustomerFromD1,categories:mapCategoryFromD1,coupons:mapCouponFromD1,products:mapProductFromD1,investor_updates:mapInvestorUpdateFromD1};
 // These five resources were nested two levels deep under their parent in
 // Firebase (rn_mall_X/{parentId} = that parent's own list,
 // rn_mall_X/{parentId}/{itemId} = one item) — D1 has no such nesting, each
@@ -956,6 +972,11 @@ async function fbG(p,ms){
     if(p==='rn_mall_orders'){var orows=await dataGet('/admin/orders?limit=1000',ms);return arrToObj((orows||[]).map(mapOrderFromD1),'id');}
     var orderMatch=p.match(/^rn_mall_orders\/(.+)$/);
     if(orderMatch)return mapOrderFromD1(await dataGet('/admin/orders/'+encodeURIComponent(orderMatch[1]),ms));
+    // "Reports" are rider_complaints rows too (see rider.html's own
+    // rn_mall_rider_reports handling — there is no separate rider_reports
+    // table in D1) — read them the same way as rn_mall_rider_complaints.
+    var riderReportsMatch=p.match(/^rn_mall_rider_reports\/(.+)$/);
+    if(riderReportsMatch)p='rn_mall_rider_complaints/'+riderReportsMatch[1];
     var res=adminResourceFromPath(p);
     if(res&&NESTED_PARENT_RESOURCES[res.name]){
       var parentCol=NESTED_PARENT_RESOURCES[res.name];
@@ -2079,7 +2100,10 @@ async function adjustStaffSalary(id,name,current){
   if(isNaN(amt)||amt<0){toast('Enter a valid amount','err');return;}
   if(!(await adjustMoneyField('rn_mall_staff',id,'salary','set',amt)))return;
   await fbU('rn_mall_staff/'+id,{salaryStatus:'pending'});
-  await fbP('rn_mall_staff_salary_history/'+id,{amount:amt,status:'set',date:ds(),ts:Date.now()});
+  // staff_salary_history (schema.sql) only ever records a completed
+  // payout (written via /payout, same as markSalaryPaid/finalizeSalaryPaid
+  // below) — setting the monthly RATE isn't a payout, so there's no row
+  // to add here; the salary field itself is already updated above.
   await fbP('rn_mall_staff_notifications/'+id,{type:'salary_set',amount:amt,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_staff',id,'Salary Updated','Your monthly salary was set to '+fmt(amt)+'.',{},'staff.html');
   logActivity('Set salary',name+' → '+fmt(amt)+'/mo');
@@ -2133,7 +2157,10 @@ async function awardStaffPoints(id,name){
   if(isNaN(pts)||pts===0){toast('Enter a valid number','err');return;}
   const reason=prompt('Reason for this bonus (shown to staff):','Great work this month!')||'';
   if(!(await adjustMoneyField('rn_mall_staff',id,'points','add',pts)))return;
-  await fbP('rn_mall_staff_points_log/'+id,{amount:pts,reason,date:ds(),ts:Date.now()});
+  // The points balance itself is updated above (adjustMoneyField →
+  // /adjust) — no staff_points_log table exists in schema.sql to record
+  // the individual award, so there's nothing to write here for that;
+  // the notification right below is staff's own record of why it happened.
   await fbP('rn_mall_staff_notifications/'+id,{type:'points_awarded',amount:pts,reason,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_staff',id,'StaffPoints Awarded','+'+pts+' pts: '+reason,{},'staff.html');
   logActivity('Awarded StaffPoints',name+' +'+pts+' pts, '+reason);
@@ -2274,14 +2301,13 @@ async function openSalaryRecords(id,name){
   html+=hist.length?hist.map(function(h){
     return '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--bdr);flex-wrap:wrap;gap:8px;">'
       +'<div><div style="font-weight:800;">'+(h.month||h.date)+'</div>'+(h.description||h.note?'<div style="font-size:12px;color:var(--wh);font-weight:700;">'+(h.description||h.note)+'</div>':'')+'</div>'
-      +'<div style="display:flex;align-items:center;gap:10px;">'
-      +'<div style="text-align:right;"><div style="font-weight:800;color:'+(h.status==='paid'?'#fff':'var(--or)')+';">'+fmt(h.amount)+'</div><span style="font-size:9px;font-weight:800;padding:2px 8px;border-radius:99px;background:'+(h.status==='paid'?'rgba(255,255,255,0.15)':'rgba(255,106,0,0.15)')+';color:'+(h.status==='paid'?'#fff':'var(--or)')+';">'+(h.status||'pending').toUpperCase()+'</span></div>'
-      +'<button class="btn" style="font-size:10px;padding:5px 10px;" onclick="editSalaryRecord(\''+id+'\',\''+h._key+'\',\''+escAttr(name)+'\')">Edit</button>'
-      +'</div></div>';
+      +'<div style="font-weight:800;">'+fmt(h.amount)+'</div>'
+      +'</div>';
   }).join(''):'<div style="color:var(--wh);font-weight:700;font-size:12px;">No salary records yet.</div>';
   html+='</div>';
   html+='<div class="card">';
   html+='<div class="card-title">Add Salary Record</div>';
+  html+='<div style="font-size:12px;color:var(--wh);font-weight:700;margin-bottom:10px;">This records an actual payment to '+name+' right away (same as Pay Salary on the Staff screen) — it isn\'t a placeholder you can edit later.</div>';
   html+='<div class="g2" style="margin-top:10px;"><div class="fg"><label class="lbl">Month</label><input class="inp" id="sr-month" placeholder="e.g. July 2026"/></div><div class="fg"><label class="lbl">Amount (₦)</label><input class="inp" type="number" id="sr-amount" placeholder="0"/></div></div>';
   html+='<div class="fg"><label class="lbl">Note</label><input class="inp" id="sr-note" placeholder="e.g. First month - onboarding rate"/></div>';
   html+='<button class="btn btn-or btn-lg" onclick="addSalaryRecord(\''+id+'\',\''+escAttr(name)+'\')">Add Record</button>';
@@ -2294,24 +2320,15 @@ async function addSalaryRecord(id,name){
   const amount=parseFloat(document.getElementById('sr-amount').value)||0;
   const note=(document.getElementById('sr-note').value||'').trim();
   if(!month||amount<=0){toast('Enter a month and a valid amount','err');return;}
-  await fbP('rn_mall_staff_salary_history/'+id,{month:month,amount:amount,description:note,status:'pending',date:ds(),ts:Date.now()});
+  // staff_salary_history has no status column (every row IS a completed
+  // payout, paid_at defaults to now) and writable:[] server-side — it's
+  // only ever written via the wallet worker's /payout route, same path
+  // markSalaryPaid/finalizeSalaryPaid already use, not a free-form PATCH.
+  const payoutRes=await callWalletWorker('payout',{accountType:'staff',accountId:id,amount:Math.round(amount*100),period:month+(note?' — '+note:'')});
+  if(payoutRes&&payoutRes.error){toast(payoutRes.error,'err');return;}
   logActivity('Added salary record',name+', '+month+', '+fmt(amount));
   toast('Salary record added!');
   openSalaryRecords(id,name);
-}
-async function editSalaryRecord(staffId,recordKey,name){
-  const rec=await fbG('rn_mall_staff_salary_history/'+staffId+'/'+recordKey);if(!rec)return;
-  const newAmount=prompt('Amount for '+(rec.month||rec.date)+':',rec.amount);
-  if(newAmount===null)return;
-  const markPaid=confirm('Mark this record as PAID? (Cancel keeps it as Pending)');
-  await fbU('rn_mall_staff_salary_history/'+staffId+'/'+recordKey,{amount:parseFloat(newAmount)||rec.amount,status:markPaid?'paid':'pending'});
-  if(markPaid){
-    await fbP('rn_mall_staff_notifications/'+staffId,{type:'salary_paid',amount:parseFloat(newAmount)||rec.amount,description:rec.month||rec.description,date:ds(),read:false,ts:Date.now()});
-    notifyUserPush('rn_mall_staff',staffId,'Salary Paid',fmt(parseFloat(newAmount)||rec.amount)+' has been paid to you.',{},'staff.html');
-  }
-  logActivity('Edited salary record',name+', '+(rec.month||rec.date));
-  toast('Record updated!');
-  openSalaryRecords(staffId,name);
 }
 async function verifyStaffBank(id,name){
   if(!confirm('Confirm '+name+'\'s bank details are correct and verified?'))return;
@@ -2826,7 +2843,7 @@ async function renderInvestorUpdatesAdmin(c){
 async function postInvestorUpdate(){
   const msg=(document.getElementById('inv-upd-msg').value||'').trim();
   if(!msg){toast('Enter a message','err');return;}
-  await fbP('rn_mall_investor_updates',{message:msg,date:ds(),ts:Date.now()});
+  await fbP('rn_mall_investor_updates',{body:msg});
   const all=await fbG('rn_mall_investors')||{};
   Object.keys(all).forEach(function(id){
     if(all[id].status==='active'){
@@ -2899,9 +2916,9 @@ async function renderRiderReportsComplaints(c){
   let allComplaints=[],allReports=[];
   for(const rid in ridersAll){
     const comps=await fbG('rn_mall_rider_complaints/'+rid)||{};
-    Object.entries(comps).forEach(function(e){allComplaints.push(Object.assign({_key:e[0],riderId:rid},e[1]));});
+    Object.entries(comps).forEach(function(e){allComplaints.push(Object.assign({_key:e[0],riderId:rid,riderName:(ridersAll[rid]||{}).name},e[1]));});
     const reps=await fbG('rn_mall_rider_reports/'+rid)||{};
-    Object.entries(reps).forEach(function(e){allReports.push(Object.assign({_key:e[0],riderId:rid},e[1]));});
+    Object.entries(reps).forEach(function(e){allReports.push(Object.assign({_key:e[0],riderId:rid,riderName:(ridersAll[rid]||{}).name},e[1]));});
   }
   allComplaints.sort(function(a,b){return (b.ts||0)-(a.ts||0);});
   allReports.sort(function(a,b){return (b.ts||0)-(a.ts||0);});
@@ -3073,7 +3090,9 @@ async function awardRiderPoints(id,name){
   const reason=prompt('Reason for this bonus (shown to the rider):');
   if(reason===null||!reason.trim()){toast('A reason is required','err');return;}
   if(!(await adjustMoneyField('rn_mall_riders',id,'points','add',amount)))return;
-  await fbP('rn_mall_rider_points_log/'+id,{amount:amount,reason:reason.trim(),date:ds(),ts:Date.now()});
+  // Points balance updated above (adjustMoneyField → /adjust) — no
+  // rider_points_log table exists in schema.sql to record the individual
+  // award; the notification right below is the rider's own record of it.
   await fbP('rn_mall_rider_notifications/'+id,{type:'points_awarded',amount:amount,reason:reason.trim(),date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_riders',id,'Points Awarded','+'+amount+' pts: '+reason.trim(),{},'rider.html');
   toast(amount+' points awarded to '+name+'!');
@@ -3103,7 +3122,10 @@ async function finalizeRiderPayout(id,name){
   const message=(document.getElementById('rp-msg').value||'').trim();
   if(amount<=0){toast('Enter a valid amount','err');return;}
   if(!(await adjustMoneyField('rn_mall_riders',id,'totalPaid','add',amount)))return;
-  await fbP('rn_mall_rider_payouts/'+id,{amount,description,expectedDate,message,date:ds(),ts:Date.now()});
+  // adjustMoneyField already records the payout for real via /payout
+  // (riders.total_paid) — no rider_payouts table exists in schema.sql to
+  // additionally log description/expectedDate per payout; the
+  // notification right below carries that detail to the rider instead.
   await fbP('rn_mall_rider_notifications/'+id,{type:'payout',amount,description,message,expectedDate,date:ds(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_riders',id,'Payout Recorded',fmt(amount)+' has been recorded as paid to you.'+(message?' '+message:''),{},'rider.html');
   if(message)await fbU('rn_mall_settings',{payoutMessageTemplate:message});
@@ -3857,10 +3879,10 @@ async function delProd(id,name){
   fbDeleteWithRetry('rn_mall_reviews/'+id); // best-effort cleanup of this product's reviews, don't block on it
   deleteStorageFiles(prodSnapshot.images); // best-effort cleanup of this product's Storage-hosted photos
   if(prodSnapshot.videos&&prodSnapshot.videos.length)deleteStorageFiles(prodSnapshot.videos);
-  // Log the deletion in the background too, the product record itself is now
-  // permanently gone, so this log is the only way to track "products deleted"
-  // over time in Analytics, but the admin doesn't need to wait on it.
-  fbP('rn_mall_deleted_products_log',{productId:id,name:prodSnapshot.name||name,category:prodSnapshot.category||'',price:prodSnapshot.price||0,date:ds(),ts:Date.now()});
+  // The delete itself now also cleans up product_images and writes
+  // deleted_products_log server-side (see the DELETE branch for the
+  // products resource in richnation-data-worker.js) — nothing left to do
+  // here.
   bumpCatalogUpdate();
 }
 

@@ -1051,7 +1051,7 @@ export default {
         vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
         vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
         investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'tier', 'plan_type', 'equity_percent', 'status'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
-        investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'] },
+        investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
         investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
         customers: { table: 'customers', order: 'created_at DESC', writable: ['name', 'phone', 'account_status'] },
@@ -1060,7 +1060,7 @@ export default {
         // `creatable` so the POST handler uses the admin's own value
         // instead of minting a UUID for it (see the pk==='id' branch below).
         categories: { table: 'categories', order: 'sort_order', writable: ['name', 'image_url', 'sort_order'], creatable: ['id', 'name', 'image_url', 'sort_order'] },
-        products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id'] },
+        products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id'], deletable: true },
         coupons: { table: 'coupons', pk: 'code', order: 'code', writable: ['discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], creatable: ['code', 'discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], deletable: true },
         // bundles/seasonal_promos/activity_log below all use `id INTEGER
         // PRIMARY KEY AUTOINCREMENT` (schema.sql), unlike every other
@@ -1182,6 +1182,22 @@ export default {
         }
         if (request.method === 'DELETE' && id !== undefined) {
           if (!cfg.deletable) return json({ error: 'not_deletable' }, 400, headers);
+          if (name === 'products') {
+            // Same cleanup + audit trail the vendor/staff delete-product
+            // routes already do (product_images has no ON DELETE CASCADE,
+            // and deleted_products_log is the only record of a removal once
+            // the row itself is gone) — admin's own delete went through
+            // this generic route with neither, so a product admin removed
+            // left its images orphaned and never showed up in that log.
+            const row = await env.DB.prepare('SELECT name FROM products WHERE id = ?').bind(id).first();
+            await env.DB.batch([
+              env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(id),
+              env.DB.prepare(`DELETE FROM ${cfg.table} WHERE ${pk} = ?`).bind(id),
+              env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)')
+                .bind(id, row && row.name, admin.uid, 'Deleted by admin'),
+            ]);
+            return json({ ok: true }, 200, headers);
+          }
           await env.DB.prepare(`DELETE FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).run();
           return json({ ok: true }, 200, headers);
         }
