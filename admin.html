@@ -986,6 +986,13 @@ async function fbG(p,ms){
       var row=await dataGet('/admin/resource/'+res.name+'/'+encodeURIComponent(res.rest),ms);
       return mapper?mapper(row):row;
     }
+    if(p==='rn_mall_chat')return await dataGet('/admin/chat/threads',ms);
+    // A general/guest support thread's own real thread_id (e.g.
+    // 'support:CUSTOMERID' or 'support:guest:GUESTID') — unlike an
+    // order's, it must NOT get 'order:' prepended, so it's a separate
+    // path prefix from the order-chat one right below.
+    var rawChatMatch=p.match(/^rn_mall_rawchat\/(.+)$/);
+    if(rawChatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent(decodeURIComponent(rawChatMatch[1])),ms)||[]).map(mapChatMsgFromD1),'id');
     var chatMatch=p.match(/^rn_mall_chat\/(.+)$/);
     if(chatMatch)return arrToObj((await dataGet('/admin/chat/thread/'+encodeURIComponent('order:'+chatMatch[1]),ms)||[]).map(mapChatMsgFromD1),'id');
     var vendorChatMatch=p.match(/^rn_mall_vendor_admin_chat_(.+)$/);
@@ -1039,6 +1046,8 @@ async function fbP(p,d){
       var n=await dataSend('/admin/notifications','POST',{recipientType:recipientType,recipientId:notifMatch[2],title:d.type||'',body:d.message||d.preview||'',data:d});
       return n&&!n.error?n:null;
     }
+    var rawChatMatch2=p.match(/^rn_mall_rawchat\/(.+)$/);
+    if(rawChatMatch2){var rcm=await dataSend('/admin/chat/thread/'+encodeURIComponent(decodeURIComponent(rawChatMatch2[1])),'POST',{body:d.text});return rcm&&!rcm.error?rcm:null;}
     var chatMatch2=p.match(/^rn_mall_chat\/(.+)$/);
     if(chatMatch2){var cm=await dataSend('/admin/chat/thread/'+encodeURIComponent('order:'+chatMatch2[1]),'POST',{body:d.text});return cm&&!cm.error?cm:null;}
     var vendorChatMatch2=p.match(/^rn_mall_vendor_admin_chat_(.+)$/);
@@ -4358,6 +4367,10 @@ async function notifyCustomerOfChatReply(chatKey,text,orderId){
     if(orderId){
       var order=allOrders[orderId]||await fbG('rn_mall_orders/'+orderId);
       custId=order&&order.customer&&order.customer.id;
+    }else if(typeof chatKey==='string'&&chatKey.indexOf('support:guest:')===0){
+      return; // a guest visitor has no customer account to notify or push to
+    }else if(typeof chatKey==='string'&&chatKey.indexOf('support:')===0){
+      custId=chatKey.slice('support:'.length);
     }else{
       var cust=await fbG('rn_mall_customers/'+chatKey);
       if(cust)custId=chatKey;
@@ -4781,27 +4794,37 @@ function composeNewsletterEmail(){
 }
 
 // ── CHAT HOME ──
+// Rebuilt onto the real D1 thread_id scheme — the old version called
+// fbG('rn_mall_chat') expecting a nested {threadKey:{msgKey:msg}} object
+// the way Firebase RTDB used to hand back, but nothing in fbG ever mapped
+// that bare path to anything (console.warn + null), so this screen always
+// showed "No messages yet" no matter how many real customer messages
+// existed — the single biggest reason admin never saw a customer's
+// message. Now backed by GET /admin/chat/threads (added this pass to
+// return each thread's last message + count in one call).
 async function renderChat(c){
   c.innerHTML='<div class="page-hdr slide-up"><div><div class="page-hdr-title">Customer Messages</div><div class="page-hdr-sub">Loading conversations...</div></div></div>';
-  const allChats=await fbG('rn_mall_chat')||{};
-  const orderTrackingSet=new Set(Object.keys(allOrders));
+  const rawThreads=await fbG('rn_mall_chat')||[];
   const custById={};Object.values(allCusts||{}).forEach(cu=>{custById[cu.id]=cu;});
-  const threads=Object.keys(allChats).map(key=>{
-    const msgs=Object.values(allChats[key]||{}).sort((a,b)=>(a.ts||0)-(b.ts||0));
-    const lastMsg=msgs[msgs.length-1];
-    const unread=msgs.filter(m=>!m.isAdmin).length>0&&lastMsg&&!lastMsg.isAdmin;
-    let name='Guest',meta=key,type='general';
-    if(orderTrackingSet.has(key)){
-      const o=allOrders[key];name=o.customer?.name||'Guest Customer';meta='Order: '+key;type='order';
-    }else if(custById[key]){
-      name=custById[key].fname+' '+custById[key].lname;meta=custById[key].email||'General inquiry';type='customer';
-    }else if(key==='general'){
-      name='Anonymous Visitor(s)';meta='Not signed in, shared thread';type='anon';
-    }else{
-      name='Customer inquiry';meta=key;
+  // Only customer-originated threads here — vendor-admin/rider-admin/
+  // investor-founder/staff-* threads already have their own dedicated
+  // screens elsewhere in this app.
+  const threads=rawThreads.filter(t=>t.thread_id.indexOf('order:')===0||t.thread_id.indexOf('support:')===0).map(t=>{
+    let key=t.thread_id,name='Guest',meta=t.thread_id,type='general';
+    if(t.thread_id.indexOf('order:')===0){
+      const tracking=t.thread_id.slice('order:'.length);
+      const o=allOrders[tracking];name=o&&o.customer&&o.customer.name||'Guest Customer';meta='Order: '+tracking;type='order';
+      key=tracking; // openOrder() below needs the bare tracking id, not the full thread_id
+    }else if(t.thread_id.indexOf('support:guest:')===0){
+      name='Guest Visitor';meta='Not signed in, general inquiry';type='guest';
+    }else if(t.thread_id.indexOf('support:')===0){
+      const custId=t.thread_id.slice('support:'.length);
+      const cust=custById[custId];
+      name=cust?(cust.fname+' '+cust.lname):'Customer inquiry';meta=cust&&cust.email||'General inquiry';type='customer';
     }
-    return {key,name,meta,type,lastMsg,msgCount:msgs.length,lastTs:lastMsg?.ts||0,unread};
-  }).sort((a,b)=>b.lastTs-a.lastTs);
+    const unread=!!t.last_sender_type&&t.last_sender_type!=='admin';
+    return {key,threadId:t.thread_id,name,meta,type,lastBody:t.last_body,msgCount:t.message_count,lastAt:t.last_at,unread};
+  }).sort((a,b)=>new Date(b.lastAt)-new Date(a.lastAt));
   c.innerHTML=`
   <div class="page-hdr slide-up">
     <div><div class="page-hdr-title">Customer Messages</div>
@@ -4809,38 +4832,36 @@ async function renderChat(c){
   </div>
   ${threads.length===0?`<div class="card fade-in"><div class="empty"><div class="empty-icon">${iconBadge('chat',40)}</div><div class="empty-title">No messages yet</div><div class="empty-sub">Chat threads appear here when customers place orders or send any message via the chat widget.</div></div></div>`:
   `<div class="stagger">
-    ${threads.map(t=>`<div class="data-row clickable" onclick="${t.type==='order'?`openOrder('${t.key}')`:`openGeneralChat('${t.key}','${escAttr(t.name)}')`}" style="${t.unread?'border-color:rgba(255,106,0,0.5);background:rgba(255,106,0,0.04);':''}">
+    ${threads.map(t=>`<div class="data-row clickable" onclick="${t.type==='order'?`openOrder('${t.key}')`:`openGeneralChat('${escAttr(t.threadId)}','${escAttr(t.name)}')`}" style="${t.unread?'border-color:rgba(255,106,0,0.5);background:rgba(255,106,0,0.04);':''}">
       <div class="row-av">${ini(t.name)}</div>
-      <div style="flex:1;"><div class="row-name">${t.name}${t.type!=='order'?' <span style="font-size:9px;background:rgba(91,155,245,0.15);color:var(--bl);padding:2px 6px;border-radius:4px;font-weight:700;">'+(t.type==='anon'?'GENERAL':'INQUIRY')+'</span>':''}${t.unread?' <span style="font-size:9px;background:var(--or);color:#000;padding:2px 8px;border-radius:99px;font-weight:800;">UNREAD</span>':''}</div>
-      <div class="row-meta">${t.meta} &middot; ${t.msgCount} message${t.msgCount!==1?'s':''}${t.lastMsg?' &middot; "'+t.lastMsg.text.slice(0,40)+'"':''}</div></div>
+      <div style="flex:1;"><div class="row-name">${t.name}${t.type!=='order'?' <span style="font-size:9px;background:rgba(91,155,245,0.15);color:var(--bl);padding:2px 6px;border-radius:4px;font-weight:700;">'+(t.type==='guest'?'GUEST':'INQUIRY')+'</span>':''}${t.unread?' <span style="font-size:9px;background:var(--or);color:#000;padding:2px 8px;border-radius:99px;font-weight:800;">UNREAD</span>':''}</div>
+      <div class="row-meta">${t.meta} &middot; ${t.msgCount} message${t.msgCount!==1?'s':''}${t.lastBody?' &middot; "'+escHtml(String(t.lastBody).slice(0,40))+'"':''}</div></div>
       <span style="font-size:18px;color:var(--mu);">&#9654;</span>
     </div>`).join('')}
   </div>`}`;
 }
-async function openGeneralChat(chatKey,custName){
+async function openGeneralChat(threadId,custName){
   document.getElementById('content-inner').innerHTML='<div class="page-hdr slide-up"><div><div class="page-hdr-title">'+custName+'</div><div class="page-hdr-sub">General inquiry, not linked to a specific order</div></div><div class="page-hdr-actions"><button class="wallpaper-btn" onclick="toggleWallpaperPanel(\'wp-panel\',\'wp-grid\',\'rnm_chat_wallpaper_admin\')">'+iconBadge('palette',13)+' Wallpaper</button><button class="btn btn-dk" onclick="nav(\'chat\',false)">&#8592; Back to Messages</button></div></div>'
     +'<div class="wallpaper-panel" id="wp-panel"><div class="cwp-title">Chat Wallpaper</div><div class="cwp-grid" id="wp-grid"></div><div class="cwp-custom-row"><input type="color" onchange="applyAppWallpaper(this.value,\'rnm_chat_wallpaper_admin\')"/><span>Or pick any color</span></div></div>'
     +'<div class="card wallpaper-target" id="gc-msgs" style="max-height:400px;overflow-y:auto;margin-bottom:14px;"></div>'
-    +'<div style="display:flex;gap:8px;"><input class="inp" id="gc-input" placeholder="Type your reply..." onkeydown="if(event.key===\'Enter\')sendGeneralReply(\''+chatKey+'\')" style="flex:1;"/><button class="btn btn-or" onclick="sendGeneralReply(\''+chatKey+'\')">Send</button></div>';
+    +'<div style="display:flex;gap:8px;"><input class="inp" id="gc-input" placeholder="Type your reply..." onkeydown="if(event.key===\'Enter\')sendGeneralReply(\''+threadId+'\')" style="flex:1;"/><button class="btn btn-or" onclick="sendGeneralReply(\''+threadId+'\')">Send</button></div>';
   loadAppWallpaper('rnm_chat_wallpaper_admin');
-  await loadGeneralChatMsgs(chatKey);
+  await loadGeneralChatMsgs(threadId);
 }
-async function loadGeneralChatMsgs(chatKey){
-  const msgs=await fbG('rn_mall_chat/'+chatKey)||{};
-  const list=Object.entries(msgs).map(e=>Object.assign({_key:e[0]},e[1])).sort((a,b)=>(a.ts||0)-(b.ts||0));
+async function loadGeneralChatMsgs(threadId){
+  const msgs=await fbG('rn_mall_rawchat/'+encodeURIComponent(threadId))||{};
+  const list=Object.values(msgs).sort((a,b)=>(a.ts||0)-(b.ts||0));
   const wrap=document.getElementById('gc-msgs');if(!wrap)return;
-  wrap.innerHTML=list.length?list.map(m=>`<div style="display:flex;${m.isAdmin?'flex-direction:row-reverse;':''}gap:10px;margin-bottom:10px;"><div style="width:28px;height:28px;border-radius:99px;background:${m.isAdmin?'var(--or)':'rgba(91,155,245,0.15)'};color:${m.isAdmin?'#fff':'var(--bl)'};font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${m.isAdmin?(m.isBot?'AI':'RN'):ini(m.senderName||'?')}</div><div style="background:${m.isAdmin?'rgba(255,106,0,0.1)':'var(--card2)'};padding:8px 12px;border-radius:9px;font-size:13px;max-width:70%;color:var(--wh);">${escHtml(m.text)}${m.isAdmin&&!m.isBot?'<div style="font-size:9px;font-weight:700;color:'+(m.readByCustomer?'#5b9bf5':'var(--wh)')+';text-align:right;margin-top:3px;">'+(m.readByCustomer?'✔✔ Read':'✔ Sent')+'</div>':''}</div></div>`).join(''):'<div style="color:var(--wh);font-weight:700;font-size:13px;">No messages yet.</div>';
+  wrap.innerHTML=list.length?list.map(m=>`<div style="display:flex;${m.isAdmin?'flex-direction:row-reverse;':''}gap:10px;margin-bottom:10px;"><div style="width:28px;height:28px;border-radius:99px;background:${m.isAdmin?'var(--or)':'rgba(91,155,245,0.15)'};color:${m.isAdmin?'#fff':'var(--bl)'};font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${m.isAdmin?(m.is_bot?'AI':'RN'):ini('?')}</div><div style="background:${m.isAdmin?'rgba(255,106,0,0.1)':'var(--card2)'};padding:8px 12px;border-radius:9px;font-size:13px;max-width:70%;color:var(--wh);">${escHtml(m.text)}</div></div>`).join(''):'<div style="color:var(--wh);font-weight:700;font-size:13px;">No messages yet.</div>';
   wrap.scrollTop=wrap.scrollHeight;
-  // Mark every customer message as read by admin now that this thread is open.
-  list.forEach(function(m){if(!m.isAdmin&&!m.readByAdmin)fbU('rn_mall_chat/'+chatKey+'/'+m._key,{readByAdmin:true});});
 }
-async function sendGeneralReply(chatKey){
+async function sendGeneralReply(threadId){
   const inp=document.getElementById('gc-input');if(!inp)return;
   const text=inp.value.trim();if(!text)return;
-  await fbP('rn_mall_chat/'+chatKey,{text,senderId:'admin',senderName:'RichNation Mall',isAdmin:true,ts:Date.now(),date:ds(),time:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})});
-  notifyCustomerOfChatReply(chatKey,text,null);
+  await fbP('rn_mall_rawchat/'+encodeURIComponent(threadId),{text});
+  notifyCustomerOfChatReply(threadId,text,null);
   inp.value='';
-  await loadGeneralChatMsgs(chatKey);
+  await loadGeneralChatMsgs(threadId);
 }
 
 // ── NOTIFICATIONS ──
@@ -4855,7 +4876,7 @@ async function renderNotifs(c){
   ${list.length===0?`<div class="card fade-in"><div class="empty"><div class="empty-icon">${iconBadge('bell',40)}</div><div class="empty-title">No notifications</div><div class="empty-sub">New orders, messages and alerts will appear here.</div></div></div>`:
   `<div class="card fade-in"><div class="stagger">
     ${list.slice(0,40).map(([k,n2])=>{
-      const ico=iconBadge(n2.type==='new_order'?'cart':n2.type==='chat'?'chat':n2.type==='delivery_confirmed'?'check':n2.type==='password_reset_request'?'key':n2.type==='account_locked'?'lock':n2.type==='wallet_topup_request'?'card':n2.type==='wholesale_application'?'package':n2.type==='new_vendor_signup'?'building':n2.type==='wallet_issue'?'ticket':n2.type==='wallet_refund_ready'?'bank':n2.type==='new_investor_application'?'cash':n2.type==='investor_chat'?'chat':n2.type==='new_rider_application'?'bike':n2.type==='delivery_incident'?'warning':n2.type==='rider_message'?'bike':n2.type==='vendor_message'?'building':'package',20);
+      const ico=iconBadge(n2.type==='new_order'?'cart':n2.type==='chat'?'chat':n2.type==='delivery_confirmed'?'check':n2.type==='password_reset_request'?'key':n2.type==='account_locked'?'lock':n2.type==='wallet_topup_request'?'card':n2.type==='wholesale_application'?'package':n2.type==='new_vendor_signup'?'building':n2.type==='wallet_issue'?'ticket':n2.type==='wallet_refund_ready'?'bank':n2.type==='new_investor_application'?'cash':n2.type==='investor_chat'?'chat':n2.type==='new_rider_application'?'bike':n2.type==='delivery_incident'?'warning':n2.type==='rider_message'?'bike':n2.type==='vendor_message'?'building':n2.type==='customer_chat'?'chat':'package',20);
       const msg=n2.type==='new_order'?`New order from ${escHtml(n2.customer)}, ${fmt(n2.total)} &middot; ${n2.items||0} item(s)`:
         n2.type==='delivery_incident'?`${iconBadge('warning',14)} ${escHtml(n2.riderName)} reported "${escHtml(n2.incidentLabel)}" on order ${escHtml(n2.orderId)}${n2.note?': "'+escHtml(n2.note)+'"':''}`:
         n2.type==='chat'?`Message from ${escHtml(n2.from)}: "${escHtml(n2.preview)}"`:
@@ -4871,7 +4892,8 @@ async function renderNotifs(c){
         n2.type==='investor_chat'?`Investor message from ${escHtml(n2.name)}: "${escHtml(n2.preview)}"`:
         n2.type==='new_rider_application'?`${iconBadge('bike',14)} ${escHtml(n2.name)} applied as a dispatch rider (${escHtml(n2.vehicleType)}), review in Dispatch Riders`:
         n2.type==='rider_message'?`${iconBadge('bike',14)} Message from rider ${escHtml(n2.riderName)}: "${escHtml(n2.preview)}", reply in Dispatch Riders → Messages`:
-        n2.type==='vendor_message'?`${iconBadge('building',14)} Message from vendor ${escHtml(n2.vendorName)}: "${escHtml(n2.preview)}", reply in Vendors → Messages`:n2.type;
+        n2.type==='vendor_message'?`${iconBadge('building',14)} Message from vendor ${escHtml(n2.vendorName)}: "${escHtml(n2.preview)}", reply in Vendors → Messages`:
+        n2.type==='customer_chat'?`${iconBadge('chat',14)} ${escHtml(n2.text)}, reply in Customer Messages`:n2.text||n2.type;
       fbU('rn_mall_notifications/'+k,{read:true});
       if(n2.type==='password_reset_request'){
         const resetPageUrl=settings.resetPageUrl||settings.siteUrl||'';
@@ -4891,7 +4913,7 @@ async function renderNotifs(c){
         </div>`;
       }
       return `<div style="display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--bdr);cursor:pointer;align-items:flex-start;"
-        onclick="${n2.type==='new_order'?`openOrder('${n2.orderId}')`:n2.type==='chat'?`openOrder('${n2.chatId}')`:n2.type==='delivery_confirmed'?`openOrder('${n2.orderId||n2.tracking}')`:n2.type==='delivery_incident'?`openOrder('${n2.orderId}')`:n2.type==='rider_message'?`riderNav('messages')`:n2.type==='vendor_message'?`vendorNav('messages')`:''}" >
+        onclick="${n2.type==='new_order'?`openOrder('${n2.orderId}')`:n2.type==='chat'?`openOrder('${n2.chatId}')`:n2.type==='delivery_confirmed'?`openOrder('${n2.orderId||n2.tracking}')`:n2.type==='delivery_incident'?`openOrder('${n2.orderId}')`:n2.type==='rider_message'?`riderNav('messages')`:n2.type==='vendor_message'?`vendorNav('messages')`:n2.type==='customer_chat'?`nav('chat')`:''}" >
         <div style="font-size:20px;flex-shrink:0;">${ico}</div>
         <div style="flex:1;"><div style="font-size:12px;font-weight:700;color:var(--wh);">${msg}</div>
         <div style="font-size:10px;color:var(--wh);font-weight:700;margin-top:2px;">${n2.date||''}</div></div>
@@ -4910,9 +4932,10 @@ async function pollNotifsOnce(){
   if(_pollNotifsOnceInFlight)return;
   _pollNotifsOnceInFlight=true;
   try{
-  const [n,orders,vendors,wIssues,staffAll,investorsAll,ridersAll,activityLog]=await Promise.all([
+  const [n,orders,vendors,wIssues,staffAll,investorsAll,ridersAll,activityLog,chatThreads]=await Promise.all([
     fbG('rn_mall_admin_notifications',6000),fbG('rn_mall_orders',6000),fbG('rn_mall_vendors',6000),
-    fbG('rn_mall_wallet_issues',6000),fbG('rn_mall_staff',6000),fbG('rn_mall_investors',6000),fbG('rn_mall_riders',6000),fbG('rn_mall_activity_log',6000)
+    fbG('rn_mall_wallet_issues',6000),fbG('rn_mall_staff',6000),fbG('rn_mall_investors',6000),fbG('rn_mall_riders',6000),fbG('rn_mall_activity_log',6000),
+    fbG('rn_mall_chat',6000)
   ]);
   allOrders=orders||{};
   const unread=Object.values(n||{}).filter(x=>!x.read).length;
@@ -4951,6 +4974,14 @@ async function pollNotifsOnce(){
   if(rdb){
     const pendRiders=Object.values(ridersAll||{}).filter(r=>r.status==='pending_review').length;
     rdb.textContent=pendRiders;rdb.style.display=pendRiders>0?'flex':'none';
+  }
+  const cb=document.getElementById('chat-badge');
+  if(cb){
+    // A thread is unread here the same way renderChat() decides it: its
+    // last message wasn't from admin. Only order:/support: threads count
+    // toward this badge — vendor/rider/investor chats have their own badges.
+    const pendChats=(chatThreads||[]).filter(t=>(t.thread_id.indexOf('order:')===0||t.thread_id.indexOf('support:')===0)&&t.last_sender_type&&t.last_sender_type!=='admin').length;
+    cb.textContent=pendChats;cb.style.display=pendChats>0?'flex':'none';
   }
   }finally{_pollNotifsOnceInFlight=false;}
 }

@@ -667,6 +667,14 @@ export default {
         if (!messageBody) return json({ error: 'empty_message' }, 400, headers);
         await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
           .bind(`support:${customer.customerId}`, customer.customerId, 'customer', messageBody).run();
+        // Every other role's message to admin (vendor/rider/investor) raises
+        // an admin notification — this was the one channel that didn't,
+        // which meant a real customer message landed in chat_messages with
+        // nothing anywhere telling admin it had arrived.
+        const custRow = await env.DB.prepare('SELECT fname, lname FROM customers WHERE id = ?').bind(customer.customerId).first();
+        const custName = custRow ? `${custRow.fname || ''} ${custRow.lname || ''}`.trim() || 'A customer' : 'A customer';
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Customer message', ?, ?)`)
+          .bind(`${custName}: ${String(messageBody).slice(0, 60)}`, JSON.stringify({ type: 'customer_chat', threadId: `support:${customer.customerId}` })).run();
         return json({ ok: true }, 201, headers);
       }
 
@@ -889,6 +897,14 @@ export default {
         if (!body.body) return json({ error: 'empty_message' }, 400, headers);
         await env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, is_bot, body) VALUES (?, ?, ?, ?, ?)')
           .bind(`support:guest:${guestChatMatch[1]}`, guestChatMatch[1], body.isBot ? 'bot' : 'customer', body.isBot ? 1 : 0, body.body).run();
+        // Same gap as the signed-in /chat/support route above — a real
+        // visitor's message, with nothing ever telling admin it arrived.
+        // Only a genuine visitor message raises this, not the bot's own
+        // auto-reply echoing back into the same thread.
+        if (!body.isBot) {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Guest message', ?, ?)`)
+            .bind(`Guest visitor: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'customer_chat', threadId: `support:guest:${guestChatMatch[1]}` })).run();
+        }
         return json({ ok: true }, 201, headers);
       }
 
@@ -1254,9 +1270,17 @@ export default {
       if (url.pathname === '/admin/chat/threads' && request.method === 'GET') {
         const admin = await requireAdmin(request, env);
         if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        // Includes the last message's own body/sender so admin.html's
+        // Customer Messages list can show a real preview and tell unread
+        // threads apart (last message not from admin) without an extra
+        // round trip per thread.
         const { results } = await env.DB.prepare(
-          `SELECT thread_id, MAX(created_at) as last_at, COUNT(*) as message_count
-           FROM chat_messages GROUP BY thread_id ORDER BY last_at DESC LIMIT 200`
+          `SELECT thread_id, last_at, message_count, body as last_body, sender_type as last_sender_type FROM (
+             SELECT thread_id, body, sender_type, created_at as last_at,
+               COUNT(*) OVER (PARTITION BY thread_id) as message_count,
+               ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY created_at DESC) as rn
+             FROM chat_messages
+           ) WHERE rn = 1 ORDER BY last_at DESC LIMIT 200`
         ).all();
         return json(results, 200, headers);
       }

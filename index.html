@@ -2513,14 +2513,29 @@ async function init(){
   else if(!hadCache)allCategories=[];
   if(prods)allProducts=Object.values(prods).filter(p=>p.visible!==false);
   else if(!hadCache)allProducts=[];
+  var freshProdsJson=null,freshCatsJson=null,freshSettJson=null;
   try{
     if(prods){
-      localStorage.setItem('rnm_cache_products',JSON.stringify(allProducts));
-      localStorage.setItem('rnm_cache_categories',JSON.stringify(allCategories));
-      localStorage.setItem('rnm_cache_settings',JSON.stringify(settings));
+      freshProdsJson=JSON.stringify(allProducts);
+      freshCatsJson=JSON.stringify(allCategories);
+      freshSettJson=JSON.stringify(settings);
+      localStorage.setItem('rnm_cache_products',freshProdsJson);
+      localStorage.setItem('rnm_cache_categories',freshCatsJson);
+      localStorage.setItem('rnm_cache_settings',freshSettJson);
     }
   }catch(cacheWriteErr){/* storage full or unavailable, skip caching */}
-  applyHeroConfig(settings);renderPromoAds(settings);renderCustomBannerBlock(settings);renderVideoGalleryBlock(settings);initPopupAd(settings);
+  // If the fresh fetch came back byte-identical to what the instant
+  // cache-render above already painted, skip rebuilding the whole page a
+  // second time — that unconditional double render (same content, rebuilt
+  // moments apart) was the cause of the visible "page flash" on every
+  // repeat visit: hero, cat nav, every product grid, all torn down and
+  // rebuilt right after they'd just finished rendering, even when nothing
+  // about the catalog had actually changed.
+  var catalogUnchanged=hadCache&&freshProdsJson===cachedProds&&freshCatsJson===cachedCats&&freshSettJson===cachedSett;
+  if(!catalogUnchanged){
+    applyHeroConfig(settings);renderPromoAds(settings);renderCustomBannerBlock(settings);renderVideoGalleryBlock(settings);
+  }
+  initPopupAd(settings);
   window._lastCustomBannerKey=JSON.stringify(settings.customBanners||settings.customBanner||null);
   window._lastVideoGalleryKey=JSON.stringify(settings.videoGallery||null);
   if(settings.announcement){const ab=document.getElementById('announce-bar');if(ab){ab.textContent=settings.announcement;ab.style.display='block';}}
@@ -2530,7 +2545,9 @@ async function init(){
   window._lastKnownCatalogUpdate=settings.lastCatalogUpdate||null;
   window._mallDataReady=true;
   applyBrandIcons();
-  renderCatNav();renderCategories();renderFeatured();renderRecommended();renderNew();renderFlash();renderPreOrder();renderAllProducts();
+  if(!catalogUnchanged){
+    renderCatNav();renderCategories();renderFeatured();renderRecommended();renderNew();renderFlash();renderPreOrder();renderAllProducts();
+  }
   document.querySelectorAll('.curr-btn').forEach(el=>el.classList.toggle('active',el.dataset.curr===currency));
   updateAuthUI();updateCartBadge();updateWishBadge();
   if(settings.flashSaleEnd)startFlashTimer(settings.flashSaleEnd);
