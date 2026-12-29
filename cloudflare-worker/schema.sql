@@ -290,6 +290,19 @@ CREATE TABLE product_images (
 );
 CREATE INDEX idx_product_images_product ON product_images(product_id);
 
+-- One row per colour option a product is offered in (e.g. "White", "Black"),
+-- each with its own photo the storefront swaps the main image to when the
+-- customer taps that swatch. Optional — a product with no rows here just
+-- shows no colour grid at all.
+CREATE TABLE product_colors (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id  TEXT NOT NULL REFERENCES products(id),
+  name        TEXT NOT NULL,
+  image_url   TEXT,
+  sort_order  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_product_colors_product ON product_colors(product_id);
+
 CREATE TABLE reviews (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   product_id        TEXT NOT NULL REFERENCES products(id),

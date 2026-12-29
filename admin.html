@@ -7607,6 +7607,12 @@ async function saveProd(id){
   // actually used, or a later edit would PATCH an id nothing was ever
   // inserted under and silently no-op the same way creation just did.
   if(!id&&saved.id){pid=saved.id;prod.id=pid;}
+  // Colours are a child table (product_colors), not a products column, so
+  // the generic PATCH above never touches them on an edit — a brand-new
+  // product's colours are already saved by the /admin/products POST call
+  // itself, but editing an existing one needs this dedicated call or the
+  // colour grid the admin just set up would silently never reach D1.
+  if(id)await dataSend('/admin/products/'+encodeURIComponent(pid)+'/colors','PATCH',{colors:colors});
   allProds[pid]=prod;
   bumpCatalogUpdate();
   toast((id?'Updated: ':'Added: ')+name);

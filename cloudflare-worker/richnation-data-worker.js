@@ -249,7 +249,8 @@ export default {
           FROM products p WHERE p.id = ? AND p.visible = 1`).bind(productMatch[1]).first();
         if (!product) return json({ error: 'not_found' }, 404, headers);
         const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(productMatch[1]).all();
-        return json({ ...product, images: images.map(i => i.url) }, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
+        const { results: colors } = await env.DB.prepare('SELECT name, image_url FROM product_colors WHERE product_id = ? ORDER BY sort_order').bind(productMatch[1]).all();
+        return json({ ...product, images: images.map(i => i.url), colors: colors.map(c => ({ name: c.name, image: c.image_url })) }, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS}` });
       }
 
       // ── Vendor: manage own products ──
@@ -276,13 +277,33 @@ export default {
         for (const row of results) (out[row.product_id] = out[row.product_id] || []).push(row.url);
         return out;
       }
+      // Colour options, each with its own photo the storefront swaps to
+      // when tapped — optional, same shape as writeProductImages/
+      // loadProductImages right above, just a different child table.
+      async function writeProductColors(env, productId, colors) {
+        await env.DB.prepare('DELETE FROM product_colors WHERE product_id = ?').bind(productId).run();
+        const rows = (Array.isArray(colors) ? colors : []).filter((c) => c && c.name).slice(0, 12);
+        if (!rows.length) return;
+        await env.DB.batch(rows.map((c, i) =>
+          env.DB.prepare('INSERT INTO product_colors (product_id, name, image_url, sort_order) VALUES (?, ?, ?, ?)').bind(productId, c.name, c.image || null, i)
+        ));
+      }
+      async function loadProductColors(env, productIds) {
+        if (!productIds.length) return {};
+        const placeholders = productIds.map(() => '?').join(',');
+        const { results } = await env.DB.prepare(`SELECT product_id, name, image_url FROM product_colors WHERE product_id IN (${placeholders}) ORDER BY sort_order`).bind(...productIds).all();
+        const out = {};
+        for (const row of results) (out[row.product_id] = out[row.product_id] || []).push({ name: row.name, image: row.image_url });
+        return out;
+      }
 
       if (url.pathname === '/vendor/products' && request.method === 'GET') {
         const vendor = await requireVendor(request, env);
         if (!vendor) return json({ error: 'unauthorized' }, 401, headers);
         const { results } = await env.DB.prepare('SELECT * FROM products WHERE vendor_id = ? ORDER BY created_at DESC').bind(vendor.vendorId).all();
         const imagesByProduct = await loadProductImages(env, results.map((r) => r.id));
-        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [] })), 200, headers);
+        const colorsByProduct = await loadProductColors(env, results.map((r) => r.id));
+        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [], colors: colorsByProduct[r.id] || [] })), 200, headers);
       }
 
       const vendorProductMatch = url.pathname.match(/^\/vendor\/products\/([^/]+)$/);
@@ -292,7 +313,8 @@ export default {
         const row = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND vendor_id = ?').bind(vendorProductMatch[1], vendor.vendorId).first();
         if (!row) return json({ error: 'not_found' }, 404, headers);
         const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(vendorProductMatch[1]).all();
-        return json({ ...row, images: images.map((i) => i.url) }, 200, headers);
+        const { results: colors } = await env.DB.prepare('SELECT name, image_url FROM product_colors WHERE product_id = ? ORDER BY sort_order').bind(vendorProductMatch[1]).all();
+        return json({ ...row, images: images.map((i) => i.url), colors: colors.map((c) => ({ name: c.name, image: c.image_url })) }, 200, headers);
       }
 
       if (url.pathname === '/vendor/products' && request.method === 'POST') {
@@ -312,6 +334,7 @@ export default {
           body.customBadge || null, body.preorderNote || null
         ).run();
         if (body.images) await writeProductImages(env, id, body.images);
+        if (body.colors) await writeProductColors(env, id, body.colors);
         await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'New product pending review', ?, ?)`)
           .bind(`${body.name} needs approval`, JSON.stringify({ productId: id })).run();
         return json({ id }, 201, headers);
@@ -334,6 +357,7 @@ export default {
           vendorProductMatch[1]
         ).run();
         if (body.images) await writeProductImages(env, vendorProductMatch[1], body.images);
+        if (body.colors) await writeProductColors(env, vendorProductMatch[1], body.colors);
         return json({ ok: true }, 200, headers);
       }
 
@@ -344,6 +368,7 @@ export default {
         if (!owns) return json({ error: 'not_found' }, 404, headers);
         await env.DB.batch([
           env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(vendorProductMatch[1]),
+          env.DB.prepare('DELETE FROM product_colors WHERE product_id = ?').bind(vendorProductMatch[1]),
           env.DB.prepare('DELETE FROM products WHERE id = ?').bind(vendorProductMatch[1]),
           env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)').bind(vendorProductMatch[1], owns.name, vendor.uid, 'Deleted by vendor'),
         ]);
@@ -565,7 +590,22 @@ export default {
           body.preorderNote || null, body.flashSale ? 1 : 0, body.visible ? 1 : 0
         ).run();
         if (body.images) await writeProductImages(env, id, body.images);
+        if (body.colors) await writeProductColors(env, id, body.colors);
         return json({ ok: true, id }, 201, headers);
+      }
+
+      // ── Admin: edit an existing product's colour options (image URLs
+      // already uploaded via the storage worker, same as pf-colors in
+      // admin.html). A dedicated route because products.writable in
+      // ADMIN_RESOURCES below is a flat column whitelist — colours are a
+      // child table, not a column, so the generic PATCH can't touch them. ──
+      const adminProductColorsMatch = url.pathname.match(/^\/admin\/products\/([^/]+)\/colors$/);
+      if (adminProductColorsMatch && request.method === 'PATCH') {
+        const admin = await requireAdmin(request, env);
+        if (!admin) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        await writeProductColors(env, adminProductColorsMatch[1], body.colors);
+        return json({ ok: true }, 200, headers);
       }
 
       // ── Admin: approval queue ──
@@ -1121,6 +1161,16 @@ export default {
             const imagesByProduct = {};
             for (const r of imgRows) (imagesByProduct[r.product_id] ||= []).push(r.url);
             for (const r of results) r.images = imagesByProduct[r.id] || [];
+            // Same reasoning as images right above — admin's colour editor
+            // (admin.html's _pfColors) needs the existing rows to pre-fill
+            // the form, or every edit looked like the product had no
+            // colours even when it did.
+            const { results: colorRows } = await env.DB.prepare(
+              `SELECT product_id, name, image_url FROM product_colors WHERE product_id IN (${placeholders}) ORDER BY sort_order`
+            ).bind(...ids).all();
+            const colorsByProduct = {};
+            for (const r of colorRows) (colorsByProduct[r.product_id] ||= []).push({ name: r.name, image: r.image_url });
+            for (const r of results) r.colors = colorsByProduct[r.id] || [];
           }
           return json(results, 200, headers);
         }
@@ -1130,6 +1180,8 @@ export default {
           if (name === 'products') {
             const { results: imgRows } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(id).all();
             row.images = imgRows.map((r) => r.url);
+            const { results: colorRows } = await env.DB.prepare('SELECT name, image_url FROM product_colors WHERE product_id = ? ORDER BY sort_order').bind(id).all();
+            row.colors = colorRows.map((r) => ({ name: r.name, image: r.image_url }));
           }
           return json(row, 200, headers);
         }
@@ -1192,6 +1244,7 @@ export default {
             const row = await env.DB.prepare('SELECT name FROM products WHERE id = ?').bind(id).first();
             await env.DB.batch([
               env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(id),
+              env.DB.prepare('DELETE FROM product_colors WHERE product_id = ?').bind(id),
               env.DB.prepare(`DELETE FROM ${cfg.table} WHERE ${pk} = ?`).bind(id),
               env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)')
                 .bind(id, row && row.name, admin.uid, 'Deleted by admin'),
@@ -1792,7 +1845,8 @@ export default {
         if (!staff) return json({ error: 'unauthorized' }, 401, headers);
         const { results } = await env.DB.prepare('SELECT * FROM products ORDER BY created_at DESC LIMIT 1000').all();
         const imagesByProduct = await loadProductImages(env, results.map((r) => r.id));
-        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [] })), 200, headers);
+        const colorsByProduct = await loadProductColors(env, results.map((r) => r.id));
+        return json(results.map((r) => ({ ...r, images: imagesByProduct[r.id] || [], colors: colorsByProduct[r.id] || [] })), 200, headers);
       }
       const staffProductMatch = url.pathname.match(/^\/staff\/products\/([^/]+)$/);
       if (staffProductMatch && request.method === 'GET') {
@@ -1801,7 +1855,8 @@ export default {
         const row = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(staffProductMatch[1]).first();
         if (!row) return json({ error: 'not_found' }, 404, headers);
         const { results: images } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(staffProductMatch[1]).all();
-        return json({ ...row, images: images.map((i) => i.url) }, 200, headers);
+        const { results: colors } = await env.DB.prepare('SELECT name, image_url FROM product_colors WHERE product_id = ? ORDER BY sort_order').bind(staffProductMatch[1]).all();
+        return json({ ...row, images: images.map((i) => i.url), colors: colors.map((c) => ({ name: c.name, image: c.image_url })) }, 200, headers);
       }
       if (url.pathname === '/staff/products' && request.method === 'POST') {
         const staff = await requireStaff(request, env, STAFF_PRODUCT_ROLES);
@@ -1819,6 +1874,7 @@ export default {
           body.videoUrl || null, body.visible ? 1 : 0
         ).run();
         if (body.images) await writeProductImages(env, id, body.images);
+        if (body.colors) await writeProductColors(env, id, body.colors);
         return json({ id }, 201, headers);
       }
       if (staffProductMatch && request.method === 'PATCH') {
@@ -1835,6 +1891,7 @@ export default {
           body.visible ? 1 : 0, staffProductMatch[1]
         ).run();
         if (body.images) await writeProductImages(env, staffProductMatch[1], body.images);
+        if (body.colors) await writeProductColors(env, staffProductMatch[1], body.colors);
         return json({ ok: true }, 200, headers);
       }
       if (staffProductMatch && request.method === 'DELETE') {
@@ -1844,6 +1901,7 @@ export default {
         if (!row) return json({ error: 'not_found' }, 404, headers);
         await env.DB.batch([
           env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(staffProductMatch[1]),
+          env.DB.prepare('DELETE FROM product_colors WHERE product_id = ?').bind(staffProductMatch[1]),
           env.DB.prepare('DELETE FROM products WHERE id = ?').bind(staffProductMatch[1]),
           env.DB.prepare('INSERT INTO deleted_products_log (product_id, product_name, deleted_by, reason) VALUES (?, ?, ?, ?)').bind(staffProductMatch[1], row.name, staff.uid, 'Deleted by staff'),
         ]);
