@@ -907,7 +907,7 @@ function mapChatMsgFromD1(m){
 // path-to-route mapping is safe, same approach as index.html's own
 // fbG/fbS/fbU/fbP/fbD rewrite.
 function adminResourceFromPath(p){
-  var m=p.match(/^rn_mall_(staff|riders|vendors|investors|customers|categories|coupons|bundles|seasonal_promos|announcements|activity_log|wallet_issues|reviews|newsletter|admins|products)(?:_(\w+))?(?:\/(.+))?$/);
+  var m=p.match(/^rn_mall_(staff|riders|vendors|investors|customers|categories|coupons|bundles|seasonal_promos|announcements|activity_log|wallet_issues|reviews|newsletter|admins|products|notifications)(?:_(\w+))?(?:\/(.+))?$/);
   if(!m)return null;
   var base=m[1]==='newsletter'?'newsletter_subscribers':m[1];
   var sub=m[2],rest=m[3];
@@ -4845,7 +4845,7 @@ async function sendGeneralReply(chatKey){
 
 // ── NOTIFICATIONS ──
 async function renderNotifs(c){
-  const n=await fbG('rn_mall_notifications')||{};
+  const n=await fbG('rn_mall_admin_notifications')||{};
   const list=Object.entries(n).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0));
   c.innerHTML=`
   <div class="page-hdr slide-up">
@@ -4911,7 +4911,7 @@ async function pollNotifsOnce(){
   _pollNotifsOnceInFlight=true;
   try{
   const [n,orders,vendors,wIssues,staffAll,investorsAll,ridersAll,activityLog]=await Promise.all([
-    fbG('rn_mall_notifications',6000),fbG('rn_mall_orders',6000),fbG('rn_mall_vendors',6000),
+    fbG('rn_mall_admin_notifications',6000),fbG('rn_mall_orders',6000),fbG('rn_mall_vendors',6000),
     fbG('rn_mall_wallet_issues',6000),fbG('rn_mall_staff',6000),fbG('rn_mall_investors',6000),fbG('rn_mall_riders',6000),fbG('rn_mall_activity_log',6000)
   ]);
   allOrders=orders||{};

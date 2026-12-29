@@ -1060,6 +1060,12 @@ export default {
         wallet_issues: { table: 'wallet_issues', order: 'created_at DESC', filterCol: 'customer_id', writable: ['status', 'admin_reply'] },
         reviews: { table: 'reviews', order: 'created_at DESC', filterCol: 'product_id', writable: [], deletable: true },
         admins: { table: 'admins', order: 'created_at DESC', writable: ['name'], creatable: ['firebase_uid', 'email', 'name'], deletable: true },
+        // Notifications are created only through the dedicated POST
+        // /admin/notifications route above (which also reaches the right
+        // recipient's push token); this entry exists purely so marking one
+        // read goes through the generic PATCH /admin/resource/notifications/:id
+        // path admin.html's fbU already knows how to call.
+        notifications: { table: 'notifications', order: 'created_at DESC', writable: ['read'] },
       };
       function snakeToCamel(s) { return s.replace(/_([a-z])/g, (_, c) => c.toUpperCase()); }
       const resMatch = url.pathname.match(/^\/admin\/resource\/([a-z_]+)(?:\/(.+))?$/);
