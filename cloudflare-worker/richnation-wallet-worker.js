@@ -375,6 +375,40 @@ export default {
         return json({ ok: true }, 200, headers);
       }
 
+      // ── A Pay-on-Delivery balance paid online, instead of the rider
+      // collecting cash — same safety rule as /verify-payment above: never
+      // trust the client's word that it succeeded, re-verify the
+      // transaction with Paystack itself first. The rider-side equivalent
+      // of this (collecting cash in person) already goes through
+      // PATCH /rider/orders/:id on richnation-data-worker.js, which sets
+      // the same pod_balance_collected flag — this is just the other way
+      // that flag gets set.
+      if (url.pathname === '/verify-pod-balance') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const { orderId, reference } = await request.json();
+        const already = await env.DB.prepare('SELECT 1 FROM processed_payments WHERE reference = ?').bind(reference).first();
+        if (already) return json({ error: 'already_processed' }, 409, headers);
+        const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND customer_id = ?').bind(orderId, customer.id).first();
+        if (!order) return json({ error: 'order_not_found' }, 404, headers);
+        if (order.pay_method !== 'pod' || !(order.pod_balance > 0) || order.pod_balance_collected) {
+          return json({ error: 'no_balance_due' }, 400, headers);
+        }
+        const verified = await verifyPaystackTransaction(reference, env);
+        if (!verified || verified.amountKobo < order.pod_balance) return json({ error: 'payment_not_verified' }, 400, headers);
+        await env.DB.batch([
+          env.DB.prepare('UPDATE orders SET pod_balance_collected = 1 WHERE id = ?').bind(orderId),
+          env.DB.prepare('INSERT INTO processed_payments (reference) VALUES (?)').bind(reference),
+          env.DB.prepare('INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, ?, ?, ?)')
+            .bind(orderId, 'note', `Remaining balance of ${(order.pod_balance / 100).toFixed(2)} paid online, ref ${reference}.`, customer.id),
+        ]);
+        if (order.rider_id) {
+          await env.DB.prepare(`INSERT INTO notifications (recipient_type, recipient_id, title, body, data) VALUES ('rider', ?, 'Balance paid', ?, ?)`)
+            .bind(order.rider_id, `Customer for order ${orderId} has paid the remaining balance online, no need to collect cash.`, JSON.stringify({ type: 'pod_balance_paid', orderId })).run();
+        }
+        return json({ ok: true }, 200, headers);
+      }
+
       // ── Backup payment confirmation, straight from Paystack's own
       // servers — not from the customer's browser. /verify-payment above
       // only runs if the customer's own tab calls back after paying, which
