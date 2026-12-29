@@ -10,6 +10,12 @@ database_id = "409a12d0-e1f8-4222-a2fe-835df3406b10"
 [vars]
 FIREBASE_PROJECT_ID = "richnation-mall-71294"
 
+# Runs the scheduled() handler every 10 minutes to expire orders whose
+# 30-minute payment hold ran out unpaid (see /spend and scheduled() in
+# richnation-wallet-worker.js).
+[triggers]
+crons = ["*/10 * * * *"]
+
 # Secret (set once with `npx wrangler secret put PAYSTACK_SECRET_KEY -c wrangler.wallet.toml`,
 # never written to this file): from Paystack dashboard -> Settings -> API Keys & Webhooks.
 # Admin-only routes authenticate via the caller's own Firebase login

@@ -338,6 +338,7 @@ CREATE TABLE orders (
   delivery_lat REAL, delivery_lng REAL,
   points_redeemed       INTEGER NOT NULL DEFAULT 0,
   cancelled_reason    TEXT,
+  hold_expires_at     TEXT,  -- set for card/bank/ussd/pod orders only; stock is held (not yet taken) until payment confirms or this passes
   created_at          TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
 );

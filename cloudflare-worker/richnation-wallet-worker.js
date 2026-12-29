@@ -183,6 +183,49 @@ async function verifyPaystackTransaction(reference, env) {
   return { amountKobo: data.data.amount, currency: data.data.currency, reference: data.data.reference };
 }
 
+// Paystack signs every webhook body with HMAC-SHA512 of the raw request
+// bytes, keyed with the same secret key used to verify transactions —
+// this is what proves a POST to /webhooks/paystack actually came from
+// Paystack and not from anyone who guessed the URL. Must run on the exact
+// raw body text, before any JSON.parse.
+async function verifyPaystackWebhookSignature(rawBody, signatureHeader, secret) {
+  if (!signatureHeader || !secret) return false;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']);
+  const sigBuffer = await crypto.subtle.sign('HMAC', key, enc.encode(rawBody));
+  const computedHex = [...new Uint8Array(sigBuffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (computedHex.length !== signatureHeader.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computedHex.length; i++) diff |= computedHex.charCodeAt(i) ^ signatureHeader.charCodeAt(i);
+  return diff === 0;
+}
+
+// The one place an order actually gets marked paid and its stock actually
+// taken — used by both /verify-payment (the customer's own browser calling
+// back) and the Paystack webhook below (a server-to-server backup for when
+// that browser never gets the chance to, e.g. the tab is closed right
+// after paying). Stock for card/bank/ussd/pod orders is only ever held,
+// not taken, until this runs — see /spend above.
+async function confirmOrderPaid(env, order, reference) {
+  const { results: items } = await env.DB.prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?').bind(order.id).all();
+  const statements = [
+    env.DB.prepare(`UPDATE orders SET payment_status = 'confirmed', paystack_reference = ? WHERE id = ?`).bind(reference, order.id),
+    env.DB.prepare('INSERT INTO processed_payments (reference) VALUES (?)').bind(reference),
+  ];
+  for (const it of items) {
+    statements.push(env.DB.prepare(`UPDATE products SET stock = stock - ?, sold_count = sold_count + ? WHERE id = ?`).bind(it.quantity, it.quantity, it.product_id));
+  }
+  await env.DB.batch(statements);
+  if (order.subtotal > 0) {
+    const earned = Math.floor((order.subtotal / POINTS_PER_100_NAIRA) * POINTS_PER_NAIRA_SPENT);
+    if (earned > 0) {
+      await applyLedgerEntry(env, { accountType: 'customer', accountId: order.customer_id, txnType: 'earn', amount: earned, reason: `purchase points for ${order.id}`, reference: order.id, tableName: 'customers', balanceColumn: 'points' });
+    }
+  }
+  const customer = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(order.customer_id).first();
+  if (customer) await maybeAwardReferralBonus(env, customer);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -203,6 +246,16 @@ export default {
         if (!Array.isArray(items) || !items.length) return json({ error: 'no_items' }, 400, headers);
         const payMethod = body.payMethod; // 'wallet' | 'card' | 'bank' | 'ussd' | 'pod' | 'preorder'
         const isPreorder = payMethod === 'preorder';
+        // Wallet pays in full right here, so its stock is taken immediately
+        // below (same as before). Everything else (card/bank/ussd/pod)
+        // only has a *chance* of being paid for — the customer might close
+        // the Paystack window — so this order HOLDS the stock for 30
+        // minutes instead of taking it; /verify-payment (or the Paystack
+        // webhook, below) is what actually decrements it, once payment is
+        // confirmed. If the hold expires unpaid, the scheduled() handler at
+        // the bottom of this file marks the order expired — there's
+        // nothing to "give back" because it was never taken.
+        const needsHold = !isPreorder && payMethod !== 'wallet';
 
         let subtotal = 0;
         const lineItems = [];
@@ -210,8 +263,17 @@ export default {
           const product = await env.DB.prepare('SELECT * FROM products WHERE id = ? AND visible = 1').bind(item.productId).first();
           if (!product) return json({ error: 'product_unavailable', productId: item.productId }, 400, headers);
           // Pre-orders are explicitly for items not in stock yet — only
-          // check/reserve stock for every other payment method.
-          if (!isPreorder && product.stock < item.quantity) return json({ error: 'out_of_stock', productId: item.productId }, 400, headers);
+          // check/reserve stock for every other payment method. Stock held
+          // by OTHER still-pending, not-yet-expired orders counts against
+          // availability too, so two shoppers can't both "buy" the last
+          // unit while one of them hasn't actually paid yet.
+          if (!isPreorder) {
+            const held = await env.DB.prepare(
+              `SELECT COALESCE(SUM(oi.quantity),0) as held FROM order_items oi JOIN orders o ON o.id = oi.order_id
+               WHERE oi.product_id = ? AND o.payment_status = 'pending' AND o.hold_expires_at IS NOT NULL AND o.hold_expires_at > datetime('now')`
+            ).bind(item.productId).first();
+            if (product.stock - (held.held || 0) < item.quantity) return json({ error: 'out_of_stock', productId: item.productId }, 400, headers);
+          }
           const unitPrice = product.sale_price || product.price;
           subtotal += unitPrice * item.quantity;
           lineItems.push({ product, quantity: item.quantity, unitPrice, variant: item.variant || null });
@@ -256,10 +318,15 @@ export default {
           await env.DB.prepare('UPDATE coupons SET used_count = used_count + 1 WHERE code = ?').bind(couponCode).run();
         }
 
+        // A constant SQL expression, not a bound value — there's nothing
+        // user-supplied in it, it's just "30 minutes from now" or "no
+        // hold", computed in SQLite's own clock so it compares cleanly
+        // against the datetime('now') checks elsewhere.
+        const holdExpr = needsHold ? "datetime('now','+30 minutes')" : 'NULL';
         const statements = [
           env.DB.prepare(
-            `INSERT INTO orders (id, customer_id, subtotal, discount, total, pay_method, payment_status, pod_balance, delivery_stage, points_redeemed, delivery_address)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?)`
+            `INSERT INTO orders (id, customer_id, subtotal, discount, total, pay_method, payment_status, pod_balance, delivery_stage, points_redeemed, delivery_address, hold_expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ${holdExpr})`
           ).bind(orderId, customer.id, subtotal, discount, total, payMethod, paymentStatus, podBalance, pointsDiscount, JSON.stringify(body.deliveryAddress || {})),
         ];
         for (const li of lineItems) {
@@ -267,7 +334,10 @@ export default {
             env.DB.prepare(`INSERT INTO order_items (order_id, product_id, vendor_id, name_snapshot, price_snapshot, quantity, variant) VALUES (?, ?, ?, ?, ?, ?, ?)`)
               .bind(orderId, li.product.id, li.product.vendor_id, li.product.name, li.unitPrice, li.quantity, JSON.stringify(li.variant))
           );
-          if (!isPreorder) {
+          if (!isPreorder && !needsHold) {
+            // Only wallet reaches here — it's already paid in full above,
+            // so its stock is taken now. Everything else is only held (via
+            // hold_expires_at) until confirmOrderPaid() actually takes it.
             statements.push(env.DB.prepare(`UPDATE products SET stock = stock - ?, sold_count = sold_count + ? WHERE id = ?`).bind(li.quantity, li.quantity, li.product.id));
           }
         }
@@ -301,18 +371,58 @@ export default {
         const amountDue = order.pay_method === 'pod' ? order.total - order.pod_balance : order.total;
         const verified = await verifyPaystackTransaction(reference, env);
         if (!verified || verified.amountKobo < amountDue) return json({ error: 'payment_not_verified' }, 400, headers);
-        await env.DB.batch([
-          env.DB.prepare(`UPDATE orders SET payment_status = 'confirmed', paystack_reference = ? WHERE id = ?`).bind(reference, orderId),
-          env.DB.prepare('INSERT INTO processed_payments (reference) VALUES (?)').bind(reference),
-        ]);
-        if (order.subtotal > 0) {
-          const earned = Math.floor((order.subtotal / POINTS_PER_100_NAIRA) * POINTS_PER_NAIRA_SPENT);
-          if (earned > 0) {
-            await applyLedgerEntry(env, { accountType: 'customer', accountId: customer.id, txnType: 'earn', amount: earned, reason: `purchase points for ${orderId}`, reference: orderId, tableName: 'customers', balanceColumn: 'points' });
+        await confirmOrderPaid(env, order, reference);
+        return json({ ok: true }, 200, headers);
+      }
+
+      // ── Backup payment confirmation, straight from Paystack's own
+      // servers — not from the customer's browser. /verify-payment above
+      // only runs if the customer's own tab calls back after paying, which
+      // never happens if they close it, lose signal, or their phone dies
+      // right after paying (common with USSD/bank transfer). Paystack also
+      // POSTs this same "it succeeded" event here directly, so an order
+      // still gets marked paid (and its held stock actually taken) even if
+      // the browser never checks back in.
+      //
+      // One-time setup the owner needs to do (not something this Worker can
+      // do for itself): in the Paystack dashboard, Settings → API Keys &
+      // Webhooks, set the webhook URL to
+      // https://richnation-wallet.richnationmall-rng.workers.dev/webhooks/paystack
+      if (url.pathname === '/webhooks/paystack') {
+        const rawBody = await request.text();
+        const sig = request.headers.get('x-paystack-signature');
+        const validSig = await verifyPaystackWebhookSignature(rawBody, sig, env.PAYSTACK_SECRET_KEY);
+        if (!validSig) return json({ error: 'invalid_signature' }, 401, headers);
+        let payload;
+        try { payload = JSON.parse(rawBody); } catch (e) { return json({ error: 'bad_json' }, 400, headers); }
+        if (payload && payload.event === 'charge.success' && payload.data && payload.data.reference) {
+          const reference = payload.data.reference;
+          const already = await env.DB.prepare('SELECT 1 FROM processed_payments WHERE reference = ?').bind(reference).first();
+          if (!already) {
+            // The main checkout flow's Paystack reference is always the
+            // order's own id (index.html sets `ref: orderId`) — a pod
+            // balance top-up or wallet top-up uses a differently-shaped
+            // reference and isn't matched here, so this silently no-ops
+            // for those; they still rely on their own client-triggered
+            // verify routes exactly as before.
+            const order = await env.DB.prepare(`SELECT * FROM orders WHERE id = ? AND payment_status = 'pending'`).bind(reference).first();
+            if (order) {
+              const amountDue = order.pay_method === 'pod' ? order.total - order.pod_balance : order.total;
+              // Still independently re-verify with Paystack's own API
+              // rather than trusting the webhook payload's amount alone —
+              // the signature proves the message is really from Paystack,
+              // this proves the payment itself is really what it claims.
+              const verified = await verifyPaystackTransaction(reference, env);
+              if (verified && verified.amountKobo >= amountDue) {
+                await confirmOrderPaid(env, order, reference);
+              }
+            }
           }
         }
-        await maybeAwardReferralBonus(env, customer);
-        return json({ ok: true }, 200, headers);
+        // Always 200 — Paystack retries anything else, and there's nothing
+        // useful for it to retry here (an order it can't match stays
+        // unmatched no matter how many times this is resent).
+        return json({ received: true }, 200, headers);
       }
 
       // ── Verify a Paystack top-up (wallet or investor) before crediting —
@@ -569,6 +679,26 @@ export default {
       const message = String(err && err.message || err);
       const status = message === 'insufficient_balance' ? 400 : 500;
       return json({ error: message === 'insufficient_balance' ? 'insufficient_balance' : 'server_error', message }, status, headers);
+    }
+  },
+
+  // Runs every 10 minutes (see the [triggers] block in wrangler.wallet.toml)
+  // to close out orders whose 30-minute payment hold (set in /spend) ran
+  // out without ever being confirmed — the customer opened the Paystack
+  // window and never finished. Nothing needs to be "given back": stock for
+  // these orders was only ever held, never actually decremented, so
+  // marking the order expired is the whole fix.
+  async scheduled(event, env, ctx) {
+    const { results: expired } = await env.DB.prepare(
+      `SELECT id FROM orders WHERE payment_status = 'pending' AND hold_expires_at IS NOT NULL AND hold_expires_at < datetime('now')`
+    ).all();
+    for (const o of expired) {
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE orders SET payment_status = 'expired', delivery_stage = 'cancelled', cancelled_reason = ? WHERE id = ?`)
+          .bind('Payment was not completed within 30 minutes', o.id),
+        env.DB.prepare(`INSERT INTO order_timeline (order_id, stage, note, created_by) VALUES (?, 'cancelled', ?, ?)`)
+          .bind(o.id, 'Payment was not completed within 30 minutes — held stock released automatically', null),
+      ]);
     }
   },
 };
