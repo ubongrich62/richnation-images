@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Online academy blueprint</title>
+<meta name="claude:search" content="A plain-English blueprint for building an online academy that teaches digital skills on Cloudflare and Firebase: recorded courses, live classes on Zoom or Google Meet, one-on-one booking with the founder or management, and a founder dashboard of every student's progress. It includes a diagram, data plan, setup checklist and a starter instructions file to copy.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#4a5560,#a3adb7);--line:light-dark(#dfe4e8,#2a323a);--panel:light-dark(#f4f6f8,#171d23);--slate:light-dark(#3b5368,#8fb0c9);--hi:#ffd84a;--hiInk:#101418}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.92em;background:var(--panel);padding:1px 5px;border-radius:4px}
+html{scroll-padding-top:72px}
+main{max-width:1180px;margin:0 auto;padding:0 20px 80px}
+header.top{max-width:1180px;margin:0 auto;padding:36px 20px 8px}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 14px;font-weight:800;letter-spacing:-.02em;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:56px 0 12px;font-weight:800;letter-spacing:-.01em}
+h3{font-size:19px;margin:28px 0 6px;font-weight:700}
+p,li{max-width:72ch}
+.lead{font-size:18px;color:var(--mute);max-width:66ch;margin:0 0 6px}
+.key{display:inline-block;background:var(--hi);color:var(--hiInk);padding:14px 18px;border-radius:6px;font-weight:700;font-size:18px;line-height:1.45;max-width:70ch;margin:18px 0 6px}
+nav.toc{position:static;display:flex;gap:6px;overflow-x:auto;padding:10px 20px;max-width:1180px;margin:0 auto;border-bottom:1px solid var(--line);background:var(--bg);z-index:5}
+@media(min-width:900px){nav.toc{position:sticky;top:0}}
+nav.toc a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line)}
+nav.toc a:hover,nav.toc a:focus-visible{border-color:var(--slate);outline:none}
+figure{margin:26px 0 8px}
+figure svg{display:block;width:100%;height:auto;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:80ch}
+table{border-collapse:collapse;width:100%;margin:12px 0 4px;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--mute);font-weight:700}
+td:first-child{font-weight:700}
+.steps{list-style:none;padding:0;margin:16px 0;display:grid;gap:10px}
+.steps li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:start;max-width:none}
+.steps b.n{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:15px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.flow span{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-weight:600;font-size:14px}
+.flow i{font-style:normal;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin:16px 0}
+.card{background:var(--panel);border-radius:10px;padding:18px 18px 12px}
+.card h3{margin-top:0}
+.card ul{padding-left:18px;margin:6px 0}
+.copy{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:20px}
+button{font:inherit;font-weight:700;font-size:15px;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;font-size:13.5px;line-height:1.55;white-space:pre-wrap}
+.note{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.scroll .name{position:sticky;inset-inline-start:0;width:36vw;background:var(--bg)}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:600}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+<h1>How to build an online academy for digital skills with the same setup</h1>
+<p class="lead">A plain-English blueprint for an online school with recorded courses, live classes, one-on-one bookings with the founder or management, and a dashboard where the founder follows every student's progress. Same Cloudflare and Firebase setup as the Foundation site.</p>
+<div class="key">In short: Cloudflare serves the academy pages and runs the server code. Firebase handles logins and phone alerts. D1 keeps courses, enrolments, progress and bookings. R2 keeps lesson videos and certificates. Live classes and one-on-one calls run on Zoom or Google Meet, with links only enrolled students can see. Every lesson watched, quiz taken and class attended feeds the founder's dashboard.</div>
+</header>
+
+<nav class="toc" aria-label="Sections">
+<a href="#map">The map</a><a href="#pieces">Each piece</a><a href="#portals">Portals</a><a href="#live">Live classes</a><a href="#booking">One-on-one booking</a><a href="#progress">Founder's dashboard</a><a href="#journeys">Journeys</a><a href="#data">Where data goes</a><a href="#checklist">Setup checklist</a><a href="#starter">Starter file</a>
+</nav>
+
+<main>
+<section id="map">
+<h2>The map: who talks to whom</h2>
+<figure>
+<svg viewBox="0 0 1000 680" role="img" aria-label="Students, the founder and management, and instructors use pages served by Cloudflare. The Worker checks logins and enrolment, records progress and bookings in D1, serves lesson videos from R2, and calls Paystack, Resend, Firebase Cloud Messaging, Zoom or Google Meet, and the Claude API.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Manrope, sans-serif" font-size="13" fill="currentColor">
+<rect x="20" y="110" width="170" height="70" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="105" y="140" text-anchor="middle" font-weight="700">Students</text>
+<text x="105" y="160" text-anchor="middle" font-size="12">phone, computer, app</text>
+<rect x="20" y="220" width="170" height="70" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="105" y="250" text-anchor="middle" font-weight="700">Founder, management</text>
+<text x="105" y="270" text-anchor="middle" font-size="12">dashboard, bookings</text>
+<rect x="20" y="330" width="170" height="70" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="105" y="360" text-anchor="middle" font-weight="700">Instructors</text>
+<text x="105" y="380" text-anchor="middle" font-size="12">courses, grading</text>
+
+<rect x="250" y="60" width="360" height="380" rx="14" fill="none" stroke="currentColor" stroke-dasharray="5 5"/>
+<text x="266" y="84" font-weight="700">Cloudflare (your domain)</text>
+<rect x="270" y="100" width="320" height="64" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="430" y="125" text-anchor="middle" font-weight="700">Pages + course catalogue file</text>
+<text x="430" y="145" text-anchor="middle" font-size="12">academy pages and course list, cached, free</text>
+<rect x="270" y="194" width="320" height="96" rx="8" fill="none" stroke="#c99a00" stroke-width="3"/>
+<text x="430" y="222" text-anchor="middle" font-weight="800">Worker: the academy office (/api/*)</text>
+<text x="430" y="242" text-anchor="middle" font-size="12">checks logins and enrolment, opens videos,</text>
+<text x="430" y="260" text-anchor="middle" font-size="12">records progress, books calls, takes payments,</text>
+<text x="430" y="278" text-anchor="middle" font-size="12">sends reminders and certificates</text>
+<rect x="270" y="320" width="150" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="345" y="344" text-anchor="middle" font-weight="700">Clock (cron)</text>
+<text x="345" y="362" text-anchor="middle" font-size="12">reminders, nudges</text>
+<rect x="440" y="320" width="150" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="515" y="344" text-anchor="middle" font-weight="700">Live hub</text>
+<text x="515" y="362" text-anchor="middle" font-size="12">class chat, Q&amp;A</text>
+<line x1="345" y1="320" x2="345" y2="292" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="515" y1="318" x2="515" y2="292" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)" marker-start="url(#ar)"/>
+
+<line x1="190" y1="128" x2="268" y2="128" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="198" y="120" font-size="12">browses</text>
+<line x1="190" y1="166" x2="268" y2="220" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="234" y="186" font-size="12">learns</text>
+<line x1="190" y1="255" x2="268" y2="248" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="190" y1="360" x2="268" y2="276" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="196" y="330" font-size="12">+ login token</text>
+
+<polyline points="105,110 105,36 805,36 805,58" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<text x="300" y="30" font-size="12">signs in straight with Firebase (email or Google), gets a login token</text>
+
+<line x1="590" y1="236" x2="640" y2="236" stroke="currentColor" stroke-width="1.6"/>
+<line x1="640" y1="79" x2="640" y2="533" stroke="currentColor" stroke-width="1.6"/>
+<text x="596" y="228" font-size="12">reads,</text><text x="596" y="256" font-size="12">writes</text>
+
+<text x="680" y="52" font-weight="700" font-size="12">DATA</text>
+<rect x="680" y="60" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="84"><tspan font-weight="700">Firebase Auth</tspan> · student and staff accounts</text>
+<rect x="680" y="106" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="130"><tspan font-weight="700">D1</tspan> · courses, enrolments, progress</text>
+<rect x="680" y="152" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="176"><tspan font-weight="700">D1</tspan> · live classes, bookings, payments</text>
+<rect x="680" y="198" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="222"><tspan font-weight="700">R2</tspan> · lesson videos, files, certificates</text>
+
+<text x="680" y="276" font-weight="700" font-size="12">OUTSIDE SERVICES</text>
+<rect x="680" y="284" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="308"><tspan font-weight="700">Paystack</tspan> · course and session fees</text>
+<rect x="680" y="330" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="354"><tspan font-weight="700">Resend</tspan> · emails, calendar invites</text>
+<rect x="680" y="376" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="400"><tspan font-weight="700">FCM</tspan> · phone reminders</text>
+<rect x="680" y="422" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="446"><tspan font-weight="700">Zoom / Google Meet</tspan> · live video</text>
+<rect x="680" y="468" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="492"><tspan font-weight="700">Claude API</tspan> · study helper (optional)</text>
+<g stroke="currentColor" stroke-width="1.4">
+<line x1="640" y1="79" x2="678" y2="79"/><line x1="640" y1="125" x2="678" y2="125"/><line x1="640" y1="171" x2="678" y2="171"/><line x1="640" y1="217" x2="678" y2="217"/><line x1="640" y1="303" x2="678" y2="303"/><line x1="640" y1="349" x2="678" y2="349"/><line x1="640" y1="395" x2="678" y2="395"/><line x1="640" y1="441" x2="678" y2="441"/><line x1="640" y1="487" x2="678" y2="487"/>
+</g>
+<polyline points="980,441 990,441 990,560 105,560 105,402" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<text x="250" y="554" font-size="12">class links, reminders and certificates reach everyone's phone and email</text>
+
+<text x="20" y="610" font-weight="700" font-size="12">HOW A CHANGE GOES LIVE</text>
+<rect x="20" y="622" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="125" y="651" text-anchor="middle" font-weight="700">Claude writes + tests</text>
+<rect x="275" y="622" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="380" y="651" text-anchor="middle" font-weight="700">Upload to GitHub</text>
+<rect x="530" y="622" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="635" y="651" text-anchor="middle" font-weight="700">Preview, then live</text>
+<rect x="785" y="622" width="195" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="882" y="651" text-anchor="middle" font-weight="700">Students see it</text>
+<line x1="230" y1="646" x2="273" y2="646" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="485" y1="646" x2="528" y2="646" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="740" y1="646" x2="783" y2="646" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+</g>
+</svg>
+<figcaption>The Worker (yellow) is the academy office. It opens a lesson video only for an enrolled student, writes down every step of progress, and shares live-class and call links only with the right people. The video calls themselves happen on Zoom or Google Meet. Building our own video calling would cost a lot and work worse on slow data.</figcaption>
+</figure>
+</section>
+
+<section id="pieces">
+<h2>Each piece and its job in the academy</h2>
+<table class="stack">
+<thead><tr><th>Piece</th><th>Job in the academy</th><th>Why this one</th></tr></thead>
+<tbody>
+<tr><td>GitHub</td><td>Keeps every file and every past version.</td><td>Cloudflare rebuilds the academy on every upload. Any mistake can be undone.</td></tr>
+<tr><td>Cloudflare pages</td><td>Home, course pages, the course catalogue, student and staff portals.</td><td>Free, fast and unlimited, so marketing traffic costs nothing.</td></tr>
+<tr><td>Cloudflare Worker</td><td>Enrolment and payment checks, opening lessons, saving progress, quizzes, bookings, certificates, reminders.</td><td>Keys and rules stay on the server. A student cannot unlock a course from the browser.</td></tr>
+<tr><td>Clock (cron)</td><td>Class and call reminders (24 hours and 1 hour before), "you stopped at lesson 4" nudges, weekly progress summary for the founder.</td><td>Timed jobs with no extra server.</td></tr>
+<tr><td>Live hub</td><td>Chat and questions beside a live class, and a cohort group chat.</td><td>The same live hub the Foundation's Community uses. Free plan.</td></tr>
+<tr><td>Firebase Authentication</td><td>Student, instructor and management accounts.</td><td>Safe and free, with email and Google sign-in.</td></tr>
+<tr><td>Cloudflare D1</td><td>All academy records: courses, lessons, enrolments, progress, quiz scores, live classes, attendance, bookings, payments.</td><td>A new project has no old data, so one SQL database keeps reports simple. Progress tables grow fast, and D1 handles many small rows cheaply.</td></tr>
+<tr><td>R2</td><td>Lesson videos, downloadable files, assignment uploads, PDF certificates, class recordings.</td><td>No download charges, which matters most for video.</td></tr>
+<tr><td>Cloudflare Stream (later, optional)</td><td>Video that switches quality by itself for slow connections.</td><td>Paid per minute, so start with R2 videos (MP4, the way the Foundation's audiobook streams) and move up when students grow.</td></tr>
+<tr><td>Paystack</td><td>Course fees, instalments, paid one-on-one sessions, coupons.</td><td>Built for Nigeria. The Worker confirms each payment itself.</td></tr>
+<tr><td>Resend</td><td>Welcome, receipts, booking confirmations with a calendar invite, certificates.</td><td>Simple and reliable. Plan a paid tier once you send to many students.</td></tr>
+<tr><td>FCM</td><td>Phone alerts: class starting, booking confirmed, new lesson, grade posted.</td><td>Free, and works with the installed academy app.</td></tr>
+<tr><td>Zoom or Google Meet</td><td>The video for live classes and one-on-one calls.</td><td>Reliable on phones and slow data. The academy keeps the links private and records attendance.</td></tr>
+<tr><td>Claude API (optional)</td><td>A study helper that explains a lesson, and quiz feedback drafts for instructors.</td><td>Answers only from your own course material. Instructors check grades.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="portals">
+<h2>The portals (one site, a view per role)</h2>
+<div class="grid">
+<div class="card"><h3>Public website</h3><ul><li>Courses with outline, price, instructor, reviews</li><li>Free preview lessons</li><li>Upcoming live classes and cohort start dates</li><li>"Book a call with the founder" page</li></ul></div>
+<div class="card"><h3>Student portal</h3><ul><li>My courses with a progress bar</li><li>Lesson player that remembers where you stopped</li><li>Quizzes, assignments, grades</li><li>Live classes calendar, recordings, my bookings, certificates</li></ul></div>
+<div class="card"><h3>Instructor portal</h3><ul><li>Build courses: sections, lessons, videos, files, quizzes</li><li>Grade assignments with comments</li><li>Run live classes and take attendance</li><li>See their students' progress</li></ul></div>
+<div class="card"><h3>Founder and management</h3><ul><li>Dashboard of every student's progress</li><li>Booking calendar and available times</li><li>Payments, coupons, scholarships, refunds</li><li>Staff roles, announcements, reports</li></ul></div>
+</div>
+</section>
+
+<section id="live">
+<h2>How live classes work</h2>
+<ol class="steps">
+<li><b class="n">1</b><div><b>Schedule:</b> an instructor or the founder adds a live class to a course or cohort, with the date, time (Nigeria time) and the Zoom or Meet link.</div></li>
+<li><b class="n">2</b><div><b>Remind:</b> the clock sends a phone alert and an email 24 hours and 1 hour before.</div></li>
+<li><b class="n">3</b><div><b>Join:</b> the student taps "Join" in the portal. The Worker checks they are enrolled, records them as attending, and only then opens the meeting link.</div></li>
+<li><b class="n">4</b><div><b>Ask:</b> during the class, students post questions in the class chat beside it (live hub), and the host answers.</div></li>
+<li><b class="n">5</b><div><b>After:</b> the recording is uploaded to R2 and appears under the class for enrolled students. Attendance goes into the founder's dashboard.</div></li>
+</ol>
+<p class="note">Attendance counts from the "Join" tap in the portal. Zoom and Google Meet also keep their own attendance lists if the plan includes them, which can be added later through their APIs.</p>
+</section>
+
+<section id="booking">
+<h2>How one-on-one booking works</h2>
+<ol class="steps">
+<li><b class="n">1</b><div><b>Set available times:</b> the founder and each manager set their weekly times (for example Tuesday and Thursday, 4 to 6 pm), session length, gaps between calls, days off, and whether the call is free or paid.</div></li>
+<li><b class="n">2</b><div><b>Pick a time:</b> the student sees only free slots in their own time zone, picks one and writes what they want to discuss.</div></li>
+<li><b class="n">3</b><div><b>No double booking:</b> the Worker saves the slot with a rule that one slot can belong to one person only. If two people tap at once, the second is told to pick another time.</div></li>
+<li><b class="n">4</b><div><b>Pay (if paid):</b> the slot is held for 15 minutes while the student pays on Paystack. If they don't pay, it opens again.</div></li>
+<li><b class="n">5</b><div><b>Confirm:</b> both sides get an email with a calendar invite and the meeting link, and a phone alert. The founder sees the student's progress and their note before the call.</div></li>
+<li><b class="n">6</b><div><b>Remind and follow up:</b> reminders 24 hours and 1 hour before. After the call, the founder writes private notes on the student's profile. Cancel or move the call up to a set time before, as the founder decides.</div></li>
+</ol>
+</section>
+
+<section id="progress">
+<h2>What the founder sees about each student</h2>
+<div class="grid">
+<div class="card"><h3>Progress</h3><ul><li>Percent of each course finished</li><li>Lessons watched and how far into each video</li><li>Last active date</li></ul></div>
+<div class="card"><h3>Results</h3><ul><li>Quiz scores and attempts</li><li>Assignments: submitted, graded, late</li><li>Certificates earned</li></ul></div>
+<div class="card"><h3>Engagement</h3><ul><li>Live classes attended or missed</li><li>One-on-one calls and the notes from them</li><li>Questions asked in class chat</li></ul></div>
+<div class="card"><h3>Needs attention</h3><ul><li>Students inactive for 7 days</li><li>Stuck on the same lesson, or failing a quiz twice</li><li>One tap to message them or offer a call</li></ul></div>
+<div class="card"><h3>Whole academy</h3><ul><li>Enrolments and income by course and month</li><li>Completion rate per course</li><li>The lesson where most students stop</li></ul></div>
+<div class="card"><h3>Weekly summary</h3><ul><li>Every Monday morning: new students, completions, people at risk, calls booked</li><li>By email and in the dashboard</li></ul></div>
+</div>
+<p class="note">Progress is saved as small events (lesson started, 50% watched, finished, quiz passed). The video player sends one every minute or so while playing, never every second, which keeps it cheap.</p>
+</section>
+
+<section id="journeys">
+<h2>What happens when…</h2>
+<h3>A student enrols</h3>
+<div class="flow"><span>Course page</span><i>→</i><span>Worker works out the price (coupon, instalment)</span><i>→</i><span>Paystack</span><i>→</i><span>Worker confirms with Paystack</span><i>→</i><span>Enrolment saved</span><i>→</i><span>Welcome email + receipt</span></div>
+<h3>A student watches a lesson</h3>
+<div class="flow"><span>Taps the lesson</span><i>→</i><span>Worker checks enrolment</span><i>→</i><span>Gives a video link that works for a few hours</span><i>→</i><span>Player saves progress</span><i>→</i><span>Next lesson unlocks</span></div>
+<h3>A student finishes a course</h3>
+<div class="flow"><span>All lessons and the final quiz done</span><i>→</i><span>Worker makes a PDF certificate with a QR code</span><i>→</i><span>Saved in R2 + emailed</span><i>→</i><span>Anyone can check it on the "verify" page</span></div>
+</section>
+
+<section id="data">
+<h2>Where each kind of academy data goes</h2>
+<table class="stack">
+<thead><tr><th>Data</th><th>Stored in</th><th>Example tables or folders</th></tr></thead>
+<tbody>
+<tr><td>Accounts</td><td>Firebase Authentication</td><td>Students, instructors, management, founder</td></tr>
+<tr><td>People and roles</td><td>D1</td><td><code>people</code>, <code>roles</code></td></tr>
+<tr><td>Courses</td><td>D1 (copied to a cached catalogue file)</td><td><code>courses</code>, <code>sections</code>, <code>lessons</code>, <code>cohorts</code></td></tr>
+<tr><td>Enrolments and payments</td><td>D1 + Paystack</td><td><code>enrolments</code>, <code>payments</code>, <code>coupons</code></td></tr>
+<tr><td>Progress</td><td>D1</td><td><code>progress</code> (student, lesson, percent, finished at), <code>events</code></td></tr>
+<tr><td>Quizzes and assignments</td><td>D1 (+ R2 for uploads)</td><td><code>quizzes</code>, <code>attempts</code>, <code>submissions</code>, <code>grades</code></td></tr>
+<tr><td>Live classes</td><td>D1</td><td><code>live_classes</code>, <code>attendance</code></td></tr>
+<tr><td>Bookings</td><td>D1</td><td><code>availability</code>, <code>bookings</code> (one row per slot, locked to one student), <code>call_notes</code> (private)</td></tr>
+<tr><td>Videos, files, certificates</td><td>R2 (private)</td><td><code>videos/</code>, <code>files/</code>, <code>recordings/</code>, <code>certificates/</code></td></tr>
+</tbody>
+</table>
+<p class="note">Honest limit: a paid video can be screen-recorded by someone determined, on any platform. Private links, a student's name shown faintly on the video, and limits on how many devices one account can use make sharing much harder.</p>
+</section>
+
+<section id="checklist">
+<h2>Setup checklist, in order</h2>
+<ol class="steps">
+<li><b class="n">1</b><div><b>Plan the first course:</b> its lessons, quizzes, price and whether it runs as a cohort with live classes or at the student's own pace.</div></li>
+<li><b class="n">2</b><div><b>Accounts in the academy's name:</b> GitHub repository, Cloudflare account and domain, Firebase project, Paystack business account, Resend with the domain verified, and a Zoom or Google Workspace account for live video.</div></li>
+<li><b class="n">3</b><div><b>New Claude Code session</b> with the new repo, and the starter file below saved as <code>CLAUDE.md</code>.</div></li>
+<li><b class="n">4</b><div><b>Cloudflare parts</b> (needs your Cloudflare login): <code>npx wrangler d1 create academy-db</code>, <code>npx wrangler r2 bucket create academy-media</code>, then connect GitHub to Cloudflare Workers Builds.</div></li>
+<li><b class="n">5</b><div><b>Secret keys</b> with <code>npx wrangler secret put NAME</code>: Firebase service account, Paystack secret key, Resend key. Never paste keys into a chat.</div></li>
+<li><b class="n">6</b><div><b>Build in this order:</b> course pages and catalogue → sign-in and enrolment with payment → lesson player and progress → quizzes and certificates → live classes → one-on-one booking → founder's dashboard → instructor portal → study helper.</div></li>
+<li><b class="n">7</b><div><b>Each step</b> goes to a preview address first, with tests and screenshots, then live.</div></li>
+<li><b class="n">8</b><div><b>Before launch:</b> real test payments, a full course taken from start to certificate, a booking made and cancelled, reminders received, privacy and refund policies written.</div></li>
+</ol>
+</section>
+
+<section id="starter">
+<h2>Starter instructions file for the academy</h2>
+<p>Copy this into the new repository as <code>CLAUDE.md</code>.</p>
+<div class="copy"><span class="note">Change the academy name and colours first.</span><button type="button" id="cp">Copy</button></div>
+<pre id="tpl"># CLAUDE.md: [Academy name] online academy (digital skills)
+
+Brand colours: [colours]. Dark and light modes. Most students use phones on slow data. Times shown in Nigeria time (WAT, UTC+1) unless the student's own time zone is needed (bookings).
+
+## Hosting (always follow)
+| Job | Use | Do NOT use |
+|---|---|---|
+| Academy pages and portals | Cloudflare static assets (public/) | Netlify, Firebase Hosting, shared hosting |
+| Server logic (/api/*) | Cloudflare Worker (worker/src/) | Firebase Cloud Functions |
+| Logins | Firebase Authentication (email + Google) | Our own password system |
+| Academy records | Cloudflare D1, every WHERE / ORDER BY column indexed | Reading the database on every page view |
+| Videos, files, certificates | Cloudflare R2, private, opened through the Worker with short-lived links | Files in the database or Git |
+| Live classes and 1:1 calls | Zoom or Google Meet links, shown only to the right people | Building our own video calling |
+| Payments | Paystack, keys only in Worker secrets, every payment verified on the server | Trusting the page |
+| Email / phone alerts | Resend (with .ics calendar invites) / Firebase Cloud Messaging | — |
+
+## Rules
+- A lesson, recording or meeting link opens only after the Worker checks the student's enrolment (or booking).
+- Bookings: one slot can belong to one student only (unique key); paid slots are held 15 minutes while paying.
+- Progress events are saved at most about once a minute per student while a video plays.
+- The founder's call notes are private to management.
+- Certificates are PDFs with a QR code that the public verify page checks.
+
+## Code layout
+- Edit src/website/ and src/portal/ (one folder per page and feature). node build.mjs builds public/. Never edit built files by hand.
+- worker/src/index.js routes /api/*; separate files for courses, enrol, payments, progress, quizzes, live, booking, certificates, reminders.
+- node worker/test.mjs must say ALL PASSED before any release.
+
+## Roles
+- founder (owner), manager, instructor, support, student. Checked in the Worker on every request after verifying the Firebase ID token. Instructors see only their courses; students see only their own work.
+
+## Security
+- Never put keys or passwords in code or Git. Use npx wrangler secret put NAME, and .dev.vars (git-ignored) locally.
+- Collect only the student data the academy needs; privacy and refund policies kept up to date.
+
+## Every release
+- Raise the version in public/version.json and the build tag; short plain-English notes.
+- Screenshots of every changed screen (phone and computer, dark and light), checked for cut-off text and words like null, undefined, NaN.
+- Update the help chatbot answers and the policies when features or data change. Add a note here for each feature.
+
+## How to work with me
+- Plain, simple English, step by step. Ask before deleting anything, changing DNS or anything that could take the academy offline.
+- Tell me which command needs my login before running it. After each step, say what was done and what is next.
+- Proofread all text students will see.</pre>
+</section>
+</main>
+<script>
+{
+const b=document.getElementById('cp');
+b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('tpl').textContent);b.textContent='Copied'}catch(e){b.textContent='Select the text and copy'}setTimeout(()=>{b.textContent='Copy'},2500)});
+}
+</script>
+</body>
+</html>

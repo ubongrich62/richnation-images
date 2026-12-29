@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the website is built, and the same setup for a school portal</title>
+<meta name="claude:search" content="A plain-English blueprint of how the UbongRich Foundation website and admin are connected: Cloudflare pages and server, Firebase logins and data, D1 database, R2 file storage, payments, email and phone alerts, and how a change goes from code to live. It ends with the same setup laid out for a school portal, with a step-by-step checklist and a starter instructions file to copy.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#4a5560,#a3adb7);--line:light-dark(#dfe4e8,#2a323a);--panel:light-dark(#f4f6f8,#171d23);--slate:light-dark(#3b5368,#8fb0c9);--hi:#ffd84a;--hiInk:#101418}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.92em;background:var(--panel);padding:1px 5px;border-radius:4px}
+html{scroll-padding-top:72px}
+main{max-width:1180px;margin:0 auto;padding:0 20px 80px}
+header.top{max-width:1180px;margin:0 auto;padding:36px 20px 8px}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 14px;font-weight:800;letter-spacing:-.02em;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:56px 0 12px;font-weight:800;letter-spacing:-.01em}
+h3{font-size:19px;margin:28px 0 6px;font-weight:700}
+p,li{max-width:72ch}
+.lead{font-size:18px;color:var(--mute);max-width:66ch;margin:0 0 6px}
+.key{display:inline-block;background:var(--hi);color:var(--hiInk);padding:14px 18px;border-radius:6px;font-weight:700;font-size:18px;line-height:1.45;max-width:70ch;margin:18px 0 6px}
+nav.toc{position:static;display:flex;gap:6px;overflow-x:auto;padding:10px 20px;max-width:1180px;margin:0 auto;border-bottom:1px solid var(--line);background:var(--bg);z-index:5}
+@media(min-width:900px){nav.toc{position:sticky;top:0}}
+nav.toc a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line)}
+nav.toc a:hover,nav.toc a:focus-visible{border-color:var(--slate);outline:none}
+figure{margin:26px 0 8px}
+figure svg{display:block;width:100%;height:auto;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:80ch}
+table{border-collapse:collapse;width:100%;margin:12px 0 4px;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--mute);font-weight:700}
+td:first-child{font-weight:700}
+.steps{list-style:none;padding:0;margin:16px 0;display:grid;gap:10px}
+.steps li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:start;max-width:none}
+.steps b.n{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:15px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.flow span{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-weight:600;font-size:14px}
+.flow i{font-style:normal;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin:16px 0}
+.card{background:var(--panel);border-radius:10px;padding:18px 18px 12px}
+.card h3{margin-top:0}
+.card ul{padding-left:18px;margin:6px 0}
+.copy{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:20px}
+button{font:inherit;font-weight:700;font-size:15px;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;font-size:13.5px;line-height:1.55;white-space:pre-wrap}
+.note{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.scroll .name{position:sticky;inset-inline-start:0;width:36vw;background:var(--bg)}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:600}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+<h1>How the website is connected, and how to build a school portal the same way</h1>
+<p class="lead">A plain-English map of the UbongRich Foundation site: every service it uses, what each one does, how a change goes live, and the same setup laid out for a school.</p>
+<div class="key">In short: Cloudflare serves the pages and runs the server code. Firebase handles logins and the older data. Cloudflare D1 holds the new features' data, and R2 holds the files. Claude writes the changes, you upload them to GitHub, and Cloudflare builds and publishes the site by itself.</div>
+</header>
+
+<nav class="toc" aria-label="Sections">
+<a href="#map">The map</a><a href="#pieces">Each piece</a><a href="#folders">Folders</a><a href="#journeys">What happens when</a><a href="#release">Making a change</a><a href="#safety">Safety</a><a href="#school">School portal</a><a href="#checklist">Setup checklist</a><a href="#starter">Starter file</a>
+</nav>
+
+<main>
+<section id="map">
+<h2>The map: who talks to whom</h2>
+<figure>
+<svg viewBox="0 0 1000 640" role="img" aria-label="Visitors and the admin team use pages served by Cloudflare. The Cloudflare Worker reads and writes Firebase, D1 and R2, and calls Paystack, Resend, Firebase Cloud Messaging and the Claude API. Changes go from a Claude session to GitHub to a Cloudflare build to the live site.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g font-family="Manrope, sans-serif" font-size="13" fill="currentColor">
+<!-- people -->
+<rect x="20" y="120" width="170" height="74" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="105" y="152" text-anchor="middle" font-weight="700">Visitors</text>
+<text x="105" y="172" text-anchor="middle" font-size="12">phone, computer, app</text>
+<rect x="20" y="240" width="170" height="74" rx="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="105" y="272" text-anchor="middle" font-weight="700">Admin team</text>
+<text x="105" y="292" text-anchor="middle" font-size="12">admin app, by role</text>
+<!-- cloudflare frame -->
+<rect x="250" y="60" width="360" height="360" rx="14" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="5 5"/>
+<text x="266" y="84" font-weight="700">Cloudflare (your domain)</text>
+<rect x="270" y="100" width="320" height="58" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="430" y="125" text-anchor="middle" font-weight="700">Pages (public/ folder)</text>
+<text x="430" y="144" text-anchor="middle" font-size="12">website + admin, free and cached</text>
+<rect x="270" y="186" width="320" height="84" rx="8" fill="none" stroke="#c99a00" stroke-width="3"/>
+<text x="430" y="216" text-anchor="middle" font-weight="800">Worker: server code (/api/*)</text>
+<text x="430" y="236" text-anchor="middle" font-size="12">checks logins and roles, saves data,</text>
+<text x="430" y="254" text-anchor="middle" font-size="12">takes payments, sends email and alerts</text>
+<rect x="270" y="300" width="150" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="345" y="324" text-anchor="middle" font-weight="700">Clock (cron)</text>
+<text x="345" y="342" text-anchor="middle" font-size="12">every minute</text>
+<rect x="440" y="300" width="150" height="56" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<text x="515" y="324" text-anchor="middle" font-weight="700">Live hub</text>
+<text x="515" y="342" text-anchor="middle" font-size="12">community chat</text>
+<!-- arrows people to cloudflare -->
+<line x1="190" y1="140" x2="268" y2="128" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="196" y="112" font-size="12">opens pages</text>
+<line x1="190" y1="176" x2="268" y2="214" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="198" y="226" font-size="12">asks /api</text>
+<line x1="190" y1="268" x2="268" y2="248" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="196" y="282" font-size="12">+ login token</text>
+<line x1="345" y1="300" x2="345" y2="272" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<text x="352" y="292" font-size="12">runs jobs</text>
+<line x1="515" y1="298" x2="515" y2="272" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<!-- sign in direct -->
+<polyline points="105,120 105,36 805,36 805,58" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<text x="300" y="30" font-size="12">signs in straight with Firebase (email or Google), gets a login token</text>
+<!-- bus -->
+<line x1="590" y1="228" x2="640" y2="228" stroke="currentColor" stroke-width="1.6"/>
+<line x1="640" y1="80" x2="640" y2="500" stroke="currentColor" stroke-width="1.6"/>
+<text x="596" y="220" font-size="12">reads,</text><text x="596" y="250" font-size="12">writes</text>
+<!-- data -->
+<text x="680" y="52" font-weight="700" font-size="12" fill="currentColor">DATA</text>
+<g>
+<rect x="680" y="60" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="84"><tspan font-weight="700">Firebase Auth</tspan> · accounts, passwords</text>
+<rect x="680" y="106" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="130"><tspan font-weight="700">Firestore</tspan> · orders, donations, team</text>
+<rect x="680" y="152" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="176"><tspan font-weight="700">Realtime DB</tspan> · page text, books</text>
+<rect x="680" y="198" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="222"><tspan font-weight="700">D1</tspan> · new features (SQL tables)</text>
+<rect x="680" y="244" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="268"><tspan font-weight="700">R2</tspan> · pictures, audio, e-books</text>
+</g>
+<text x="680" y="318" font-weight="700" font-size="12">OUTSIDE SERVICES</text>
+<g>
+<rect x="680" y="326" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="350"><tspan font-weight="700">Paystack</tspan> · card and bank payments</text>
+<rect x="680" y="372" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="396"><tspan font-weight="700">Resend</tspan> · emails and receipts</text>
+<rect x="680" y="418" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="442"><tspan font-weight="700">FCM</tspan> · phone notifications</text>
+<rect x="680" y="464" width="300" height="38" rx="7" fill="none" stroke="currentColor"/><text x="694" y="488"><tspan font-weight="700">Claude API</tspan> · AI helper (optional)</text>
+</g>
+<g stroke="currentColor" stroke-width="1.4">
+<line x1="640" y1="79" x2="678" y2="79"/><line x1="640" y1="125" x2="678" y2="125"/><line x1="640" y1="171" x2="678" y2="171"/><line x1="640" y1="217" x2="678" y2="217"/><line x1="640" y1="263" x2="678" y2="263"/><line x1="640" y1="345" x2="678" y2="345"/><line x1="640" y1="391" x2="678" y2="391"/><line x1="640" y1="437" x2="678" y2="437"/><line x1="640" y1="483" x2="678" y2="483"/>
+</g>
+<!-- push back -->
+<polyline points="980,437 992,437 992,520 105,520 105,316" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<text x="300" y="514" font-size="12">alerts arrive on phones (visitors and team)</text>
+<!-- code path -->
+<text x="20" y="566" font-weight="700" font-size="12">HOW A CHANGE GOES LIVE</text>
+<rect x="20" y="578" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="125" y="607" text-anchor="middle" font-weight="700">Claude writes + tests</text>
+<rect x="275" y="578" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="380" y="607" text-anchor="middle" font-weight="700">You upload to GitHub</text>
+<rect x="530" y="578" width="210" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="635" y="607" text-anchor="middle" font-weight="700">Cloudflare builds</text>
+<rect x="785" y="578" width="195" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="882" y="607" text-anchor="middle" font-weight="700">Live in a minute</text>
+<line x1="230" y1="602" x2="273" y2="602" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="485" y1="602" x2="528" y2="602" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+<line x1="740" y1="602" x2="783" y2="602" stroke="currentColor" stroke-width="1.4" marker-end="url(#ar)"/>
+</g>
+</svg>
+<figcaption>Visitors never talk to the databases directly for normal browsing. The Worker (yellow) sits in the middle: it checks who is asking, then reads or writes the data and calls the outside services. Logins go straight to Firebase, which hands the browser a token the Worker checks.</figcaption>
+</figure>
+</section>
+
+<section id="pieces">
+<h2>Each piece, what it does, and why it was chosen</h2>
+<table class="stack">
+<thead><tr><th>Piece</th><th>What it does here</th><th>Why this one</th></tr></thead>
+<tbody>
+<tr><td>GitHub (your repo)</td><td>Keeps every file of the site. Each upload is saved, so any old version can come back.</td><td>Free, and Cloudflare watches it and rebuilds the site on every change.</td></tr>
+<tr><td>Cloudflare static pages</td><td>Serves the website and admin pages from the <code>public/</code> folder.</td><td>Free and unlimited for static files. Fast everywhere, so 2 million visits a week cost nothing.</td></tr>
+<tr><td>Cloudflare Worker</td><td>The server code in <code>worker/src/</code>. It answers every <code>/api/...</code> request: payments, saving forms, admin actions, emails and notifications.</td><td>Runs next to the visitor, starts instantly and has a generous free plan. Secret keys stay here, never in the page.</td></tr>
+<tr><td>Clock (cron)</td><td>Wakes the Worker every minute for timed jobs: email batches, retries, Daily Word, cleaning old photos.</td><td>Built into Workers, so there is no extra server to keep running.</td></tr>
+<tr><td>Live hub (Durable Object)</td><td>Keeps the Community chat live, so new messages appear without refreshing.</td><td>Works on the free plan and sleeps when nobody is connected.</td></tr>
+<tr><td>Firebase Authentication</td><td>All accounts: admin team, donors (My Giving), buyers (My books) and Community members. Email and password, email link, or Google.</td><td>Safe, free, and we never store passwords ourselves.</td></tr>
+<tr><td>Firestore</td><td>Older business data: orders, donations, the team list with roles.</td><td>Kept as it was (no data moved). Read only through the Worker or the admin, always with limits.</td></tr>
+<tr><td>Realtime Database</td><td>Website text, pictures list, books and settings that the admin edits.</td><td>Visitors get it through the Worker's 30-second cache, so Firebase is not read per visitor.</td></tr>
+<tr><td>Cloudflare D1</td><td>SQL tables for the newer features: app users, email updates, Community, Daily Word, free-book limits, analytics.</td><td>Cheap and fast for many small records. Each table has indexes so lookups stay quick.</td></tr>
+<tr><td>Cloudflare R2</td><td>Files: pictures, audiobook recordings, e-books, private volunteer ID photos.</td><td>No charge for downloads, which matters for pictures and audio.</td></tr>
+<tr><td>Cloudflare Images</td><td>Makes smaller copies of pictures for phones.</td><td>Saves data for visitors. Each copy is made once and kept.</td></tr>
+<tr><td>Paystack</td><td>Donations and book payments. The Worker asks Paystack to confirm each payment before marking it paid.</td><td>Works well for Nigerian cards, banks and transfers.</td></tr>
+<tr><td>Resend</td><td>Every email: receipts, book links, email updates, birthday wishes.</td><td>Simple, with a free plan of about 100 emails a day.</td></tr>
+<tr><td>Firebase Cloud Messaging</td><td>Phone notifications to visitors and the team.</td><td>Free, and works with the installed website app.</td></tr>
+<tr><td>Claude API</td><td>The Community AI helper (optional, only with its key).</td><td>Writes summaries and drafts for the team. Member text is treated as material, never as instructions.</td></tr>
+</tbody>
+</table>
+<p class="note">Secret keys are set once in Cloudflare (<code>npx wrangler secret put NAME</code>) and never put in files or GitHub. This site uses: <code>FIREBASE_SERVICE_ACCOUNT</code>, <code>PAYSTACK_SECRET_KEY</code>, <code>RESEND_API_KEY</code>, <code>EMAIL_FROM</code>, <code>RESEND_WEBHOOK_SECRET</code>, <code>COMMUNITY_SECRET</code>, <code>ANTHROPIC_API_KEY</code>, and optional voice and Telegram keys. Settings that are not secret (site address, project name) live in <code>wrangler.jsonc</code>.</p>
+</section>
+
+<section id="folders">
+<h2>The folders: where each thing lives</h2>
+<div class="grid">
+<div class="card"><h3>src/website/</h3><p>The public site, split into small files: <code>pages/</code> (one folder per page), <code>features/</code> (chat, donate, Daily Word…), <code>layout/</code>, <code>styles/</code>, <code>core/</code>. The page map is <code>src/website/index.html</code>.</p></div>
+<div class="card"><h3>src/admin/</h3><p>The admin app the same way: one folder per section (donations, books, community, team…). The menu and page list are in <code>layout/menu-and-pages.js</code>.</p></div>
+<div class="card"><h3>build.mjs → public/</h3><p><code>node build.mjs</code> joins all the small files into <code>public/index.html</code> and <code>public/admin/index.html</code>. Those two files are never edited by hand. <code>public/</code> also holds pictures, icons, the app manifest and <code>version.json</code>.</p></div>
+<div class="card"><h3>worker/src/</h3><p>The server. <code>index.js</code> is the front door and routes each <code>/api</code> address. Big features have their own file: <code>community.js</code>, <code>news.js</code> (email updates), <code>devotion.js</code> (Daily Word), <code>receipt.js</code> (PDFs), <code>firestore.js</code>, <code>lib.js</code>.</p></div>
+<div class="card"><h3>Tests</h3><p><code>node worker/test.mjs</code> runs every check: the server routes, payments, logins and roles, Community, Daily Word, and that the built pages match <code>src/</code>. Nothing ships unless it says ALL PASSED.</p></div>
+<div class="card"><h3>Rules and notes</h3><p><code>CLAUDE.md</code> holds your standing rules and a note on every feature, so each new Claude session knows the project. <code>wrangler.jsonc</code> connects the Worker to D1, R2 and the clock. <code>firestore.rules</code> and <code>database.rules.json</code> lock down Firebase.</p></div>
+</div>
+</section>
+
+<section id="journeys">
+<h2>What happens when…</h2>
+<h3>Someone opens the home page</h3>
+<div class="flow"><span>Phone asks for the page</span><i>→</i><span>Cloudflare sends <code>public/index.html</code></span><i>→</i><span>Page asks <code>/api/content</code></span><i>→</i><span>Worker answers from its 30-second cache</span><i>→</i><span>Text and pictures appear</span></div>
+<h3>Someone donates</h3>
+<div class="flow"><span>Donate form</span><i>→</i><span>Worker starts a Paystack payment</span><i>→</i><span>Person pays on Paystack</span><i>→</i><span>Worker asks Paystack to confirm</span><i>→</i><span>Saved in Firestore</span><i>→</i><span>PDF receipt by email (Resend) + team alert</span></div>
+<h3>A team member saves something in the admin</h3>
+<div class="flow"><span>Signed in with Firebase</span><i>→</i><span>Admin sends the change + login token</span><i>→</i><span>Worker checks the token and the person's role and sections</span><i>→</i><span>Saves (Firebase, D1 or R2)</span><i>→</i><span>Written to the activity log</span></div>
+<h3>6:00 every morning (Daily Word)</h3>
+<div class="flow"><span>Clock wakes the Worker</span><i>→</i><span>Claims the slot in D1 (so it is sent once)</span><i>→</i><span>Phone notification (FCM)</span><i>→</i><span>Community post</span><i>→</i><span>Home page card</span></div>
+</section>
+
+<section id="release">
+<h2>Making a change: the routine we follow every time</h2>
+<ol class="steps">
+<li><b class="n">1</b><div><b>You describe it</b> in plain words, with a screenshot if something looks wrong.</div></li>
+<li><b class="n">2</b><div><b>Claude edits the small files</b> in <code>src/</code> and <code>worker/src/</code>, on a working branch, following the rules in <code>CLAUDE.md</code>.</div></li>
+<li><b class="n">3</b><div><b>Build and test:</b> <code>node build.mjs</code>, then <code>node worker/test.mjs</code> until it says ALL PASSED.</div></li>
+<li><b class="n">4</b><div><b>Screenshots</b> of every changed screen on phone and computer, in dark and light mode, checked for cut-off text and stray words like "undefined".</div></li>
+<li><b class="n">5</b><div><b>Release details:</b> raise the version in <code>public/version.json</code> and the matching <code>ub-build</code> line, write short notes for app users, add chatbot answers for new features, update the Privacy and Cookie Policies if data changes, and add a note to <code>CLAUDE.md</code>.</div></li>
+<li><b class="n">6</b><div><b>Zip and upload:</b> Claude sends a zip of only the changed files. You upload them to your GitHub repo, keeping the same folder paths.</div></li>
+<li><b class="n">7</b><div><b>Cloudflare builds by itself</b> (it runs <code>node build.mjs</code>) and the site is live. Installed apps see "Update ready" with your notes.</div></li>
+</ol>
+</section>
+
+<section id="safety">
+<h2>The safety rules built in everywhere</h2>
+<div class="grid">
+<div class="card"><h3>Logins are checked on the server</h3><p>The page sends a Firebase login token, and the Worker checks it before doing anything. The page alone is never trusted.</p></div>
+<div class="card"><h3>Roles and sections</h3><p>Owner, admin, manager, accountant, editor, viewer, kept in Firestore <code>admins/&lt;uid&gt;</code>. A person can be limited to chosen sections, and the Worker enforces it.</p></div>
+<div class="card"><h3>No secrets in code</h3><p>Keys live only in Cloudflare secrets. The Firebase web settings in the page are allowed and locked down by the security rules and approved domains.</p></div>
+<div class="card"><h3>Low cost by design</h3><p>Static pages, caching, limits on every database read, indexes on every D1 table, and no reading the database on each page view.</p></div>
+</div>
+</section>
+
+<section id="school">
+<h2>The same setup for a school portal</h2>
+<p>The skeleton stays exactly the same: Cloudflare pages and Worker, Firebase logins, D1, R2, Paystack, Resend and FCM. Only the pages, roles and tables change. Because a school starts with no old data, keep all school records in <b>D1</b> from day one and use Firebase only for logins and phone alerts. That makes it simpler and cheaper than this site.</p>
+<h3>The portals (one site, a different view per role)</h3>
+<div class="grid">
+<div class="card"><h3>Public website</h3><ul><li>About, news, gallery, calendar, contact</li><li>Online admission form with document upload</li><li>Pay application fee (Paystack)</li></ul></div>
+<div class="card"><h3>Parent portal</h3><ul><li>Each child: results, report cards (PDF), attendance</li><li>School fees: invoices, pay online, receipts</li><li>Notices and messages from the class teacher</li></ul></div>
+<div class="card"><h3>Student portal</h3><ul><li>Timetable, assignments, results</li><li>Notes and past questions (files in R2)</li><li>School notices</li></ul></div>
+<div class="card"><h3>Teacher portal</h3><ul><li>Take attendance, enter scores per subject</li><li>Post assignments and class notices</li><li>Message parents of their class</li></ul></div>
+<div class="card"><h3>School admin (bursar, principal)</h3><ul><li>Admissions, classes, subjects, terms</li><li>Fees set-up, payments, debtors list</li><li>Approve results, print report cards, staff roles</li></ul></div>
+<div class="card"><h3>Automatic jobs (the clock)</h3><ul><li>Fee reminders before due dates</li><li>Morning absence alerts to parents</li><li>Results-ready and term-start notices</li></ul></div>
+</div>
+<h3>Where each kind of school data goes</h3>
+<table class="stack">
+<thead><tr><th>Data</th><th>Stored in</th><th>Example tables or folders</th></tr></thead>
+<tbody>
+<tr><td>Accounts and passwords</td><td>Firebase Authentication</td><td>One account per parent, student, teacher and staff member</td></tr>
+<tr><td>Who is who and their role</td><td>D1</td><td><code>people</code>, <code>roles</code>, <code>parent_child</code></td></tr>
+<tr><td>Classes and timetable</td><td>D1</td><td><code>classes</code>, <code>subjects</code>, <code>terms</code>, <code>timetable</code></td></tr>
+<tr><td>Students</td><td>D1</td><td><code>students</code>, <code>enrolments</code></td></tr>
+<tr><td>Scores and results</td><td>D1</td><td><code>scores</code> (student, subject, term, CA, exam), <code>results_approved</code></td></tr>
+<tr><td>Attendance</td><td>D1</td><td><code>attendance</code> (student, date, present/absent)</td></tr>
+<tr><td>Fees and payments</td><td>D1 + Paystack</td><td><code>fee_items</code>, <code>invoices</code>, <code>payments</code></td></tr>
+<tr><td>Photos, report cards, notes</td><td>R2</td><td><code>photos/</code>, <code>reports/</code>, <code>notes/</code> (private, opened through the Worker)</td></tr>
+<tr><td>Phone alerts</td><td>Firebase Cloud Messaging</td><td>A topic per class, plus each parent's phone</td></tr>
+<tr><td>Emails</td><td>Resend</td><td>Receipts, report-card-ready emails, admission replies</td></tr>
+</tbody>
+</table>
+<p class="note">Children's data needs extra care: collect only what the school needs, get parents' consent, keep report cards and ID photos private, and follow Nigeria's data protection law (NDPA 2023). Show the school a privacy policy before going live.</p>
+</section>
+
+<section id="checklist">
+<h2>Setup checklist for the school, in order</h2>
+<ol class="steps">
+<li><b class="n">1</b><div><b>Agree the plan with the school:</b> which portals first (start with the public site, admissions and fees), the roles, and who approves results.</div></li>
+<li><b class="n">2</b><div><b>Accounts in the school's own name:</b> a GitHub repository, a Cloudflare account and the school's domain, a Firebase project, a Paystack business account, and a Resend account with the domain verified.</div></li>
+<li><b class="n">3</b><div><b>Start a new Claude Code session</b> with the new repo, and put the starter file below in it as <code>CLAUDE.md</code>.</div></li>
+<li><b class="n">4</b><div><b>Ask Claude for the skeleton</b>, the same as this site: <code>src/website</code>, <code>src/portal</code>, <code>build.mjs</code>, <code>public/</code>, <code>worker/src/index.js</code>, tests and <code>wrangler.jsonc</code>.</div></li>
+<li><b class="n">5</b><div><b>Create the Cloudflare parts</b> (needs your Cloudflare login): <code>npx wrangler d1 create school-db</code> and <code>npx wrangler r2 bucket create school-files</code>, then connect the GitHub repo to Cloudflare Workers Builds.</div></li>
+<li><b class="n">6</b><div><b>Add the secret keys</b> with <code>npx wrangler secret put NAME</code>: Firebase service account, Paystack secret key, Resend key. Never paste them into a chat.</div></li>
+<li><b class="n">7</b><div><b>In Firebase:</b> turn on email and Google sign-in, and add the school's domain to Authorized domains.</div></li>
+<li><b class="n">8</b><div><b>Build one portal at a time</b> with the same routine: build, test, screenshots, zip, upload. Test on a <code>*.workers.dev</code> preview address first, then point the domain.</div></li>
+<li><b class="n">9</b><div><b>Before going live:</b> real test payments, every role tried, privacy policy, and a budget alert on Firebase.</div></li>
+</ol>
+</section>
+
+<section id="starter">
+<h2>Starter instructions file for the school project</h2>
+<p>Copy this into the new repository as <code>CLAUDE.md</code>. It carries over the rules that made this site work, adjusted for a school.</p>
+<div class="copy"><span class="note">Change the school name and colours first.</span><button type="button" id="cp">Copy</button></div>
+<pre id="tpl"># CLAUDE.md: [School name] portal
+
+Brand colours: [colours]. Users: parents, students, teachers, school staff. Many use phones on slow data.
+
+## Hosting (always follow)
+| Job | Use | Do NOT use |
+|---|---|---|
+| Website and portal pages | Cloudflare static assets (public/) | Netlify, shared hosting |
+| Server logic (/api/*) | Cloudflare Worker (worker/src/) | Firebase Cloud Functions |
+| School records | Cloudflare D1 (indexed tables) | Reading the database on every page view |
+| Logins | Firebase Authentication (email + Google) | Our own password system |
+| Files (photos, report cards, notes) | Cloudflare R2, private, served through the Worker | Files in the database or Git |
+| Phone alerts | Firebase Cloud Messaging | — |
+| Payments | Paystack (confirm every payment on the server) | Trusting the page |
+| Email | Resend | — |
+
+## Code layout
+- Edit src/website/ and src/portal/ (one folder per page and feature). node build.mjs joins them into public/index.html and public/portal/index.html. Never edit the built files by hand.
+- worker/src/index.js routes /api/*; each big feature gets its own file.
+- node worker/test.mjs must say ALL PASSED before any release.
+
+## Roles
+- Roles: owner, principal, bursar, teacher, parent, student. Stored in D1 people/roles, checked in the Worker on every request after verifying the Firebase ID token.
+- A teacher sees only their classes. A parent sees only their own children. A student sees only themself.
+
+## Security
+- Never put keys or passwords in code or Git. Use npx wrangler secret put NAME, and .dev.vars (git-ignored) locally.
+- Verify Firebase ID tokens in the Worker before trusting any request.
+- Children's data: collect only what is needed, parents' consent, private files, NDPA 2023.
+
+## Cost
+- Static pages and caching; limit and paginate every read; index every D1 column used in WHERE / ORDER BY; compress images to WebP.
+
+## Every release
+- Raise v in public/version.json and the ub-build meta tag; short plain-English notes.
+- Screenshots of every changed screen (phone and computer, dark and light), checked for cut-off text and words like null, undefined, NaN.
+- Update the privacy policy when data changes, and add a note here for each feature.
+
+## How to work with me
+- Plain, simple English, step by step. Ask before deleting anything, changing DNS or anything that could take the site offline.
+- Tell me which command needs my login before running it. After each step, say what was done and what is next.
+- Proofread all text people will see.</pre>
+</section>
+</main>
+<script>
+{
+const b=document.getElementById('cp');
+b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('tpl').textContent);b.textContent='Copied'}catch(e){b.textContent='Select the text and copy'}setTimeout(()=>{b.textContent='Copy'},2500)});
+}
+</script>
+</body>
+</html>
