@@ -1082,11 +1082,34 @@ export default {
           sql += ` ORDER BY ${cfg.order} LIMIT ?`;
           binds.push(limit);
           const { results } = await env.DB.prepare(sql).bind(...binds).all();
+          // This generic route does `SELECT *` on the base table only, which
+          // is right for most resources here but silently drops products'
+          // images — they live in a separate product_images child table
+          // (the same one GET /products and GET /vendor/products/:id join
+          // against), so without this, admin.html's product edit form always
+          // opened to an empty image gallery for a product that already has
+          // photos, even though they're stored fine and show correctly on
+          // the storefront itself.
+          if (name === 'products' && results.length) {
+            const ids = results.map((r) => r.id);
+            const placeholders = ids.map(() => '?').join(',');
+            const { results: imgRows } = await env.DB.prepare(
+              `SELECT product_id, url FROM product_images WHERE product_id IN (${placeholders}) ORDER BY sort_order`
+            ).bind(...ids).all();
+            const imagesByProduct = {};
+            for (const r of imgRows) (imagesByProduct[r.product_id] ||= []).push(r.url);
+            for (const r of results) r.images = imagesByProduct[r.id] || [];
+          }
           return json(results, 200, headers);
         }
         if (request.method === 'GET' && id !== undefined) {
           const row = await env.DB.prepare(`SELECT * FROM ${cfg.table} WHERE ${pk} = ?`).bind(id).first();
-          return row ? json(row, 200, headers) : json({ error: 'not_found' }, 404, headers);
+          if (!row) return json({ error: 'not_found' }, 404, headers);
+          if (name === 'products') {
+            const { results: imgRows } = await env.DB.prepare('SELECT url FROM product_images WHERE product_id = ? ORDER BY sort_order').bind(id).all();
+            row.images = imgRows.map((r) => r.url);
+          }
+          return json(row, 200, headers);
         }
         if (request.method === 'POST' && id === undefined) {
           const body = await request.json().catch(() => ({}));
