@@ -1457,12 +1457,27 @@ async function initAdmin(){
         if(ci2)renderProducts(ci2);
       }
     },20000);
+    startAdminPresenceHeartbeat();
   }catch(e){
     // fbG() itself never rejects, so reaching here means something outside it
     // failed unexpectedly, without this the loading spinner above would be
     // left on screen forever with no way for the admin to recover.
     if(ci0)ci0.innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:100px 20px;text-align:center;"><div style="color:var(--wh);font-weight:700;font-size:13px;">Something went wrong loading the dashboard.</div><button class="btn btn-or" onclick="initAdmin()">Try Again</button></div>';
   }
+}
+
+// Lets the customer-facing chat widget show "Admin is online" — writes
+// admin_last_seen through the settings PATCH route that already exists
+// (no new write route needed), every 30s while this tab is open AND
+// visible, same pause-when-hidden shape as watchFirebaseCollection above,
+// so a forgotten background tab doesn't keep showing "online" forever.
+var _presenceTimer=null;
+function startAdminPresenceHeartbeat(){
+  if(_presenceTimer)return;
+  function beat(){if(!document.hidden)dataSend('/admin/settings','PATCH',{admin_last_seen:new Date().toISOString()});}
+  beat();
+  _presenceTimer=setInterval(beat,30000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)beat();});
 }
 
 // ── NAVIGATION WITH BACK STACK ──

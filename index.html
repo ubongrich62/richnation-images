@@ -549,14 +549,27 @@ h1,h2,h3{font-family:'Plus Jakarta Sans',sans-serif;}
 .status-shipped{background:rgba(32,84,199,0.16);color:var(--bl);}
 .status-delivered{background:rgba(34,197,94,0.14);color:var(--su);}
 .status-cancelled{background:rgba(220,38,38,0.16);color:var(--re);}
-/* CHAT */
+/* CHAT — styled after Telegram/WhatsApp: tailed bubbles, a slide-in panel,
+   messages that pop in instead of just appearing, and a live admin presence
+   dot (driven by /presence, see loadPresence() below) rather than a static
+   "Support" label with no sense of whether anyone's actually there. */
 .chat-float{position:fixed;bottom:20px;right:20px;z-index:300;}
-.chat-trigger{width:52px;height:52px;border-radius:var(--r-pill);background:var(--ink);border:none;cursor:pointer;font-size:22px;display:flex;align-items:center;justify-content:center;box-shadow:var(--sh-md);color:#fff;}
-.chat-panel{position:fixed;bottom:80px;right:20px;width:320px;background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);overflow:hidden;z-index:299;display:none;flex-direction:column;box-shadow:var(--sh-lg);}
-.chat-panel.open{display:flex;}
-.chat-hdr{padding:13px 15px;border-bottom:1px solid var(--bdr);display:flex;align-items:center;justify-content:space-between;background:var(--ink);gap:8px;}
-.chat-hdr-title{font-weight:800;font-size:13px;color:#fff;flex:1;}
-.chat-hdr-btns{display:flex;align-items:center;gap:10px;}
+.chat-trigger{width:56px;height:56px;border-radius:var(--r-pill);background:linear-gradient(145deg,var(--or),var(--or-dk));border:none;cursor:pointer;font-size:22px;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 28px rgba(255,106,0,0.45);color:#fff;position:relative;transition:transform .2s var(--ease);}
+.chat-trigger:hover{transform:scale(1.06);}
+.chat-trigger:active{transform:scale(0.96);}
+.chat-trigger-dot{position:absolute;top:2px;right:2px;width:12px;height:12px;border-radius:50%;background:var(--su);border:2px solid var(--ink);}
+.chat-panel{position:fixed;bottom:80px;right:20px;width:320px;background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);overflow:hidden;z-index:299;display:flex;flex-direction:column;box-shadow:var(--sh-lg);opacity:0;transform:translateY(16px) scale(.97);pointer-events:none;transform-origin:bottom right;transition:opacity .22s var(--ease),transform .22s var(--ease);}
+.chat-panel.open{opacity:1;transform:translateY(0) scale(1);pointer-events:auto;}
+@media(prefers-reduced-motion:reduce){.chat-panel,.chat-trigger,.chat-msg{transition:none!important;animation:none!important;}}
+.chat-hdr{padding:12px 15px;border-bottom:1px solid var(--bdr);display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,var(--ink),var(--ink2) 160%);gap:8px;}
+.chat-hdr-id{display:flex;align-items:center;gap:10px;min-width:0;}
+.chat-hdr-av{width:34px;height:34px;border-radius:50%;background:linear-gradient(145deg,var(--or),var(--or-dk));display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.chat-hdr-title{font-weight:800;font-size:13px;color:#fff;line-height:1.3;}
+.chat-hdr-status{font-size:10.5px;color:rgba(255,255,255,.65);display:flex;align-items:center;gap:5px;font-weight:600;}
+.chat-status-dot{width:7px;height:7px;border-radius:50%;background:var(--mu);flex-shrink:0;transition:background .2s;}
+.chat-hdr-status.online .chat-status-dot{background:var(--su);box-shadow:0 0 0 3px rgba(34,197,94,0.18);}
+.chat-hdr-status.online{color:var(--su);}
+.chat-hdr-btns{display:flex;align-items:center;gap:10px;flex-shrink:0;}
 .chat-wallpaper-btn{background:none;border:none;color:rgba(255,255,255,.7);font-size:15px;cursor:pointer;padding:0;}
 .chat-wallpaper-btn:hover{color:#fff;}
 .chat-close-btn{background:none;border:none;color:rgba(255,255,255,.7);font-size:16px;cursor:pointer;}
@@ -573,14 +586,17 @@ h1,h2,h3{font-family:'Plus Jakarta Sans',sans-serif;}
 .cwp-custom-row{display:flex;align-items:center;gap:8px;margin-top:18px;}
 .cwp-custom-row input[type=color]{width:36px;height:36px;border:none;border-radius:8px;padding:0;cursor:pointer;background:none;}
 .cwp-custom-row span{font-size:11px;color:var(--w2);font-weight:700;}
-.chat-msg{display:flex;gap:8px;margin-bottom:8px;}
+@keyframes chatMsgIn{from{opacity:0;transform:translateY(6px) scale(.98);}to{opacity:1;transform:translateY(0) scale(1);}}
+.chat-msg{display:flex;gap:8px;margin-bottom:8px;animation:chatMsgIn .22s var(--ease);}
 .chat-msg.own{flex-direction:row-reverse;}
 .chat-av{width:26px;height:26px;border-radius:var(--r-pill);background:var(--card2);font-size:9px;font-weight:900;color:var(--or);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.chat-bubble{background:var(--card2);border-radius:var(--r-md);padding:8px 11px;font-size:12px;max-width:80%;line-height:1.5;color:var(--wh);white-space:pre-wrap;}
-.chat-bubble.own-b{background:var(--ink);color:#fff;}
+.chat-bubble{position:relative;background:var(--card2);border-radius:var(--r-md);border-bottom-left-radius:3px;padding:8px 11px;font-size:12px;max-width:80%;line-height:1.5;color:var(--wh);white-space:pre-wrap;}
+.chat-bubble.own-b{background:var(--or);color:#000;border-bottom-left-radius:var(--r-md);border-bottom-right-radius:3px;}
+.chat-bubble-time{display:block;font-size:9px;font-weight:600;opacity:.6;margin-top:3px;text-align:right;}
 .chat-inp-row{display:flex;gap:6px;padding:10px;}
 .widget-inp{flex:1;background:var(--card2);border:1px solid var(--bdr);border-radius:var(--r-sm);padding:8px 10px;color:var(--wh);font-size:12px;outline:none;}
-.send-btn{background:var(--or);border:none;border-radius:var(--r-sm);width:34px;cursor:pointer;color:#000;font-size:16px;display:flex;align-items:center;justify-content:center;}
+.send-btn{background:var(--or);border:none;border-radius:var(--r-sm);width:34px;cursor:pointer;color:#000;font-size:16px;display:flex;align-items:center;justify-content:center;transition:transform .12s;}
+.send-btn:active{transform:scale(0.88);}
 /* FOOTER */
 .footer{background:linear-gradient(175deg,var(--ink),var(--ink2) 140%);padding:48px 20px 20px;margin-top:48px;}
 .footer-grid{max-width:var(--container);margin:0 auto;display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;gap:28px;margin-bottom:32px;}
@@ -1159,11 +1175,17 @@ html.rnm-maint #maintenance-screen{display:flex;}
 
 <!-- CHAT -->
 <div class="chat-float">
-  <button class="chat-trigger" onclick="toggleChat()" title="Chat with us"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 11-3.5-6.6L21 4l-1 4.5A7.9 7.9 0 0121 12z"/></svg></button>
+  <button class="chat-trigger" onclick="toggleChat()" title="Chat with us"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0116 0v1"/><rect x="2" y="13" width="5" height="7" rx="2"/><rect x="17" y="13" width="5" height="7" rx="2"/><path d="M20 20a4 4 0 01-4 4h-2"/></svg><span class="chat-trigger-dot" id="chat-trigger-dot" style="display:none;"></span></button>
 </div>
 <div class="chat-panel" id="chat-panel">
   <div class="chat-hdr">
-    <div class="chat-hdr-title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:4px;"><path d="M21 12a8 8 0 11-3.5-6.6L21 4l-1 4.5A7.9 7.9 0 0121 12z"/></svg>RichNation Support</div>
+    <div class="chat-hdr-id">
+      <div class="chat-hdr-av"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0116 0v1"/><rect x="2" y="13" width="5" height="7" rx="2"/><rect x="17" y="13" width="5" height="7" rx="2"/><path d="M20 20a4 4 0 01-4 4h-2"/></svg></div>
+      <div>
+        <div class="chat-hdr-title">RichNation Support</div>
+        <div class="chat-hdr-status" id="chat-hdr-status"><span class="chat-status-dot"></span>Away</div>
+      </div>
+    </div>
     <div class="chat-hdr-btns">
       <button class="chat-wallpaper-btn" onclick="toggleWallpaperPicker(event)" title="Customize chat wallpaper"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 8 0 100 16c1 0 1.5-.5 1.5-1.2 0-.3-.1-.6-.3-.8-.2-.3-.1-.7.3-.8H15a4 4 0 004-4c0-4.4-3.6-9.2-7-9.2z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="14.5" cy="8" r="1"/><circle cx="16.5" cy="11.5" r="1"/></svg></button>
       <button class="chat-close-btn" onclick="toggleChat()" aria-label="Close chat"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
@@ -5000,6 +5022,7 @@ async function toggleChat(){
   document.getElementById('chat-panel').classList.toggle('open');
   if(document.getElementById('chat-panel').classList.contains('open')){
     loadChatWallpaper();
+    loadPresence();
     await loadWidgetMsgs();pushNavState({modal:'chat'});
     if(!sessionStorage.getItem('rnm_bot_greeted')){
       sessionStorage.setItem('rnm_bot_greeted','1');
@@ -5089,7 +5112,7 @@ async function loadWidgetMsgs(){
       appended=true;
       const d=document.createElement('div');d.className='chat-msg'+(mine?' own':'');
       const av=`<div class="chat-av" style="${m.is_bot?'background:linear-gradient(135deg,#FF6A00,#FFA733);color:#000;':''}">${mine?ini(currUser?.fname||'?'):'RN'}</div>`;
-      d.innerHTML=(mine?'':av)+'<div class="chat-bubble'+(mine?' own-b':'')+'">'+escHtml(m.body)+(mine?msgReadTick(m):'')+'</div>'+(mine?av:'');
+      d.innerHTML=(mine?'':av)+'<div class="chat-bubble'+(mine?' own-b':'')+'">'+escHtml(m.body)+'<span class="chat-bubble-time">'+fmtMsgTime(m.created_at)+'</span>'+(mine?msgReadTick(m):'')+'</div>'+(mine?av:'');
       el.appendChild(d);
       _widgetRendered.set(id,true);
     });
@@ -5098,6 +5121,20 @@ async function loadWidgetMsgs(){
 }
 function msgReadTick(m){
   return '<div style="font-size:9px;color:var(--mu);text-align:right;margin-top:3px;display:flex;align-items:center;justify-content:flex-end;gap:2px;"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg> Sent</div>';
+}
+function fmtMsgTime(iso){try{return new Date(iso).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
+// ── "Admin is online" indicator — polled only while the chat panel is
+// open (same guard as the 4s message poll just below), against /presence,
+// a cheap, barely-cached route (admin.html's own heartbeat keeps it fresh,
+// see cloudflare-worker/richnation-data-worker.js). Falls back to the
+// existing business-hours estimate on a failed/empty response rather than
+// flatly showing "Away" whenever the network hiccups. ──
+async function loadPresence(){
+  const statusEl=document.getElementById('chat-hdr-status'),dotEl=document.getElementById('chat-trigger-dot');
+  const r=await dataGet('/presence',4000);
+  const online=r?r.online:isBusinessHours();
+  if(statusEl){statusEl.classList.toggle('online',online);statusEl.innerHTML='<span class="chat-status-dot"></span>'+(online?'Online now':'Away — leave a message');}
+  if(dotEl)dotEl.style.display=online?'block':'none';
 }
 async function sendWidgetMsg(){
   const inp=document.getElementById('widget-inp');if(!inp)return;
@@ -5114,6 +5151,11 @@ async function sendWidgetMsg(){
   }
 }
 setInterval(()=>{if(document.getElementById('chat-panel')?.classList.contains('open'))loadWidgetMsgs();},4000);
+setInterval(()=>{if(document.getElementById('chat-panel')?.classList.contains('open'))loadPresence();},20000);
+// Keeps the floating button's green dot current even with chat closed —
+// cheap either way, /presence is edge-cached for 15s (see the Worker route).
+setInterval(loadPresence,60000);
+loadPresence();
 
 // ── ACCOUNT ──
 async function showAccountPage(){

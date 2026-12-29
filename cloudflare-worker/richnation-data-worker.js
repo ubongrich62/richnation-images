@@ -742,6 +742,21 @@ export default {
         return json(out, 200, { ...headers, 'Cache-Control': `public, max-age=${CACHE_SECONDS * 5}` });
       }
 
+      // ── Customer chat's "admin is online" indicator. A separate, barely
+      // cached route rather than reusing /settings above — that one is
+      // cached for CACHE_SECONDS*5 (5 minutes), which would make an online
+      // badge lag by up to 5 minutes in both directions, defeating the
+      // point of it. admin_last_seen itself is written by admin.html's own
+      // heartbeat through the existing /admin/settings PATCH route (no new
+      // write route needed, settings is already a free-form key/value
+      // store), every 30s while an admin tab is open and visible. ──
+      if (url.pathname === '/presence' && request.method === 'GET') {
+        const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('admin_last_seen').first();
+        let online = false;
+        if (row) { try { online = (Date.now() - new Date(JSON.parse(row.value)).getTime()) < 90000; } catch {} }
+        return json({ online }, 200, { ...headers, 'Cache-Control': 'public, max-age=15' });
+      }
+
       // ──────────────────────────────────────────────────────────────
       // Everything below here was added during the front-end rebuild
       // (customer-facing index.html's move off Firebase Realtime
