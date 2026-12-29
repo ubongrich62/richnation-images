@@ -3536,7 +3536,12 @@ async function renderAnalytics(c){
     var rev=bOrders.reduce(function(s,o){return s+(o.total||0);},0);
     var newProds=prods.filter(function(p){var d=p.createdAt?new Date(p.createdAt):null;return d&&d>=b.start&&d<=b.end;}).length;
     var newCusts=custs.filter(function(cu){var d=parseDDMMYYYY(cu.joinDate);return d&&d>=b.start&&d<=b.end;}).length;
-    var bReviews=allReviews.filter(function(r){var d=r.ts?new Date(r.ts):(r.date?parseDDMMYYYY(r.date):null);return d&&d>=b.start&&d<=b.end;});
+    // reviews.created_at is a raw D1 ISO timestamp, not the DD/MM/YYYY
+    // string orders/customers use elsewhere in this file (parseDDMMYYYY
+    // doesn't apply here) — this used to check r.ts/r.date, neither of
+    // which exist on a real review row, so every bucket's review count
+    // and average rating were always zero regardless of actual reviews.
+    var bReviews=allReviews.filter(function(r){var d=r.created_at?new Date(r.created_at):null;return d&&d>=b.start&&d<=b.end;});
     var avgRating=bReviews.length?(bReviews.reduce(function(s,r){return s+(r.rating||0);},0)/bReviews.length):null;
     var bCancelled=cancelledOrders.filter(function(o){var d=parseDDMMYYYY(o.date);return d&&d>=b.start&&d<=b.end;});
     var refundValue=bCancelled.reduce(function(s,o){return s+(o.total||0);},0);
@@ -6544,10 +6549,15 @@ async function renderReviews(c){
   var pids=Object.keys(prods);
   var revResults=await Promise.all(pids.map(function(pid){return fbG('rn_mall_reviews/'+pid);}));
   pids.forEach(function(pid,i){var revs=revResults[i]||{};for(var rid in revs){all.push(Object.assign({},revs[rid],{id:rid,productName:prods[pid].name,productId:pid}));}});
-  all.sort(function(a,b){return new Date(b.date||0)-new Date(a.date||0);});
+  all.sort(function(a,b){return new Date(b.created_at||0)-new Date(a.created_at||0);});
   var html='<div class="page-hdr"><div><div class="page-hdr-title">Reviews</div><div class="page-hdr-sub">'+all.length+' review(s)</div></div></div>';
   if(!all.length){html+='<div class="card" style="text-align:center;padding:40px;"><div style="font-size:36px;">'+iconBadge('star',36)+'</div><div class="card-title" style="margin-top:12px;">No reviews yet</div></div>';c.innerHTML=html;return;}
-  html+=all.map(function(r){return '<div class="card" style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;gap:12px;"><div style="flex:1;"><div style="font-size:12px;font-weight:700;color:var(--or);">'+(r.productName||'')+'</div><div style="color:#FF6A00;font-size:14px;">'+'★'.repeat(r.rating||5)+'☆'.repeat(5-(r.rating||5))+'</div><div style="font-size:12px;font-weight:700;">'+(r.name||'Anonymous')+'</div><div style="font-size:13px;color:var(--wh);font-weight:700;line-height:1.7;">'+(r.review||'')+'</div></div><button onclick="deleteReview(\''+r.productId+'\',\''+r.id+'\')" class="btn btn-re" style="font-size:10px;padding:4px 8px;height:fit-content;flex-shrink:0;">Delete</button></div></div>';}).join('');
+  // reviews' own real D1 columns are rating/comment/created_at (no reviewer
+  // name column — joined here from the customers already loaded for the
+  // rest of admin) — this used to read rating/review/date/name, none of
+  // which exist on the row except rating, so every review showed blank
+  // text, no date, and "Anonymous" regardless of who actually wrote it.
+  html+=all.map(function(r){return '<div class="card" style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;gap:12px;"><div style="flex:1;"><div style="font-size:12px;font-weight:700;color:var(--or);">'+(r.productName||'')+'</div><div style="color:#FF6A00;font-size:14px;">'+'★'.repeat(r.rating||5)+'☆'.repeat(5-(r.rating||5))+'</div><div style="font-size:12px;font-weight:700;">'+((allCusts[r.customer_id]||{}).name||'Anonymous')+' &middot; '+(r.created_at?new Date(r.created_at).toLocaleDateString('en-GB'):'')+'</div><div style="font-size:13px;color:var(--wh);font-weight:700;line-height:1.7;">'+(r.comment||'')+'</div></div><button onclick="deleteReview(\''+r.productId+'\',\''+r.id+'\')" class="btn btn-re" style="font-size:10px;padding:4px 8px;height:fit-content;flex-shrink:0;">Delete</button></div></div>';}).join('');
   c.innerHTML=html;
 }
 async function deleteReview(pid,rid){if(!confirm('Delete this review?'))return;await fbD('rn_mall_reviews/'+pid+'/'+rid);toast('Review deleted');nav('reviews',false);}
