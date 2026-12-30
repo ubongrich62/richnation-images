@@ -320,6 +320,10 @@ Management (Owner, Admin, HR) send cards that make staff smile and show them wha
 - Company facts must be true for every staff member: no amounts or per-person limits. Jokes avoid tribe, religion, politics, gender and looks.
 
 
+## Two apps on one phone
+
+The Staff app (`/`) and the Management app (`/manage/`) can both be installed on the same phone or computer. Each keeps its own sign-in (a separate Firebase app instance for Management), so a manager can stay signed in to their staff account in one and their Management account in the other. Signing out of one leaves the other signed in. Phone notifications already support several accounts on one device and open in the right app.
+
 ## Network signal
 
 A bar under the top bar (staff and Management apps) shows the connection:

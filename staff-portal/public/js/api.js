@@ -18,7 +18,9 @@ let fb = null;
 export const getPortal = () => (location.pathname.startsWith('/manage') ? 'admin' : 'staff');
 export const otherSite = () => (getPortal() === 'admin' ? '/' : '/manage/');
 // 12-hour pass given after a correct authenticator code (Management only).
-export const setMfaToken = (t) => (t ? localStorage.setItem('rng-mfa', t) : localStorage.removeItem('rng-mfa'));
+// Each app keeps its own, so a person can be signed in to the Staff app and the Management app on one phone.
+const MFA_KEY = () => (getPortal() === 'admin' ? 'rng-mfa-manage' : 'rng-mfa');
+export const setMfaToken = (t) => (t ? localStorage.setItem(MFA_KEY(), t) : localStorage.removeItem(MFA_KEY()));
 
 export async function initAuth(onChange) {
   if (DEV_MODE) {
@@ -28,7 +30,9 @@ export async function initAuth(onChange) {
   }
   const [{ initializeApp }, auth] = await Promise.all([import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js')]);
   fb = auth;
-  const app = initializeApp(CONFIG.FIREBASE);
+  // The Staff app and the Management app each keep their own sign-in, so both can stay signed in on one phone
+  // (for example the owner's staff account in the Staff app and the Management account in the Management app).
+  const app = getPortal() === 'admin' ? initializeApp(CONFIG.FIREBASE, 'rng-manage') : initializeApp(CONFIG.FIREBASE);
   fbAuth = auth.getAuth(app);
   await auth.setPersistence(fbAuth, auth.browserLocalPersistence);
   auth.onAuthStateChanged(fbAuth, (user) => onChange(user));
@@ -189,7 +193,7 @@ const GATES = ['policy_required', 'password_change_required', 'mfa_required', 'm
 
 export async function api(method, path, body, { retry = true, raw = false, gate = true, pin = null, pinTries = 0 } = {}) {
   const headers = { authorization: 'Bearer ' + (await token()), 'x-portal': getPortal(), 'x-device': deviceId() };
-  const mfa = localStorage.getItem('rng-mfa');
+  const mfa = localStorage.getItem(MFA_KEY());
   if (mfa) headers['x-mfa'] = mfa;
   if (pin) headers['x-pin'] = pin;
   let payload;
