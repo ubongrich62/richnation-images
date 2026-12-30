@@ -240,19 +240,34 @@ export async function requireStepUp(env, user, reason) {
   return new HttpError(401, stepUpText(user.step_up_reason || reason), 'mfa_required');
 }
 
+// Reasons that only concern the phone or computer being used. They are asked for on that device alone, so a
+// trusted device keeps working while a new one waits for the code. Real danger signs (wrong passwords, wrong PINs,
+// a blocked file) still lock the whole account until the code is entered.
+const DEVICE_REASONS = new Set(['new_device', 'new_country']);
 async function checkTrust(request, env, ctx, user) {
   if (!user.totp_secret) throw new HttpError(401, 'Set up your authenticator app once. After that it is only asked for on a new device or if something looks unusual.', 'mfa_setup_required');
-  if (user.step_up) throw new HttpError(401, stepUpText(user.step_up_reason), 'mfa_required');
+  if (user.step_up && !DEVICE_REASONS.has(user.step_up_reason)) throw new HttpError(401, stepUpText(user.step_up_reason), 'mfa_required');
   const dev = await deviceKey(env, user, request);
   const country = countryOf(request, env);
   const devices = parse(user.known_devices), countries = parse(user.known_countries);
   let reason = '';
   if (!dev || !devices.includes(dev)) reason = 'new_device';
   else if (country && countries.length && !countries.includes(country)) reason = 'new_country';
-  if (!reason) return;
-  const err = await requireStepUp(env, user, reason);
-  await notify(env, [user.id], 'Sign-in check', reason === 'new_country' ? `A sign-in from ${country} was stopped until your authenticator code is entered. If this was not you, contact management now.` : 'A sign-in on a new device was stopped until your authenticator code is entered. If this was not you, contact management now.', '#/profile').catch(() => {});
-  throw err;
+  if (!reason) {
+    // An older version of the portal locked every device for a new phone. Clear that so this trusted device works.
+    if (user.step_up) {
+      await env.DB.prepare("UPDATE staff SET step_up = 0, step_up_reason = '' WHERE id = ? AND step_up_reason IN ('new_device', 'new_country')").bind(user.id).run();
+      user.step_up = 0; user.step_up_reason = '';
+    }
+    return;
+  }
+  // Tell the person once (not on every request the new device makes while it waits for the code).
+  const recent = await env.DB.prepare("SELECT 1 FROM audit_log WHERE actor_id = ? AND action = 'security.step_up' AND details = ? AND created_at > datetime('now', '-30 minutes') LIMIT 1").bind(user.id, reason).first();
+  if (!recent) {
+    await env.DB.prepare("INSERT INTO audit_log (actor_id, action, entity, entity_id, details) VALUES (?, 'security.step_up', 'staff', ?, ?)").bind(user.id, user.id, reason).run();
+    await notify(env, [user.id], 'Sign-in check', reason === 'new_country' ? `A sign-in from ${country} was stopped until your authenticator code is entered. If this was not you, contact management now.` : 'A sign-in on a new device was stopped until your authenticator code is entered. If this was not you, contact management now.', '#/profile').catch(() => {});
+  }
+  throw new HttpError(401, stepUpText(reason), 'mfa_required');
 }
 
 // Step-up check: sensitive actions need a password re-entry in the last 5 minutes.

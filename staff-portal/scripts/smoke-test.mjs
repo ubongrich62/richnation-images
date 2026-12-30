@@ -139,8 +139,10 @@ r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 401, 'no management dat
   MFA[O] = r.j.mfa_token;
   r = await call(O, 'POST', '/api/mfa/verify', { code: totp(SECRET[O]) }); ok(r.s === 400, 'same code cannot be used twice'); }
 r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-device': 'another_phone_000000000000' }); ok(r.s === 401 && r.j.code === 'mfa_required' && /new phone or computer/.test(r.j.error), 'a new device needs the authenticator code', JSON.stringify(r.j));
-r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 401 && r.j.code === 'mfa_required', 'until the code is entered, every device is locked', r.s);
-r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O) }); ok(r.s === 200, 'code entered on this device', r.s);
+r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-device': 'another_phone_000000000000' }); ok(r.s === 401 && r.j.code === 'mfa_required', 'the new device keeps asking until its code is entered', r.s);
+r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 200, 'a trusted device keeps working while a new one waits for the code', r.s);
+r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O) }, { 'x-device': 'another_phone_000000000000' }); ok(r.s === 200, 'code entered on the new device', r.s);
+r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-device': 'another_phone_000000000000' }); ok(r.s === 200, 'the new device is trusted afterwards', r.s);
 r = await call(O, 'GET', '/api/admin/staff'); ok(r.s === 200, 'trusted device needs only the password afterwards', r.s);
 r = await call(O, 'GET', '/api/admin/staff', undefined, { 'x-test-country': 'GB' }); ok(r.s === 401 && /different country/.test(r.j.error), 'sign-in from another country needs the code', JSON.stringify(r.j));
 r = await call(O, 'POST', '/api/mfa/verify', { code: await code(O) }, { 'x-test-country': 'GB' }); ok(r.s === 200, 'code accepted from the new country');
@@ -918,7 +920,7 @@ console.log('Paystack OTP');
 }
 console.log('First login, guarantor deadline, bank name check, deleting staff');
 {
-  const sh = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const sh = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   const K = 'kemi@test.local'; PORTAL[K] = 'staff';
   const k = await mk(K, 'Kemi Lawal', 'staff'); ok(k.id, 'create Kemi');
   let x = await call(K, 'POST', '/api/session'); ok(x.s === 428 && x.j.code === 'password_change_required', 'a new staff member starts with the password, not the authenticator', JSON.stringify(x.j));
@@ -975,7 +977,7 @@ console.log('First login, guarantor deadline, bank name check, deleting staff');
 }
 console.log('Payslips, ID card, celebrations');
 {
-  const sh2 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const sh2 = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   const raw = async (who, path) => {
     const hd = { authorization: 'Bearer dev:' + who, 'x-portal': PORTAL[who] || 'staff', 'x-device': dev(who) };
     if (MFA[who]) hd['x-mfa'] = MFA[who];
@@ -1032,7 +1034,7 @@ console.log('Payslips, ID card, celebrations');
 }
 console.log('Advances & loans, expenses, training, KPI targets');
 {
-  const sh3 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const sh3 = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   // The last Stage 2 checks locked Ada again on purpose (refused pages); she unlocks with her authenticator code.
   sh3("UPDATE staff SET must_change_password = 0, temp_password = NULL, can_see_naira = 1 WHERE email = 'ada@test.local'"); // amounts below are typed in Naira
   await secureLogin(A);
@@ -1207,7 +1209,7 @@ console.log('Monthly summary');
 }
 console.log('Main account and Wallet');
 {
-  const shm = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const shm = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   const finId = (await call(F, 'GET', '/api/me')).j.user?.id ?? (await call(F, 'GET', '/api/me')).j.id;
   const fx1 = await mk('fixed1@test.local', 'Fola Fixed', 'staff');
   const pf1 = await mk('perf1@test.local', 'Pere Performance', 'staff');
@@ -1273,7 +1275,7 @@ console.log('Main account and Wallet');
 }
 console.log('Stage 4: company items, rota, staff of the month, suggestion box, surveys, accounts file, leaving');
 {
-  const sh4 = (sql) => execSync(`npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  const sh4 = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   const idOf = async (who) => { const j = (await call(who, 'GET', '/api/me')).j; return (j.user || j).id; };
   const adaId = await idOf(A), finId = await idOf(F), ownerId = await idOf(O);
   const month = today.slice(0, 7);

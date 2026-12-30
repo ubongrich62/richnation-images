@@ -60,7 +60,7 @@ export async function mfaVerify(request, env, ctx) {
   await env.DB.batch([
     env.DB.prepare("UPDATE staff SET totp_secret = ?, totp_last_step = ?, step_up = 0, step_up_reason = '', login_fails = 0, pin_fails = 0, known_devices = ?, known_countries = ? WHERE id = ?")
       .bind(stored, step, JSON.stringify(addTo(u.known_devices, dev)), JSON.stringify(addTo(u.known_countries, country)), u.id),
-    auditStmt(env, ctx, firstTime ? 'mfa.enabled' : 'mfa.ok', 'staff', u.id, u.step_up_reason || ''),
+    auditStmt(env, ctx, firstTime ? 'mfa.enabled' : 'mfa.ok', 'staff', u.id, u.step_up_reason || 'device'),
   ]);
   u.totp_secret = stored;
   return json({ ok: true, mfa_token: await issueMfaToken(env, u, ctx.token) });

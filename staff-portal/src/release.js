@@ -6,8 +6,9 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-29',
+  id: '2026-12-30',
   notes: [
+    'Fixed: the 6-digit code is no longer asked for again and again. A new phone or computer asks for it once, on that device only, and your other devices keep working.',
     'New: a network signal. A red bar means you are offline, orange means your network is slow, and green means you are back online. Stay on the page and the portal reconnects by itself.',
   ],
 };

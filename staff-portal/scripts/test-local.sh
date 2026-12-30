@@ -14,7 +14,7 @@ grep -q '^VAPID_PRIVATE_KEY=' .dev.vars || node scripts/vapid-keys.mjs --env >> 
 grep -q '^EMAIL_API_URL=' .dev.vars || printf 'EMAIL_API_URL=http://127.0.0.1:8790\nRESEND_API_KEY=local-test\nEMAIL_FROM="RichNation Global <test@example.com>"\n' >> .dev.vars
 rm -rf .wrangler/state
 export WRANGLER_SEND_METRICS=false
-npx wrangler d1 execute richnation-staff --local -c wrangler.test.toml --file=schema.sql > /dev/null
+npx wrangler d1 execute DB --local -c wrangler.test.toml --file=schema.sql > /dev/null
 npx wrangler dev -c wrangler.test.toml --port 8787 --ip 127.0.0.1 > .wrangler/test-server.log 2>&1 &
 SERVER=$!
 # Stop the test server and its child processes when done.
