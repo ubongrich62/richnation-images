@@ -708,10 +708,39 @@ export default {
         // an admin notification — this was the one channel that didn't,
         // which meant a real customer message landed in chat_messages with
         // nothing anywhere telling admin it had arrived.
-        const custRow = await env.DB.prepare('SELECT fname, lname FROM customers WHERE id = ?').bind(customer.customerId).first();
-        const custName = custRow ? `${custRow.fname || ''} ${custRow.lname || ''}`.trim() || 'A customer' : 'A customer';
+        // customers has a single `name` column, not fname/lname (that split
+        // only exists on staff/riders/vendors/investors) — selecting
+        // fname/lname here threw 'no such column' on every single call,
+        // so every customer support-chat message saved fine but the
+        // request always 500'd afterward, and the admin notification
+        // below never ran.
+        const custRow = await env.DB.prepare('SELECT name FROM customers WHERE id = ?').bind(customer.customerId).first();
+        const custName = (custRow && custRow.name) || 'A customer';
         await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Customer message', ?, ?)`)
           .bind(`${custName}: ${String(messageBody).slice(0, 60)}`, JSON.stringify({ type: 'customer_chat', threadId: `support:${customer.customerId}` })).run();
+        return json({ ok: true }, 201, headers);
+      }
+
+      // ── Customer: claim a manual bank-transfer wallet top-up. There's no
+      // table for this — the intended flow (per admin.html's own
+      // notification rendering, which already expects a 'wallet_topup_request'
+      // type) is admin manually checks their bank statement for the transfer,
+      // then uses the existing Adjust Wallet feature to credit it, so the
+      // admin notification itself is the whole record. index.html used to
+      // call fbP('rn_mall_notifications', ...), which index.html's fbU/fbP
+      // stub silently drops for any path it doesn't special-case — this was
+      // never reaching the admin at all. ──
+      if (url.pathname === '/customer/wallet-topup-request' && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const body = await request.json().catch(() => ({}));
+        const amount = Number(body.amount);
+        const ref = String(body.reference || '').trim().slice(0, 100);
+        if (!amount || amount < 100 || !ref) return json({ error: 'invalid_request' }, 400, headers);
+        const custRow2 = await env.DB.prepare('SELECT name, email FROM customers WHERE id = ?').bind(customer.customerId).first();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Wallet top-up request', ?, ?)`)
+          .bind(`${(custRow2 && custRow2.name) || 'A customer'} claims a ₦${amount.toLocaleString()} bank transfer (ref: ${ref})`,
+            JSON.stringify({ type: 'wallet_topup_request', name: (custRow2 && custRow2.name) || 'A customer', email: custRow2 && custRow2.email, customerId: customer.customerId, amount, ref })).run();
         return json({ ok: true }, 201, headers);
       }
 
@@ -792,6 +821,19 @@ export default {
             }
           }
         }
+        // Wholesale application. customers previously had no wholesale_*
+        // columns at all, so both this write and admin.html's own approve/
+        // revoke buttons were no-ops end to end, not just a display bug.
+        if (body.wholesaleStatus) {
+          await env.DB.prepare('UPDATE customers SET wholesale_status = ?, wholesale_business = ?, wholesale_reason = ? WHERE id = ?')
+            .bind(body.wholesaleStatus, body.wholesaleBusiness || null, body.wholesaleReason || null, customer.customerId).run();
+          if (body.wholesaleStatus === 'pending') {
+            const custRow4 = await env.DB.prepare('SELECT name, email FROM customers WHERE id = ?').bind(customer.customerId).first();
+            await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Wholesale application', ?, ?)`)
+              .bind(`${(custRow4 && custRow4.name) || 'A customer'} applied for wholesale pricing (${body.wholesaleBusiness || 'no business name given'})`,
+                JSON.stringify({ type: 'wholesale_application', name: custRow4 && custRow4.name, business: body.wholesaleBusiness, email: custRow4 && custRow4.email })).run();
+          }
+        }
         const updated = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(customer.customerId).first();
         return json(updated, 200, headers);
       }
@@ -866,8 +908,75 @@ export default {
         if (!customer) return json({ error: 'unauthorized' }, 401, headers);
         const body = await request.json().catch(() => ({}));
         if (!body.description) return json({ error: 'missing_description' }, 400, headers);
-        await env.DB.prepare('INSERT INTO wallet_issues (customer_id, description, status) VALUES (?, ?, ?)').bind(customer.customerId, body.description, 'open').run();
+        // 'pending', not 'open' - admin.html's whole wallet-issues action UI
+        // (Approve/Decline/Reply & Resolve) only ever shows its buttons for
+        // status === 'pending', so every report used to land in a state no
+        // button ever matched and just sat there forever. type/amount are
+        // now real columns too (previously only baked into the description
+        // string), which is what lets admin's refund/wrong_topup vs general
+        // branching, and the amount shown everywhere, actually work.
+        const amountKobo = body.amount ? Math.round(Number(body.amount) * 100) : null;
+        const issueType = ['refund', 'wrong_topup'].includes(body.type) ? body.type : 'general';
+        await env.DB.prepare('INSERT INTO wallet_issues (customer_id, description, status, type, amount) VALUES (?, ?, ?, ?, ?)')
+          .bind(customer.customerId, body.description, 'pending', issueType, amountKobo).run();
         return json({ ok: true }, 201, headers);
+      }
+      // ── Customer: submit bank details for an approved refund/wrong-topup
+      // wallet issue. wallet_issues previously had no bank_*/amount columns
+      // at all, so this whole step silently discarded everything the
+      // customer typed - the name-match check is now done here (server
+      // side, against the real customers.name) rather than trusting the
+      // client's own comparison, with the same "2 tries then stays in
+      // wallet" rule the UI already promises. ──
+      const bankDetailsMatch = url.pathname.match(/^\/customer\/wallet-issues\/(\d+)\/bank-details$/);
+      if (bankDetailsMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const issue = await env.DB.prepare('SELECT * FROM wallet_issues WHERE id = ? AND customer_id = ?').bind(bankDetailsMatch[1], customer.customerId).first();
+        if (!issue) return json({ error: 'not_found' }, 404, headers);
+        if (issue.status !== 'approved_awaiting_bank') return json({ error: 'wrong_status' }, 400, headers);
+        const body = await request.json().catch(() => ({}));
+        const bankName = String(body.bankName || '').trim(), acctNo = String(body.acctNo || '').trim(), acctName = String(body.acctName || '').trim();
+        if (!bankName || !acctNo || !acctName) return json({ error: 'missing_fields' }, 400, headers);
+        const custRow3 = await env.DB.prepare('SELECT name FROM customers WHERE id = ?').bind(customer.customerId).first();
+        const normalize = s => String(s || '').toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter(Boolean).sort().join(' ');
+        if (normalize(acctName) !== normalize(custRow3 && custRow3.name)) {
+          const attempts = (issue.name_mismatch_attempts || 0) + 1;
+          if (attempts >= 2) {
+            await env.DB.prepare(`UPDATE wallet_issues SET status = 'declined_mismatch', name_mismatch_attempts = ? WHERE id = ?`).bind(attempts, bankDetailsMatch[1]).run();
+            return json({ error: 'name_mismatch_final' }, 400, headers);
+          }
+          await env.DB.prepare('UPDATE wallet_issues SET name_mismatch_attempts = ? WHERE id = ?').bind(attempts, bankDetailsMatch[1]).run();
+          return json({ error: 'name_mismatch' }, 400, headers);
+        }
+        await env.DB.prepare(`UPDATE wallet_issues SET status = 'processing', bank_name = ?, bank_acct_no = ?, bank_acct_name = ? WHERE id = ?`)
+          .bind(bankName, acctNo, acctName, bankDetailsMatch[1]).run();
+        await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Bank details submitted', ?, ?)`)
+          .bind(`${(custRow3 && custRow3.name) || 'A customer'} submitted bank details for a ${issue.amount ? '₦' + (issue.amount / 100).toLocaleString() : ''} refund payout, mark as paid in Wallet Issues once sent`,
+            JSON.stringify({ type: 'wallet_refund_ready', issueId: issue.id, name: custRow3 && custRow3.name, amount: issue.amount ? issue.amount / 100 : 0, bank: bankName, acctNo, acctName })).run();
+        return json({ ok: true }, 200, headers);
+      }
+      // ── Customer: rate the rider who delivered an order, once. riders
+      // has no per-rating rows (just like rider_locations, deliberately a
+      // tiny aggregate rather than an ever-growing array) - rating_sum/
+      // rating_count are incremented atomically, and orders.rider_rated
+      // stops the same delivery being rated twice. ──
+      const rateRiderMatch = url.pathname.match(/^\/customer\/orders\/([^/]+)\/rate-rider$/);
+      if (rateRiderMatch && request.method === 'POST') {
+        const customer = await requireCustomer(request, env);
+        if (!customer) return json({ error: 'unauthorized' }, 401, headers);
+        const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND customer_id = ?').bind(rateRiderMatch[1], customer.customerId).first();
+        if (!order) return json({ error: 'not_found' }, 404, headers);
+        if (!order.rider_id) return json({ error: 'no_rider' }, 400, headers);
+        if (order.rider_rated) return json({ error: 'already_rated' }, 400, headers);
+        const body = await request.json().catch(() => ({}));
+        const rating = Math.round(Number(body.rating));
+        if (!(rating >= 1 && rating <= 5)) return json({ error: 'invalid_rating' }, 400, headers);
+        await env.DB.batch([
+          env.DB.prepare('UPDATE riders SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE id = ?').bind(rating, order.rider_id),
+          env.DB.prepare('UPDATE orders SET rider_rated = 1 WHERE id = ?').bind(rateRiderMatch[1]),
+        ]);
+        return json({ ok: true }, 200, headers);
       }
 
       // ── Marketing: bundles, coupons, seasonal promos. These tables
@@ -1093,21 +1202,21 @@ export default {
       // to richnation-wallet-worker.js, enforced by simply leaving them out
       // of every resource's `writable` list below. ──
       const ADMIN_RESOURCES = {
-        staff: { table: 'staff', order: 'created_at DESC', writable: ['name', 'phone', 'role', 'access_level', 'status', 'strikes', 'dob', 'gender', 'address', 'state', 'lga'], creatable: ['email', 'name', 'phone', 'role', 'access_level'], needsPlaceholderUid: true },
+        staff: { table: 'staff', order: 'created_at DESC', writable: ['name', 'phone', 'role', 'access_level', 'status', 'strikes', 'dob', 'gender', 'address', 'state', 'lga', 'salary_status'], creatable: ['email', 'name', 'phone', 'role', 'access_level'], needsPlaceholderUid: true },
         staff_tasks: { table: 'staff_tasks', order: 'created_at DESC', filterCol: 'staff_id', writable: ['status', 'title', 'note', 'link', 'file_url'], creatable: ['staff_id', 'title', 'note', 'link', 'file_url'] },
         staff_submissions: { table: 'staff_submissions', order: 'created_at DESC', filterCol: 'staff_id', writable: ['status', 'review_note'] },
         staff_withdrawals: { table: 'staff_withdrawals', order: 'requested_at DESC', filterCol: 'staff_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
         staff_salary_history: { table: 'staff_salary_history', order: 'paid_at DESC', filterCol: 'staff_id', writable: [] }, // written only via /payout on the wallet worker
         riders: { table: 'riders', order: 'created_at DESC', writable: ['name', 'phone', 'vehicle_type', 'status', 'online', 'strikes', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified'], creatable: ['email', 'name', 'phone', 'vehicle_type'], needsPlaceholderUid: true },
         rider_complaints: { table: 'rider_complaints', order: 'created_at DESC', filterCol: 'rider_id', writable: ['status'] },
-        vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
+        vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'email', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
         vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
         investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status', 'dob', 'gender', 'address', 'state', 'lga', 'country', 'note', 'bio'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
         investor_switch_requests: { table: 'investor_switch_requests', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // mutated only via /resolve-switch-request on the wallet worker
         investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
         investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
-        customers: { table: 'customers', order: 'created_at DESC', writable: ['name', 'phone', 'account_status'] },
+        customers: { table: 'customers', order: 'created_at DESC', writable: ['name', 'phone', 'account_status', 'wholesale_status'] },
         // categories.id is a TEXT slug the admin types themselves (e.g.
         // "electronics"), never auto-generated — 'id' has to be in
         // `creatable` so the POST handler uses the admin's own value
@@ -1711,7 +1820,7 @@ export default {
         vendors: { table: 'vendors', scope: 'role', allowedRoles: STAFF_EXEC_ROLES, order: 'created_at DESC', writable: ['status'] },
         customers: { table: 'customers', scope: 'role', allowedRoles: STAFF_EXEC_ROLES, order: 'created_at DESC', writable: ['account_status'] },
         wallet_issues: { table: 'wallet_issues', scope: 'role', allowedRoles: STAFF_WALLET_ISSUE_ROLES, order: 'created_at DESC', writable: ['status', 'admin_reply'] },
-        logistics_vehicles: { table: 'logistics_vehicles', scope: 'role', allowedRoles: STAFF_LOGISTICS_ROLES, order: 'registered_at DESC', writable: ['status', 'assigned_rider_id'], creatable: ['type', 'status', 'assigned_rider_id'] },
+        logistics_vehicles: { table: 'logistics_vehicles', scope: 'role', allowedRoles: STAFF_LOGISTICS_ROLES, order: 'registered_at DESC', writable: ['name', 'status', 'assigned_rider_id'], creatable: ['name', 'type', 'status', 'assigned_rider_id'] },
         // Read-only for any active staff member — the same company-wide
         // announcements admin.html's own /admin/resource/announcements
         // writes to; staff.html only ever reads these, never creates one.

@@ -801,6 +801,7 @@ async function doVendorLogin(){
   const v=mapVendorFromD1(record);
   if(v.status==='pending'){err.innerHTML='Your vendor application is still under review. We\'ll notify you once approved.';err.style.display='block';return;}
   if(v.status==='suspended'||v.status==='deleted'){err.textContent='Your vendor account has been suspended. Please contact RichNation Mall support.';err.style.display='block';return;}
+  if(v.status==='rejected'){err.textContent='Your vendor application was not approved. Please contact RichNation Mall support for details.';err.style.display='block';return;}
   vendor=v;
   sessionStorage.setItem('rnm_vendor_session',JSON.stringify(vendor));
   startApp();

@@ -476,14 +476,17 @@ function mapRiderFromD1(r,loc){
   // undefined/falsy here, which every render function below already
   // treats as "not set" — see maybeShowRiderWelcomeSetup, renderProfile,
   // renderRiderPolicy): photo, bio, markerColor, payFrequency,
-  // riderNumber, ratings, policyRead, policyReadDate. liveLat/liveLng/
+  // riderNumber, policyRead, policyReadDate. liveLat/liveLng/
   // liveHeading come from the separate rider_locations table (see
-  // GET /rider/location), never from a full read of this row.
+  // GET /rider/location), never from a full read of this row. ratingSum/
+  // ratingCount are real aggregate columns (added alongside the
+  // post-delivery rating rebuild) - there's no per-rating array in D1.
   return {
     _id:r.id,id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,
     status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points||0,strikes:r.strikes||0,
     bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,
-    joinDate:r.created_at,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveHeading:loc?loc.heading:null
+    joinDate:r.created_at,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveHeading:loc?loc.heading:null,
+    ratingSum:r.rating_sum||0,ratingCount:r.rating_count||0
   };
 }
 function mapOrderFromD1(o){
@@ -1004,8 +1007,8 @@ function renderDashboardInner(c,orders,payoutsData){
   const latestPayout=payouts[0];
   const now=new Date();
   const thisMonthPaid=payouts.filter(function(p){var d=new Date(p.ts||0);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();}).reduce(function(s,p){return s+(p.amount||0);},0);
-  const ratingsArr=rider.ratings||[];
-  const ratingText=ratingsArr.length?(ratingsArr.reduce(function(s,x){return s+x;},0)/ratingsArr.length).toFixed(1)+'/5':'No ratings yet';
+  const riderRatingCount=rider.ratingCount||0;
+  const ratingText=riderRatingCount?(rider.ratingSum/riderRatingCount).toFixed(1)+'/5':'No ratings yet';
   c.innerHTML=`
   <div class="card" style="display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap;">
     <div style="display:flex;align-items:center;gap:16px;">
@@ -1039,7 +1042,7 @@ function renderDashboardInner(c,orders,payoutsData){
     <div class="stat-card"><div class="stat-num" style="color:var(--gold);">${fmt(rider.totalPaid||0)}</div><div class="stat-lbl">Total Earned</div></div>
     <div class="stat-card"><div class="stat-num" style="color:var(--or);">${rider.points||0} pts</div><div class="stat-lbl">StaffPoints</div></div>
     <div class="stat-card"><div class="stat-num" style="color:var(--su);">${fmt(thisMonthPaid)}</div><div class="stat-lbl">This Month</div></div>
-    <div class="stat-card"><div class="stat-num" style="color:var(--or);">${ratingText}</div><div class="stat-lbl">Customer Rating</div><div class="stat-sub">${(rider.ratings||[]).length} rating(s)</div></div>
+    <div class="stat-card"><div class="stat-num" style="color:var(--or);">${ratingText}</div><div class="stat-lbl">Customer Rating</div><div class="stat-sub">${riderRatingCount} rating(s)</div></div>
   </div>
   <div class="card">
     <div class="card-title">${iconBadge('document',14)} My Bio</div>

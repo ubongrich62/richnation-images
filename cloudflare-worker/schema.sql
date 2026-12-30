@@ -27,7 +27,10 @@ CREATE TABLE customers (
   lifetime_spend  INTEGER NOT NULL DEFAULT 0,
   account_status  TEXT NOT NULL DEFAULT 'active',    -- active | suspended
   created_at      TEXT NOT NULL DEFAULT (datetime('now')),
-  last_login_at   TEXT
+  last_login_at   TEXT,
+  wholesale_status    TEXT,                          -- added live: pending | approved | revoked, set via /customer/profile
+  wholesale_business  TEXT,
+  wholesale_reason    TEXT
 );
 CREATE INDEX idx_customers_referred_by ON customers(referred_by);
 CREATE INDEX idx_customers_status ON customers(account_status);
@@ -159,7 +162,9 @@ CREATE TABLE riders (
   points             INTEGER NOT NULL DEFAULT 0,
   strikes            INTEGER NOT NULL DEFAULT 0,
   bank_name TEXT, bank_acct_no TEXT, bank_acct_name TEXT, bank_verified INTEGER NOT NULL DEFAULT 0,
-  created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  rating_sum         INTEGER NOT NULL DEFAULT 0,      -- added live: aggregate post-delivery rating, avg = rating_sum/rating_count
+  rating_count       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_riders_status ON riders(status);
 CREATE INDEX idx_riders_online ON riders(online);
@@ -203,7 +208,8 @@ CREATE TABLE logistics_vehicles (
   id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT,
   status TEXT NOT NULL DEFAULT 'idle', -- active | maintenance | idle
   assigned_rider_id TEXT REFERENCES riders(id),
-  registered_at TEXT NOT NULL DEFAULT (datetime('now'))
+  registered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  name TEXT -- added live: display name / plate number, e.g. "Bike 04"
 );
 CREATE INDEX idx_vehicles_rider ON logistics_vehicles(assigned_rider_id);
 
@@ -380,7 +386,8 @@ CREATE TABLE orders (
   cancelled_reason    TEXT,
   hold_expires_at     TEXT,  -- set for card/bank/ussd/pod orders only; stock is held (not yet taken) until payment confirms or this passes
   created_at          TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  rider_rated         INTEGER NOT NULL DEFAULT 0  -- added live: set once the customer rates this delivery, blocks a second rating
 );
 CREATE INDEX idx_orders_customer ON orders(customer_id);
 CREATE INDEX idx_orders_rider ON orders(rider_id);
@@ -440,9 +447,21 @@ CREATE TABLE wallet_issues (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   customer_id   TEXT NOT NULL REFERENCES customers(id),
   description   TEXT,
-  status        TEXT NOT NULL DEFAULT 'open', -- open | approved | declined
+  -- pending | approved_awaiting_bank | processing | paid | declined | declined_mismatch | resolved
+  -- (the old 'open'/'approved'/'declined' comment never matched admin.html's
+  -- own action-button logic, which has always branched on 'pending' - every
+  -- issue used to get created with status 'open' and so never showed any
+  -- admin action button at all, until this was fixed alongside the
+  -- refund-to-bank rebuild below.)
+  status        TEXT NOT NULL DEFAULT 'pending',
   admin_reply   TEXT,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  amount                 INTEGER,  -- added live: kobo, only set for refund/wrong_topup types
+  type                   TEXT,     -- added live: refund | wrong_topup | general
+  bank_name              TEXT,     -- added live: customer-submitted bank details for a refund payout
+  bank_acct_no           TEXT,
+  bank_acct_name         TEXT,
+  name_mismatch_attempts INTEGER NOT NULL DEFAULT 0  -- added live: 2 tries then stays declined_mismatch
 );
 CREATE INDEX idx_wallet_issues_customer ON wallet_issues(customer_id);
 CREATE INDEX idx_wallet_issues_status ON wallet_issues(status);

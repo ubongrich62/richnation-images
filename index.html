@@ -1055,7 +1055,7 @@ html.rnm-maint #maintenance-screen{display:flex;}
         <picture><source srcset="images/branding/richnation-logo-v3.webp" type="image/webp"><img src="images/branding/richnation-logo-v3.png" alt="RichNation Mall" width="66" height="34" style="height:34px;margin-bottom:12px;display:block;"></picture>
         <div class="footer-brand" id="footer-brand"><strong style="color:#fff;">Welcome to RichNation Mall. EXPERIENCE THE BILLIONAIRE LIFESTYLE.</strong><br><br>RichNation Mall is a premium online shopping destination built for people who appreciate quality, style, and exceptional value. We bring together quality products, modern convenience and exceptional value to help you discover more of what you love. Every product, every order, and every experience is designed with one goal, to make premium living more accessible.</div>
         <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;">
-          <a href="https://wa.me/2349164678560" target="_blank" style="color:#FF6A00;font-size:11px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#FF6A00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h4l2 6-3 2a13 13 0 006 6l2-3 6 2v4a2 2 0 01-2 2C10.5 22 2 13.5 2 5a2 2 0 012-2z"/></svg>WhatsApp</a>
+          <a id="footer-wa-link" href="https://wa.me/2349164678560" target="_blank" style="color:#FF6A00;font-size:11px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#FF6A00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h4l2 6-3 2a13 13 0 006 6l2-3 6 2v4a2 2 0 01-2 2C10.5 22 2 13.5 2 5a2 2 0 012-2z"/></svg>WhatsApp</a>
           <a href="https://www.youtube.com/@richnationwbpt" target="_blank" style="color:#FF6A00;font-size:11px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#FF6A00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg>YouTube</a>
         </div>
         <div id="footer-cats"></div>
@@ -1174,7 +1174,7 @@ html.rnm-maint #maintenance-screen{display:flex;}
 </div>
 
 <!-- CHAT -->
-<div class="chat-float">
+<div class="chat-float" id="chat-float">
   <button class="chat-trigger" onclick="toggleChat()" title="Chat with us"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0116 0v1"/><rect x="2" y="13" width="5" height="7" rx="2"/><rect x="17" y="13" width="5" height="7" rx="2"/><path d="M20 20a4 4 0 01-4 4h-2"/></svg><span class="chat-trigger-dot" id="chat-trigger-dot" style="display:none;"></span></button>
 </div>
 <div class="chat-panel" id="chat-panel">
@@ -1364,7 +1364,7 @@ function mapCustomerFromD1(row){
     referralCode:row.referral_code||null,referredBy:row.referred_by||null,
     lifetimeSpend:(row.lifetime_spend||0)/100,
     accountStatus:row.account_status||'active',joinDate:row.created_at,
-    wholesaleStatus:undefined,vouchers:[]
+    wholesaleStatus:row.wholesale_status||undefined,vouchers:[]
   };
 }
 async function fetchProductsForBoot(){
@@ -1575,7 +1575,24 @@ async function silentlyRefreshCustomerPushToken(){
     }
   }catch(e){console.warn('Silent push token refresh failed:',e.message);}
 }
-const WA_NUM='2349164678560';
+// Default is overridden by settings.waNum once loaded (see the settings
+// assignments below) — admin.html's Customiser > Store Information is the
+// one place that sets it now (a separate, duplicate Settings-page control
+// used to write a different, unread key, waNumber).
+let WA_NUM='2349164678560';
+function applyWaNumber(sett){
+  if(!sett||!sett.waNum)return;
+  WA_NUM=sett.waNum;
+  var link=document.getElementById('footer-wa-link');
+  if(link)link.href='https://wa.me/'+WA_NUM;
+}
+function waDisplay(){
+  return WA_NUM&&WA_NUM.length===13?'+'+WA_NUM.slice(0,3)+' '+WA_NUM.slice(3,6)+' '+WA_NUM.slice(6,9)+' '+WA_NUM.slice(9):'+'+WA_NUM;
+}
+function applyChatToggle(sett){
+  var f=document.getElementById('chat-float');
+  if(f)f.style.display=(sett&&sett.chatEnabled===false)?'none':'';
+}
 let PAYSTACK_KEY='pk_live_005d2ffa19fb3405849eb17c44af15e007c3027a';
 let cart=JSON.parse(localStorage.getItem('rnm_cart')||'[]');
 let wishlist=JSON.parse(localStorage.getItem('rnm_wish')||'[]');
@@ -1993,13 +2010,15 @@ async function awardPoints(customerId,reason,extra){
   if(currUser){currUser.points=res.balanceAfter;localStorage.setItem('rnm_user',JSON.stringify(currUser));}
   return res;
 }
-// deductPoints/debitWallet: no customer-initiated route exists for debiting
-// points or wallet balance outside of placing an order - only admin-driven
-// /adjust, /refund-order and /payout can move money the other way. Left as
-// safe no-ops (every caller treats a falsy return as "nothing changed").
+// deductPoints: no customer-initiated route exists for debiting points
+// outside of placing an order - only admin-driven /adjust, /refund-order
+// and /payout can move money the other way. Left as a safe no-op (its only
+// caller, if any, treats a falsy return as "nothing changed"). debitWallet
+// used to be the same kind of stub but is gone now - the refund-to-bank
+// wallet debit happens for real, at admin's mark-paid step via the wallet
+// worker's /adjust, see markWalletIssuePaid in admin.html.
 async function deductPoints(customerId,amount){return null;}
 // ── WALLET ──
-async function debitWallet(customerId,amount,description){return null;}
 function topUpWalletCard(){
   const amt=parseFloat(document.getElementById('wallet-topup-amt')?.value);
   if(!amt||amt<100){toast('Enter a valid amount (min ₦100)','err');return;}
@@ -2041,7 +2060,8 @@ async function requestBankTransferTopUp(){
   const ref=(document.getElementById('wallet-bt-ref')?.value||'').trim();
   if(!amt||amt<100){toast('Enter a valid amount (min ₦100)','err');return;}
   if(!ref){toast('Enter your transfer reference or description','err');return;}
-  await fbP('rn_mall_notifications',{type:'wallet_topup_request',name:currUser.name,email:currUser.email,customerId:currUser.id,amount:amt,ref,date:ds(),read:false,ts:Date.now()});
+  const btRes=await dataSend('/customer/wallet-topup-request','POST',{amount:amt,reference:ref});
+  if(!btRes||btRes.error){toast('Could not submit your request, please try again','err');return;}
   toast('Submitted! We\'ll confirm your transfer and credit your wallet shortly.');
   document.getElementById('wallet-bt-amt').value='';
   document.getElementById('wallet-bt-ref').value='';
@@ -2090,7 +2110,7 @@ async function submitWalletIssue(){
   const amount=parseFloat(document.getElementById('wi-amount')?.value)||0;
   const message=(document.getElementById('wi-message').value||'').trim();
   if(!message){toast('Please explain your issue','err');return;}
-  const res=await dataSend('/customer/wallet-issues','POST',{description:'['+type+(amount?' / ₦'+amount.toLocaleString():'')+'] '+message});
+  const res=await dataSend('/customer/wallet-issues','POST',{description:'['+type+(amount?' / ₦'+amount.toLocaleString():'')+'] '+message,type,amount});
   if(!res||res.error){toast('Could not submit your report, please try again','err');return;}
   closeInfoModal();
   toast('Report submitted, our team will review it shortly.');
@@ -2113,27 +2133,24 @@ async function submitRefundBankDetails(issueId){
   const err=document.getElementById('rb-err');
   err.style.display='none';
   if(!bank||!acctNo||!acctName){err.textContent='Please fill in all fields.';err.style.display='block';return;}
-  const normalize=s=>s.toLowerCase().replace(/[^a-z ]/g,'').split(' ').filter(Boolean).sort().join(' ');
-  const matches=normalize(acctName)===normalize(currUser.name);
-  const issue=await fbG('rn_mall_wallet_issues/'+issueId)||{};
-  if(!matches){
-    const attempts=(issue.nameMismatchAttempts||0)+1;
-    if(attempts>=2){
-      await fbU('rn_mall_wallet_issues/'+issueId,{status:'declined_mismatch',nameMismatchAttempts:attempts});
-      closeInfoModal();
-      toast('Account name still doesn\'t match after 2 tries, this refund will stay in your Wallet.','err');
-      accTab('wallet',null);
-      return;
-    }
-    await fbU('rn_mall_wallet_issues/'+issueId,{nameMismatchAttempts:attempts});
+  // The name-match check, mismatch-attempt counter, and the actual save now
+  // all happen server-side (this route didn't exist before - wallet_issues
+  // had no bank_*/name_mismatch_attempts columns at all, so every part of
+  // this used to be either a dead fbG read or a dropped fbU write, and the
+  // client's own name-match check could be bypassed entirely).
+  const res=await dataSend('/customer/wallet-issues/'+issueId+'/bank-details','POST',{bankName:bank,acctNo,acctName});
+  if(res&&res.error==='name_mismatch_final'){
+    closeInfoModal();
+    toast('Account name still doesn\'t match after 2 tries, this refund will stay in your Wallet.','err');
+    accTab('wallet',null);
+    return;
+  }
+  if(res&&res.error==='name_mismatch'){
     err.textContent='This account name doesn\'t match your profile name ('+currUser.name+'). Please check and try again.';
     err.style.display='block';
     return;
   }
-  const amount=issue.amount||0;
-  if(amount>0)await debitWallet(currUser.id,amount,'Refund payout requested to bank (processing)');
-  await fbU('rn_mall_wallet_issues/'+issueId,{status:'processing',bankName:bank,bankAcctNo:acctNo,bankAcctName:acctName});
-  await fbP('rn_mall_notifications',{type:'wallet_refund_ready',name:currUser.name,amount,bank,acctNo,acctName,date:ds(),read:false,ts:Date.now()});
+  if(!res||res.error){toast('Could not submit your bank details, please try again','err');return;}
   closeInfoModal();
   toast('Bank details confirmed! Your refund will be sent within 7 working days.');
   accTab('wallet',null);
@@ -2600,6 +2617,8 @@ async function init(){
   if(settings.paystackKey)PAYSTACK_KEY=settings.paystackKey;
       if(settings.googleMapsKey)GOOGLE_MAPS_API_KEY=settings.googleMapsKey;
   if(settings.theme)applyTheme(settings.theme);
+  applyWaNumber(settings);
+  applyChatToggle(settings);
   applyMaintenanceMode(settings);
   // Only replace what we already have if the fresh fetch actually returned something.
   // a failed/timed-out fetch must never wipe out good cached data with an empty state.
@@ -2727,6 +2746,8 @@ async function init(){
     if(settings.paystackKey)PAYSTACK_KEY=settings.paystackKey;
       if(settings.googleMapsKey)GOOGLE_MAPS_API_KEY=settings.googleMapsKey;
     if(settings.theme)applyTheme(settings.theme);
+    applyWaNumber(settings);
+    applyChatToggle(settings);
     applyHeroConfig(settings);renderPromoAds(settings);
     // renderCustomBannerBlock/renderVideoGalleryBlock both tear down their
     // section's DOM and rebuild it from scratch (fresh opacity:0 elements
@@ -2951,7 +2972,7 @@ async function openProduct(id){
     window._bundlesCache||fbG('rn_mall_bundles').then(function(b){window._bundlesCache=b||{};return window._bundlesCache;})
   ]);
   const reviews=Object.values(reviewsData||{}).sort((a,b)=>(b.ts||0)-(a.ts||0));
-  window._mBundle=Object.values(allBundles||{}).find(b=>b.active!==false&&(b.productIds||[]).includes(id))||null;
+  window._mBundle=Object.values(allBundles||{}).find(b=>{if(b.active===false)return false;var ids=[];try{ids=JSON.parse(b.product_ids||'[]');}catch(e){}return ids.includes(id);})||null;
   const avgRating=reviews.length?reviews.reduce((s,r)=>s+(r.rating||0),0)/reviews.length:p.rating||0;
   const stars=n=>'★'.repeat(Math.round(n))+'☆'.repeat(5-Math.round(n));
   document.getElementById('modal-content').innerHTML=`
@@ -2996,11 +3017,11 @@ async function openProduct(id){
         ${!oos&&!preorder&&!isFree?`<button class="modal-btn modal-btn-dk" onclick="buyNow()">${t('buyNow')}</button>`:''}
       </div>`}
       <button onclick="shareProduct('${p.id}','${(p.name||'').replace(/'/g,"\\'")}')" style="width:100%;margin-top:8px;background:var(--card2);border:1px solid var(--bdr);border-radius:8px;padding:10px;color:var(--w2);font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="var(--or)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>Share &amp; Earn RichPoints</button>
-      ${window._mBundle?`<div style="margin-top:14px;background:rgba(255,140,0,0.06);border:1px solid rgba(255,140,0,0.25);border-radius:10px;padding:14px;">
-        <div style="font-weight:800;font-size:13px;color:var(--or);margin-bottom:6px;">${iconBadge('gift',18)} ${window._mBundle.name}, Save ${window._mBundle.discountPct}%</div>
-        <div style="font-size:11px;color:var(--wh);font-weight:700;margin-bottom:10px;">Buy all ${(window._mBundle.productIds||[]).length} items in this bundle together and get ${window._mBundle.discountPct}% off automatically at checkout.</div>
+      ${window._mBundle?(function(){var bIds=[];try{bIds=JSON.parse(window._mBundle.product_ids||'[]');}catch(e){}return `<div style="margin-top:14px;background:rgba(255,140,0,0.06);border:1px solid rgba(255,140,0,0.25);border-radius:10px;padding:14px;">
+        <div style="font-weight:800;font-size:13px;color:var(--or);margin-bottom:6px;">${iconBadge('gift',18)} ${window._mBundle.name}</div>
+        <div style="font-size:11px;color:var(--wh);font-weight:700;margin-bottom:10px;">Buy all ${bIds.length} items in this bundle together for ${fmt((window._mBundle.price||0)/100)}.</div>
         <button onclick="addBundleToCart('${window._mBundle.id}')" style="width:100%;background:linear-gradient(135deg,var(--or),var(--gold));border:none;border-radius:8px;padding:10px;color:#000;font-weight:800;font-size:12px;cursor:pointer;">Add Whole Bundle to Cart</button>
-      </div>`:''}
+      </div>`;})():''}
       <div id="fbt-section-${p.id}"></div>
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--bdr);display:flex;gap:14px;flex-wrap:wrap;font-size:11px;">
         <span style="color:var(--w2);display:flex;align-items:center;gap:5px;">${iconBadge('lock',15)} <span>Secure Payment</span></span>
@@ -3022,7 +3043,7 @@ async function openProduct(id){
   <div class="reviews-sec">
     <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:16px;margin-bottom:16px;">${t('reviews')} (${reviews.length})</div>
     ${reviews.map(r=>`<div class="review-card"><div class="review-hdr"><div class="review-av">${ini(r.name||'A')}</div><div><div class="review-name">${escHtml(r.name||'Anonymous')}${r.verified?'<span class="verified">Verified</span>':''}</div><div class="review-date">${escHtml(r.date||'')}</div></div><div class="review-stars" style="margin-left:auto;">${stars(r.rating||5)}</div></div><div class="review-text">${escHtml(r.review||'')}</div>${r.images&&r.images.length?`<div class="review-imgs">${r.images.map(img=>`<img class="review-img" loading="lazy" decoding="async" src="${escHtml(img)}" alt="Customer review photo from ${escHtml(r.name||'a verified buyer')}" onclick="window.open('${escJs(img)}','_blank')"/>`).join('')}</div>`:''}</div>`).join('')||`<div style="color:var(--wh);font-weight:700;font-size:13px;padding:14px 0;">No reviews yet. Be the first!</div>`}
-    <div class="write-review">
+    ${settings.reviewsEnabled===false?'':`<div class="write-review">
       <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:14px;margin-bottom:12px;">${t('writeReview')}</div>
       <div class="star-select" id="star-sel">${[1,2,3,4,5].map(n=>`<span class="star-opt" onclick="setStars(${n},'star-sel')" data-val="${n}" style="color:var(--or);">&#9733;</span>`).join('')}</div>
       <input class="fi" id="rev-name" placeholder="Your name" autocomplete="off" style="margin-top:10px;"/>
@@ -3030,7 +3051,7 @@ async function openProduct(id){
       <div class="upload-area" onclick="document.getElementById('rev-imgs').click()" style="margin-top:8px;"><input type="file" id="rev-imgs" accept="image/*" multiple onchange="handleRevImgs(this,'rev-previews')" style="display:none;"/><div style="font-size:12px;color:var(--wh);font-weight:700;">Upload photos (optional), max 5</div><div class="upload-previews" id="rev-previews"></div></div>
       <button class="auth-btn" style="max-width:200px;margin-top:10px;" onclick="submitReview('${id}')">${t('submitReview')}</button>
       <div id="rev-msg" style="font-size:11px;margin-top:8px;display:none;"></div>
-    </div>
+    </div>`}
   </div>
   <div class="reviews-sec" style="padding-top:0;" id="related-products-wrap">
     <div class="sec-hdr2" style="margin-bottom:14px;"><div class="sec-title" style="font-size:16px;">Related Products</div></div>
@@ -3405,25 +3426,35 @@ async function computeBundleDiscount(){
   window._bundleDiscount=0;window._bundleDiscountNames=[];
   const bundles=await fbG('rn_mall_bundles')||{};
   const cartIds=cart.map(i=>i.id);
+  // bundles has no discountPct column at all (only a flat price, kobo,
+  // for buying every listed product together) - productIds/discountPct
+  // were never real fields on the raw D1 row this returns, so both were
+  // always undefined and this discount was a complete no-op for every
+  // customer. The real columns are product_ids (a JSON string) and price
+  // (the bundle's flat total) - the saving is just what the items would
+  // have cost individually minus that flat price.
   Object.values(bundles).forEach(function(b){
     if(b.active===false)return;
-    const ids=b.productIds||[];
+    var ids=[];try{ids=JSON.parse(b.product_ids||'[]');}catch(e){}
     if(ids.length<2||!ids.every(function(pid){return cartIds.includes(pid);}))return;
     const bundleSub=cart.filter(function(i){return ids.includes(i.id);}).reduce(function(s,i){return s+i.price*i.qty;},0);
-    window._bundleDiscount+=Math.round(bundleSub*(b.discountPct||0)/100);
-    window._bundleDiscountNames.push(b.name+' ('+b.discountPct+'% off)');
+    const bundlePrice=(b.price||0)/100;
+    const saving=Math.max(0,bundleSub-bundlePrice);
+    if(saving<=0)return;
+    window._bundleDiscount+=saving;
+    window._bundleDiscountNames.push(b.name+' (bundle price '+fmt(bundlePrice)+')');
   });
   return window._bundleDiscount;
 }
 async function addBundleToCart(bundleId){
   const bundle=await fbG('rn_mall_bundles/'+bundleId);
   if(!bundle)return;
-  const ids=bundle.productIds||[];
+  var ids=[];try{ids=JSON.parse(bundle.product_ids||'[]');}catch(e){}
   for(const pid of ids){
     const p=allProducts.find(x=>x.id===pid)||await fbG('rn_mall_products/'+pid);
     if(p)addToCart(p,1,'');
   }
-  toast('Bundle added to cart, '+bundle.discountPct+'% off applied at checkout!');
+  toast('Bundle added to cart, special bundle price applies at checkout!');
 }
 
 
@@ -3839,9 +3870,13 @@ async function rateMyRider(trackingNum,riderId,rating){
     const star=document.getElementById('rider-star-'+n);
     if(star){star.textContent=n<=rating?'★':'☆';star.style.color=n<=rating?'var(--gold)':'var(--mu)';}
   }
-  const r=await fbG('rn_mall_riders/'+riderId);if(!r)return;
-  const ratings=(r.ratings||[]).concat([rating]);
-  await fbU('rn_mall_riders/'+riderId,{ratings:ratings});
+  // riders has no per-rating rows (rating_sum/rating_count are aggregate
+  // columns instead, incremented atomically server-side) - this used to
+  // fbG('rn_mall_riders/...'), a path index.html's fbG deliberately
+  // retired and always returns null for, so the star animation and toast
+  // were the only real effect; nothing was ever saved.
+  const res=await dataSend('/customer/orders/'+trackingNum+'/rate-rider','POST',{rating});
+  if(!res||res.error){toast('Thanks for rating your delivery!');return;}
   toast('Thanks for rating your delivery!');
 }
 
@@ -4526,10 +4561,10 @@ function showPolicyPage(type){
     content='<p style="font-size:14px;color:var(--w2);line-height:1.8;margin-bottom:20px;text-align:center;">We are real people and we are here for you. Reach us any time, we respond fast.</p>'
       +'<div style="background:rgba(37,211,102,0.08);border:1px solid rgba(37,211,102,0.25);border-radius:12px;padding:18px;margin-bottom:14px;">'
       +'<div style="font-weight:800;color:#FF6A00;margin-bottom:8px;font-size:14px;display:flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#FF6A00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h4l2 6-3 2a13 13 0 006 6l2-3 6 2v4a2 2 0 01-2 2C10.5 22 2 13.5 2 5a2 2 0 012-2z"/></svg>WhatsApp, Fastest Response</div>'
-      +'<div style="font-size:16px;font-weight:900;color:var(--wh);margin-bottom:4px;">+234 916 467 8560</div>'
+      +'<div style="font-size:16px;font-weight:900;color:var(--wh);margin-bottom:4px;">+'+WA_NUM+'</div>'
       +'<div style="font-size:12px;color:var(--wh);font-weight:700;">Monday to Friday · 8:00am to 9:00pm WAT</div>'
       +'<div style="font-size:11px;color:var(--wh);font-weight:700;margin-top:6px;font-style:italic;">For order issues, send your order number and a photo if applicable</div>'
-      +'<a href="https://wa.me/2349164678560" target="_blank" style="display:inline-block;margin-top:12px;background:#FF6A00;color:#fff;padding:9px 20px;border-radius:8px;font-size:12px;font-weight:800;text-decoration:none;">Open WhatsApp</a></div>'
+      +'<a href="https://wa.me/'+WA_NUM+'" target="_blank" style="display:inline-block;margin-top:12px;background:#FF6A00;color:#fff;padding:9px 20px;border-radius:8px;font-size:12px;font-weight:800;text-decoration:none;">Open WhatsApp</a></div>'
       +card(orange(iconBadge('envelope',14)+' Email')
         +'<div style="font-size:13px;color:var(--wh);margin-bottom:8px;">rnm.office@richnationmall.com</div>'
         +'<div style="font-size:12px;color:var(--wh);font-weight:700;">We respond within 24 hours on business days</div>')
@@ -5023,6 +5058,7 @@ function loadChatWallpaper(){
   }catch(e){}
 }
 async function toggleChat(){
+  if(settings.chatEnabled===false)return;
   document.getElementById('chat-panel').classList.toggle('open');
   if(document.getElementById('chat-panel').classList.contains('open')){
     loadChatWallpaper();
@@ -5304,7 +5340,11 @@ async function accTab(tab,el,silent){
   }else if(tab==='richpoints'){
     if(!currUser.referralCode){
       currUser.referralCode=(currUser.fname.slice(0,4)+Math.random().toString(36).slice(2,6)).toUpperCase();
-      await fbU('rn_mall_customers/'+currUser.id,{referralCode:currUser.referralCode});
+      // /customer/profile's PATCH already supports referralCode (with a
+      // COALESCE so it never overwrites one that's already set) - fbU here
+      // was a dead write, since index.html's fbU only handles the
+      // notification-read path and drops everything else.
+      await dataSend('/customer/profile','PATCH',{referralCode:currUser.referralCode});
       localStorage.setItem('rnm_user',JSON.stringify(currUser));
     }
     const siteBase=getSiteBaseUrl();
@@ -5381,9 +5421,12 @@ async function applyWholesale(){
   const business=(document.getElementById('wh-business')?.value||'').trim();
   const reason=(document.getElementById('wh-reason')?.value||'').trim();
   if(!business){toast('Enter your business name','err');return;}
-  await fbU('rn_mall_customers/'+currUser.id,{wholesaleStatus:'pending',wholesaleBusiness:business,wholesaleReason:reason});
+  // customers had no wholesale_* columns at all - this used to call fbU,
+  // which index.html's fbU drops for any path it doesn't special-case, so
+  // neither the status nor the admin notification ever actually saved.
+  const res=await dataSend('/customer/profile','PATCH',{wholesaleStatus:'pending',wholesaleBusiness:business,wholesaleReason:reason});
+  if(!res||res.error){toast('Could not submit your application, please try again','err');return;}
   currUser.wholesaleStatus='pending';localStorage.setItem('rnm_user',JSON.stringify(currUser));
-  await fbP('rn_mall_notifications',{type:'wholesale_application',name:currUser.name,business,email:currUser.email,date:ds(),read:false,ts:Date.now()});
   toast('Wholesale application submitted!');
   accTab('profile',document.querySelector('#acc-tabs-grid>div:nth-child(9)'));
 }

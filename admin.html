@@ -837,8 +837,11 @@ function mapStaffFromD1(s){
 }
 function mapRiderFromD1(r){
   if(!r)return r;
-  // Known gaps: riderNumber, bio, ratings, strikeLog, password, payFrequency.
-  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points,strikes:r.strikes,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified});
+  // Known gaps: riderNumber, bio, strikeLog, password, payFrequency.
+  // ratingSum/ratingCount are real aggregate columns now (added alongside
+  // the post-delivery rating rebuild) - there's no per-rating array in D1,
+  // so avgRating is computed from the aggregate instead.
+  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points,strikes:r.strikes,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,ratingSum:r.rating_sum||0,ratingCount:r.rating_count||0});
 }
 function mapVendorFromD1(v){
   if(!v)return v;
@@ -856,8 +859,13 @@ function mapInvestorFromD1(v){
 }
 function mapCustomerFromD1(c){
   if(!c)return c;
-  // Known gap: wholesaleStatus (no wholesale pricing column on customers).
-  return Object.assign({},c,{id:c.id,name:c.name,email:c.email,phone:c.phone,walletBalance:(c.wallet_balance||0)/100,points:c.points,referralCode:c.referral_code,lifetimeSpend:(c.lifetime_spend||0)/100,accountStatus:c.account_status});
+  // customers has a single `name` column, not fname/lname - every call
+  // site below (row display, avatar initials, every action button's name
+  // parameter) reads cu.fname/cu.lname though, so without this split they
+  // were always undefined: the whole Customers page showed blank names
+  // and every confirm dialog showed a blank name too.
+  var nameParts=(c.name||'').split(' ');
+  return Object.assign({},c,{id:c.id,name:c.name,fname:nameParts[0]||'',lname:nameParts.slice(1).join(' '),email:c.email,phone:c.phone,walletBalance:(c.wallet_balance||0)/100,points:c.points,referralCode:c.referral_code,lifetimeSpend:(c.lifetime_spend||0)/100,accountStatus:c.account_status,wholesaleStatus:c.wholesale_status,wholesaleBusiness:c.wholesale_business,wholesaleReason:c.wholesale_reason});
 }
 function mapProductFromD1(p){
   if(!p)return p;
@@ -910,11 +918,11 @@ function mapNotificationFromD1(n){
 }
 function mapWalletIssueFromD1(w){
   if(!w)return w;
-  // Known gaps: amount, type, bankAcctNo/Name, bankName, customerName,
-  // date, message (wallet_issues has only id/customer_id/description/
-  // status/admin_reply — the richer Firebase shape was never backed by a
-  // real wallet-balance change either, see the rebuild's final report).
-  return Object.assign({},w,{id:w.id,customerId:w.customer_id,description:w.description,status:w.status,adminReply:w.admin_reply});
+  // amount/type/bank_*/name_mismatch_attempts are now real columns (added
+  // alongside the refund-to-bank rebuild). customerName still isn't a
+  // column - renderWalletIssues joins it in from a fresh customer fetch,
+  // the same way renderInvestorList already joins payout totals in.
+  return Object.assign({},w,{id:w.id,customerId:w.customer_id,description:w.description,status:w.status,adminReply:w.admin_reply,type:w.type,amount:(w.amount||0)/100,bankName:w.bank_name,bankAcctNo:w.bank_acct_no,bankAcctName:w.bank_acct_name,date:w.created_at});
 }
 function mapChatMsgFromD1(m){
   if(!m)return m;
@@ -1511,15 +1519,19 @@ function updateBackBtn(){
 
 // ── SEASONAL PROMOTIONS ──
 function promoIsActive(p){
+  // seasonal_promos isn't in RESOURCE_MAPPERS, so fbG returns the raw D1
+  // row - real columns are starts_at/ends_at (snake_case), not startDate/
+  // endDate, which were always undefined here and made every promo compare
+  // Invalid Date >= Invalid Date (always false, so nothing was ever "LIVE").
   if(p.active===false)return false;
-  const now=new Date();const start=new Date(p.startDate);const end=new Date(p.endDate);
+  const now=new Date();const start=new Date(p.starts_at);const end=new Date(p.ends_at);
   end.setHours(23,59,59,999);
   return now>=start&&now<=end;
 }
 async function renderPromos(c){
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Seasonal Promotions</div></div><div style="padding:20px;color:var(--wh);font-weight:700;">Loading...</div>';
   const promos=await fbG('rn_mall_seasonal_promos')||{};
-  const list=Object.entries(promos).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return new Date(b.startDate)-new Date(a.startDate);});
+  const list=Object.entries(promos).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return new Date(b.starts_at||0)-new Date(a.starts_at||0);});
   var html='<div class="page-hdr" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><div><div class="page-hdr-title">Seasonal Promotions</div><div class="page-hdr-sub">Scheduled sitewide discounts for key dates, auto-activate and auto-expire</div></div><button class="btn btn-or btn-lg" onclick="openPromoForm(null)">+ New Campaign</button></div>';
   if(!list.length){
     html+='<div class="card" style="text-align:center;padding:40px;"><div style="font-size:36px;">'+iconBadge('party',36)+'</div><div class="card-title" style="margin-top:12px;">No campaigns yet</div><div style="font-size:12px;color:var(--wh);font-weight:700;margin-top:6px;">Create a Black Friday, Christmas, or Valentine campaign, it goes live automatically on its start date.</div></div>';
@@ -1528,7 +1540,7 @@ async function renderPromos(c){
       const isLive=promoIsActive(p);
       return '<div class="data-row">'
         +'<div style="flex:1;min-width:180px;"><div class="row-name">'+p.name+' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;'+(isLive?'background:rgba(34,197,94,0.12);color:var(--su);':'background:rgba(153,153,153,0.12);color:var(--wh);')+'">'+(isLive?'LIVE NOW':(p.active===false?'PAUSED':'SCHEDULED'))+'</span></div>'
-        +'<div class="row-meta">'+p.startDate+' to '+p.endDate+' &middot; '+p.discountPct+'% off sitewide</div></div>'
+        +'<div class="row-meta">'+p.starts_at+' to '+p.ends_at+'</div></div>'
         +'<button class="btn" onclick="openPromoForm(\''+p._id+'\')">Edit</button>'
         +'<button class="btn btn-re" onclick="delPromo(\''+p._id+'\',\''+escAttr(p.name)+'\')">Delete</button>'
         +'</div>';
@@ -1546,8 +1558,8 @@ async function openPromoForm(id){
     <div class="fg"><label class="lbl">Campaign</label><select class="inp" id="pr-name">${presets.map(function(name){return '<option value="'+name+'" '+(p.name===name?'selected':'')+'>'+name+'</option>';}).join('')}</select></div>
     <div class="fg" id="pr-custom-name-fg" style="display:${p.name&&presets.indexOf(p.name)===-1?'block':'none'};"><label class="lbl">Custom Campaign Name</label><input class="inp" id="pr-custom-name" value="${(p.name&&presets.indexOf(p.name)===-1)?p.name:''}"/></div>
     <div class="g2">
-      <div class="fg"><label class="lbl">Start Date</label><input class="inp" type="date" id="pr-start" value="${p.startDate||''}"/></div>
-      <div class="fg"><label class="lbl">End Date</label><input class="inp" type="date" id="pr-end" value="${p.endDate||''}"/></div>
+      <div class="fg"><label class="lbl">Start Date</label><input class="inp" type="date" id="pr-start" value="${(p.starts_at||'').slice(0,10)}"/></div>
+      <div class="fg"><label class="lbl">End Date</label><input class="inp" type="date" id="pr-end" value="${(p.ends_at||'').slice(0,10)}"/></div>
     </div>
     <div class="fg"><label class="lbl">Sitewide Discount %</label><input class="inp" type="number" id="pr-pct" value="${p.discountPct||10}" placeholder="10"/></div>
     <div class="fg"><label class="lbl">Banner Message</label><input class="inp" id="pr-banner" value="${p.bannerText||''}" placeholder="e.g. ${iconBadge('party',14)} Black Friday is here, 20% off everything!"/></div>
@@ -1603,9 +1615,15 @@ async function renderBundles(c){
     html+='<div class="card" style="text-align:center;padding:40px;"><div style="font-size:36px;">'+iconBadge('gift',36)+'</div><div class="card-title" style="margin-top:12px;">No bundles yet</div><div style="font-size:12px;color:var(--wh);font-weight:700;margin-top:6px;">Create a bundle to offer an automatic discount when customers buy related products together.</div></div>';
   }else{
     html+=list.map(function(b){
+      // bundles isn't in RESOURCE_MAPPERS - fbG returns the raw row, so
+      // product_ids is still a JSON string (never b.productIds) and price
+      // is still kobo (never already divided by 100), and there's no
+      // discount_pct column at all (saveBundle converts the admin's %
+      // input into this flat price up front instead).
+      var ids=[];try{ids=JSON.parse(b.product_ids||'[]');}catch(e){}
       return '<div class="data-row" style="align-items:flex-start;">'
         +'<div style="flex:1;min-width:180px;"><div class="row-name">'+b.name+' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;'+(b.active!==false?'background:rgba(34,197,94,0.12);color:var(--su);':'background:rgba(153,153,153,0.12);color:var(--wh);')+'">'+(b.active!==false?'ACTIVE':'PAUSED')+'</span></div>'
-        +'<div class="row-meta">'+(b.productIds||[]).length+' products &middot; '+b.discountPct+'% off when bought together</div></div>'
+        +'<div class="row-meta">'+ids.length+' products &middot; '+fmt((b.price||0)/100)+' bundle price</div></div>'
         +'<button class="btn" onclick="openBundleForm(\''+b._id+'\')">Edit</button>'
         +'<button class="btn btn-re" onclick="delBundle(\''+b._id+'\',\''+escAttr(b.name)+'\')">Delete</button>'
         +'</div>';
@@ -1616,7 +1634,7 @@ async function renderBundles(c){
 async function openBundleForm(id){
   const b=id?(await fbG('rn_mall_bundles/'+id))||{}:{};
   const prods=await fbG('rn_mall_products')||{};
-  const selected=b.productIds||[];
+  var selected=[];try{selected=JSON.parse(b.product_ids||'[]');}catch(e){}
   const c=document.getElementById('content-inner')||document.getElementById('content');
   const opts=Object.entries(prods).map(function(e){
     var pid=e[0],p=e[1];
@@ -2421,12 +2439,14 @@ async function markCeoActionReviewed(key){
 async function renderAnnouncements(c){
   c.innerHTML='<div class="card" style="margin-bottom:14px;"><div class="card-title">Post an Announcement</div><textarea class="ta" id="ann-msg" rows="3" placeholder="Message for all staff..." style="margin-top:8px;margin-bottom:8px;"></textarea><button class="btn btn-or" onclick="postAnnouncement()">Post</button></div><div id="ann-list" style="color:var(--wh);font-weight:700;">Loading...</div>';
   const [annsData,readsData,staffData]=await Promise.all([fbG('rn_mall_announcements'),fbG('rn_mall_announcement_reads'),fbG('rn_mall_staff')]);
-  const anns=Object.entries(annsData||{}).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return (b.ts||0)-(a.ts||0);});
+  // Real columns are title/body/created_at (schema.sql) - message/date/ts
+  // don't exist, so every announcement used to save and display blank.
+  const anns=Object.entries(annsData||{}).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return new Date(b.created_at||0)-new Date(a.created_at||0);});
   const totalActiveStaff=Object.values(staffData||{}).filter(function(s){return s.status==='active';}).length;
   document.getElementById('ann-list').innerHTML=anns.length?anns.map(function(a){
     const reads=(readsData||{})[a._id]||{};
     const readNames=Object.values(reads).map(function(r){return r.name;});
-    return '<div class="data-row" style="align-items:flex-start;flex-direction:column;"><div style="width:100%;"><div style="font-size:12px;color:var(--wh);font-weight:700;">'+a.message+'</div><div class="row-meta">'+a.date+'</div>'
+    return '<div class="data-row" style="align-items:flex-start;flex-direction:column;"><div style="width:100%;"><div style="font-size:12px;color:var(--wh);font-weight:700;">'+(a.body||a.title||'')+'</div><div class="row-meta">'+(a.created_at||'')+'</div>'
       +'<div class="row-meta" style="margin-top:4px;" title="'+readNames.join(', ')+'">'+iconBadge('eye',14)+' Read by '+readNames.length+'/'+totalActiveStaff+' active staff'+(readNames.length?': '+readNames.slice(0,3).join(', ')+(readNames.length>3?' +'+(readNames.length-3)+' more':''):'')+'</div></div>'
       +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;margin-top:6px;" onclick="deleteAnnouncement(\''+a._id+'\')">Delete</button></div>';
   }).join(''):'<div style="color:var(--wh);font-weight:700;font-size:12px;">No announcements yet.</div>';
@@ -2434,7 +2454,10 @@ async function renderAnnouncements(c){
 async function postAnnouncement(){
   const msg=(document.getElementById('ann-msg').value||'').trim();
   if(!msg){toast('Enter a message','err');return;}
-  await fbP('rn_mall_announcements',{message:msg,date:ds(),ts:Date.now()});
+  // ADMIN_RESOURCES.announcements.creatable is ['title','body'] - message/
+  // date/ts aren't real columns, so this used to insert a blank row every
+  // time (toast said "posted!" either way).
+  await fbP('rn_mall_announcements',{body:msg});
   logActivity('Posted announcement',msg.slice(0,60));
   toast('Announcement posted!');
   nav('staff',false);
@@ -3089,13 +3112,13 @@ function riderRow(r){
   const suspended=r.status==='suspended';
   const strikes=r.strikes||0;
   const online=r.online===true;
-  const ratings=r.ratings||[];
-  const avgRating=ratings.length?(ratings.reduce(function(s,x){return s+x;},0)/ratings.length).toFixed(1):null;
+  const ratingCount=r.ratingCount||0;
+  const avgRating=ratingCount?(r.ratingSum/ratingCount).toFixed(1):null;
   return '<div class="data-row" style="align-items:flex-start;flex-direction:column;">'
     +'<div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;">'
     +'<div><div class="row-name">'+r.name+' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(255,106,0,0.12);color:var(--or);">'+(r.vehicleType||'')+'</span> <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:'+(online?'rgba(255,106,0,0.15)':'rgba(153,153,153,0.15)')+';color:'+(online?'var(--su)':'var(--wh)')+';">'+(online?'● ONLINE':'○ OFFLINE')+'</span>'+(suspended?' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(244,63,94,0.12);color:var(--re);">SUSPENDED</span>':'')+(strikes>0?' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(244,63,94,0.12);color:var(--re);">'+iconBadge('warning',14)+' '+strikes+'/3 STRIKES</span>':'')+'</div>'
     +'<div class="row-meta">'+r.email+' &middot; '+r.phone+(r.riderNumber?' &middot; '+r.riderNumber:'')+' &middot; Pays: '+(r.payFrequency||'weekly')+'</div>'
-    +'<div class="row-meta">'+iconBadge('cash',14)+' Total Paid Out: <strong style="color:var(--su);">'+fmt(r.totalPaid||0)+'</strong>'+(avgRating?' &middot; '+iconBadge('star',14)+' Rating: <strong style="color:var(--or);">'+avgRating+'/5</strong> ('+ratings.length+')':'')+'</div>'
+    +'<div class="row-meta">'+iconBadge('cash',14)+' Total Paid Out: <strong style="color:var(--su);">'+fmt(r.totalPaid||0)+'</strong>'+(avgRating?' &middot; '+iconBadge('star',14)+' Rating: <strong style="color:var(--or);">'+avgRating+'/5</strong> ('+ratingCount+')':'')+'</div>'
     +(r.bankAcctNo?'<div class="row-meta">'+iconBadge('bank',14)+' '+r.bankName+', '+r.bankAcctNo+' ('+r.bankAcctName+') '+(r.bankVerified?'<strong style="color:var(--su);">✔ Verified</strong>':'<strong style="color:var(--or);">Awaiting Verification</strong>')+'</div>':'')
     +'<div class="row-meta">Password: <span id="pw-'+r._id+'" style="font-family:monospace;letter-spacing:1px;">••••••••</span> <span onclick="togglePwView(\''+r._id+'\',\''+escAttr((r.password||''))+'\')" style="color:var(--or);cursor:pointer;font-weight:700;">show</span></div>'
     +'</div></div>'
@@ -3230,12 +3253,13 @@ async function assignRiderToOrder(tracking){
 // ── WALLET ISSUES / REFUND REQUESTS ──
 async function renderWalletIssues(c){
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Wallet Issues</div></div><div style="padding:20px;color:var(--wh);font-weight:700;">Loading...</div>';
-  const data=await fbG('rn_mall_wallet_issues')||{};
-  const list=Object.entries(data).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){
+  const [data,custData]=await Promise.all([fbG('rn_mall_wallet_issues'),fbG('rn_mall_customers')]);
+  const custNames={};Object.entries(custData||{}).forEach(function(e){custNames[e[0]]=e[1].name;});
+  const list=Object.entries(data||{}).map(function(e){return Object.assign({_id:e[0]},e[1],{customerName:custNames[e[1].customerId]||'Unknown customer'});}).sort(function(a,b){
     var order={pending:0,approved_awaiting_bank:1,processing:2,paid:3,declined:4,declined_mismatch:4,resolved:5};
     var oa=order[a.status]!=null?order[a.status]:9,ob=order[b.status]!=null?order[b.status]:9;
     if(oa!==ob)return oa-ob;
-    return (b.ts||0)-(a.ts||0);
+    return new Date(b.date||0)-new Date(a.date||0);
   });
   var html='<div class="page-hdr"><div><div class="page-hdr-title">Wallet Issues</div><div class="page-hdr-sub">'+list.length+' report(s), refund requests, mistaken top-ups, and general issues</div></div></div>';
   if(!list.length){
@@ -3271,7 +3295,7 @@ function walletIssueRow(iss){
     +'<div><div class="row-name">'+iss.customerName+', '+typeLabel+(iss.amount?', '+fmt(iss.amount):'')+'</div><div class="row-meta">'+iss.date+'</div></div>'
     +'<span style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:5px;background:'+st.bg+';color:'+st.color+';height:fit-content;">'+st.label+'</span>'
     +'</div>'
-    +'<div style="font-size:12px;color:var(--wh);font-weight:700;margin-bottom:8px;">'+iss.message+'</div>'
+    +'<div style="font-size:12px;color:var(--wh);font-weight:700;margin-bottom:8px;">'+iss.description+'</div>'
     +(iss.bankAcctNo?'<div style="font-size:11px;color:var(--wh);font-weight:700;margin-bottom:8px;">Pay to: <strong style="color:var(--wh);">'+iss.bankAcctName+'</strong>, '+iss.bankName+' ('+iss.bankAcctNo+')</div>':'')
     +(iss.adminReply?'<div style="font-size:11px;color:var(--wh);font-weight:700;margin-bottom:8px;background:var(--card2);padding:6px 8px;border-radius:6px;">Your reply: '+iss.adminReply+'</div>':'')
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'+actions+'</div>'
@@ -3308,10 +3332,19 @@ async function resolveWalletIssue(id){
 async function markWalletIssuePaid(id){
   const iss=await fbG('rn_mall_wallet_issues/'+id);if(!iss)return;
   if(!confirm('Confirm you have sent '+fmt(iss.amount||0)+' to '+iss.bankAcctName+' ('+iss.bankName+', '+iss.bankAcctNo+')?'))return;
+  // The actual wallet debit happens here (via the wallet worker's /adjust,
+  // the same admin-only route every other manual wallet adjustment uses),
+  // not earlier when the customer submitted bank details - this used to
+  // call debitWallet(), a client-side stub that always just returned null,
+  // so no refund ever actually left the customer's wallet.
+  if(iss.amount>0){
+    const adj=await callWalletWorker('adjust',{accountType:'customer',accountId:iss.customerId,field:'wallet_balance',amount:-Math.round(iss.amount*100),reason:'Refund payout to bank'});
+    if(adj&&adj.error){toast('Could not debit wallet: '+adj.error+' (customer may have spent the balance since approval)','err');return;}
+  }
   await fbU('rn_mall_wallet_issues/'+id,{status:'paid'});
   await fbPNotify('rn_mall_customer_notifications/'+iss.customerId,{type:'points_earned',message:fmt(iss.amount||0)+' has been sent to your bank account ('+iss.bankName+', '+iss.bankAcctNo+'). It should reflect shortly.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
   notifyUserPush('rn_mall_customers',iss.customerId,'Payment Sent',fmt(iss.amount||0)+' has been sent to your bank account. It should reflect shortly.',{},'index.html');
-  toast('Marked as paid, customer notified');
+  toast('Marked as paid, wallet debited, customer notified');
   nav('wallet-issues',false);
 }
 
@@ -3365,7 +3398,7 @@ async function renderVendorMain(c){
   c.innerHTML=html;
 }
 function vendorRow(v){
-  var badgeClass=v.status==='active'?'background:rgba(255,255,255,0.10);color:#fff;':v.status==='suspended'?'background:rgba(244,63,94,0.12);color:var(--re);':'background:rgba(255,106,0,0.12);color:var(--or);';
+  var badgeClass=v.status==='active'?'background:rgba(255,255,255,0.10);color:#fff;':(v.status==='suspended'||v.status==='rejected')?'background:rgba(244,63,94,0.12);color:var(--re);':'background:rgba(255,106,0,0.12);color:var(--or);';
   var docs=v.documents||{};
   return '<div class="data-row" style="align-items:flex-start;">'
     +'<div style="width:44px;height:44px;border-radius:99px;background:var(--card2);overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;">'+(v.photo?'<img src="'+v.photo+'" style="width:100%;height:100%;object-fit:cover;"/>':'<span style="font-size:14px;font-weight:800;color:var(--or);">'+(v.storeName||'?').charAt(0)+'</span>')+'</div>'
@@ -3511,8 +3544,13 @@ async function approveVendor(id,name){
   nav('vendors',false);
 }
 async function rejectVendor(id,name){
-  if(!confirm('Reject and remove '+name+'\'s application? This cannot be undone.'))return;
-  await fbD('rn_mall_vendors/'+id);
+  if(!confirm('Reject '+name+'\'s application?'))return;
+  // Used to call a hard DELETE, which ADMIN_RESOURCES.vendors never
+  // allowed (no deletable:true) — it always silently failed and the
+  // pending application just reappeared on reload. status:'rejected' is a
+  // new value alongside the documented pending|active|suspended enum,
+  // same approach as the 'deleted' status added for the soft-delete fix.
+  await fbU('rn_mall_vendors/'+id,{status:'rejected'});
   toast(name+'\'s application rejected');
   nav('vendors',false);
 }
@@ -4520,18 +4558,7 @@ async function renderDelivery(c){
     <button class="btn btn-or" style="margin-top:16px;" onclick="saveIntlFees()">Save International Fees</button>
   </div>
 
-  <div class="card fade-in">
-    <div class="card-title">Delivery Options</div>
-    <div class="g2" style="margin-top:12px;">
-      <div class="fg"><label class="lbl">Free Delivery Threshold (NGN), 0 to disable</label>
-        <input class="inp" type="number" id="del-free" value="${settings.freeDeliveryThreshold||0}" placeholder="e.g. 50000"/>
-      </div>
-      <div class="fg"><label class="lbl">Express Delivery Surcharge (NGN)</label>
-        <input class="inp" type="number" id="del-express" value="${settings.expressCharge||2000}" placeholder="2000"/>
-      </div>
-    </div>
-    <button class="btn btn-or" onclick="saveDeliveryOpts()">Save Options</button>
-  </div>`;
+  `;
 }
 
 async function saveNgFees(){
@@ -4553,13 +4580,6 @@ async function saveIntlFees(){
   });
   settings.deliveryFees=fees;await fbU('rn_mall_settings',{deliveryFees:fees});toast('International fees saved!');
 }
-async function saveDeliveryOpts(){
-  const t=parseInt(document.getElementById('del-free')?.value)||0;
-  const e=parseInt(document.getElementById('del-express')?.value)||2000;
-  settings.freeDeliveryThreshold=t;settings.expressCharge=e;
-  await fbU('rn_mall_settings',{freeDeliveryThreshold:t,expressCharge:e});toast('Delivery options saved!');
-}
-
 // ── CUSTOMERS ──
 // Ranks customers by total spend on valid (non-cancelled/deleted) orders,
 // automatically, from order data that's already loaded, no manual admin
@@ -4860,8 +4880,8 @@ async function renderNewsletter(c){
     +(subs.length?'<button class="btn btn-or btn-lg" onclick="composeNewsletterEmail()">Compose Newsletter</button>':'<div style="font-size:12px;color:var(--wh);font-weight:700;">No subscribers yet, nothing to send to.</div>')
     +'</div>'
     +(subs.length===0?'<div class="card fade-in"><div class="empty"><div class="empty-icon">'+iconBadge('envelope',40)+'</div><div class="empty-title">No subscribers yet</div><div class="empty-sub">Newsletter sign-ups from the mall homepage will appear here.</div></div></div>':
-    '<div class="stagger">'+subs.slice().sort(function(a,b){return (b.ts||0)-(a.ts||0);}).map(function(s){
-      return '<div class="data-row"><div class="row-av">'+ini(s.name||'?')+'</div><div style="flex:1;min-width:180px;"><div class="row-name">'+(s.name||'Unnamed')+'</div><div class="row-meta">'+s.email+' &middot; Subscribed '+(s.date||'')+'</div></div></div>';
+    '<div class="stagger">'+subs.slice().sort(function(a,b){return new Date(b.subscribed_at||0)-new Date(a.subscribed_at||0);}).map(function(s){
+      return '<div class="data-row"><div class="row-av">'+ini(s.name||'?')+'</div><div style="flex:1;min-width:180px;"><div class="row-name">'+(s.name||'Unnamed')+'</div><div class="row-meta">'+s.email+' &middot; Subscribed '+(s.subscribed_at||'')+'</div></div></div>';
     }).join('')+'</div>');
 }
 function composeNewsletterEmail(){
@@ -5204,14 +5224,6 @@ function renderSettings(c){
     <button class="btn btn-or" onclick="saveFlash()">Save Flash Sale Timer</button>
   </div>
 
-  <div class="card fade-in">
-    <div class="card-title">WhatsApp Number</div>
-    <div class="card-sub">The WhatsApp number shown on the mall and used for customer contact. Include country code, no +.</div>
-    <div class="fg"><label class="lbl">WhatsApp Number</label>
-      <input class="inp" id="set-wa" value="${settings.waNumber||'2349164678560'}" placeholder="2349164678560" style="max-width:280px;"/>
-    </div>
-    <button class="btn btn-or" onclick="saveSetting('waNumber','set-wa',false,'WhatsApp number')">Save Number</button>
-  </div>
 
   <div class="green-box fade-in">
     <b>RichNation Mall, Build People. Build Platforms. Create Millionaires.</b><br>

@@ -506,7 +506,7 @@ function mapRiderFromD1(r,loc){
   // column to begin with). liveLat/liveLng/liveTs come from the separate
   // rider_locations table (see /staff/rider-locations), never from a full
   // read of this row.
-  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points||0,strikes:r.strikes||0,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveTs:loc?tsFromISO(loc.updated_at):null});
+  return Object.assign({},r,{id:r.id,name:r.name,email:r.email,phone:r.phone,vehicleType:r.vehicle_type,status:r.status,online:!!r.online,totalPaid:(r.total_paid||0)/100,points:r.points||0,strikes:r.strikes||0,bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified,liveLat:loc?loc.lat:null,liveLng:loc?loc.lng:null,liveTs:loc?tsFromISO(loc.updated_at):null,ratingSum:r.rating_sum||0,ratingCount:r.rating_count||0});
 }
 function mapRiderComplaintFromD1(c){
   if(!c)return c;
@@ -693,7 +693,7 @@ async function fbP(p,d){
     if(roleChatMatchP){var rRoC=await dataSend('/staff/chat/'+encodeURIComponent('staff-role:'+roleChatMatchP[1]),'POST',{body:d.text});return rRoC&&!rRoC.error?rRoC:null;}
     var dmChatMatchP=p.match(/^rn_mall_staff_dm_(.+)$/);
     if(dmChatMatchP){var rDm=await dataSend('/staff/chat/'+encodeURIComponent('staff-dm:'+dmChatMatchP[1]),'POST',{body:d.text});return rDm&&!rDm.error?rDm:null;}
-    if(p==='rn_mall_logistics_vehicles'){var rVeh=await dataSend('/staff/resource/logistics_vehicles','POST',{type:d.type,status:d.status,assignedRiderId:d.riderId});return rVeh&&!rVeh.error?rVeh:null;}
+    if(p==='rn_mall_logistics_vehicles'){var rVeh=await dataSend('/staff/resource/logistics_vehicles','POST',{name:d.name,type:d.type,status:d.status,assignedRiderId:d.riderId});return rVeh&&!rVeh.error?rVeh:null;}
     console.warn('fbP: no D1 mapping for path "'+p+'" — write dropped. See the rebuild report.');
     return null;
   }catch(e){console.warn('fbP failed for '+p+':',e.message);return null;}
@@ -1736,13 +1736,13 @@ function riderRow(r){
   const suspended=r.status==='suspended';
   const strikes=r.strikes||0;
   const online=r.online===true;
-  const ratings=r.ratings||[];
-  const avgRating=ratings.length?(ratings.reduce(function(s,x){return s+x;},0)/ratings.length).toFixed(1):null;
+  const ratingCount=r.ratingCount||0;
+  const avgRating=ratingCount?(r.ratingSum/ratingCount).toFixed(1):null;
   return '<div class="data-row" style="align-items:flex-start;flex-direction:column;">'
     +'<div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:8px;">'
     +'<div><div class="row-name">'+r.name+' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(255,106,0,0.12);color:var(--or);">'+(r.vehicleType||'')+'</span> <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:'+(online?'rgba(255,106,0,0.15)':'rgba(153,153,153,0.15)')+';color:'+(online?'var(--su)':'var(--wh)')+';">'+(online?'● ONLINE':'○ OFFLINE')+'</span>'+(suspended?' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(244,63,94,0.12);color:var(--re);">SUSPENDED</span>':'')+(strikes>0?' <span style="font-size:10px;font-weight:800;padding:2px 8px;border-radius:5px;background:rgba(244,63,94,0.12);color:var(--re);">'+iconBadge('warning',14)+' '+strikes+'/3 STRIKES</span>':'')+'</div>'
     +'<div class="row-meta">'+r.email+' &middot; '+r.phone+(r.riderNumber?' &middot; '+r.riderNumber:'')+' &middot; Pays: '+(r.payFrequency||'weekly')+'</div>'
-    +'<div class="row-meta">'+iconBadge('cash',14)+' Total Paid Out: <strong style="color:var(--su);">'+fmt(r.totalPaid||0)+'</strong>'+(avgRating?' &middot; '+iconBadge('star',14)+' Rating: <strong style="color:var(--or);">'+avgRating+'/5</strong> ('+ratings.length+')':'')+'</div>'
+    +'<div class="row-meta">'+iconBadge('cash',14)+' Total Paid Out: <strong style="color:var(--su);">'+fmt(r.totalPaid||0)+'</strong>'+(avgRating?' &middot; '+iconBadge('star',14)+' Rating: <strong style="color:var(--or);">'+avgRating+'/5</strong> ('+ratingCount+')':'')+'</div>'
     +(r.bankAcctNo?'<div class="row-meta">'+iconBadge('bank',14)+' '+r.bankName+', '+r.bankAcctNo+' ('+r.bankAcctName+') '+(r.bankVerified?'<strong style="color:var(--su);">✔ Verified</strong>':'<strong style="color:var(--or);">Awaiting Verification</strong>')+'</div>':'')
     +'<div class="row-meta">Password: <span id="pw-'+r._id+'" style="font-family:monospace;letter-spacing:1px;">••••••••</span> <span onclick="togglePwView(\''+r._id+'\',\''+escAttr((r.password||''))+'\')" style="color:var(--or);cursor:pointer;font-weight:700;">show</span></div>'
     +'</div></div>'
@@ -2647,18 +2647,23 @@ async function renderVendorsView(c){
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Vendors</div></div>'+vendors.map(function(v){
     var actions='';
     if(v.status==='pending')actions='<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="staffApproveVendor(\''+v._id+'\')">Approve</button>';
-    else if(v.status==='approved')actions='<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="staffSuspendVendor(\''+v._id+'\',false)">Suspend</button>';
+    else if(v.status==='active')actions='<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="staffSuspendVendor(\''+v._id+'\',false)">Suspend</button>';
     else if(v.status==='suspended')actions='<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="staffSuspendVendor(\''+v._id+'\',true)">Reactivate</button>';
     return '<div class="data-row"><div style="flex:1;"><div class="row-name">'+v.storeName+'</div><div class="row-meta">'+v.email+' &middot; '+v.status+'</div></div>'+actions+'</div>';
   }).join('');
 }
 async function staffApproveVendor(id){
-  await fbU('rn_mall_vendors/'+id,{status:'approved'});
+  // 'active', not 'approved' — the real enum is pending|active|suspended
+  // (schema.sql), and requireVendor() on the data worker only lets
+  // status==='active' through. Writing 'approved' here meant a staff-
+  // approved vendor could never actually sign in, matching admin.html's
+  // own approveVendor, which was already fixed to use 'active'.
+  await fbU('rn_mall_vendors/'+id,{status:'active'});
   await logStaffActivity('Approved vendor',id);
   toast('Vendor approved!');snav('vendors');
 }
 async function staffSuspendVendor(id,reactivate){
-  await fbU('rn_mall_vendors/'+id,{status:reactivate?'approved':'suspended'});
+  await fbU('rn_mall_vendors/'+id,{status:reactivate?'active':'suspended'});
   await logStaffActivity(reactivate?'Reactivated vendor':'Suspended vendor',id);
   toast('Updated!');snav('vendors');
 }
