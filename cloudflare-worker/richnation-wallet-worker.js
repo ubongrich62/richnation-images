@@ -585,6 +585,47 @@ export default {
         return json({ error: 'invalid_account_type' }, 400, headers);
       }
 
+      // ── Admin-only: the three steps of resolving an investor's plan-switch
+      // request (admin.html's Switch Requests panel). confirm_payment
+      // re-verifies the top-up's Paystack ref itself — same helper
+      // /verify-topup uses — rather than trusting the client's say-so;
+      // approve then requires that confirmation before it will touch
+      // investment_amount, mirroring /verify-topup's own dual write
+      // (wallet_balance via the ledger, investment_amount via a direct
+      // UPDATE) for an investor top-up. ──
+      if (url.pathname === '/resolve-switch-request') {
+        if (!(await requireAdmin(request, env))) return json({ error: 'unauthorized' }, 401, headers);
+        const { requestId, action } = await request.json();
+        const r = await env.DB.prepare('SELECT * FROM investor_switch_requests WHERE id = ?').bind(requestId).first();
+        if (!r || r.status !== 'pending') return json({ error: 'not_found' }, 404, headers);
+        if (action === 'confirm_payment') {
+          if (!r.top_up_payment_ref) return json({ error: 'no_payment_ref' }, 400, headers);
+          const already = await env.DB.prepare('SELECT 1 FROM processed_topups WHERE reference = ?').bind(r.top_up_payment_ref).first();
+          if (already) return json({ error: 'already_processed' }, 409, headers);
+          const verified = await verifyPaystackTransaction(r.top_up_payment_ref, env);
+          if (!verified) return json({ error: 'payment_not_verified' }, 400, headers);
+          await env.DB.prepare('UPDATE investor_switch_requests SET payment_confirmed = 1 WHERE id = ?').bind(requestId).run();
+          return json({ ok: true }, 200, headers);
+        }
+        if (action === 'deny') {
+          await env.DB.prepare(`UPDATE investor_switch_requests SET status = 'denied', resolved_at = datetime('now') WHERE id = ?`).bind(requestId).run();
+          return json({ ok: true }, 200, headers);
+        }
+        if (action === 'approve') {
+          const topUp = r.new_amount - r.current_amount;
+          if (topUp > 0 && !r.payment_confirmed) return json({ error: 'payment_not_confirmed' }, 400, headers);
+          if (topUp > 0) {
+            await env.DB.prepare('INSERT INTO processed_topups (reference) VALUES (?)').bind(r.top_up_payment_ref).run();
+            await applyLedgerEntry(env, { accountType: 'investor', accountId: r.investor_id, txnType: 'topup', amount: topUp, reason: 'Plan switch top-up', reference: r.top_up_payment_ref || ('switch-' + requestId), tableName: 'investors', balanceColumn: 'wallet_balance' });
+            await env.DB.prepare('UPDATE investors SET investment_amount = investment_amount + ? WHERE id = ?').bind(topUp, r.investor_id).run();
+          }
+          await env.DB.prepare('UPDATE investors SET plan_type = ? WHERE id = ?').bind(r.to_option, r.investor_id).run();
+          await env.DB.prepare(`UPDATE investor_switch_requests SET status = 'approved', resolved_at = datetime('now') WHERE id = ?`).bind(requestId).run();
+          return json({ ok: true }, 200, headers);
+        }
+        return json({ error: 'invalid_action' }, 400, headers);
+      }
+
       // ── Staff: self-service withdrawal request (staff.html's own
       // requestStaffWithdrawal). This only ever INSERTS a pending
       // staff_withdrawals row — it does NOT touch staff.salary or write a

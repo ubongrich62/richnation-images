@@ -218,9 +218,30 @@ CREATE TABLE investors (
   equity_percent     REAL,
   wallet_balance     INTEGER NOT NULL DEFAULT 0,
   status             TEXT NOT NULL DEFAULT 'pending_review',
-  created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  dob                TEXT,                          -- added live via ALTER TABLE, from the application form
+  gender             TEXT,
+  address            TEXT,
+  state              TEXT,
+  lga                TEXT,
+  country            TEXT,
+  note               TEXT,                          -- free-text note collected at application time
+  bio                TEXT                           -- admin-editable, not collected on the application form
 );
 CREATE INDEX idx_investors_status ON investors(status);
+
+CREATE TABLE investor_switch_requests (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT, investor_id TEXT NOT NULL REFERENCES investors(id),
+  from_option        TEXT NOT NULL, to_option TEXT NOT NULL,
+  current_amount     INTEGER NOT NULL,              -- kobo, snapshot of investment_amount at request time
+  new_amount         INTEGER NOT NULL,               -- kobo
+  top_up_payment_ref TEXT,                           -- Paystack ref for the top-up, if new_amount > current_amount
+  payment_confirmed  INTEGER NOT NULL DEFAULT 0,     -- set true once the wallet worker re-verifies top_up_payment_ref with Paystack
+  status             TEXT NOT NULL DEFAULT 'pending', -- pending | approved | denied
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at        TEXT
+);
+CREATE INDEX idx_investor_switch_requests_investor ON investor_switch_requests(investor_id);
 
 CREATE TABLE investor_updates (
   id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, body TEXT,

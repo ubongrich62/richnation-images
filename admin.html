@@ -848,12 +848,11 @@ function mapVendorFromD1(v){
 }
 function mapInvestorFromD1(v){
   if(!v)return v;
-  // Known gaps: investorNumber, bio, totalPaid (compute from investor_payouts
+  // Known gaps: investorNumber, totalPaid (compute from investor_payouts
   // instead of a stored column — see renderInvestors), bank_* (investors
-  // have no bank columns at all in D1), password (removed), the richer
-  // pendingSwitchRequest workflow (plan switching has only bare plan_type/
-  // equity_percent columns to land on, not a request-then-approve object).
-  return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:(v.investment_amount||0)/100,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:(v.wallet_balance||0)/100,status:v.status});
+  // have no bank columns at all in D1), password (removed).
+  return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:(v.investment_amount||0)/100,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:(v.wallet_balance||0)/100,status:v.status,
+  dob:v.dob,gender:v.gender,address:v.address,state:v.state,lga:v.lga,country:v.country,note:v.note,bio:v.bio});
 }
 function mapCustomerFromD1(c){
   if(!c)return c;
@@ -950,6 +949,7 @@ function adminResourceFromPath(p){
   if(sub==='payouts'&&base==='vendors')return {name:'vendor_payouts',rest:rest};
   if(sub==='updates'&&base==='investors')return {name:'investor_updates',rest:rest};
   if(sub==='payouts'&&base==='investors')return {name:'investor_payouts',rest:rest};
+  if(sub==='switch_requests'&&base==='investors')return {name:'investor_switch_requests',rest:rest};
   if(sub==='withdrawals'&&base==='investors')return {name:'investor_withdrawals',rest:rest};
   if(sub)return null; // some other sub-collection (chat, notifications, points_log, payouts on riders, switch_log, ...) — no backing D1 table/route for these, handled separately below (or not at all) rather than by this generic dispatcher
   return {name:base,rest:rest};
@@ -963,7 +963,7 @@ const RESOURCE_MAPPERS={staff:mapStaffFromD1,riders:mapRiderFromD1,vendors:mapVe
 // matching data-worker route) and a single item is addressed by its own
 // D1 id alone, with the parentId segment dropped once it's served its
 // purpose of distinguishing "list for this parent" from "one specific item".
-const NESTED_PARENT_RESOURCES={staff_tasks:'staffId',staff_withdrawals:'staffId',staff_salary_history:'staffId',investor_withdrawals:'investorId',investor_payouts:'investorId',rider_complaints:'riderId'};
+const NESTED_PARENT_RESOURCES={staff_tasks:'staffId',staff_withdrawals:'staffId',staff_salary_history:'staffId',investor_withdrawals:'investorId',investor_payouts:'investorId',investor_switch_requests:'investorId',rider_complaints:'riderId'};
 // Field-name translation for the nested resources above — D1's columns
 // for these don't match the old Firebase record shape (title/note vs
 // description, created_at vs date/ts, etc), so render code reading
@@ -978,6 +978,7 @@ const NESTED_MAPPERS={
   staff_salary_history:function(h){return h&&Object.assign({},h,{date:h.paid_at,ts:h.paid_at?new Date(h.paid_at).getTime():0});},
   investor_withdrawals:function(w){return w&&Object.assign({},w,{amount:(w.amount||0)/100,date:w.created_at,ts:w.created_at?new Date(w.created_at).getTime():0});},
   investor_payouts:function(p){return p&&Object.assign({},p,{amount:(p.amount||0)/100,date:p.created_at,ts:p.created_at?new Date(p.created_at).getTime():0});},
+  investor_switch_requests:function(s){return s&&Object.assign({},s,{currentOption:s.from_option,option:s.to_option,currentAmount:(s.current_amount||0)/100,newAmount:(s.new_amount||0)/100,topUpPaymentRef:s.top_up_payment_ref,paymentConfirmed:!!s.payment_confirmed,date:s.created_at,ts:s.created_at?new Date(s.created_at).getTime():0});},
   // Known gap: rider_complaints has no admin_reply column (only status).
   rider_complaints:function(c){return c&&Object.assign({},c,{message:c.body,date:c.created_at,ts:c.created_at?new Date(c.created_at).getTime():0});},
 };
@@ -2546,22 +2547,29 @@ async function renderInvestorList(c){
     const p=payoutsByInv[i]||{};
     v.totalPaid=Object.values(p).filter(function(x){return x.status==='paid';}).reduce(function(s,x){return s+(x.amount||0);},0);
   });
-  const switchRequests=active.filter(function(v){return v.pendingSwitchRequest;});
+  // Switch requests are a real investor_switch_requests table now (used to
+  // be a bare v.pendingSwitchRequest field with no backing column at all,
+  // so this panel was always empty, and the actions below used to key off
+  // the WRONG field name even when it was present — see approveSwitchRequest).
+  const switchReqsByInv=await Promise.all(active.map(function(v){return fbG('rn_mall_investor_switch_requests/'+v._id);}));
+  var switchRequests=[];
+  active.forEach(function(v,i){
+    Object.values(switchReqsByInv[i]||{}).filter(function(r){return r.status==='pending';}).forEach(function(r){switchRequests.push(Object.assign({},r,{investorId:v._id,investorName:v.name}));});
+  });
   var html='';
   if(switchRequests.length){
     html+='<div class="card-title" style="margin:10px 0;color:var(--or);">⏳ Switch Requests ('+switchRequests.length+')</div>';
-    html+=switchRequests.map(function(v){
-      const r=v.pendingSwitchRequest;
+    html+=switchRequests.map(function(r){
       const topUp=r.newAmount>r.currentAmount?r.newAmount-r.currentAmount:0;
       return '<div class="data-row" style="align-items:flex-start;flex-direction:column;">'
-        +'<div style="width:100%;"><div class="row-name">'+v.name+'</div>'
+        +'<div style="width:100%;"><div class="row-name">'+r.investorName+'</div>'
         +'<div class="row-meta">'+(OPTION_LABELS_ADMIN[r.currentOption]||r.currentOption)+' → '+(OPTION_LABELS_ADMIN[r.option]||r.option)+(r.newAmount!==r.currentAmount?' &middot; '+fmt(r.currentAmount)+' → '+fmt(r.newAmount):'')+'</div>'
-        +(topUp>0?'<div class="row-meta">'+iconBadge('cash',14)+' Requires top-up payment of <strong style="color:var(--or);">'+fmt(topUp)+'</strong>, '+(r.paymentConfirmed?'<strong style="color:var(--su);">✔ '+(r.topUpPaymentRef?'Paid online (ref: '+r.topUpPaymentRef+')':'Payment Confirmed')+'</strong>':'<strong style="color:var(--re);">Not yet confirmed</strong>')+'</div>':'')
+        +(topUp>0?'<div class="row-meta">'+iconBadge('cash',14)+' Requires top-up payment of <strong style="color:var(--or);">'+fmt(topUp)+'</strong>, '+(r.paymentConfirmed?'<strong style="color:var(--su);">✔ Payment Confirmed</strong>':r.topUpPaymentRef?'<strong style="color:var(--re);">Not yet confirmed (ref: '+r.topUpPaymentRef+')</strong>':'<strong style="color:var(--re);">No payment reference submitted</strong>')+'</div>':'')
         +'</div>'
         +'<div class="row-actions" style="margin-top:8px;">'
-        +(topUp>0&&!r.paymentConfirmed?'<button class="btn btn-gr" style="font-size:10px;padding:5px 10px;" onclick="confirmSwitchPayment(\''+v._id+'\')">✔ Confirm Payment Received</button>':'')
-        +'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest(\''+v._id+'\',\''+escAttr(v.name)+'\',true)">Approve</button>'
-        +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest(\''+v._id+'\',\''+escAttr(v.name)+'\',false)">Deny</button>'
+        +(topUp>0&&!r.paymentConfirmed?'<button class="btn btn-gr" style="font-size:10px;padding:5px 10px;" onclick="confirmSwitchPayment('+r.id+')">✔ Confirm Payment Received</button>':'')
+        +'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',true)">Approve</button>'
+        +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',false)">Deny</button>'
         +'</div></div>';
     }).join('');
   }
@@ -2574,29 +2582,26 @@ async function renderInvestorList(c){
   c.innerHTML=html;
 }
 const OPTION_LABELS_ADMIN={profit_share:'Monthly Profit Share',equity:'Equity Ownership',fixed_return:'Fixed Return'};
-async function confirmSwitchPayment(id){
-  const v=await fbG('rn_mall_investors/'+id);if(!v||!v.pendingSwitchRequest)return;
-  const req=v.pendingSwitchRequest;req.paymentConfirmed=true;
-  await fbU('rn_mall_investors/'+id,{pendingSwitchRequest:req});
-  toast('Payment marked confirmed, you can now approve.');
+async function confirmSwitchPayment(requestId){
+  // Re-verifies the Paystack ref itself server-side (same helper
+  // /verify-topup uses) rather than just flipping a flag on the admin's
+  // say-so — see /resolve-switch-request on the wallet worker.
+  const r=await callWalletWorker('resolve-switch-request',{requestId:requestId,action:'confirm_payment'});
+  if(r&&r.error){toast('Could not confirm payment: '+r.error,'err');return;}
+  toast('Payment confirmed, you can now approve.');
   nav('investors',false);
 }
-async function approveSwitchRequest(id,name,approve){
-  const v=await fbG('rn_mall_investors/'+id);if(!v||!v.pendingSwitchRequest)return;
-  const req=v.pendingSwitchRequest;
-  const topUp=req.newAmount>req.currentAmount?req.newAmount-req.currentAmount:0;
+async function approveSwitchRequest(requestId,investorId,name,approve){
+  if(approve&&!confirm('Approve this switch for '+name+'? This resets their payout timeline and cannot be undone.'))return;
+  const r=await callWalletWorker('resolve-switch-request',{requestId:requestId,action:approve?'approve':'deny'});
+  if(r&&r.error){toast(approve?'Could not approve switch: '+r.error:'Could not deny switch: '+r.error,'err');return;}
   if(approve){
-    if(topUp>0&&!req.paymentConfirmed){toast('Confirm the top-up payment before approving, cannot approve without it','err');return;}
-    if(!confirm('Approve this switch for '+name+'? '+(topUp>0?'This confirms you\'ve received '+fmt(topUp)+' in additional payment. ':'')+'This resets their payout timeline and cannot be undone.'))return;
-    await fbU('rn_mall_investors/'+id,{investmentOption:req.option,investmentAmount:req.newAmount,tier:tierFor(req.newAmount),planStartDate:Date.now(),pendingSwitchRequest:null});
-    await fbP('rn_mall_investor_switch_log/'+id,{from:req.currentOption,to:req.option,fromAmount:req.currentAmount,toAmount:req.newAmount,date:ds(),ts:Date.now(),approvedByAdmin:true});
-    await fbP('rn_mall_investor_notifications/'+id,{type:'switch_approved',option:req.option,date:ds(),read:false,ts:Date.now()});
-    sendPushToTokens(v.fcmTokens?Object.keys(v.fcmTokens):[],'Switch Approved','You are now on '+OPTION_LABELS_ADMIN[req.option]+'.',{},'investor.html','rn_mall_investors/'+id+'/fcmTokens');
-    toast('Switch approved, '+name+' is now on '+OPTION_LABELS_ADMIN[req.option]);
+    await fbP('rn_mall_investor_notifications/'+investorId,{type:'switch_approved',date:ds(),read:false,ts:Date.now()});
+    notifyUserPush('rn_mall_investors',investorId,'Switch Approved','Your plan switch has been approved.',{},'investor.html');
+    toast('Switch approved, '+name+' has been notified');
   }else{
-    await fbU('rn_mall_investors/'+id,{pendingSwitchRequest:null});
-    await fbP('rn_mall_investor_notifications/'+id,{type:'switch_denied',date:ds(),read:false,ts:Date.now()});
-    sendPushToTokens(v.fcmTokens?Object.keys(v.fcmTokens):[],'Switch Request Denied','Your plan switch request was not approved.',{},'investor.html','rn_mall_investors/'+id+'/fcmTokens');
+    await fbP('rn_mall_investor_notifications/'+investorId,{type:'switch_denied',date:ds(),read:false,ts:Date.now()});
+    notifyUserPush('rn_mall_investors',investorId,'Switch Request Denied','Your plan switch request was not approved.',{},'investor.html');
     toast('Switch request denied');
   }
   nav('investors',false);
@@ -2666,8 +2671,10 @@ async function openInvestorForm(id){
     <div class="g2"><div class="fg"><label class="lbl">Full Name</label><input class="inp" id="iv-name" value="${v.name||''}"/></div><div class="fg"><label class="lbl">Phone</label><input class="inp" id="iv-phone" value="${v.phone||''}"/></div></div>
     <div class="fg"><label class="lbl">Email</label><input class="inp" id="iv-email" type="email" value="${v.email||''}"/></div>
     <div class="fg"><label class="lbl">Address</label><input class="inp" id="iv-address" value="${v.address||''}"/></div>
-    <div class="g2"><div class="fg"><label class="lbl">Local Government Area</label><input class="inp" id="iv-lga" value="${v.lga||''}"/></div><div class="fg"><label class="lbl">Country</label><input class="inp" id="iv-country" value="${v.country||''}"/></div></div>
-    <div class="fg"><label class="lbl">Date of Birth</label><input class="inp" type="date" id="iv-dob" value="${v.dob||''}"/></div>
+    <div class="g2"><div class="fg"><label class="lbl">State</label><input class="inp" id="iv-state" value="${v.state||''}"/></div><div class="fg"><label class="lbl">Local Government Area</label><input class="inp" id="iv-lga" value="${v.lga||''}"/></div></div>
+    <div class="fg"><label class="lbl">Country</label><input class="inp" id="iv-country" value="${v.country||''}"/></div>
+    <div class="g2"><div class="fg"><label class="lbl">Date of Birth</label><input class="inp" type="date" id="iv-dob" value="${v.dob||''}"/></div><div class="fg"><label class="lbl">Gender</label><select class="inp" id="iv-gender"><option value="">Not specified</option><option value="male" ${v.gender==='male'?'selected':''}>Male</option><option value="female" ${v.gender==='female'?'selected':''}>Female</option></select></div></div>
+    <div class="fg"><label class="lbl">Note</label><textarea class="ta" id="iv-note" rows="2">${v.note||''}</textarea></div>
     <div class="fg"><label class="lbl">Bio</label><textarea class="ta" id="iv-bio" rows="4">${v.bio||''}</textarea></div>
     <button class="btn btn-or btn-lg" onclick="saveInvestorEdit('${id}')">${iconBadge('save',14)} Save Changes</button>
     <button class="btn btn-lg" style="margin-left:8px;" onclick="nav('investors',false)">Cancel</button>
@@ -2679,9 +2686,12 @@ async function saveInvestorEdit(id){
     phone:(document.getElementById('iv-phone').value||'').trim(),
     email:(document.getElementById('iv-email').value||'').trim().toLowerCase(),
     address:(document.getElementById('iv-address').value||'').trim(),
+    state:(document.getElementById('iv-state').value||'').trim(),
     lga:(document.getElementById('iv-lga').value||'').trim(),
     country:(document.getElementById('iv-country').value||'').trim(),
     dob:document.getElementById('iv-dob').value,
+    gender:document.getElementById('iv-gender').value,
+    note:(document.getElementById('iv-note').value||'').trim(),
     bio:(document.getElementById('iv-bio').value||'').trim()
   };
   if(!u.name||!u.email){toast('Name and email are required','err');return;}

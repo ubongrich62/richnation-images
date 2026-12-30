@@ -1102,7 +1102,8 @@ export default {
         rider_complaints: { table: 'rider_complaints', order: 'created_at DESC', filterCol: 'rider_id', writable: ['status'] },
         vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
         vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
-        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
+        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status', 'dob', 'gender', 'address', 'state', 'lga', 'country', 'note', 'bio'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
+        investor_switch_requests: { table: 'investor_switch_requests', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // mutated only via /resolve-switch-request on the wallet worker
         investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
         investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
@@ -2333,22 +2334,33 @@ export default {
         return json({ ok: true }, 200, headers);
       }
 
-      // Plan-switch request. KNOWN GAP: no investor_switch_requests table
-      // in schema.sql — this notifies admin only, same pattern as
-      // /staff/request-withdrawal notifying admin on the wallet worker.
-      // Admin follows up directly (Chat with Founder / editing the
-      // investor's plan_type and investment_amount in admin.html), there is
-      // no dedicated approve/deny queue.
+      // Plan-switch request. Inserts a real, queryable investor_switch_requests
+      // row (approved/denied by the wallet worker's /resolve-switch-request,
+      // which is the only path allowed to touch investment_amount) AND still
+      // notifies admin, same as before.
       if (url.pathname === '/investor/switch-request' && request.method === 'POST') {
         const investor = await requireInvestor(request, env);
         if (!investor) return json({ error: 'unauthorized' }, 401, headers);
         const body = await request.json().catch(() => ({}));
         if (!body.option) return json({ error: 'missing_option' }, 400, headers);
-        const row = await env.DB.prepare('SELECT name, plan_type FROM investors WHERE id = ?').bind(investor.investorId).first();
+        const row = await env.DB.prepare('SELECT name, plan_type, investment_amount FROM investors WHERE id = ?').bind(investor.investorId).first();
+        const newAmountKobo = Math.round((Number(body.newAmount) || 0) * 100);
+        await env.DB.prepare(
+          `INSERT INTO investor_switch_requests (investor_id, from_option, to_option, current_amount, new_amount, top_up_payment_ref) VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(investor.investorId, (row && row.plan_type) || 'profit_share', body.option, (row && row.investment_amount) || 0, newAmountKobo, body.topUpPaymentRef || null).run();
         await env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Investor switch-plan request', ?, ?)`)
           .bind(`${(row && row.name) || 'An investor'} wants to switch from ${(row && row.plan_type) || '?'} to ${body.option}`,
             JSON.stringify({ type: 'investor_switch_request', investorId: investor.investorId, from: row && row.plan_type, to: body.option, newAmount: body.newAmount || null, topUpPaymentRef: body.topUpPaymentRef || null })).run();
         return json({ ok: true }, 201, headers);
+      }
+
+      // Investor's own most recent switch request, so the "pending" banner
+      // survives a reload instead of relying on sessionStorage alone.
+      if (url.pathname === '/investor/switch-request/mine' && request.method === 'GET') {
+        const investor = await requireInvestor(request, env);
+        if (!investor) return json({ error: 'unauthorized' }, 401, headers);
+        const row = await env.DB.prepare('SELECT * FROM investor_switch_requests WHERE investor_id = ? ORDER BY created_at DESC LIMIT 1').bind(investor.investorId).first();
+        return json(row || null, 200, headers);
       }
 
       // Read-only feed — admin.html writes these directly; investor.html
@@ -2473,7 +2485,7 @@ export default {
         ['/vendor/register', 'vendors', { storeName: 'store_name', ownerName: 'owner_name', deliveryMethod: 'delivery_method', idDocUrl: 'id_doc_url', businessRegUrl: 'business_reg_url' }],
         ['/staff/register', 'staff', { role: 'role', dob: 'dob', gender: 'gender', address: 'address', state: 'state', lga: 'lga' }],
         ['/rider/register', 'riders', { vehicleType: 'vehicle_type' }],
-        ['/investor/register', 'investors', { planType: 'plan_type' }],
+        ['/investor/register', 'investors', { planType: 'plan_type', dob: 'dob', gender: 'gender', address: 'address', state: 'state', lga: 'lga', note: 'note' }],
       ]) {
         if (url.pathname === path && request.method === 'POST') {
           const user = await verifyFirebaseIdToken(request, env);

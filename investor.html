@@ -410,18 +410,20 @@ function mapInvestorFromD1(r){
   if(!r)return r;
   const investmentAmount=(r.investment_amount||0)/100;
   return {
-    // KNOWN GAPS (no backing D1 column at all): photo, bio, dob, gender,
-    // address, country, state, lga, investorNumber, agreementDoc,
-    // pendingSwitchRequest, planStartDate. bankName/bankAcctNo/
-    // bankAcctName/bankVerified have NO column either (unlike riders,
-    // which do) — see saveInvestorBankDetails's own comment. tier is
-    // recomputed here from investmentAmount rather than trusted from the
-    // stale D1 tier column, which nothing keeps in sync after a top-up
-    // (see confirmTopUp's own comment).
+    // KNOWN GAPS (no backing D1 column at all): photo, investorNumber,
+    // agreementDoc, planStartDate. bankName/bankAcctNo/bankAcctName/
+    // bankVerified have NO column either (unlike riders, which do) — see
+    // saveInvestorBankDetails's own comment. tier is recomputed here from
+    // investmentAmount rather than trusted from the stale D1 tier column,
+    // which nothing keeps in sync after a top-up (see confirmTopUp's own
+    // comment). pendingSwitchRequest is no longer read from here — see
+    // loadPendingSwitchRequest, which reads the real investor_switch_requests
+    // table via /investor/switch-request/mine instead.
     _id:r.id,id:r.id,name:r.name,email:r.email,phone:r.phone,
     investmentAmount:investmentAmount,investmentOption:r.plan_type,tier:tierFor(investmentAmount),
     equityPercent:r.equity_percent,walletBalance:(r.wallet_balance||0)/100,
-    totalPaid:(r.total_paid||0)/100,status:r.status,joinDate:shortDate(r.created_at)
+    totalPaid:(r.total_paid||0)/100,status:r.status,joinDate:shortDate(r.created_at),
+    dob:r.dob,gender:r.gender,address:r.address,state:r.state,lga:r.lga,country:r.country,note:r.note,bio:r.bio
   };
 }
 function mapUpdateFromD1(u){
@@ -720,19 +722,16 @@ function secureId(prefix){
   var hex=Array.prototype.map.call(bytes,function(b){return b.toString(16).padStart(2,'0');}).join('');
   return prefix+'_'+hex;
 }
-// KNOWN GAP: investors has no dob/gender/address/country/state/lga/note
-// column at all, and critically no column for the amount/option/payment
-// reference collected right here at application time either (only
-// plan_type, via /investor/register's own extraCols on the data worker —
-// investment_amount is ONLY ever written by the wallet Worker's own
-// verified /verify-topup, never by this registration route). The form
-// keeps collecting all of it (same layout/wording as before), but only
-// name/phone/email/option actually persist; the rest — including the
-// amount just paid and the Paystack reference — is shown back to the
-// applicant in the success message so it isn't silently lost, and admin
-// will need to confirm the paid amount with the investor directly (phone/
-// chat) before setting it, since there's nowhere in D1 to read it back
-// from automatically. See the rebuild's final report.
+// dob/gender/address/state/lga/note now persist via /investor/register's
+// extraCols. KNOWN GAP (unchanged): still no column for the amount/payment
+// reference collected right here at application time — investment_amount
+// is ONLY ever written by the wallet Worker's own verified /verify-topup,
+// never by this registration route, and country isn't collected on this
+// form at all (only on admin's edit form). The amount just paid and the
+// Paystack reference are shown back to the applicant in the success
+// message so they aren't silently lost, and admin will need to confirm the
+// paid amount with the investor directly (phone/chat) before setting it,
+// since there's nowhere in D1 to read it back from automatically.
 async function submitInvestorApplication(){
   const fname=document.getElementById('ap-fname').value.trim();
   const dob=document.getElementById('ap-dob').value;
@@ -790,7 +789,7 @@ async function finalizeInvestorApplication(a,paymentRef){
       err.textContent='Payment received (ref: '+paymentRef+'), but we could not create your account: '+createErr.message+'. Please contact support with this reference.';err.style.display='block';return;
     }
   }
-  const res=await dataSend('/investor/register','POST',{name:a.fname,phone:a.phone,email:a.email,planType:a.option});
+  const res=await dataSend('/investor/register','POST',{name:a.fname,phone:a.phone,email:a.email,planType:a.option,dob:a.dob||null,gender:a.gender||null,address:a.address,state:a.state,lga:a.lga||null,note:a.note||null});
   if(!res||res.error){err.textContent='Payment received (ref: '+paymentRef+'), but we could not submit your application: '+(res&&res.error||'please contact support with this reference.');err.style.display='block';return;}
   err.style.display='none';
   document.getElementById('apply-form').innerHTML='<div style="text-align:center;padding:10px 0;"><div style="font-size:32px;margin-bottom:10px;">'+iconBadge('check',32)+'</div><div style="font-weight:800;margin-bottom:8px;">Payment Received, Application Submitted!</div><div style="font-size:12px;color:var(--wh);font-weight:700;line-height:1.7;">Thank you, '+a.fname+'! Your payment of '+fmt(a.amount)+' is confirmed (ref: '+paymentRef+'). Our team will review your application, confirm this payment, and activate your investor portal shortly, please keep this reference for your records.</div></div>';
@@ -911,12 +910,11 @@ async function inav(page){
   const fresh=await fbG('rn_mall_investors/'+investor._id,6000);
   if(fresh&&curNav===page){
     const changed=JSON.stringify(fresh)!==JSON.stringify(Object.assign({},investor,{_id:undefined}));
-    // bankName/bankAcctNo/bankAcctName/bankVerified and pendingSwitchRequest
-    // are session-local known gaps (see saveInvestorBankDetails'/
-    // submitSwitchRequest's own comments) — fbG never returns them, so
-    // without re-applying them here this background re-fetch would wipe
-    // them right back out on the very next nav.
-    investor=Object.assign({_id:investor._id},fresh,{bankName:investor.bankName,bankAcctNo:investor.bankAcctNo,bankAcctName:investor.bankAcctName,bankVerified:investor.bankVerified,pendingSwitchRequest:investor.pendingSwitchRequest});
+    // bankName/bankAcctNo/bankAcctName/bankVerified are session-local known
+    // gaps (see saveInvestorBankDetails's own comment) — fbG never returns
+    // them, so without re-applying them here this background re-fetch would
+    // wipe them right back out on the very next nav.
+    investor=Object.assign({_id:investor._id},fresh,{bankName:investor.bankName,bankAcctNo:investor.bankAcctNo,bankAcctName:investor.bankAcctName,bankVerified:investor.bankVerified});
     sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
     document.getElementById('tb-tier-badge').textContent=investor.tier||tierFor(investor.investmentAmount);
     if(changed)(routes[page]||renderDashboard)(c);
@@ -1140,7 +1138,11 @@ async function renderSwitchPlan(c){
   const monthsHeld=(Date.now()-planStart.getTime())/(1000*60*60*24*30);
   const canSwitch=monthsHeld>=3;
   const nextEligible=new Date(planStart.getTime()+90*24*60*60*1000);
-  const pendingReq=investor.pendingSwitchRequest;
+  // Reads the real investor_switch_requests row via /investor/switch-request/mine
+  // rather than a sessionStorage-only field, so the "pending" banner now
+  // survives a reload (a KNOWN GAP noted on the old submitSwitchRequest).
+  const latest=await dataGet('/investor/switch-request/mine');
+  const pendingReq=(latest&&latest.status==='pending')?{option:latest.to_option,newAmount:(latest.new_amount||0)/100,paymentConfirmed:!!latest.payment_confirmed}:null;
   c.innerHTML=`
   <div class="page-hdr-title">Switch Plan</div>
   <div class="page-hdr-sub" style="margin-bottom:16px;">Request a change to your investment structure, admin reviews and approves every switch.</div>
@@ -1213,23 +1215,17 @@ function payTopUpAndSubmitSwitch(newOption,newAmount){
     handler.openIframe();
   }catch(e){toast('Payment error: '+e.message,'err');}
 }
-// KNOWN GAP: investors has no pending_switch_request column at all, so
-// this is session-local only (sessionStorage, below) — a fresh login
-// loses the "pending" banner even though admin's own notification (sent
-// server-side by /investor/switch-request) still carries the request.
 // If this included a top-up payment, that payment is deliberately NOT
 // credited here (unlike confirmTopUp's own /verify-topup call) — a
 // switch's top-up only takes effect once admin approves the switch
-// itself, same "nothing changes until admin approves" rule the old code
-// already promised; admin verifies topUpPaymentRef with Paystack
-// themselves before approving.
+// itself ("nothing changes until admin approves"); admin re-verifies
+// topUpPaymentRef with Paystack server-side before approving (see
+// /resolve-switch-request on the wallet worker). The real pending-request
+// row now lives in investor_switch_requests — renderSwitchPlan reads it
+// fresh via /investor/switch-request/mine, so nothing needs caching here.
 async function submitSwitchRequest(newOption,newAmount,paymentRef){
-  const req={option:newOption,newAmount:newAmount,currentOption:investor.investmentOption,currentAmount:investor.investmentAmount,requestedAt:Date.now(),paymentConfirmed:newAmount<=investor.investmentAmount||!!paymentRef};
-  if(paymentRef)req.topUpPaymentRef=paymentRef;
   const res=await dataSend('/investor/switch-request','POST',{option:newOption,newAmount:newAmount,topUpPaymentRef:paymentRef||null});
   if(res&&res.error){toast('Could not submit switch request: '+res.error,'err');return;}
-  investor.pendingSwitchRequest=req;
-  sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
   toast(paymentRef?'Payment received, switch request sent to admin for approval.':'Switch request sent to admin for approval.');
   inav('switch');
 }
