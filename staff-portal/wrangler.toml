@@ -13,7 +13,7 @@ preview_urls = false
 [[d1_databases]]
 binding = "DB"
 database_name = "richnation-staff"
-database_id = "c3e0a8eb-6342-4ef9-9a1a-33bad335c12c"
+database_id = "874b3326-d15f-4d94-9b25-254cc4982f89"
 
 [[r2_buckets]]
 binding = "FILES"
