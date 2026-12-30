@@ -1308,8 +1308,9 @@ function arrToObj(arr,idKey){
 // against Firebase's camelCase, Naira-valued shape. These convert once at
 // the data-layer boundary so the render functions below needed no changes.
 // Known gaps (no backing D1 column at all, so these are always
-// undefined/false - see the rebuild's final report): p.disabled, p.isNew,
-// p.bestSeller, p.code, p.colors, p.podEligible.
+// undefined/false): p.disabled, p.bestSeller, p.code. There's also no
+// standalone pre-order column — only preorder_note TEXT — so preOrder is
+// derived from "has a note", same convention vendor.html's product form uses.
 function mapProductFromD1(row){
   if(!row)return row;
   let variants=null,wholesaleTiers=null;
@@ -1332,6 +1333,9 @@ function mapProductFromD1(row){
     preOrder:!!row.preorder_note,
     preOrderNote:row.preorder_note||null,
     badge:row.custom_badge||null,
+    featured:!!row.featured,
+    isNew:!!row.is_new,
+    podEligible:!!row.pod_eligible,
     images:row.images||(row.image_url?[row.image_url]:[]),
     videos:row.video_url?[row.video_url]:[],
     rating:row.avg_rating?Math.round(row.avg_rating*10)/10:0,

@@ -275,7 +275,13 @@ CREATE TABLE products (
   approval_status   TEXT NOT NULL DEFAULT 'pending',
   rejection_reason  TEXT,
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  featured          INTEGER NOT NULL DEFAULT 0,   -- added live via ALTER TABLE, admin merchandising flags
+  is_new            INTEGER NOT NULL DEFAULT 0,
+  pod_eligible      INTEGER NOT NULL DEFAULT 0,   -- gates Pay on Delivery for this item, see podEligibleForCart in index.html
+  sizes             TEXT,                         -- JSON: [{name, stock}, ...]
+  dimensions        TEXT,                         -- JSON: {length, width, height, weight}
+  specs             TEXT                          -- JSON: {key: value, ...}
 );
 CREATE INDEX idx_products_vendor ON products(vendor_id);
 CREATE INDEX idx_products_category ON products(category_id);

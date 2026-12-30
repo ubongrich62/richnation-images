@@ -225,7 +225,7 @@ export default {
         // still returns exactly one row.
         let sql = `SELECT p.id, p.vendor_id, p.category_id, p.name, p.price, p.sale_price, p.stock,
             p.flash_sale, p.custom_badge, p.sold_count, p.free_shipping, p.pickup_available,
-            p.preorder_note, p.low_stock_at, p.variants,
+            p.preorder_note, p.low_stock_at, p.variants, p.featured, p.is_new, p.pod_eligible,
             (SELECT url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.sort_order LIMIT 1) AS image_url,
             (SELECT store_name FROM vendors v WHERE v.id = p.vendor_id) AS vendor_name,
             (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id) AS review_count,
@@ -255,12 +255,7 @@ export default {
 
       // ── Vendor: manage own products ──
       // Shared field list for the INSERT/UPDATE bodies below — every one of
-      // these has a real column on `products` (schema.sql). Dimensions and
-      // free-form specs do NOT (no backing column anywhere in schema.sql),
-      // same documented gap as index.html/admin.html's own product
-      // mappers already flag for colour/size-with-photo variants — see the
-      // rebuild's final report rather than inventing a column-less place to
-      // put them.
+      // these has a real column on `products` (schema.sql).
       async function writeProductImages(env, productId, images) {
         await env.DB.prepare('DELETE FROM product_images WHERE product_id = ?').bind(productId).run();
         const urls = (Array.isArray(images) ? images : []).filter(Boolean).slice(0, 15);
@@ -581,13 +576,15 @@ export default {
         const vendorId = await ensureHouseVendorId(env);
         const id = crypto.randomUUID();
         await env.DB.prepare(
-          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, low_stock_at, video_url, pickup_available, free_shipping, custom_badge, preorder_note, flash_sale, visible, approval_status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
+          `INSERT INTO products (id, vendor_id, category_id, name, description, sku, price, sale_price, stock, low_stock_at, video_url, pickup_available, free_shipping, custom_badge, preorder_note, flash_sale, visible, featured, is_new, pod_eligible, sizes, dimensions, specs, variants, wholesale_tiers, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
         ).bind(
           id, vendorId, body.categoryId || null, body.name, body.description || '', body.sku || null,
           body.price, body.salePrice || null, body.stock != null ? body.stock : 0, body.lowStockAt != null ? body.lowStockAt : 5,
           body.videoUrl || null, body.pickupAvailable ? 1 : 0, body.freeShipping ? 1 : 0, body.customBadge || null,
-          body.preorderNote || null, body.flashSale ? 1 : 0, body.visible ? 1 : 0
+          body.preorderNote || null, body.flashSale ? 1 : 0, body.visible ? 1 : 0,
+          body.featured ? 1 : 0, body.isNew ? 1 : 0, body.podEligible ? 1 : 0,
+          body.sizes || null, body.dimensions || null, body.specs || null, body.variants || null, body.wholesaleTiers || null
         ).run();
         if (body.images) await writeProductImages(env, id, body.images);
         if (body.colors) await writeProductColors(env, id, body.colors);
@@ -1115,7 +1112,7 @@ export default {
         // `creatable` so the POST handler uses the admin's own value
         // instead of minting a UUID for it (see the pk==='id' branch below).
         categories: { table: 'categories', order: 'sort_order', writable: ['name', 'image_url', 'sort_order'], creatable: ['id', 'name', 'image_url', 'sort_order'] },
-        products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id'], deletable: true },
+        products: { table: 'products', order: 'created_at DESC', writable: ['name', 'description', 'sku', 'price', 'sale_price', 'stock', 'low_stock_at', 'video_url', 'pickup_available', 'free_shipping', 'custom_badge', 'preorder_note', 'flash_sale', 'visible', 'category_id', 'featured', 'is_new', 'pod_eligible', 'sizes', 'dimensions', 'specs', 'variants', 'wholesale_tiers'], deletable: true },
         coupons: { table: 'coupons', pk: 'code', order: 'code', writable: ['discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], creatable: ['code', 'discount_type', 'discount_value', 'max_uses', 'expires_at', 'active'], deletable: true },
         // bundles/seasonal_promos/activity_log below all use `id INTEGER
         // PRIMARY KEY AUTOINCREMENT` (schema.sql), unlike every other

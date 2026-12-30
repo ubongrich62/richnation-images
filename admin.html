@@ -860,15 +860,23 @@ function mapCustomerFromD1(c){
 }
 function mapProductFromD1(p){
   if(!p)return p;
-  // Known gaps (no backing D1 column at all): disabled, isNew, bestSeller,
-  // featured, sizes, dimensions, specs, podEligible, a per-product
-  // pre-order flag (preorder_note TEXT exists, a boolean doesn't).
+  // Known gaps (no backing D1 column at all): disabled, bestSeller, a
+  // separate per-product pre-order boolean (there's only preorder_note TEXT
+  // — "Pre-Order" is treated as true whenever a note is set, same
+  // convention index.html/vendor.html already use for the storefront).
+  var sizes=[],dimensions=null,specs=null,variants=null,wholesalePrice=null,wholesaleMinQty=null;
+  try{sizes=p.sizes?JSON.parse(p.sizes):[];}catch(e){}
+  try{dimensions=p.dimensions?JSON.parse(p.dimensions):null;}catch(e){}
+  try{specs=p.specs?JSON.parse(p.specs):null;}catch(e){}
+  try{variants=p.variants?JSON.parse(p.variants):null;}catch(e){}
+  try{var tiers=p.wholesale_tiers?JSON.parse(p.wholesale_tiers):null;if(tiers&&tiers[0]){wholesalePrice=tiers[0].price/100;wholesaleMinQty=tiers[0].minQty;}}catch(e){}
   return Object.assign({},p,{id:p.id,vendorId:p.vendor_id,categoryId:p.category_id,name:p.name,description:p.description,sku:p.sku,price:(p.price||0)/100,salePrice:p.sale_price?p.sale_price/100:null,stock:p.stock,lowStockAt:p.low_stock_at,videoUrl:p.video_url,
     // openProdForm/saveProd/the video-delete flow all read p.videos (an
     // array), matching index.html's own equivalent mapper — video_url
     // itself is a single column, this is purely the display convention.
     videos:p.video_url?[p.video_url]:[],
-    pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,rejectionReason:p.rejection_reason,images:(p.images||[]).map(function(im){return im.url||im;})});
+    pickupAvailable:!!p.pickup_available,freeShipping:!!p.free_shipping,customBadge:p.custom_badge,preorderNote:p.preorder_note,preOrder:!!p.preorder_note,flashSale:!!p.flash_sale,visible:!!p.visible,approvalStatus:p.approval_status,rejectionReason:p.rejection_reason,images:(p.images||[]).map(function(im){return im.url||im;}),
+    featured:!!p.featured,isNew:!!p.is_new,podEligible:!!p.pod_eligible,sizes:sizes,dimensions:dimensions,specs:specs,variants:variants,wholesalePrice:wholesalePrice,wholesaleMinQty:wholesaleMinQty});
 }
 function mapCategoryFromD1(c){
   if(!c)return c;
@@ -7610,8 +7618,12 @@ async function saveProd(id){
     featured:!!(document.getElementById('pf-featured')||{}).checked,
     isNew:!!(document.getElementById('pf-new')||{}).checked,
     flashSale:!!(document.getElementById('pf-flash')||{}).checked,
+    // There's no standalone pre-order column, only preorder_note TEXT — the
+    // storefront (index.html/vendor.html) already treats "has a note" as
+    // the pre-order flag, so ticking the box with no note just fills in a
+    // default note rather than setting a flag nothing would read back.
     preOrder:!!(document.getElementById('pf-preorder')||{}).checked,
-    preorderNote:((document.getElementById('pf-preorder-note')||{}).value||'').trim()||null,
+    preorderNote:((document.getElementById('pf-preorder-note')||{}).value||'').trim()||((document.getElementById('pf-preorder')||{}).checked?'Ships soon':null),
     podEligible:!!(document.getElementById('pf-pod')||{}).checked,
     freeProduct:isFree,
     freeShipping:!!(document.getElementById('pf-free-ship')||{}).checked,
@@ -7627,7 +7639,21 @@ async function saveProd(id){
   // itself stays in naira so it matches mapProductFromD1's output when
   // cached into allProds below, but the server payload needs the *100
   // conversion vendor.html's own product form already does correctly.
-  const payload=Object.assign({},prod,{price:Math.round(prod.price*100),salePrice:prod.salePrice!=null?Math.round(prod.salePrice*100):null});
+  // sizes/dimensions/specs/variants are plain D1 TEXT columns (JSON goes
+  // in as a string, same as every other JSON column in this file) and
+  // wholesale pricing is stored as a tiers array (wholesale_tiers) even
+  // though this form only collects one flat price/qty pair — wrapped into
+  // a single-tier array here, matching the shape index.html's own mapper
+  // already reads back out (wholesalePrice/wholesaleMinQty from tier[0]).
+  const payload=Object.assign({},prod,{
+    price:Math.round(prod.price*100),
+    salePrice:prod.salePrice!=null?Math.round(prod.salePrice*100):null,
+    sizes:prod.sizes&&prod.sizes.length?JSON.stringify(prod.sizes):null,
+    dimensions:prod.dimensions?JSON.stringify(prod.dimensions):null,
+    specs:prod.specs?JSON.stringify(prod.specs):null,
+    variants:prod.variants&&prod.variants.length?JSON.stringify(prod.variants):null,
+    wholesaleTiers:prod.wholesalePrice!=null?JSON.stringify([{minQty:prod.wholesaleMinQty||1,price:Math.round(prod.wholesalePrice*100)}]):null
+  });
   // fbS/fbU only ever PATCH (D1 has no "overwrite the whole record"
   // primitive, see fbS's own comment) — PATCHing a brand-new product's
   // freshly-generated client-side id matches zero rows, and the generic
