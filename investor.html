@@ -412,8 +412,9 @@ function mapInvestorFromD1(r){
   return {
     // KNOWN GAPS (no backing D1 column at all): photo, investorNumber,
     // agreementDoc, planStartDate. bankName/bankAcctNo/bankAcctName/
-    // bankVerified have NO column either (unlike riders, which do) — see
-    // saveInvestorBankDetails's own comment. tier is recomputed here from
+    // bankVerified now have a real column (added alongside /investor/me's
+    // PATCH route gaining them) — see saveInvestorBankDetails's own
+    // comment. tier is recomputed here from
     // investmentAmount rather than trusted from the stale D1 tier column,
     // which nothing keeps in sync after a top-up (see confirmTopUp's own
     // comment). pendingSwitchRequest is no longer read from here — see
@@ -426,7 +427,8 @@ function mapInvestorFromD1(r){
     // "Total Profit Paid" stat sums investor_payouts directly instead,
     // see renderDashboardInner's totalPaidReal.
     status:r.status,joinDate:shortDate(r.created_at),
-    dob:r.dob,gender:r.gender,address:r.address,state:r.state,lga:r.lga,country:r.country,note:r.note,bio:r.bio
+    dob:r.dob,gender:r.gender,address:r.address,state:r.state,lga:r.lga,country:r.country,note:r.note,bio:r.bio,
+    bankName:r.bank_name,bankAcctNo:r.bank_acct_no,bankAcctName:r.bank_acct_name,bankVerified:!!r.bank_verified
   };
 }
 function mapUpdateFromD1(u){
@@ -913,11 +915,7 @@ async function inav(page){
   const fresh=await fbG('rn_mall_investors/'+investor._id,6000);
   if(fresh&&curNav===page){
     const changed=JSON.stringify(fresh)!==JSON.stringify(Object.assign({},investor,{_id:undefined}));
-    // bankName/bankAcctNo/bankAcctName/bankVerified are session-local known
-    // gaps (see saveInvestorBankDetails's own comment) — fbG never returns
-    // them, so without re-applying them here this background re-fetch would
-    // wipe them right back out on the very next nav.
-    investor=Object.assign({_id:investor._id},fresh,{bankName:investor.bankName,bankAcctNo:investor.bankAcctNo,bankAcctName:investor.bankAcctName,bankVerified:investor.bankVerified});
+    investor=Object.assign({_id:investor._id},fresh);
     sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
     document.getElementById('tb-tier-badge').textContent=investor.tier||tierFor(investor.investmentAmount);
     if(changed)(routes[page]||renderDashboard)(c);
@@ -1281,9 +1279,11 @@ async function saveInvestorBankDetails(){
   const acctNo=(document.getElementById('iw-acctno').value||'').trim();
   const acctName=(document.getElementById('iw-acctname').value||'').trim();
   if(!bankName||!acctNo||!acctName){toast('Fill in all bank details','err');return;}
+  const ok=await fbU('rn_mall_investors/'+investor._id,{bankName:bankName,bankAcctNo:acctNo,bankAcctName:acctName});
+  if(!ok){toast('Could not save bank details, please try again','err');return;}
   investor.bankName=bankName;investor.bankAcctNo=acctNo;investor.bankAcctName=acctName;investor.bankVerified=false;
   sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
-  toast('Saved for this session, bank detail storage isn\'t supported yet, please also confirm your account via Chat with Founder.','warn');
+  toast('Bank details saved! Awaiting admin verification.');
   inav('wallet');
 }
 // MONEY-SAFETY FIX: this used to fbP a withdrawal row straight into D1

@@ -1215,7 +1215,7 @@ export default {
         rider_complaints: { table: 'rider_complaints', order: 'created_at DESC', filterCol: 'rider_id', writable: ['status'] },
         vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'email', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
         vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
-        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status', 'dob', 'gender', 'address', 'state', 'lga', 'country', 'note', 'bio'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
+        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status', 'dob', 'gender', 'address', 'state', 'lga', 'country', 'note', 'bio', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
         investor_switch_requests: { table: 'investor_switch_requests', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // mutated only via /resolve-switch-request on the wallet worker
         investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
@@ -2426,10 +2426,9 @@ export default {
       // investment_amount and wallet_balance are money columns, never
       // writable here — only richnation-wallet-worker.js's /verify-topup,
       // /adjust, /payout and /resolve-withdrawal touch those, same rule as
-      // every other account type. name/phone are the only real, writable
-      // self columns investors has; bank/photo/bio fields are a KNOWN GAP,
-      // see this block's header comment.
-      const INVESTOR_SELF_WRITABLE = ['name', 'phone'];
+      // every other account type. bank_name/bank_acct_no/bank_acct_name/
+      // bank_verified mirror riders/vendors - same reset-on-edit rule.
+      const INVESTOR_SELF_WRITABLE = ['name', 'phone', 'bank_name', 'bank_acct_no', 'bank_acct_name'];
       if (url.pathname === '/investor/me' && request.method === 'PATCH') {
         const investor = await requireInvestor(request, env);
         if (!investor) return json({ error: 'unauthorized' }, 401, headers);
@@ -2441,6 +2440,7 @@ export default {
           if (!has) continue;
           sets.push(`${col} = ?`); binds.push(body[has]);
         }
+        if (body.bankName !== undefined || body.bankAcctNo !== undefined || body.bankAcctName !== undefined) sets.push('bank_verified = 0');
         if (!sets.length) return json({ ok: true, noop: true }, 200, headers);
         binds.push(investor.investorId);
         await env.DB.prepare(`UPDATE investors SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();

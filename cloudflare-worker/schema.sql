@@ -232,7 +232,8 @@ CREATE TABLE investors (
   lga                TEXT,
   country            TEXT,
   note               TEXT,                          -- free-text note collected at application time
-  bio                TEXT                           -- admin-editable, not collected on the application form
+  bio                TEXT,                          -- admin-editable, not collected on the application form
+  bank_name          TEXT, bank_acct_no TEXT, bank_acct_name TEXT, bank_verified INTEGER NOT NULL DEFAULT 0  -- added live, same convention as riders/vendors
 );
 CREATE INDEX idx_investors_status ON investors(status);
 

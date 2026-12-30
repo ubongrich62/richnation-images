@@ -852,10 +852,10 @@ function mapVendorFromD1(v){
 function mapInvestorFromD1(v){
   if(!v)return v;
   // Known gaps: investorNumber, totalPaid (compute from investor_payouts
-  // instead of a stored column — see renderInvestors), bank_* (investors
-  // have no bank columns at all in D1), password (removed).
+  // instead of a stored column — see renderInvestors), password (removed).
   return Object.assign({},v,{id:v.id,name:v.name,email:v.email,phone:v.phone,investmentAmount:(v.investment_amount||0)/100,tier:v.tier,investmentOption:v.plan_type,equityPercent:v.equity_percent,walletBalance:(v.wallet_balance||0)/100,status:v.status,
-  dob:v.dob,gender:v.gender,address:v.address,state:v.state,lga:v.lga,country:v.country,note:v.note,bio:v.bio});
+  dob:v.dob,gender:v.gender,address:v.address,state:v.state,lga:v.lga,country:v.country,note:v.note,bio:v.bio,
+  bankName:v.bank_name,bankAcctNo:v.bank_acct_no,bankAcctName:v.bank_acct_name,bankVerified:!!v.bank_verified});
 }
 function mapCustomerFromD1(c){
   if(!c)return c;

@@ -476,12 +476,25 @@ export default {
         const verified = await verifyPaystackTransaction(reference, env);
         if (!verified) return json({ error: 'payment_not_verified' }, 400, headers);
         await env.DB.prepare('INSERT INTO processed_topups (reference) VALUES (?)').bind(reference).run();
-        const balanceAfter = await applyLedgerEntry(env, {
-          accountType, accountId: account.id, txnType: 'topup', amount: verified.amountKobo, reason: 'paystack topup', reference,
-          tableName, balanceColumn: accountType === 'customer' ? 'wallet_balance' : 'wallet_balance',
-        });
+        // Investor top-ups are invested capital, not withdrawable cash - they
+        // must NOT also credit wallet_balance (the owner's explicit decision:
+        // the dashboard already describes that balance as "your investment
+        // returns", so crediting both here let an investor withdraw their own
+        // principal as cash the moment they topped up). A wallet_transactions
+        // row is still written so it shows in the investor's own history, but
+        // with balance_after left at the unchanged real balance.
+        let balanceAfter;
         if (accountType === 'investor') {
           await env.DB.prepare('UPDATE investors SET investment_amount = investment_amount + ? WHERE id = ?').bind(verified.amountKobo, account.id).run();
+          balanceAfter = account.wallet_balance || 0;
+          await env.DB.prepare(
+            `INSERT INTO wallet_transactions (account_type, account_id, txn_type, amount, balance_after, reason, reference) VALUES ('investor', ?, 'topup', ?, ?, 'paystack topup (investment capital)', ?)`
+          ).bind(account.id, verified.amountKobo, balanceAfter, reference).run();
+        } else {
+          balanceAfter = await applyLedgerEntry(env, {
+            accountType, accountId: account.id, txnType: 'topup', amount: verified.amountKobo, reason: 'paystack topup', reference,
+            tableName, balanceColumn: 'wallet_balance',
+          });
         }
         return json({ ok: true, balanceAfter }, 200, headers);
       }
@@ -616,7 +629,12 @@ export default {
           if (topUp > 0 && !r.payment_confirmed) return json({ error: 'payment_not_confirmed' }, 400, headers);
           if (topUp > 0) {
             await env.DB.prepare('INSERT INTO processed_topups (reference) VALUES (?)').bind(r.top_up_payment_ref).run();
-            await applyLedgerEntry(env, { accountType: 'investor', accountId: r.investor_id, txnType: 'topup', amount: topUp, reason: 'Plan switch top-up', reference: r.top_up_payment_ref || ('switch-' + requestId), tableName: 'investors', balanceColumn: 'wallet_balance' });
+            // Same fix as /verify-topup: this is capital, not withdrawable
+            // cash, so it must not also credit wallet_balance.
+            const investorRow = await env.DB.prepare('SELECT wallet_balance FROM investors WHERE id = ?').bind(r.investor_id).first();
+            await env.DB.prepare(
+              `INSERT INTO wallet_transactions (account_type, account_id, txn_type, amount, balance_after, reason, reference) VALUES ('investor', ?, 'topup', ?, ?, 'Plan switch top-up (investment capital)', ?)`
+            ).bind(r.investor_id, topUp, (investorRow && investorRow.wallet_balance) || 0, r.top_up_payment_ref || ('switch-' + requestId)).run();
             await env.DB.prepare('UPDATE investors SET investment_amount = investment_amount + ? WHERE id = ?').bind(topUp, r.investor_id).run();
           }
           await env.DB.prepare('UPDATE investors SET plan_type = ? WHERE id = ?').bind(r.to_option, r.investor_id).run();
