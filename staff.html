@@ -1678,7 +1678,9 @@ async function renderRiderList(c){
   const data=await fbG('rn_mall_riders')||{};
   const list=Object.entries(data).map(function(e){return Object.assign({_id:e[0]},e[1]);});
   const pending=list.filter(function(r){return r.status==='pending_review';});
-  const active=list.filter(function(r){return r.status!=='pending_review';});
+  // A rejected application is neither pending_review nor active - this
+  // fix matches the one just made on the admin side.
+  const active=list.filter(function(r){return r.status!=='pending_review'&&r.status!=='rejected';});
   const onlineNow=active.filter(function(r){return r.online&&r.status==='active';}).length;
   const totalStrikes=active.reduce(function(s,r){return s+(r.strikes||0);},0);
   var html='<div class="stats-grid" style="margin-bottom:16px;">';
@@ -1726,8 +1728,12 @@ async function approveRider(id,name){
   snav('riders');
 }
 async function rejectRider(id,name){
-  if(!confirm('Reject and remove '+name+'\'s application?'))return;
-  await fbD('rn_mall_riders/'+id);
+  if(!confirm('Reject '+name+'\'s application?'))return;
+  // Soft-reject (status:'rejected') instead of a hard DELETE, matching
+  // the same no-data-loss pattern just established for vendors/riders on
+  // the admin side - this used to really delete the row, inconsistent
+  // with admin.html's own (previously silently-failing) reject button.
+  await fbU('rn_mall_riders/'+id,{status:'rejected'});
   await logStaffActivity('Rejected rider application',name);
   toast('Application rejected');
   snav('riders');
@@ -1966,7 +1972,7 @@ async function saveDeliveryOpts(){
 let _fleetMap=null;
 async function renderFleet(c){
   c.innerHTML='<div class="page-hdr"><div class="page-hdr-title">Fleet</div></div><div style="color:var(--wh);font-weight:700;">Loading...</div>';
-  const riders=Object.entries(await fbG('rn_mall_riders')||{}).map(function(e){return Object.assign({_id:e[0]},e[1]);}).filter(function(r){return r.status!=='pending_review';});
+  const riders=Object.entries(await fbG('rn_mall_riders')||{}).map(function(e){return Object.assign({_id:e[0]},e[1]);}).filter(function(r){return r.status!=='pending_review'&&r.status!=='rejected';});
   const orders=Object.values(await fbG('rn_mall_orders')||{});
   const activeDeliveries=orders.filter(function(o){return o.riderId&&o.deliveryStage&&o.deliveryStage!=='delivered'&&o.status!=='cancelled';});
   const deliveredOrders=orders.filter(function(o){return o.deliveryStage==='delivered';});

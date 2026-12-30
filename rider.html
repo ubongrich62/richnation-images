@@ -823,6 +823,7 @@ async function doRiderLogin(){
   if(!record||record.error){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
   const r=mapRiderFromD1(record);
   if(r.status==='pending_review'){err.textContent='Your application is still under review.';err.style.display='block';return;}
+  if(r.status==='rejected'){err.textContent='Your rider application was not approved. Please contact RichNation Mall support for details.';err.style.display='block';return;}
   if(r.status==='suspended'||r.status==='deleted'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
   rider=r;
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
@@ -1533,7 +1534,7 @@ function renderProfile(c){
   </div>
   <div class="card" style="max-width:460px;text-align:left;">
     <div class="fi" style="background:transparent;border:none;padding:0;margin-bottom:14px;"><div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;margin-bottom:6px;">Full Name</div><input class="fi" id="pf-name" value="${rider.name||''}"/></div>
-    <div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;margin-bottom:6px;">Email</div><input class="fi" id="pf-email" value="${rider.email||''}" type="email"/>
+    <div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;margin-bottom:6px;">Email</div><input class="fi" id="pf-email" value="${rider.email||''}" type="email" disabled style="opacity:0.6;cursor:not-allowed;"/>
     <div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;margin-bottom:6px;">Phone</div><input class="fi" id="pf-phone" value="${rider.phone||''}"/>
     <div style="font-size:11px;color:var(--wh);font-weight:700;text-transform:uppercase;margin-bottom:6px;">Vehicle Type</div>
     <select class="fi" id="pf-vehicle"><option value="Motorcycle" ${rider.vehicleType==='Motorcycle'?'selected':''}>Motorcycle</option><option value="Bicycle" ${rider.vehicleType==='Bicycle'?'selected':''}>Bicycle</option><option value="Car" ${rider.vehicleType==='Car'?'selected':''}>Car</option><option value="Van/Truck" ${rider.vehicleType==='Van/Truck'?'selected':''}>Van/Truck</option><option value="On Foot" ${rider.vehicleType==='On Foot'?'selected':''}>On Foot</option></select>
@@ -1655,7 +1656,14 @@ async function saveRiderBankDetails(){
 // so the old "not yet migrated, write plaintext password to D1" fallback
 // branch is dead code and has been removed.
 async function saveRiderProfile(){
-  const u={name:document.getElementById('pf-name').value.trim(),email:document.getElementById('pf-email').value.trim().toLowerCase(),phone:document.getElementById('pf-phone').value.trim(),vehicleType:document.getElementById('pf-vehicle').value};
+  // email is display-only (see the input's disabled attribute above) -
+  // riders.email is tied to the Firebase Auth account, same as every
+  // other portal's profile (see index.html's saveProfile comment).
+  // Sending it through without ever calling firebase.auth().currentUser.
+  // updateEmail() let the two silently desync: riders.email would change
+  // but the Auth sign-in email wouldn't, so the next login attempt with
+  // the new email failed with no hint why.
+  const u={name:document.getElementById('pf-name').value.trim(),phone:document.getElementById('pf-phone').value.trim(),vehicleType:document.getElementById('pf-vehicle').value};
   const pw=document.getElementById('pf-pass').value.trim();
   if(pw&&pw.length>=6){
     try{await firebase.auth().currentUser.updatePassword(pw);}

@@ -906,10 +906,23 @@ function mapCouponFromD1(c){
 }
 function mapOrderFromD1(o){
   if(!o)return o;
-  var statusMap={pending:'pending',confirmed:'confirmed',packed:'packed',out_for_delivery:'out_for_delivery',delivered:'delivered',cancelled:'cancelled'};
+  // The real delivery_stage enum (placed|assigned|picked_up|in_transit|
+  // arrived|delivered|cancelled) is rider-driven and doesn't have a
+  // column for the admin UI's own merchant-side labels - this used to
+  // look up a map keyed by those labels against delivery_stage's real
+  // values, which never matched anything but delivered/cancelled, so
+  // every in-progress order showed a raw value like "picked_up" and
+  // every status-tab filter except All/Delivered/Cancelled was always
+  // empty. Bucketed onto the real stages instead, in order:
+  // placed->pending, assigned->confirmed, picked_up->packed,
+  // in_transit->shipped, arrived->out for delivery. A Pay on Delivery
+  // order still awaiting admin's go-ahead (stage hasn't moved past
+  // placed yet) keeps the separate pending_pod bucket the POD Approval
+  // queue filters on.
+  var statusMap={placed:'pending',assigned:'confirmed',picked_up:'packed',in_transit:'shipped',arrived:'out for delivery',delivered:'delivered',cancelled:'cancelled'};
   var status=statusMap[o.delivery_stage]||o.delivery_stage||'pending';
-  if(o.payment_status==='pending_pod')status='pending_pod';
-  return Object.assign({},o,{id:o.id,tracking:o.id,status:status,deliveryStage:o.delivery_stage,paymentStatus:o.payment_status,payMethod:o.pay_method,subtotal:(o.subtotal||0)/100,discount:(o.discount||0)/100,total:(o.total||0)/100,podBalance:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,riderId:o.rider_id,riderName:o.rider_name,riderPhone:o.rider_phone,riderVehicleType:o.rider_vehicle_type,date:o.created_at,createdAt:o.created_at,customer:{id:o.customer_id,name:o.customer_name,phone:o.customer_phone,email:o.customer_email},items:(o.items||[]).map(function(it){return {name:it.name_snapshot,qty:it.quantity,price:(it.price_snapshot||0)/100,productId:it.product_id,vendorId:it.vendor_id};}),timeline:(o.timeline||[]).map(function(t){return {status:t.stage,time:t.created_at,note:t.note};})});
+  if(o.pay_method==='pod'&&o.delivery_stage==='placed')status='pending_pod';
+  return Object.assign({},o,{id:o.id,tracking:o.id,status:status,deliveryStage:o.delivery_stage,paymentStatus:o.payment_status,payMethod:o.pay_method,subtotal:(o.subtotal||0)/100,discount:(o.discount||0)/100,total:(o.total||0)/100,podBalance:(o.pod_balance||0)/100,podBalanceCollected:!!o.pod_balance_collected,riderId:o.rider_id,riderName:o.rider_name,riderPhone:o.rider_phone,riderVehicleType:o.rider_vehicle_type,date:o.created_at,createdAt:o.created_at,customer:{id:o.customer_id,name:o.customer_name,phone:o.customer_phone,email:o.customer_email},items:(o.items||[]).map(function(it){return {name:it.name_snapshot,qty:it.quantity,price:(it.price_snapshot||0)/100,productId:it.product_id,vendorId:it.vendor_id};}),timeline:(o.timeline||[]).map(function(t){return {status:t.stage==='note'?'Update':t.stage,time:t.created_at,note:t.note};})});
 }
 function mapNotificationFromD1(n){
   if(!n)return n;
@@ -2591,8 +2604,8 @@ async function renderInvestorList(c){
         +'</div>'
         +'<div class="row-actions" style="margin-top:8px;">'
         +(topUp>0&&!r.paymentConfirmed?'<button class="btn btn-gr" style="font-size:10px;padding:5px 10px;" onclick="confirmSwitchPayment('+r.id+')">✔ Confirm Payment Received</button>':'')
-        +'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',true)">Approve</button>'
-        +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',false)">Deny</button>'
+        +'<button class="btn btn-or" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',true,\''+r.option+'\')">Approve</button>'
+        +'<button class="btn btn-re" style="font-size:10px;padding:5px 10px;" onclick="approveSwitchRequest('+r.id+',\''+r.investorId+'\',\''+escAttr(r.investorName)+'\',false,\''+r.option+'\')">Deny</button>'
         +'</div></div>';
     }).join('');
   }
@@ -2614,12 +2627,15 @@ async function confirmSwitchPayment(requestId){
   toast('Payment confirmed, you can now approve.');
   nav('investors',false);
 }
-async function approveSwitchRequest(requestId,investorId,name,approve){
+async function approveSwitchRequest(requestId,investorId,name,approve,toOption){
   if(approve&&!confirm('Approve this switch for '+name+'? This resets their payout timeline and cannot be undone.'))return;
   const r=await callWalletWorker('resolve-switch-request',{requestId:requestId,action:approve?'approve':'deny'});
   if(r&&r.error){toast(approve?'Could not approve switch: '+r.error:'Could not deny switch: '+r.error,'err');return;}
   if(approve){
-    await fbP('rn_mall_investor_notifications/'+investorId,{type:'switch_approved',date:ds(),read:false,ts:Date.now()});
+    // option must be sent here - investor.html's invNotifMsg renders
+    // OPTION_LABELS[n.option], and with no option field that always
+    // showed "Your switch to undefined was approved."
+    await fbP('rn_mall_investor_notifications/'+investorId,{type:'switch_approved',option:toOption,date:ds(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_investors',investorId,'Switch Approved','Your plan switch has been approved.',{},'investor.html');
     toast('Switch approved, '+name+' has been notified');
   }else{
@@ -3064,7 +3080,10 @@ async function renderRiderList(c){
   const data=await fbG('rn_mall_riders')||{};
   const list=Object.entries(data).map(function(e){return Object.assign({_id:e[0]},e[1]);});
   const pending=list.filter(function(r){return r.status==='pending_review';});
-  const active=list.filter(function(r){return r.status!=='pending_review'&&r.status!=='deleted';});
+  // Same fix as vendors: a rejected application is neither pending_review
+  // nor deleted, so it used to fall straight into "active riders" once
+  // rejectRider started actually persisting status:'rejected'.
+  const active=list.filter(function(r){return r.status!=='pending_review'&&r.status!=='deleted'&&r.status!=='rejected';});
   const onlineNow=active.filter(function(r){return r.online&&r.status==='active';}).length;
   const totalStrikes=active.reduce(function(s,r){return s+(r.strikes||0);},0);
   var html='<div class="stats-grid" style="margin-bottom:16px;">';
@@ -3103,8 +3122,13 @@ async function approveRider(id,name){
   nav('riders',false);
 }
 async function rejectRider(id,name){
-  if(!confirm('Reject and remove '+name+'\'s application?'))return;
-  await fbD('rn_mall_riders/'+id);
+  if(!confirm('Reject '+name+'\'s application?'))return;
+  // riders isn't deletable:true server-side (same as vendors) - this
+  // hard DELETE always failed, and fbD's return value was never checked,
+  // so admin was told "rejected" while the applicant stayed
+  // pending_review forever. Soft-reject instead, same pattern used for
+  // vendors.
+  await fbU('rn_mall_riders/'+id,{status:'rejected'});
   toast('Application rejected');
   nav('riders',false);
 }
@@ -3370,7 +3394,11 @@ async function renderVendorMain(c){
   const vendors=await fbG('rn_mall_vendors')||{};
   const list=Object.entries(vendors).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return (b.ts||0)-(a.ts||0);});
   const pending=list.filter(function(v){return v.status==='pending';});
-  const others=list.filter(function(v){return v.status!=='pending'&&v.status!=='deleted';});
+  // A rejected application used to fall through into this "active vendors"
+  // bucket (it's neither 'pending' nor 'deleted') and show up here as if
+  // it were a real vendor, once rejectVendor started actually persisting
+  // status:'rejected' instead of a no-op hard delete.
+  const others=list.filter(function(v){return v.status!=='pending'&&v.status!=='deleted'&&v.status!=='rejected';});
   const schedule=settingsData.vendorPayoutSchedule||{type:'monthly',day:1};
   var html='<div class="page-hdr"><div><div class="page-hdr-title">Vendors</div><div class="page-hdr-sub">'+list.length+' total &middot; '+pending.length+' pending approval</div></div></div>';
   html+='<div class="card" style="max-width:420px;"><div class="card-title">Commission Rates</div><div style="font-size:11px;color:var(--wh);font-weight:700;margin:6px 0 10px;">Two rates, depending on who delivers the order.</div>'
@@ -4338,8 +4366,8 @@ async function openOrder(tracking){
         ${o.status!=='delivered'&&o.status!=='delivered confirmed'&&o.status!=='cancelled'&&o.status!=='deleted'?`<button class="btn btn-dk" style="width:100%;padding:12px;margin-top:8px;" onclick="addLocationUpdate('${tracking}')">${iconBadge('pin',14)} Post Location Update</button>`:''}
         ${o.deliveryMethod!=='pickup'&&o.status!=='delivered'&&o.status!=='delivered confirmed'&&o.status!=='cancelled'&&o.status!=='deleted'?`<button class="btn btn-dk" style="width:100%;padding:12px;margin-top:8px;" onclick="assignRiderToOrder('${tracking}')">${iconBadge('bike',14)} ${o.riderName?'Reassign Rider (currently: '+o.riderName+')':'Assign Dispatch Rider'}</button>`:''}
         ${o.riderId&&o.deliveryStage!=='delivered'?`<div style="position:relative;margin-top:10px;"><div id="admin-delivery-map" style="width:100%;height:260px;border-radius:9px;overflow:hidden;background:var(--card2);"></div></div><div id="admin-delivery-map-status" style="font-size:11px;color:var(--wh);font-weight:700;margin-top:6px;">Loading location…</div>${o.navigationStartedAt?`<div style="font-size:10px;color:var(--mu);margin-top:2px;">${iconBadge('signal',10)} Rider started navigation at ${new Date(o.navigationStartedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</div>`:''}`:''}
-        ${o.deliveryMethod==='pickup'&&o.status!=='ready_for_pickup'&&o.status!=='delivered'&&o.status!=='delivered confirmed'?`<button class="btn btn-or" style="width:100%;padding:12px;margin-top:8px;" onclick="markReadyForPickup('${tracking}')">${iconBadge('pin',14)} Mark Ready for Pickup</button>`:''}
-        ${o.deliveryMethod==='pickup'&&o.status==='ready_for_pickup'?`<button class="btn btn-gr" style="width:100%;padding:12px;margin-top:8px;" onclick="markPickedUp('${tracking}')">Mark as Picked Up</button>`:''}
+        ${o.deliveryMethod==='pickup'&&o.status!=='out for delivery'&&o.status!=='delivered'&&o.status!=='delivered confirmed'?`<button class="btn btn-or" style="width:100%;padding:12px;margin-top:8px;" onclick="markReadyForPickup('${tracking}')">${iconBadge('pin',14)} Mark Ready for Pickup</button>`:''}
+        ${o.deliveryMethod==='pickup'&&o.status==='out for delivery'?`<button class="btn btn-gr" style="width:100%;padding:12px;margin-top:8px;" onclick="markPickedUp('${tracking}')">Mark as Picked Up</button>`:''}
         ${o.deliveryConfirmation?`<button class="btn btn-dk" style="width:100%;padding:12px;margin-top:8px;" onclick="showDeliverySigAdmin('${tracking}')">View Delivery Signature</button>`:o.status==='delivered confirmed'?`<div style="margin-top:8px;font-size:11px;color:var(--su);">Delivered, customer signature confirmed.</div>`:''}
       </div>
 
@@ -4408,16 +4436,30 @@ async function saveOrderStatus(tracking){
     return;
   }
   timeline.push({status:dispStatus,time:new Date().toISOString(),note});
-  const updates={status,timeline,courierNote:note};
+  // orders has no status/timeline/cancelReason/cancelledAt/refunded columns
+  // at all - this used to PATCH those field names straight through fbU,
+  // every one silently dropped by the real PATCH route's whitelist
+  // (deliveryStage/riderId/cancelledReason/podBalanceCollected/
+  // deliveryLat/deliveryLng/paymentStatus), so none of this ever actually
+  // saved: the order's real delivery_stage never advanced, no timeline
+  // row was ever written, and the customer was told about a status
+  // change that hadn't happened. 'cancelled'/'delivered' are the only two
+  // admin statuses with a direct match in the real delivery_stage enum
+  // (placed|assigned|picked_up|in_transit|arrived|delivered|cancelled) -
+  // everything else here is a merchant-facing label with no real
+  // logistics-stage equivalent, so it's logged as a free-text timeline
+  // note (always real via body.timelineNote) without touching
+  // delivery_stage, leaving that correctly driven by rider assignment/
+  // progress instead.
+  const updates={timelineNote:dispStatus+(note?': '+note:'')};
+  if(status==='cancelled')updates.deliveryStage='cancelled',updates.cancelledReason=note;
+  else if(status==='delivered')updates.deliveryStage='delivered';
   // Cancellation-specific handling: refund to wallet, credit tracked separately from
   // card/POD payments already settled, and revenue analytics excludes cancelled orders.
   if(status==='cancelled'&&o.status!=='cancelled'){
-    updates.cancelReason=note;
-    updates.cancelledAt=Date.now();
-    if(o.payMethod!=='pod'&&!o.refunded){
-      if(o.customer&&o.customer.id&&(await adjustMoneyField('rn_mall_customers',o.customer.id,'walletBalance','add',parseFloat(o.total||0)))){
+    if(o.payMethod!=='pod'&&o.customer&&o.customer.id){
+      if(await adjustMoneyField('rn_mall_customers',o.customer.id,'walletBalance','add',parseFloat(o.total||0))){
         await fbP('rn_mall_wallet_transactions/'+o.customer.id,{type:'refund',amount:o.total,description:'Refund for cancelled order '+tracking,date:ds(),ts:Date.now()});
-        updates.refunded=true;
       }
     }
     if(o.riderId){
@@ -6627,8 +6669,14 @@ async function approvePOD(id){
   var msg=prompt('Message to send the customer (you can edit this):','Good news! Your Pay on Delivery request has been approved. Your order is now being processed and will be shipped soon.');
   if(msg===null)return;
   var order=await fbG('rn_mall_orders/'+id);if(!order)return;
-  var tl=(order.timeline||[]).concat([{status:'Pay on Delivery Approved',time:new Date().toISOString(),note:msg}]);
-  await fbS('rn_mall_orders/'+id,Object.assign({},order,{status:'confirmed',podApproved:true,timeline:tl}));
+  // There's no podApproved column (orders has pod_balance/
+  // pod_balance_collected, not an approval flag) - this is logged as a
+  // real timeline note instead of the dropped status/podApproved/
+  // timeline write. delivery_stage is deliberately left untouched here:
+  // approving doesn't itself advance the order, assigning a rider does -
+  // this POD queue filters on delivery_stage still being 'placed', so
+  // the order naturally leaves the queue once that real next step happens.
+  await fbU('rn_mall_orders/'+id,{timelineNote:'Pay on Delivery Approved: '+msg});
   if(order.customer&&order.customer.id){await fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'pod_approved',orderId:id,message:msg,date:new Date().toLocaleDateString(),read:false,ts:Date.now()});notifyUserPush('rn_mall_customers',order.customer.id,'Pay on Delivery Approved',msg,{tracking:id},'index.html');}
   toast('Pay on Delivery approved, customer notified!');nav('pod',false);
 }
@@ -6636,8 +6684,10 @@ async function declinePOD(id){
   var msg=prompt('Reason for declining (sent to the customer, you can edit this):','We\'re unable to offer Pay on Delivery for this order. Please place the order again with card/bank transfer payment, or contact support for help.');
   if(msg===null)return;
   var order=await fbG('rn_mall_orders/'+id);if(!order)return;
-  var tl=(order.timeline||[]).concat([{status:'Pay on Delivery Declined',time:new Date().toISOString(),note:msg}]);
-  await fbS('rn_mall_orders/'+id,Object.assign({},order,{status:'pod_declined',timeline:tl}));
+  // Declining is a real cancellation (deliveryStage:'cancelled') rather
+  // than a fictional 'pod_declined' status that was never a real column
+  // and never actually resolved the order one way or the other.
+  await fbU('rn_mall_orders/'+id,{deliveryStage:'cancelled',cancelledReason:msg,timelineNote:'Pay on Delivery Declined: '+msg});
   if(order.customer&&order.customer.id){await fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'pod_cancelled',orderId:id,message:msg,date:new Date().toLocaleDateString(),read:false,ts:Date.now()});notifyUserPush('rn_mall_customers',order.customer.id,'Pay on Delivery Declined',msg,{tracking:id},'index.html');}
   toast('Pay on Delivery declined, customer notified.');nav('pod',false);
 }
@@ -7731,14 +7781,18 @@ async function saveProd(id){
 
 // ── DELETE CUSTOMER ORDER ──
 async function deleteOrder(tracking,customerName){
-  if(!confirm('DELETE order '+tracking+' for '+customerName+'?\n\nThe order will be marked as Deleted and hidden from active lists, but customers can still see this status when they track it.\nThis cannot be undone.'))return;
-  // allOrders is already kept live-synced in the background (watchFirebaseCollection),
-  // so re-fetching this one order fresh here was a wholly redundant round-trip.
+  // orders has no separate "deleted" state (only delivery_stage, whose
+  // real enum has no 'deleted' value, and no active/hidden-list flag
+  // anywhere) - this used to write status:'deleted', which was silently
+  // dropped same as every other order write on this page, and nothing
+  // ever actually filtered a "deleted" order out of the Orders list
+  // either. Reusing the real cancelled state instead, same as Cancel
+  // Order, rather than claiming a distinct "Deleted" status that doesn't
+  // exist in the database.
+  if(!confirm('DELETE order '+tracking+' for '+customerName+'?\n\nThe order will be cancelled and customers will see it as cancelled when they track it.\nThis cannot be undone.'))return;
   var order=allOrders[tracking]||await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  var tl=(order.timeline||[]).concat([{status:'Order Deleted',time:new Date().toISOString(),note:'This order was deleted by an administrator.'}]);
-  var updated=Object.assign({},order,{status:'deleted',timeline:tl});
-  await fbS('rn_mall_orders/'+tracking,updated);
-  allOrders[tracking]=updated;
+  await fbU('rn_mall_orders/'+tracking,{deliveryStage:'cancelled',cancelledReason:'Deleted by administrator.',timelineNote:'Order Deleted: this order was deleted by an administrator.'});
+  if(allOrders[tracking])allOrders[tracking].status='cancelled';
   if(order.customer&&order.customer.id){
     fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'order_deleted',orderId:tracking,message:'Your order '+tracking+' has been deleted by our team. Contact support if you have questions.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_customers',order.customer.id,'Order Deleted','Your order '+tracking+' has been deleted by our team. Contact support if you have questions.',{tracking:tracking},'index.html');
@@ -7750,8 +7804,13 @@ async function cancelOrder(tracking,customerName){
   var reason=prompt('Reason for cancelling this order (shown to customer):','Order cancelled by admin.');
   if(reason===null)return;
   var order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  var tl=(order.timeline||[]).concat([{status:'Order Cancelled',time:new Date().toISOString(),note:reason||'Cancelled by administrator.'}]);
-  await fbS('rn_mall_orders/'+tracking,Object.assign({},order,{status:'cancelled',cancelReason:reason,timeline:tl}));
+  // deliveryStage/cancelledReason/timelineNote are the real fields the
+  // PATCH route whitelists - this used to send status/cancelReason/
+  // timeline, none of which exist on the orders table, so the order's
+  // real delivery_stage never actually became 'cancelled' (silently
+  // dropped, same bug class as saveOrderStatus above).
+  await fbU('rn_mall_orders/'+tracking,{deliveryStage:'cancelled',cancelledReason:reason,timelineNote:'Order Cancelled: '+(reason||'Cancelled by administrator.')});
+  if(allOrders[tracking])allOrders[tracking].status='cancelled';
   if(order.customer&&order.customer.id){
     await fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'order_cancelled',orderId:tracking,message:'Your order '+tracking+' was cancelled: '+reason,date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_customers',order.customer.id,'Order Cancelled','Your order '+tracking+' was cancelled: '+reason,{tracking:tracking},'index.html');
@@ -7791,8 +7850,10 @@ async function addLocationUpdate(tracking){
   var loc=prompt('Current location / status update (e.g. "Package has left our Lagos warehouse, heading to Abuja hub"):','');
   if(!loc||!loc.trim())return;
   var order=await fbG('rn_mall_orders/'+tracking);if(!order)return;
-  var tl=(order.timeline||[]).concat([{status:'Location Update',time:new Date().toISOString(),note:loc.trim(),isLocationUpdate:true}]);
-  await fbS('rn_mall_orders/'+tracking,Object.assign({},order,{timeline:tl,lastLocation:loc.trim()}));
+  // timeline/lastLocation have no backing column (orders tracks location
+  // via delivery_lat/delivery_lng, a point, not free text) - logged as a
+  // real timeline note instead, same fix as saveOrderStatus above.
+  await fbU('rn_mall_orders/'+tracking,{timelineNote:'Location Update: '+loc.trim()});
   if(order.customer&&order.customer.id){
     await fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'status_update',orderId:tracking,message:'Update on your order '+tracking+': '+loc.trim(),date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_customers',order.customer.id,'Order Update','Update on your order '+tracking+': '+loc.trim(),{tracking:tracking},'index.html');
@@ -7803,13 +7864,11 @@ async function addLocationUpdate(tracking){
 async function markReadyForPickup(tracking){
   if(!confirm('Mark order '+tracking+' as arrived and ready for pickup? The customer will be notified.'))return;
   var order=allOrders[tracking];if(!order)return;
-  var tl=(order.timeline||[]).concat([{
-    status:'Ready for Pickup',
-    time:new Date().toISOString(),
-    note:'Order has arrived at the pickup point and is ready for collection.'
-  }]);
-  await fbU('rn_mall_orders/'+tracking,{status:'ready_for_pickup',timeline:tl});
-  allOrders[tracking]=Object.assign({},order,{status:'ready_for_pickup',timeline:tl});
+  // 'arrived' is the closest real delivery_stage value to "ready for
+  // pickup" for a no-rider self-collection order (status/timeline have
+  // no backing column, same bug class as saveOrderStatus above).
+  await fbU('rn_mall_orders/'+tracking,{deliveryStage:'arrived',timelineNote:'Ready for Pickup: order has arrived at the pickup point and is ready for collection.'});
+  allOrders[tracking]=Object.assign({},order,{status:'out for delivery'});
   if(order.customer&&order.customer.id){
     await fbPNotify('rn_mall_customer_notifications/'+order.customer.id,{type:'pickup_ready',orderId:tracking,message:'Your order '+tracking+' has arrived and is ready for pickup! Please come collect it at your convenience.',date:new Date().toLocaleDateString(),read:false,ts:Date.now()});
     notifyUserPush('rn_mall_customers',order.customer.id,'Ready for Pickup','Your order '+tracking+' has arrived and is ready for pickup!',{tracking:tracking},'index.html');
@@ -7820,13 +7879,10 @@ async function markReadyForPickup(tracking){
 async function markPickedUp(tracking){
   if(!confirm('Mark order '+tracking+' as Picked Up by customer?'))return;
   var order=allOrders[tracking];if(!order)return;
-  var tl=(order.timeline||[]).concat([{
-    status:'Picked Up',
-    time:new Date().toISOString(),
-    note:'Customer collected order in person.'
-  }]);
-  await fbU('rn_mall_orders/'+tracking,{status:'delivered',pickedUp:true,timeline:tl});
-  allOrders[tracking]=Object.assign({},order,{status:'delivered',pickedUp:true,timeline:tl});
+  // status/pickedUp/timeline have no backing column - deliveryStage is
+  // the real field, same bug class as saveOrderStatus above.
+  await fbU('rn_mall_orders/'+tracking,{deliveryStage:'delivered',timelineNote:'Picked Up: customer collected order in person.'});
+  allOrders[tracking]=Object.assign({},order,{status:'delivered'});
   toast('Order '+tracking+' marked as Picked Up');
   openOrder(tracking);
 }

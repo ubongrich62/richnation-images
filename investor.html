@@ -422,7 +422,10 @@ function mapInvestorFromD1(r){
     _id:r.id,id:r.id,name:r.name,email:r.email,phone:r.phone,
     investmentAmount:investmentAmount,investmentOption:r.plan_type,tier:tierFor(investmentAmount),
     equityPercent:r.equity_percent,walletBalance:(r.wallet_balance||0)/100,
-    totalPaid:(r.total_paid||0)/100,status:r.status,joinDate:shortDate(r.created_at),
+    // No total_paid column on investors (unlike riders) - the dashboard's
+    // "Total Profit Paid" stat sums investor_payouts directly instead,
+    // see renderDashboardInner's totalPaidReal.
+    status:r.status,joinDate:shortDate(r.created_at),
     dob:r.dob,gender:r.gender,address:r.address,state:r.state,lga:r.lga,country:r.country,note:r.note,bio:r.bio
   };
 }
@@ -943,6 +946,12 @@ function renderDashboardInner(c,settings,payoutsData){
   const latestPayout=payouts[0];
   const now=new Date();
   const thisMonthPaid=payouts.filter(function(p){var d=new Date(p.ts||0);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();}).reduce(function(s,p){return s+(p.amount||0);},0);
+  // investors has no total_paid column (unlike riders, where it's a real
+  // maintained column) - investor.totalPaid was always reading a field
+  // that doesn't exist and showing ₦0 on every dashboard. Computed here
+  // from the payout history that's already loaded, same data /payout
+  // itself writes a row to.
+  const totalPaidReal=payouts.reduce(function(s,p){return s+(p.amount||0);},0);
   c.innerHTML=`
   <div class="card" style="display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap;">
     <div style="display:flex;align-items:center;gap:16px;">
@@ -965,7 +974,7 @@ function renderDashboardInner(c,settings,payoutsData){
   </div>`:''}
   <div class="stats-grid">
     <div class="stat-card"><div class="stat-num" style="color:var(--su);">${fmt(investor.investmentAmount)}</div><div class="stat-lbl">Your Investment</div></div>
-    <div class="stat-card"><div class="stat-num" style="color:var(--gold);">${fmt(investor.totalPaid||0)}</div><div class="stat-lbl">Total Profit Paid</div></div>
+    <div class="stat-card"><div class="stat-num" style="color:var(--gold);">${fmt(totalPaidReal)}</div><div class="stat-lbl">Total Profit Paid</div></div>
     <div class="stat-card"><div class="stat-num" style="color:var(--su);">${fmt(investor.walletBalance||0)}</div><div class="stat-lbl">Wallet Balance</div></div>
     <div class="stat-card"><div class="stat-num" style="color:var(--su);">${fmt(thisMonthPaid)}</div><div class="stat-lbl">This Month's Earnings</div></div>
     <div class="stat-card"><div class="stat-num">${OPTION_LABELS[investor.investmentOption]||investor.investmentOption}</div><div class="stat-lbl">Your Option</div></div>

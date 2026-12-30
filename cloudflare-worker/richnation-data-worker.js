@@ -515,7 +515,11 @@ export default {
           env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
             .bind(`vendor-admin:${vendor.vendorId}`, vendor.vendorId, 'vendor', body.body),
           env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Vendor message', ?, ?)`)
-            .bind(`${(storeRow && storeRow.store_name) || 'A vendor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ vendorId: vendor.vendorId })),
+            // type/vendorName/preview are what admin.html's notification
+            // switch actually reads (n2.type==='vendor_message', n2.vendorName,
+            // n2.preview) - without them this fell through to the generic
+            // text branch and the click-to-navigate handler did nothing.
+            .bind(`${(storeRow && storeRow.store_name) || 'A vendor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'vendor_message', vendorId: vendor.vendorId, vendorName: (storeRow && storeRow.store_name) || 'A vendor', preview: String(body.body).slice(0, 80) })),
         ]);
         return json({ ok: true }, 201, headers);
       }
@@ -2331,7 +2335,7 @@ export default {
           env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
             .bind(`rider-admin:${rider.riderId}`, rider.riderId, 'rider', body.body),
           env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Rider message', ?, ?)`)
-            .bind(`${(riderRow && riderRow.name) || 'A rider'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ riderId: rider.riderId })),
+            .bind(`${(riderRow && riderRow.name) || 'A rider'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'rider_message', riderId: rider.riderId, riderName: (riderRow && riderRow.name) || 'A rider', preview: String(body.body).slice(0, 80) })),
         ]);
         return json({ ok: true }, 201, headers);
       }
@@ -2540,7 +2544,7 @@ export default {
           env.DB.prepare('INSERT INTO chat_messages (thread_id, sender_id, sender_type, body) VALUES (?, ?, ?, ?)')
             .bind(`investor-founder:${investor.investorId}`, investor.investorId, 'investor', body.body),
           env.DB.prepare(`INSERT INTO notifications (recipient_type, title, body, data) VALUES ('admin', 'Investor message', ?, ?)`)
-            .bind(`${(invRow && invRow.name) || 'An investor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ investorId: investor.investorId })),
+            .bind(`${(invRow && invRow.name) || 'An investor'}: ${String(body.body).slice(0, 60)}`, JSON.stringify({ type: 'investor_chat', investorId: investor.investorId, name: (invRow && invRow.name) || 'An investor', preview: String(body.body).slice(0, 80) })),
         ]);
         return json({ ok: true }, 201, headers);
       }
