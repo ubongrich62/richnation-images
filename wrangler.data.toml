@@ -4,8 +4,8 @@ compatibility_date = "2026-01-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "richnation-db"
-database_id = "409a12d0-e1f8-4222-a2fe-835df3406b10"
+database_name = "richnation-db-v2"
+database_id = "016c9613-1442-4be1-a86d-22648475b0f2"
 
 [vars]
 FIREBASE_PROJECT_ID = "richnation-mall-71294"
