@@ -35,6 +35,8 @@ new_sqlite_classes = ["ChatHub"]
 crons = ["0 1 * * *", "0 5 * * *", "0 17 * * *", "0 11 * * *"]
 
 [vars]
+# The portal's public address, used in email links, guarantor links and the logo. Change it when the new domain is connected.
+PORTAL_URL = "https://richnation-staff-portal.richnationmall-rng.workers.dev"
 FIREBASE_PROJECT_ID = "richnationai"
 # Public web key (same as in public/js/config.js) — used to create staff logins with a temporary password.
 FIREBASE_API_KEY = "AIzaSyDcDfDfnEGtnLhSDTd0Dwb-2h8JY3Se-NA"

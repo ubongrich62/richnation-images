@@ -69,7 +69,7 @@ export async function vapidHeader(env, endpoint) {
   if (!c || c.exp - now < 3600) {
     const exp = now + 12 * 3600;
     const head = b64url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
-    const body = b64url(enc.encode(JSON.stringify({ aud, exp, sub: env.VAPID_SUBJECT || 'https://richnation-staff-portal.richnationmall-884.workers.dev' })));
+    const body = b64url(enc.encode(JSON.stringify({ aud, exp, sub: env.VAPID_SUBJECT || 'https://richnation-staff-portal.richnationmall-rng.workers.dev' })));
     const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, await vapidKey(env), enc.encode(`${head}.${body}`)));
     c = { jwt: `${head}.${body}.${b64url(sig)}`, exp };
     jwtCache.set(aud, c);

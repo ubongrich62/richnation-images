@@ -7,7 +7,7 @@ import { MANAGEMENT } from './lib.js';
 export const emailEnabled = (env) => !!(env.RESEND_API_KEY && env.EMAIL_FROM);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const portalUrl = (env) => (env.PORTAL_URL || 'https://richnation-staff-portal.richnationmall-884.workers.dev').replace(/\/$/, '');
+const portalUrl = (env) => (env.PORTAL_URL || 'https://richnation-staff-portal.richnationmall-rng.workers.dev').replace(/\/$/, '');
 
 // Table-based layout so it looks right in Gmail, Outlook and phone mail apps.
 export function brandedEmail(env, { kicker, title, body, sender, senderTitle, due, link, url: fullUrl, footer, buttonText = 'Open in the portal', recipientName, recipientRole }) {
