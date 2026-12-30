@@ -994,7 +994,7 @@ async function doStaffLogin(){
     if(!record||record.error){err.textContent='Account not found, please contact your admin.';err.style.display='block';return;}
     const found=mapStaffFromD1(record);
     if(found.status==='pending_review'||found.status==='pending'){err.textContent='Your application is still under review. You\'ll be able to sign in once approved.';err.style.display='block';return;}
-    if(found.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
+    if(found.status==='suspended'||found.status==='deleted'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
     staff=found;
     sessionStorage.setItem('rnm_staff_session',JSON.stringify(staff));
     sessionStorage.setItem('rnm_staff_email',staff.email);

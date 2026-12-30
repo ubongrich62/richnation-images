@@ -820,7 +820,7 @@ async function doRiderLogin(){
   if(!record||record.error){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
   const r=mapRiderFromD1(record);
   if(r.status==='pending_review'){err.textContent='Your application is still under review.';err.style.display='block';return;}
-  if(r.status==='suspended'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
+  if(r.status==='suspended'||r.status==='deleted'){err.textContent='Your account has been suspended. Contact your admin.';err.style.display='block';return;}
   rider=r;
   sessionStorage.setItem('rnm_rider_session',JSON.stringify(rider));
   startApp();

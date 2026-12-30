@@ -4659,7 +4659,7 @@ async function doLogin(){
   const res=await dataSend('/customer/register','POST',{});
   if(!res||res.error){err.textContent='Signed in, but could not load your account, please try again.';err.style.display='block';return;}
   const record=mapCustomerFromD1(res);
-  if(record.accountStatus==='suspended'||record.accountStatus==='blocked'){
+  if(record.accountStatus==='suspended'||record.accountStatus==='blocked'||record.accountStatus==='deleted'){
     err.textContent='Your account has been suspended. Please contact our support team.';err.style.display='block';return;
   }
   currUser=record;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();toast('Welcome back, '+(currUser.fname||currUser.name||'')+'!');
@@ -4748,7 +4748,7 @@ async function signInWithGoogle(){
       if(patched&&!patched.error)record=patched;
     }
     const mapped=mapCustomerFromD1(record);
-    if(mapped.accountStatus==='suspended'||mapped.accountStatus==='blocked'){
+    if(mapped.accountStatus==='suspended'||mapped.accountStatus==='blocked'||mapped.accountStatus==='deleted'){
       toast('Your account has been suspended. Please contact support.','err');return;
     }
     currUser=mapped;localStorage.setItem('rnm_user',JSON.stringify(currUser));updateAuthUI();closeAuth();

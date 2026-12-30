@@ -817,7 +817,7 @@ async function doInvestorLogin(){
   if(!record||record.error){err.textContent='Account not found, please contact support.';err.style.display='block';return;}
   const inv=mapInvestorFromD1(record);
   if(inv.status==='pending_review'){err.textContent='Your application is still under review. You\'ll be notified once your agreement is confirmed.';err.style.display='block';return;}
-  if(inv.status==='suspended'){err.textContent='Your access has been suspended. Please contact us.';err.style.display='block';return;}
+  if(inv.status==='suspended'||inv.status==='deleted'){err.textContent='Your access has been suspended. Please contact us.';err.style.display='block';return;}
   investor=inv;
   sessionStorage.setItem('rnm_investor_session',JSON.stringify(investor));
   startApp();

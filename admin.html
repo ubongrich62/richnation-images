@@ -963,16 +963,21 @@ const RESOURCE_MAPPERS={staff:mapStaffFromD1,riders:mapRiderFromD1,vendors:mapVe
 // matching data-worker route) and a single item is addressed by its own
 // D1 id alone, with the parentId segment dropped once it's served its
 // purpose of distinguishing "list for this parent" from "one specific item".
-const NESTED_PARENT_RESOURCES={staff_tasks:'staffId',staff_withdrawals:'staffId',staff_salary_history:'staffId',investor_withdrawals:'investorId',rider_complaints:'riderId'};
+const NESTED_PARENT_RESOURCES={staff_tasks:'staffId',staff_withdrawals:'staffId',staff_salary_history:'staffId',investor_withdrawals:'investorId',investor_payouts:'investorId',rider_complaints:'riderId'};
 // Field-name translation for the nested resources above — D1's columns
 // for these don't match the old Firebase record shape (title/note vs
 // description, created_at vs date/ts, etc), so render code reading
 // t.description/t.date/t.message/w.date would otherwise see undefined.
 const NESTED_MAPPERS={
   staff_tasks:function(t){return t&&Object.assign({},t,{description:t.title,completionNote:t.note,completionLink:t.link,completionFile:t.file_url,date:t.created_at,ts:t.created_at?new Date(t.created_at).getTime():0});},
-  staff_withdrawals:function(w){return w&&Object.assign({},w,{amount:w.amount,date:w.requested_at,ts:w.requested_at?new Date(w.requested_at).getTime():0});},
+  // amount is kobo INTEGER on both withdrawals tables (schema.sql) — these
+  // used to pass it through unconverted, showing every withdrawal amount
+  // 100x too large and making the wallet-balance-vs-request guard in
+  // processInvestorWithdrawal/its staff equivalent wrong by the same factor.
+  staff_withdrawals:function(w){return w&&Object.assign({},w,{amount:(w.amount||0)/100,date:w.requested_at,ts:w.requested_at?new Date(w.requested_at).getTime():0});},
   staff_salary_history:function(h){return h&&Object.assign({},h,{date:h.paid_at,ts:h.paid_at?new Date(h.paid_at).getTime():0});},
-  investor_withdrawals:function(w){return w&&Object.assign({},w,{date:w.created_at,ts:w.created_at?new Date(w.created_at).getTime():0});},
+  investor_withdrawals:function(w){return w&&Object.assign({},w,{amount:(w.amount||0)/100,date:w.created_at,ts:w.created_at?new Date(w.created_at).getTime():0});},
+  investor_payouts:function(p){return p&&Object.assign({},p,{amount:(p.amount||0)/100,date:p.created_at,ts:p.created_at?new Date(p.created_at).getTime():0});},
   // Known gap: rider_complaints has no admin_reply column (only status).
   rider_complaints:function(c){return c&&Object.assign({},c,{message:c.body,date:c.created_at,ts:c.created_at?new Date(c.created_at).getTime():0});},
 };
@@ -1919,7 +1924,7 @@ async function renderStaffList(c){
   const allTasks=await fbG('rn_mall_staff_tasks')||{};
   const list=Object.entries(staff).map(function(e){return Object.assign({_id:e[0]},e[1]);});
   const pending=list.filter(function(s){return s.status==='pending_review';});
-  const active=list.filter(function(s){return s.status!=='pending_review';});
+  const active=list.filter(function(s){return s.status!=='pending_review'&&s.status!=='deleted';});
   var html='<button class="btn btn-or btn-lg" style="margin-bottom:14px;" onclick="openStaffForm(null)">+ Add Staff Directly</button>';
   if(pending.length){
     html+='<div class="card-title" style="margin:10px 0;color:var(--or);">Pending Applications ('+pending.length+')</div>';
@@ -2377,16 +2382,16 @@ async function toggleSuspendStaff(id,name,wasSuspended){
   nav('staff',false);
 }
 async function deleteStaff(id,name,btnEl){
-  if(!confirm('Permanently delete '+name+'\'s staff account? This cannot be undone.'))return;
-  // Remove the row from the screen immediately rather than re-fetching and
-  // re-rendering the whole list after the delete completes, the admin sees
-  // the result right away instead of a "Loading..." flash for every delete.
+  if(!confirm('Remove '+name+' as staff? Their account is deactivated and hidden from this list, but their task history and records stay intact.'))return;
+  // This used to call the hard-DELETE route, which ADMIN_RESOURCES.staff
+  // never allowed (no deletable:true) — so the row vanished from the admin's
+  // screen but the delete silently failed server-side and reappeared on
+  // reload. A soft delete (status) avoids that AND avoids orphaning every
+  // staff_tasks/staff_withdrawals/staff_salary_history row that references
+  // this id, same reasoning as the order-delete flow uses.
   btnEl?.closest('.data-row')?.remove();
   toast(name+' deleted');
-  const record=await fbG('rn_mall_staff/'+id); // grab it once more so we know what photo to clean up in Storage
-  const ok=await fbDeleteWithRetry('rn_mall_staff/'+id);
-  if(!ok){toast('That delete may not have completed, please refresh and check','err');return;}
-  if(record&&record.photo)deleteStorageFile(record.photo);
+  await fbU('rn_mall_staff/'+id,{status:'deleted'});
   logActivity('Deleted staff',name);
 }
 async function renderActivityLog(c){
@@ -2531,7 +2536,16 @@ async function renderInvestorList(c){
   const target=settingsData.investorCapitalTarget||3000000;
   const list=Object.entries(data).map(function(e){return Object.assign({_id:e[0]},e[1]);});
   const pending=list.filter(function(v){return v.status==='pending_review';});
-  const active=list.filter(function(v){return v.status!=='pending_review';});
+  const active=list.filter(function(v){return v.status!=='pending_review'&&v.status!=='deleted';});
+  // totalPaid has no stored column (mapInvestorFromD1's own comment says so)
+  // — it's a sum over investor_payouts, same per-investor parallel-fetch
+  // pattern renderInvestorWithdrawalsAdmin already uses. Without this, "All
+  // Investors" always showed ₦0 for Total Paid Out regardless of real payouts.
+  const payoutsByInv=await Promise.all(active.map(function(v){return fbG('rn_mall_investor_payouts/'+v._id);}));
+  active.forEach(function(v,i){
+    const p=payoutsByInv[i]||{};
+    v.totalPaid=Object.values(p).filter(function(x){return x.status==='paid';}).reduce(function(s,x){return s+(x.amount||0);},0);
+  });
   const switchRequests=active.filter(function(v){return v.pendingSwitchRequest;});
   var html='';
   if(switchRequests.length){
@@ -2834,13 +2848,14 @@ async function toggleSuspendInvestor(id,wasSuspended){
   nav('investors',false);
 }
 async function deleteInvestor(id,name,btnEl){
-  if(!confirm('Permanently delete '+name+'\'s investor account?'))return;
+  if(!confirm('Remove '+name+' as an investor? Their account is deactivated and hidden from this list, but their payout/withdrawal history stays intact.'))return;
+  // Soft delete, not a hard DELETE — same reasoning as deleteStaff: the
+  // generic DELETE route never allowed this resource anyway (no
+  // deletable:true), and a real delete would orphan investor_payouts/
+  // investor_withdrawals rows that reference this id.
   btnEl?.closest('.data-row')?.remove();
   toast('Deleted');
-  const record=await fbG('rn_mall_investors/'+id);
-  const ok=await fbDeleteWithRetry('rn_mall_investors/'+id);
-  if(!ok){toast('That delete may not have completed, please refresh and check','err');return;}
-  if(record&&record.photo)deleteStorageFile(record.photo);
+  await fbU('rn_mall_investors/'+id,{status:'deleted'});
 }
 async function openInvestorChat(id,name){
   const c=document.getElementById('content-inner')||document.getElementById('content');
@@ -3016,7 +3031,7 @@ async function renderRiderList(c){
   const data=await fbG('rn_mall_riders')||{};
   const list=Object.entries(data).map(function(e){return Object.assign({_id:e[0]},e[1]);});
   const pending=list.filter(function(r){return r.status==='pending_review';});
-  const active=list.filter(function(r){return r.status!=='pending_review';});
+  const active=list.filter(function(r){return r.status!=='pending_review'&&r.status!=='deleted';});
   const onlineNow=active.filter(function(r){return r.online&&r.status==='active';}).length;
   const totalStrikes=active.reduce(function(s,r){return s+(r.strikes||0);},0);
   var html='<div class="stats-grid" style="margin-bottom:16px;">';
@@ -3169,13 +3184,14 @@ async function toggleSuspendRider(id,wasSuspended){
   nav('riders',false);
 }
 async function deleteRider(id,name,btnEl){
-  if(!confirm('Permanently delete '+name+'\'s rider account?'))return;
+  if(!confirm('Remove '+name+' as a rider? Their account is deactivated and hidden from this list, but their delivery/complaint history stays intact.'))return;
+  // Soft delete, not a hard DELETE — same reasoning as deleteStaff: the
+  // generic DELETE route never allowed this resource anyway (no
+  // deletable:true), and a real delete would orphan every order/complaint/
+  // activity-log row that still references this rider's id.
   btnEl?.closest('.data-row')?.remove();
   toast('Deleted');
-  const record=await fbG('rn_mall_riders/'+id);
-  const ok=await fbDeleteWithRetry('rn_mall_riders/'+id);
-  if(!ok){toast('That delete may not have completed, please refresh and check','err');return;}
-  if(record&&record.photo)deleteStorageFile(record.photo);
+  await fbU('rn_mall_riders/'+id,{status:'deleted'});
 }
 async function renderActiveDeliveries(c){
   c.innerHTML='<div style="color:var(--wh);font-weight:700;">Loading...</div>';
@@ -3311,7 +3327,7 @@ async function renderVendorMain(c){
   const vendors=await fbG('rn_mall_vendors')||{};
   const list=Object.entries(vendors).map(function(e){return Object.assign({_id:e[0]},e[1]);}).sort(function(a,b){return (b.ts||0)-(a.ts||0);});
   const pending=list.filter(function(v){return v.status==='pending';});
-  const others=list.filter(function(v){return v.status!=='pending';});
+  const others=list.filter(function(v){return v.status!=='pending'&&v.status!=='deleted';});
   const schedule=settingsData.vendorPayoutSchedule||{type:'monthly',day:1};
   var html='<div class="page-hdr"><div><div class="page-hdr-title">Vendors</div><div class="page-hdr-sub">'+list.length+' total &middot; '+pending.length+' pending approval</div></div></div>';
   html+='<div class="card" style="max-width:420px;"><div class="card-title">Commission Rates</div><div style="font-size:11px;color:var(--wh);font-weight:700;margin:6px 0 10px;">Two rates, depending on who delivers the order.</div>'
@@ -3464,20 +3480,16 @@ async function resetVendorPassword(id,name){
   alert('Password resets now happen through Firebase\'s own "forgot password" email, not from here. Ask '+name+' to use the "Forgot password" link on their vendor sign-in page.');
 }
 async function deleteVendor(id,name,btnEl){
-  if(!confirm('Permanently delete '+name+'\'s vendor account? This cannot be undone. Their products will remain but will show no vendor.'))return;
+  if(!confirm('Remove '+name+' as a vendor? Their account is deactivated and hidden from this list. Their existing products stay attributed to them (vendor_id can\'t be null), but a suspended vendor can\'t sign in or list new ones.'))return;
+  // Soft delete, not a hard DELETE — same reasoning as deleteStaff: the
+  // generic DELETE route never allowed this resource anyway (no
+  // deletable:true, so this always silently failed and the row came back
+  // on reload), and a real delete isn't even possible given products.vendor_id
+  // is NOT NULL — this previous confirm text's "show no vendor" could never
+  // have actually happened.
   btnEl?.closest('.data-row')?.remove();
   toast(name+' deleted');
-  const record=await fbG('rn_mall_vendors/'+id);
-  const ok=await fbDeleteWithRetry('rn_mall_vendors/'+id);
-  if(!ok){toast('That delete may not have completed, please refresh and check','err');return;}
-  if(record){
-    deleteStorageFile(record.photo);
-    var docs=record.documents||{};
-    deleteStorageFile(docs.idDocument);
-    deleteStorageFile(docs.businessRegDocument);
-    deleteStorageFile(docs.licenseDocument);
-    deleteStorageFiles((docs.otherDocuments||[]).map(function(d){return d.data;}));
-  }
+  await fbU('rn_mall_vendors/'+id,{status:'deleted'});
 }
 async function approveVendor(id,name){
   // 'active', not 'approved' — richnation-data-worker.js's requireVendor()
@@ -4581,7 +4593,10 @@ function renderTopCustomersCard(){
     +'</div></div>';
 }
 async function renderCustomers(c){
-  const custs=Object.values(allCusts).sort((a,b)=>(b.lastSeen||0)-(a.lastSeen||0));
+  // accountStatus==='deleted' is a soft delete (deleteCustomer) — hide it
+  // here the same way riders/staff/vendors/investors hide theirs, rather
+  // than showing a blank/unbadged row for an account the admin removed.
+  const custs=Object.values(allCusts).filter(cu=>cu.accountStatus!=='deleted').sort((a,b)=>(b.lastSeen||0)-(a.lastSeen||0));
   const topAllTimeId=(computeTopCustomers().allTime[0]||{}).id;
   c.innerHTML=`
   <div class="page-hdr slide-up">
@@ -4616,8 +4631,12 @@ async function renderCustomers(c){
 }
 function togglePwView(id,pw){const el=document.getElementById('pw-'+id);if(!el)return;if(el.textContent==='••••••••'){el.textContent=pw||'(not set)';}else{el.textContent='••••••••';}}
 async function deleteCustomer(id,name){
-  if(!confirm('Permanently delete the account for '+name+'?\n\nThis cannot be undone. Their past orders will remain in the system for records.'))return;
-  await fbD('rn_mall_customers/'+id);
+  if(!confirm('Remove the account for '+name+'? It\'s deactivated and hidden from this list, but their past orders/reviews stay intact for records.'))return;
+  // Soft delete, not a hard DELETE — the generic DELETE route never allowed
+  // this resource anyway (no deletable:true on ADMIN_RESOURCES.customers),
+  // and a real delete would orphan every order/review/wishlist row that
+  // still references this customer's id.
+  await fbU('rn_mall_customers/'+id,{accountStatus:'deleted'});
   delete allCusts[id];
   toast(name+"'s account deleted");nav('customers',false);
 }

@@ -1102,7 +1102,7 @@ export default {
         rider_complaints: { table: 'rider_complaints', order: 'created_at DESC', filterCol: 'rider_id', writable: ['status'] },
         vendors: { table: 'vendors', order: 'created_at DESC', writable: ['store_name', 'owner_name', 'phone', 'logo_url', 'about', 'delivery_method', 'commission_rate', 'bank_name', 'bank_acct_no', 'bank_acct_name', 'bank_verified', 'status', 'rejection_reason', 'id_doc_url', 'business_reg_url'], creatable: ['email', 'store_name', 'owner_name', 'phone'], needsPlaceholderUid: true },
         vendor_payouts: { table: 'vendor_payouts', order: 'created_at DESC', filterCol: 'vendor_id', writable: [] }, // written only via /payout on the wallet worker
-        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'tier', 'plan_type', 'equity_percent', 'status'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
+        investors: { table: 'investors', order: 'created_at DESC', writable: ['name', 'phone', 'email', 'tier', 'plan_type', 'equity_percent', 'status'], creatable: ['email', 'name', 'phone', 'plan_type'], needsPlaceholderUid: true },
         investor_updates: { table: 'investor_updates', order: 'created_at DESC', writable: ['title', 'body'], creatable: ['title', 'body'], deletable: true },
         investor_payouts: { table: 'investor_payouts', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // written only via /payout on the wallet worker
         investor_withdrawals: { table: 'investor_withdrawals', order: 'created_at DESC', filterCol: 'investor_id', writable: [] }, // money -> /resolve-withdrawal on the wallet worker
