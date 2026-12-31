@@ -469,6 +469,34 @@ console.log('Chat: several files, editing, original wording');
   x = await call(O, 'GET', '/api/admin/messages/' + did); ok(x.j.directive.original_body === 'The meeting is at 10am.', 'Management can see the original');
   x = await call(F, 'PUT', '/api/admin/messages/' + did, { title: 'Changed', body: 'Changed text' }); ok(x.s === 403, 'only the sender, the Owner or an Admin can edit it', x.s);
 }
+console.log('Chat: voice notes');
+{
+  // A recording starts with the WebM (or MP4/Ogg) signature; the server checks the bytes, not the name.
+  const WEBM = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, ...new Array(200).fill(7)]);
+  const M4A = new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, ...new Array(200).fill(3)]);
+  const rec = async (who, bytes, purpose = 'chat', name = 'voice.webm') => { const fd = new FormData(); fd.append('file', new Blob([bytes]), name); fd.append('purpose', purpose); return call(who, 'POST', '/api/files', fd); };
+  let x = await rec(A, WEBM); ok(x.s === 200 && x.j.file.mime === 'audio/webm', 'a WebM voice recording uploads for chat', JSON.stringify(x.j));
+  const v1 = x.j.file.id;
+  x = await rec(A, M4A, 'chat', 'voice.m4a'); ok(x.s === 200 && x.j.file.mime === 'audio/mp4', 'an iPhone (MP4) voice recording uploads', JSON.stringify(x.j));
+  const v2 = x.j.file.id;
+  x = await rec(A, WEBM, 'report', 'voice.webm'); ok(x.s === 400, 'a sound file is refused anywhere but chat', x.s);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: '', file_ids: [v1] }); ok(x.s === 400, 'a recording cannot be sent as an ordinary file', x.s);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'hello', file_ids: [v1], voice_ms: 4000 }); ok(x.s === 400, 'a voice note cannot carry text', x.s);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: '', file_ids: [v1], voice_ms: 6 * 60 * 1000 }); ok(x.s === 400, 'longer than 5 minutes is refused', x.s);
+  const pic = await up(A, 'chat');
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: '', file_ids: [pic], voice_ms: 4000 }); ok(x.s === 400, 'a picture cannot pretend to be a voice note', x.s);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: '', file_ids: [v1], voice_ms: 12400 });
+  ok(x.s === 200 && x.j.message.voice_ms === 12400 && x.j.message.files?.[0]?.mime === 'audio/webm', 'send a 12-second voice note', JSON.stringify(x.j).slice(0, 300));
+  const vn = x.j.message;
+  x = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(x.j.items.find((i) => i.id === vn.id)?.voice_ms === 12400, 'the other person receives the voice note with its length');
+  x = await call(M, 'GET', `/api/files/${v1}/link`); ok(x.s === 200, 'the other person can play it', x.s);
+  x = await call(F, 'GET', `/api/files/${v1}/link`); ok(x.s === 403 || x.s === 404, 'an outsider cannot play it', x.s);
+  x = await call(M, 'GET', '/api/chat'); ok(x.j.items.find((c) => c.id === cid)?.last_body === 'Voice message', 'the chat list says "Voice message"', x.j.items.find((c) => c.id === cid)?.last_body);
+  x = await call(A, 'PUT', `/api/chat/${cid}/messages/${vn.id}`, { body: 'changed' }); ok(x.s === 400, 'a voice note cannot be edited', x.s);
+  x = await call(M, 'POST', `/api/chat/${cid}/messages`, { body: 'Got it', reply_to_id: vn.id }); ok(x.s === 200 && x.j.message.reply_body === 'Voice message', 'a reply to a voice note says "Voice message"', x.j.message?.reply_body);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: '', file_ids: [v2], voice_ms: 3000 }); ok(x.s === 200, 'an iPhone voice note sends too', x.s);
+}
+
 console.log('Designs');
 {
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
@@ -498,6 +526,22 @@ console.log('Designs');
   x = await call(A, 'GET', '/api/designs'); ok(x.j.brands.includes('RichNation Kids'), 'designers see the new brand');
   x = await call(O, 'GET', '/api/admin/design-brands'); await call(O, 'PUT', '/api/admin/design-brands', { brands: x.j.defaults });
 }
+console.log('Waiting-for-you counts');
+{
+  let x = await call(O, 'GET', '/api/admin/pending');
+  ok(x.s === 200 && typeof x.j.counts.designs === 'number' && typeof x.j.counts.reports === 'number' && typeof x.j.total === 'number', 'the Owner gets a count for each item', JSON.stringify(x.j));
+  const total = Object.values(x.j.counts).reduce((a, b) => a + b, 0);
+  ok(x.j.total === total, 'the total adds up', x.j.total + ' vs ' + total);
+  const d0 = x.j.counts.designs;
+  const fd = new FormData(); fd.append('file', new Blob([PNG], { type: 'image/png' }), 'count.png'); fd.append('purpose', 'design');
+  const fid = (await call(A, 'POST', '/api/files', fd)).j.file?.id;
+  const nd = await call(A, 'POST', '/api/designs', { brand: 'RichNation Music', kind: 'Flyer', title: 'Count test', file_id: fid });
+  x = await call(O, 'GET', '/api/admin/pending');
+  ok(nd.s === 200 && x.j.counts.designs === d0 + 1, 'a new design adds one to "Designs to approve"', `${nd.s} ${d0} -> ${x.j.counts.designs}`);
+  x = await call(A, 'GET', '/api/admin/pending'); ok(x.s === 200 && x.j.total === 0 && !Object.keys(x.j.counts).length, 'ordinary staff see no Management counts', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/admin/pending'); ok(x.s === 200 && 'payments' in x.j.counts && !('designs' in x.j.counts), 'Finance sees payment counts but not design counts', JSON.stringify(x.j.counts));
+}
+
 console.log('Remove money');
 {
   // A throw-away staff member with money in both accounts.

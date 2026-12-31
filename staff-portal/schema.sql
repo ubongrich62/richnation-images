@@ -316,7 +316,8 @@ CREATE TABLE IF NOT EXISTS messages (
   purged_by INTEGER,
   as_company INTEGER NOT NULL DEFAULT 0,
   edited_at TEXT,
-  original_body TEXT
+  original_body TEXT,
+  voice_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
 CREATE TABLE IF NOT EXISTS message_files (

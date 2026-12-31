@@ -11,9 +11,11 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-31b',
+  id: '2026-12-31c',
   staffNotice: true,
   managementNotes: [
+    'New: "Waiting for you" at the top of the Overview, with a number beside every menu item (reports, designs, payments, leave and more), the total on the menu button and on the app icon.',
+    'New in chat: voice notes. Hold the microphone to record up to 5 minutes, slide left to cancel, and play at 1× or 1.5×.',
     'Fixed: phone notifications. The notification key had stopped matching, so no phone received anything. Each phone signs up again by itself the next time the app is opened.',
     'New: clients now have their YouTube channel, the amount they agreed to pay, what they have paid and what they still owe, with "Record a payment".',
     'New: Investors & clients register (Owner only), with agreements, an Excel download and a history of every change.',

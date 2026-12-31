@@ -58,11 +58,12 @@ function myWork() {
 
 async function overview() {
   if (!MGMT_ROLES.includes(state.me.user.role)) return myWork();
-  const [o, party] = await Promise.all([get('/api/admin/overview'), celebrationsBlock()]);
+  const [o, party, wait] = await Promise.all([get('/api/admin/overview'), celebrationsBlock(), get('/api/admin/pending').catch(() => null)]);
   const card = (label, value, sub, href, accent) => h('a', { href, class: 'stat' + (accent ? ' accent' : ''), style: { color: 'inherit', textDecoration: 'none' } },
     h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'sub' }, sub));
   return h('div', null, pageHead('Management overview', h('span', { class: 'muted' }, fmtDate(o.today)), nairaPeek(), hideMoneyButton()),
     party,
+    waitingCard(wait),
     h('div', { class: 'grid grid-4' },
       card('Active staff', o.staff, `${o.clocked_in_today} clocked in · ${o.on_leave_today} on leave`, '#/admin/staff', true),
       card('Reports to review', o.pending_reports, 'Waiting for your decision', '#/admin/reports'),
@@ -74,6 +75,31 @@ async function overview() {
       o.open_cases !== null ? card('3-strike cases', o.open_cases, `${o.open_appeals} appeal(s) waiting`, '#/admin/discipline?tab=cases') : null,
       o.open_tickets !== null ? card('Support tickets', o.open_tickets, 'Not yet resolved', '#/admin/tickets') : null),
     topEarnersCard(o.top_earners));
+}
+
+// Everything waiting for a decision, in one place at the top, so nothing is missed.
+const WAITING = [
+  ['reports', 'report', 'Reports to review', '#/admin/reports'],
+  ['designs', 'image', 'Designs to approve', '#/admin/designs'],
+  ['payments', 'cash', 'Payments to approve', '#/admin/payments'],
+  ['withdrawals', 'bank', 'Withdrawals', '#/admin/withdrawals'],
+  ['loans', 'cash', 'Advance & loan requests', '#/admin/loans'],
+  ['expenses', 'clip', 'Expense claims', '#/admin/expenses'],
+  ['main', 'lock', 'Deduction appeals', '#/admin/main'],
+  ['leave', 'calendar', 'Leave requests', '#/admin/leave'],
+  ['guarantors', 'shield', 'Guarantor forms to check', '#/admin/guarantors'],
+  ['discipline', 'scale', 'Strike appeals', '#/admin/discipline'],
+  ['tickets', 'support', 'Support tickets', '#/admin/tickets'],
+  ['suggestions', 'inbox', 'New suggestions', '#/admin/suggestions'],
+];
+function waitingCard(w) {
+  if (!w) return null;
+  const items = WAITING.filter(([k]) => w.counts[k] > 0);
+  return h('section', { class: 'card waiting' + (items.length ? '' : ' clear') },
+    h('div', { class: 'card-head' }, h('h2', null, items.length ? `Waiting for you (${w.total})` : 'Nothing waiting for you'), items.length ? null : icon('check')),
+    items.length ? h('div', { class: 'wait-list' }, items.map(([k, ic, label, href]) =>
+      h('a', { href, class: 'wait-item' }, h('span', { class: 'ico' }, icon(ic)), h('span', { class: 'wl' }, label), h('span', { class: 'wn' }, w.counts[k] > 99 ? '99+' : String(w.counts[k])))))
+      : h('p', { class: 'muted small', style: { margin: 0 } }, 'Every report, payment, request and design has been handled.'));
 }
 
 // Top earning staff this month, with each person's estimate for the whole month.

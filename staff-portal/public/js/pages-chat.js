@@ -4,6 +4,7 @@ import { h, mount, modal, toast, initials, ROLE_LABEL, confirmBox, pageHead } fr
 import { icon } from './icons.js';
 import { get, post, put, del, act, uploadFile, pickFile, pickFiles, openFile, fileUrl, onLive } from './api.js';
 import { state, setCounts } from './app.js';
+import { voicePlayer, holdToRecord, voiceSupported } from './voice.js';
 
 const go = (hash) => (location.hash = hash);
 const user = () => state.me.user;
@@ -261,13 +262,15 @@ async function messagesPage({ params }) {
   function bubbleFor(m) {
     const mine = m.sender_id === me && !m.as_company;
     const files = m.deleted_at ? [] : filesOf(m);
-    const pics = files.filter(isPic), docs = files.filter((f) => !isPic(f));
+    const voice = !!m.voice_ms && files.length > 0;
+    const pics = voice ? [] : files.filter(isPic), docs = voice ? [] : files.filter((f) => !isPic(f));
     const isImg = pics.length > 0;
     const body = [];
     if (m.deleted_at) body.push(h('div', { class: 'deleted' }, icon('trash'), mine ? 'You deleted this message' : 'This message was deleted'));
     else {
       if (kind !== 'direct' && !mine) body.push(h('div', { class: 'who', style: { color: `hsl(${[...m.sender_name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360} 70% 45%)` } }, m.sender_name));
       if (m.reply_to_id) body.push(h('button', { class: 'quote', onclick: () => jumpTo(m.reply_to_id) }, h('strong', null, m.reply_sender_id === me ? 'You' : m.reply_sender_name || 'Message'), h('span', null, m.reply_body || '')));
+      if (voice) body.push(voicePlayer({ fileId: files[0].id, local: files[0].local, ms: m.voice_ms }));
       if (pics.length) {
         // One picture shows large; several show as a grid (up to 4 tiles, the last one says "+3" when there are more).
         const imgs = pics.map((f) => {
@@ -288,7 +291,7 @@ async function messagesPage({ params }) {
       if (m.body && !(files.length === 1 && m.body === files[0].filename)) body.push(h('div', { class: 'text' }, richText(m.body)));
     }
     body.push(h('span', { class: 'meta' }, m.edited_at && !m.deleted_at ? h('span', { class: 'edited' }, 'edited') : null, hhmm(m.created_at), tick(m)));
-    const bubble = h('div', { class: 'bubble' + (isImg && !m.body && !docs.length ? ' media' : '') + (pics.length > 1 ? ' album' : '') }, body);
+    const bubble = h('div', { class: 'bubble' + (voice ? ' voice' : '') + (isImg && !m.body && !docs.length ? ' media' : '') + (pics.length > 1 ? ' album' : '') }, body);
     const counts = {};
     (m.reactions || []).forEach((r) => (counts[r.reaction] = (counts[r.reaction] || 0) + 1));
     const myR = (m.reactions || []).find((r) => r.staff_id === me)?.reaction;
@@ -433,7 +436,7 @@ async function messagesPage({ params }) {
       h('div', { class: 'rx-bar' }, REACTION_KEYS.map((k, i) => h('button', { class: 'rx-pick' + (k === myR ? ' on' : ''), style: { animationDelay: `${i * 35}ms` }, title: R[k][0], 'aria-label': R[k][0], onclick: () => { closeSheet(); sendReaction(m, k === myR ? null : k); } }, reactIcon(k)))),
       h('div', { class: 'acts' },
         h('button', { onclick: () => { closeSheet(); startReply(m); } }, icon('reply'), 'Reply'),
-        mine && recent && !m.deleted_at ? h('button', { onclick: () => { closeSheet(); startEdit(m); } }, icon('pencil'), 'Edit') : null,
+        mine && recent && !m.deleted_at && !m.voice_ms ? h('button', { onclick: () => { closeSheet(); startEdit(m); } }, icon('pencil'), 'Edit') : null,
         m.original_body != null && MGMT_ROLES.includes(user().role) ? h('button', { onclick: () => { closeSheet(); modal('Before it was edited', h('div', null, h('p', { class: 'small muted' }, `Edited ${dayLabel(m.edited_at)} at ${hhmm(m.edited_at)}. Only the Owner and Management can see this.`), h('div', { class: 'card', style: { whiteSpace: 'pre-wrap' } }, m.original_body || '(no text)'))); } }, icon('eye'), 'See original') : null,
         m.body ? h('button', { onclick: async () => { closeSheet(); try { await navigator.clipboard.writeText(m.body); toast('Copied.', 'success', 1500); } catch { toast('Could not copy on this device.'); } } }, icon('copy'), 'Copy') : null,
         kind !== 'direct' ? h('button', { onclick: () => { closeSheet(); seenBy(m); } }, icon('eye'), 'Seen by') : null,
@@ -488,12 +491,19 @@ async function messagesPage({ params }) {
   const input = h('textarea', { rows: 1, placeholder: canPost ? 'Message' : 'Only management can post here.', disabled: !canPost, maxlength: 4000, 'aria-label': 'Message' });
   const replyBar = h('div', { class: 'reply-bar hidden' });
   const sendBtn = h('button', { class: 'send-btn', 'aria-label': 'Send', title: 'Send', onclick: () => send() }, icon('send'));
+  // Voice notes: the microphone shows while the message box is empty; hold it to record.
+  const canVoice = canPost && voiceSupported();
+  const micBtn = h('button', { type: 'button', class: 'send-btn ready mic-btn' + (canVoice ? '' : ' hidden'), 'aria-label': 'Hold to record a voice message', title: 'Hold to record a voice message' }, icon('mic'));
+  const recPanel = h('div', { class: 'rec-panel', role: 'status', 'aria-live': 'polite' });
+  const recorder = canVoice ? holdToRecord({ micBtn, panel: recPanel, onDone: (blob, ms, type) => sendVoice(blob, ms, type) }) : null;
+  const swapMic = () => { if (!canVoice) return; const showMic = !input.value.trim() && !editing; micBtn.classList.toggle('hidden', !showMic); sendBtn.classList.toggle('hidden', showMic); };
   const attachBtn = h('button', { class: 'icon-btn attach', 'aria-label': 'Send a picture or file', title: 'Send a picture or file', onclick: attach }, icon('clip'));
-  const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; sendBtn.classList.toggle('ready', !!input.value.trim()); };
+  const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; sendBtn.classList.toggle('ready', !!input.value.trim()); swapMic(); };
   let lastTyping = 0;
   let editing = null; // the message being edited, if any
   let draftTimer = null;
   if (canPost) { input.value = getDraft(activeId); setTimeout(grow, 0); }
+  if (recorder) document.addEventListener('visibilitychange', () => { if (document.hidden && recorder.active) recorder.cancel(); });
   input.addEventListener('input', () => {
     grow();
     if (!editing) { clearTimeout(draftTimer); const cid = activeId, t = input.value; draftTimer = setTimeout(() => setDraft(cid, t), 300); }
@@ -533,7 +543,7 @@ async function messagesPage({ params }) {
   function startReply(m) {
     if (editing) cancelEdit();
     replyTo = m;
-    mount(replyBar, icon('reply'), h('div', { class: 'rb' }, h('strong', null, m.sender_id === me ? 'Replying to yourself' : `Replying to ${m.sender_name}`), h('span', null, m.body || m.filename || 'Photo or file')),
+    mount(replyBar, icon('reply'), h('div', { class: 'rb' }, h('strong', null, m.sender_id === me ? 'Replying to yourself' : `Replying to ${m.sender_name}`), h('span', null, m.body || (m.voice_ms ? 'Voice message' : m.filename || 'Photo or file'))),
       h('button', { class: 'icon-btn', 'aria-label': 'Cancel reply', onclick: cancelReply }, icon('x')));
     replyBar.classList.remove('hidden');
     input.focus();
@@ -541,6 +551,34 @@ async function messagesPage({ params }) {
   function cancelReply() { replyTo = null; replyBar.classList.add('hidden'); }
 
   let tempId = -1;
+  // A voice note shows at once (from the phone's own copy), uploads, then is sent.
+  async function sendVoice(blob, ms, type) {
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    const local = URL.createObjectURL(blob);
+    const rt = replyTo; cancelReply();
+    const temp = { id: tempId--, pending: true, sender_id: me, sender_name: user().full_name, body: '', voice_ms: ms, file_id: null, files: [{ local, mime: type, filename: 'Voice message' }], reply_to_id: rt?.id || null, reply_sender_id: rt?.sender_id, reply_sender_name: rt?.sender_name, reply_body: rt?.body || (rt ? (rt.voice_ms ? 'Voice message' : 'Photo or file') : null), created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), reactions: [] };
+    addMessage(temp, { anim: 'send' });
+    regroup(); toBottom(true);
+    blip('send');
+    try {
+      const up = await uploadFile(new File([blob], `voice-${Date.now()}.${ext}`, { type }), 'chat');
+      const r = await post(`/api/chat/${activeId}/messages`, { body: '', file_ids: [up.id], voice_ms: ms, reply_to_id: rt?.id || null });
+      const row = nodes.get(temp.id);
+      msgs.delete(temp.id); nodes.delete(temp.id);
+      if (msgs.has(r.message.id)) row?.remove();
+      else {
+        msgs.set(r.message.id, r.message);
+        const nr = bubbleFor(r.message);
+        nr.className = row.className.replace(/\banim-\S+|\bfx-\S+/g, '');
+        row.replaceWith(nr); nodes.set(r.message.id, nr);
+      }
+      regroup();
+    } catch (e) {
+      toast(e.message || 'Voice message not sent. Check your internet and try again.', 'error');
+      updateMessage({ id: temp.id, pending: false, failed: true });
+    }
+  }
+
   async function send(fileIds = [], files = [], caption = null) {
     if (editing && !fileIds.length) return saveEdit();
     const body = (caption ?? input.value).trim();
@@ -673,7 +711,7 @@ async function messagesPage({ params }) {
     if (!document.body.contains(wrap)) { liveOff?.(); return; }
     if (d.type === 'message') {
       const c = convs.items.find((x) => x.id === d.message.conversation_id);
-      if (c) { c.last_body = d.message.body || 'Photo or file'; c.last_sender_id = d.message.sender_id; c.last_message_at = d.message.created_at; if (d.message.conversation_id !== activeId && d.message.sender_id !== me) c.unread = (c.unread || 0) + 1; convs.items.sort((a, b) => (b.kind === 'company') - (a.kind === 'company') || String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''))); drawList(); }
+      if (c) { c.last_body = d.message.body || (d.message.voice_ms ? 'Voice message' : 'Photo or file'); c.last_sender_id = d.message.sender_id; c.last_message_at = d.message.created_at; if (d.message.conversation_id !== activeId && d.message.sender_id !== me) c.unread = (c.unread || 0) + 1; convs.items.sort((a, b) => (b.kind === 'company') - (a.kind === 'company') || String(b.last_message_at || '').localeCompare(String(a.last_message_at || ''))); drawList(); }
       if (d.message.conversation_id !== activeId || msgs.has(d.message.id)) return;
       if (d.message.sender_id === me && [...msgs.values()].some((m) => m.pending)) return; // our own message: the send() reply puts it in place
       typingNow.delete(d.message.sender_id); headSub();
@@ -709,7 +747,7 @@ async function messagesPage({ params }) {
       h('div', { class: 'who' }, h('strong', null, conv.title), subEl),
       h('button', { class: 'icon-btn', title: 'Chat colours and wallpaper', 'aria-label': 'Customise chat', onclick: () => customiseChat(() => go(location.hash)) }, icon('palette'))),
     wall,
-    canPost ? h('div', { class: 'composer' }, replyBar, h('div', { class: 'cbar' }, attachBtn, h('div', { class: 'cfield' }, input), sendBtn))
+    canPost ? h('div', { class: 'composer' }, replyBar, h('div', { class: 'cbar' }, attachBtn, h('div', { class: 'cfield' }, input), recPanel, sendBtn, micBtn))
       : h('div', { class: 'composer muted small', style: { padding: '12px', textAlign: 'center' } }, 'Company channel: announcements from management only.'));
   requestAnimationFrame(() => toBottom(false));
   setTimeout(() => toBottom(false), 300);

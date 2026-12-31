@@ -320,21 +320,21 @@ function adminNav(r) {
     sec('Management'),
     navLink('#/admin', 'overview', only ? 'My work' : 'Overview'),
     only ? null : navLink('#/admin/staff', 'users', 'Staff'),
-    any('super_admin', 'admin', 'hr') ? navLink('#/admin/guarantors', 'shield', 'Guarantors') : null,
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/guarantors', 'shield', 'Guarantors', 'p-guarantors') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/activity', 'chart', 'Staff activity') : null,
     any('super_admin', 'admin') ? navLink('#/admin/summary', 'clipboard', 'Monthly summary') : null,
-    any('super_admin', 'admin', 'supervisor') || has('reports') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
-    any('super_admin', 'admin', 'finance') || has('payments') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
+    any('super_admin', 'admin', 'supervisor') || has('reports') ? navLink('#/admin/reports', 'folder', 'Review reports', 'p-reports') : null,
+    any('super_admin', 'admin', 'finance') || has('payments') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments', 'p-payments') : null,
     state.me.can_approve_money ? [
-      navLink('#/admin/main', 'lock', 'Main accounts'),
-      navLink('#/admin/withdrawals', 'bank', 'Withdrawals'),
-      navLink('#/admin/loans', 'cash', 'Advances & loans'),
-      navLink('#/admin/expenses', 'clip', 'Expense claims'),
+      navLink('#/admin/main', 'lock', 'Main accounts', 'p-main'),
+      navLink('#/admin/withdrawals', 'bank', 'Withdrawals', 'p-withdrawals'),
+      navLink('#/admin/loans', 'cash', 'Advances & loans', 'p-loans'),
+      navLink('#/admin/expenses', 'clip', 'Expense claims', 'p-expenses'),
     ] : null,
     any('super_admin', 'admin', 'finance') || has('accounts') ? navLink('#/admin/export', 'download', 'Accounts (Excel)') : null,
     any('super_admin') || has('investors') ? navLink('#/admin/investors', 'users', 'Investors & clients') : null,
-    any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline') : null,
-    any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests') : null,
+    any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline', 'p-discipline') : null,
+    any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests', 'p-leave') : null,
     only ? null : navLink('#/admin/attendance', 'timer', 'Attendance'),
     any('super_admin', 'admin', 'hr', 'supervisor') || has('tasks') ? navLink('#/admin/tasks', 'pin', 'Team tasks') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/rota', 'calendar', 'Shift rota') : null,
@@ -352,12 +352,12 @@ function adminNav(r) {
       navLink('#/admin/exits', 'logout', 'Leaving the company'),
       navLink('#/admin/departments', 'building', 'Departments & jobs'),
     ] : null,
-    any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets') : null,
-    any('super_admin', 'admin') ? navLink('#/admin/designs', 'image', 'Design approvals') : null,
+    any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/tickets', 'support', 'Support tickets', 'p-tickets') : null,
+    any('super_admin', 'admin') ? navLink('#/admin/designs', 'image', 'Design approvals', 'p-designs') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/word', 'book', 'Daily Word & Greetings') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/fun', 'sparkle', 'Did You Know? & Fun cards') : null,
     r === 'super_admin' ? navLink('#/admin/chats', 'eye', 'Chat monitor') : null,
-    any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestion box'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
+    any('super_admin', 'admin') ? [navLink('#/admin/suggestions', 'inbox', 'Suggestion box', 'p-suggestions'), navLink('#/admin/audit', 'lock', 'Audit log')] : null,
     any('super_admin', 'admin', 'hr', 'finance') ? navLink('#/admin/feedback', 'star', 'Staff reviews') : null,
     any('super_admin', 'admin', 'finance', 'hr') ? navLink('#/admin/fx', 'swap', 'Currencies & salaries') : null,
     any('super_admin', 'admin') ? navLink('#/admin/look', 'sparkle', 'Look & animations') : null,
@@ -392,7 +392,7 @@ function layout() {
   const avatar = h('a', { href: '#/profile', class: 'avatar', title: u.full_name, style: { width: '34px', height: '34px' } }, initials(u.full_name));
   if (u.photo_file_id) fileUrl(u.photo_file_id).then((src) => avatar.replaceChildren(h('img', { src, alt: '' }))).catch(() => {});
   const top = h('header', { class: 'topbar' },
-    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); setMenu(!sidebar.classList.contains('open')); } }, icon('menu')),
+    h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Menu', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); setMenu(!sidebar.classList.contains('open')); } }, icon('menu'), h('span', { class: 'badge-dot hidden', 'data-count': 'menu-total' })),
     h('a', { href: view === 'admin' ? '#/admin' : '#/', class: 'brand' },
       brandLogo({ on: 'dark', cls: 'brand-logo', width: 90 }),
       h('span', { class: 'brand-label' + (view === 'admin' ? ' mgmt' : '') }, view === 'admin' ? 'Management' : 'Staff Portal')),
@@ -450,6 +450,30 @@ export function setCounts(c) {
   const dot = notifBtn?.querySelector('.badge-dot');
   if (dot) { dot.textContent = state.unread.notifications > 99 ? '99+' : state.unread.notifications; dot.classList.toggle('hidden', !state.unread.notifications); }
   document.querySelectorAll('[data-count="messages"]').forEach((el) => { el.textContent = state.unread.messages; el.classList.toggle('hidden', !state.unread.messages); });
+  showTotals();
+}
+
+// Things waiting for Management (reports to review, payments, leave, designs and more): a number beside each menu item,
+// the total on the phone's menu button, and on the app icon where the phone supports it.
+let pending = { counts: {}, total: 0 };
+const numText = (n) => (n > 99 ? '99+' : String(n));
+function showTotals() {
+  for (const [k, n] of Object.entries(pending.counts)) {
+    document.querySelectorAll(`[data-count="p-${k}"]`).forEach((el) => { el.textContent = numText(n); el.classList.toggle('hidden', !n); el.title = `${n} waiting for you`; });
+  }
+  const total = pending.total + (state.unread.messages || 0) + (state.unread.inbox || 0);
+  document.querySelectorAll('[data-count="menu-total"]').forEach((el) => { el.textContent = numText(total); el.classList.toggle('hidden', !total); });
+  const icon = total + (state.unread.notifications || 0);
+  try { if (navigator.setAppBadge) (icon ? navigator.setAppBadge(icon) : navigator.clearAppBadge()).catch(() => {}); } catch { /* not supported */ }
+}
+let pendingTimer = null;
+export function refreshPending() {
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(async () => {
+    if (getView() !== 'admin') return showTotals();
+    const r = await get('/api/admin/pending').catch(() => null);
+    if (r?.counts) { pending = r; showTotals(); }
+  }, 400);
 }
 
 async function refreshCounts() {
@@ -475,6 +499,7 @@ async function route() {
   if (getView() === 'admin' && !MGMT_PAGES.some((p) => path === p || path.startsWith(p + '/'))) { location.replace('#/admin'); return; }
   const query = new URLSearchParams(qs || '');
   if (!mainEl) layout();
+  refreshPending();
   sidebar.querySelectorAll('a[data-href]').forEach((a) => {
     const href = a.dataset.href.slice(1);
     a.classList.toggle('active', href === path || (href !== '/' && href !== '/admin' && path.startsWith(href + '/')));
@@ -660,11 +685,15 @@ async function start(user) {
         if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info');
       }
       if (d.type === 'message' && d.message.sender_id !== state.me.user.id && !location.hash.startsWith('#/messages')) setCounts({ messages: state.unread.messages + 1 });
+      if (d.type === 'notification') refreshPending();
     });
     setInterval(refreshCounts, 120000);
+    setInterval(refreshPending, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshCounts(); refreshPending(); } });
   }
   connectLive();
   refreshCounts();
+  refreshPending();
   route();
   heartbeat();
 }

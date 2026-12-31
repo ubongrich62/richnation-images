@@ -19,6 +19,10 @@ function sniff(bytes) {
   if (starts(0x52, 0x49, 0x46, 0x46) && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { mime: 'image/webp', ext: 'webp' };
   if (starts(0x50, 0x4b, 0x03, 0x04)) return { mime: 'zip', ext: 'zip' }; // docx / xlsx are zip files
   if (starts(0xd0, 0xcf, 0x11, 0xe0)) return { mime: 'application/msword', ext: 'doc' };
+  // Voice recordings made by the app: WebM/Opus (Android, computers), Ogg, or MP4 audio (iPhone).
+  if (starts(0x1a, 0x45, 0xdf, 0xa3)) return { mime: 'audio/webm', ext: 'webm', audio: true };
+  if (starts(0x4f, 0x67, 0x67, 0x53)) return { mime: 'audio/ogg', ext: 'ogg', audio: true };
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return { mime: 'audio/mp4', ext: 'm4a', audio: true };
   return null;
 }
 
@@ -49,6 +53,8 @@ export async function uploadFile(request, env, ctx) {
   if (type?.mime === 'zip') type = officeMime(file.name || '');
   if (!type) await rejectedUpload(env, ctx, file.name || '');
   if (!type) throw bad('Only PDF, Word (.doc/.docx), Excel (.xlsx), PowerPoint (.pptx), JPG, PNG and WebP files are allowed.');
+  // Sound files are only accepted as chat voice notes recorded in the app.
+  if (type.audio && purpose !== 'chat') throw bad('Only PDF, Word (.doc/.docx), Excel (.xlsx), PowerPoint (.pptx), JPG, PNG and WebP files are allowed.');
   if (purpose === 'profile' && !type.mime.startsWith('image/')) throw bad('Profile photo must be an image.');
   if (purpose === 'design' && !(type.mime.startsWith('image/') || type.mime === 'application/pdf')) throw bad('Upload the design as a JPG, PNG, WebP picture or a PDF.');
   if ((purpose === 'signature' || purpose === 'thumbprint') && !type.mime.startsWith('image/')) throw bad('Signatures and thumbprints must be pictures.');

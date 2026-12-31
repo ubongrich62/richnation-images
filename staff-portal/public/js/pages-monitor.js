@@ -2,6 +2,7 @@
 // messages, and delete a message for good (needs the PIN). Staff are told about this at the top of Messages.
 import { h, pageHead, tabs, fmtDate, confirmBox, initials } from './ui.js';
 import { icon } from './icons.js';
+import { voicePlayer } from './voice.js';
 import { get, post, act, fileUrl } from './api.js';
 
 const TABS = [['#/admin/chats?kind=direct', 'Private chats'], ['#/admin/chats?kind=groups', 'Groups'], ['#/admin/chats?kind=deleted', 'Deleted messages']];
@@ -37,7 +38,8 @@ async function chatView({ params }) {
   const bubble = (m) => {
     // Every photo and file of the message (one message can hold up to 10).
     const list = m.files || (m.file_id ? [{ id: m.file_id, filename: m.filename, mime: m.mime }] : []);
-    const file = list.length ? h('div', { class: 'monitor-files' }, list.map((f) => f.mime?.startsWith('image/')
+    const file = m.voice_ms && list.length ? h('div', { class: 'monitor-files' }, voicePlayer({ fileId: list[0].id, ms: m.voice_ms }))
+      : list.length ? h('div', { class: 'monitor-files' }, list.map((f) => f.mime?.startsWith('image/')
       ? (() => { const img = h('img', { alt: f.filename || 'Photo', loading: 'lazy' }); fileUrl(f.id).then((u) => { img.src = u; }).catch(() => {}); return h('div', { class: 'monitor-photo' }, img); })()
       : h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => window.open(await fileUrl(f.id), '_blank', 'noopener') }, icon('file'), f.filename || 'File'))) : null;
     const edited = m.edited_at && !m.purged_at ? h('div', { class: 'monitor-flag' }, icon('pencil'), ` Edited ${fmtDate(m.edited_at, true)}. Before: “${m.original_body || ''}”`) : null;

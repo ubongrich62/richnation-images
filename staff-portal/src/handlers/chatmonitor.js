@@ -39,7 +39,7 @@ export async function readChat(request, env, ctx) {
   if (!c) throw notFound();
   const { results: people } = await env.DB.prepare('SELECT s.id, s.full_name, s.position_title, s.photo_file_id FROM conversation_members m JOIN staff s ON s.id = m.staff_id WHERE m.conversation_id = ? ORDER BY s.full_name LIMIT 500').bind(id).all();
   const { results } = await env.DB.prepare(
-    `SELECT m.id, m.sender_id, s.full_name AS sender_name, s.photo_file_id AS sender_photo, m.body, m.file_id, f.filename, f.mime, m.created_at, m.edited_at, m.original_body,
+    `SELECT m.id, m.sender_id, s.full_name AS sender_name, s.photo_file_id AS sender_photo, m.body, m.file_id, f.filename, f.mime, m.created_at, m.edited_at, m.original_body, m.voice_ms,
        m.deleted_at, d.full_name AS deleted_by_name, m.deleted_by = m.sender_id AS deleted_by_sender, m.purged_at, p.full_name AS purged_by_name
      FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id
        LEFT JOIN staff d ON d.id = m.deleted_by LEFT JOIN staff p ON p.id = m.purged_by

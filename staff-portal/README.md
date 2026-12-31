@@ -211,6 +211,10 @@ Automatic Christian messages for every staff member, with verses from the Good N
 - Each slot is sent once only (a log stops repeats). Two daily runs: cron `0 5 * * *` and the existing `0 17 * * *`.
 - The Currencies & salaries page now shows which currency each staff member chose to see their pay in.
 
+## Waiting for you (Management)
+
+The Management Overview starts with **Waiting for you**: every item that needs a decision, with its count, each linking to its page. The same numbers appear beside each menu item, the total on the phone's menu button, and on the app icon where the phone supports it (`/api/admin/pending`). Each count follows the same rules as its page (a supervisor only counts their own department; Finance sees money items only). Counts refresh on every page change, every minute, when the app comes back on screen, and when a notification arrives.
+
 ## Chat
 
 Messages works like a modern phone chat app:
@@ -221,6 +225,7 @@ Messages works like a modern phone chat app:
 - **Several files at once:** the paper clip picks up to 10 pictures or files (10 MB each). They are shown before sending, any can be removed, and more added; a message can go with them. Pictures show as a grid in one message (a "+N" tile when there are more than four) and open full screen with next / previous and swiping.
 - **Drafts:** text typed but not sent is kept on that phone. The chat list shows "Draft:" in red, and the text is back when the chat is opened. Drafts are cleared on send and on log out.
 - **Edit:** your own message, within 24 hours. Everyone sees the new words marked "edited". Management (Owner, Admin, HR, Finance, Supervisor) can tap "See original" to read what it said first; staff cannot. Management can also edit a message or instruction they sent (Messages & instructions › open it › Edit): staff get a notification, and Management can still read the first version.
+- **Voice notes:** with the message box empty, hold the microphone button to record (up to 5 minutes), slide left to cancel, let go to send. Recordings play at 1× or 1.5× (the choice is remembered). Only recordings made in the app are accepted (WebM, Ogg or iPhone MP4 audio, checked by their contents), only in chat, and a voice note cannot carry text or be edited. The site's security headers allow the microphone and recordings for this site only.
 - **RichNation General:** one group for all staff. Everyone is added automatically (new staff too) and anyone can post. The company channel stays for Management announcements.
 - **Chat monitor** (Management app, Owner only): read any private chat or group, including deleted messages (shown in red with who deleted them and when). Opening it needs the Owner's password again (valid for 10 minutes). Staff are not shown a notice and chats are not marked as read. It also shows every photo or file of a message and, for edited messages, what they said before. **Delete for good** (needs the PIN) wipes a message and all its photos or files permanently; each chat opened and each permanent delete goes in the audit log.
 - **Guarantor links:** "Get the link to send" makes a fresh private link (the old one stops working), with WhatsApp, SMS and copy buttons. The guarantor's email is required. After signing with their finger, the guarantor (and the staff member signing their own undertaking) confirms with the phone's fingerprint or face lock; Management see "Fingerprint confirmed on their phone".

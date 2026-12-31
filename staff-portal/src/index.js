@@ -26,6 +26,7 @@ import * as files from './handlers/files.js';
 import * as profile from './handlers/profile.js';
 import * as staffdelete from './handlers/staffdelete.js';
 import * as summary from './handlers/summary.js';
+import * as pending from './handlers/pending.js';
 import * as payslip from './handlers/payslip.js';
 import * as idcard from './handlers/idcard.js';
 import * as celebrations from './handlers/celebrations.js';
@@ -102,6 +103,7 @@ const R = [
   ['GET', '/api/notifications', core.listNotifications],
   ['POST', '/api/notifications/read', core.readNotifications],
   ['GET', '/api/unread', comms.unreadCount],
+  ['GET', '/api/admin/pending', pending.pendingCounts],
 
   // reports
   ['GET', '/api/reports', reports.listMyReports],
