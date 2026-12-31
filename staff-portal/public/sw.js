@@ -2,7 +2,7 @@
 // - Lets the portal be installed as an app and open quickly (the app shell is kept for offline use).
 // - Shows phone / computer notifications even when the app is closed.
 // Portal data (/api/...) is never stored here.
-const CACHE = 'rng-shell-v50';
+const CACHE = 'rng-shell-v51';
 const SHELL = ['/', '/staff/', '/manage/', '/css/app.css', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/icons.js', '/js/config.js', '/js/theme.js', '/js/look.js', '/js/money.js', '/js/update.js', '/js/netstatus.js', '/img/logo-full.webp', '/img/icon-192.png?v=2'];
 
 self.addEventListener('install', (e) => {
@@ -57,7 +57,7 @@ self.addEventListener('push', (e) => {
     const shown = wins.find((w) => w.focused && w.visibilityState === 'visible' && sameSite(w, site));
     if (shown) { shown.postMessage({ type: 'push', title, body, link }); return; }
     await self.registration.showNotification(title, {
-      body, icon: '/img/icon-192.png?v=2', badge: '/img/badge-96.png', tag: d.tag || undefined, renotify: !!d.tag,
+      body, icon: '/img/icon-notify-192.png?v=1', badge: '/img/badge-96.png?v=3', tag: d.tag || undefined, renotify: !!d.tag,
       data: { link, site }, vibrate: [120, 60, 120],
     });
   })());

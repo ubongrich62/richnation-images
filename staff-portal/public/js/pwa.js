@@ -123,7 +123,8 @@ function installBody() {
       h('li', null, 'Open ', h('b', null, APP_NAME), ' from your Home Screen and log in there.'))
     : platform === 'android'
       ? h('ol', { class: 'steps' },
-        h('li', null, 'Tap the button above. If nothing happens, open the ', h('b', null, 'Chrome menu (⋮)'), ' and choose ', h('b', null, 'Install app'), ' or ', h('b', null, 'Add to Home screen'), '.'),
+        h('li', null, 'Tap the button above. If nothing happens, open the ', h('b', null, 'Chrome menu (⋮)'), ' and choose ', h('b', null, 'Install app'), '.'),
+        h('li', null, 'Choose ', h('b', null, 'Install app'), ', not “Add to Home screen” or “Create shortcut”: a shortcut is only a Chrome link, so its notifications show the Chrome logo instead of ours.'),
         h('li', null, 'Open ', h('b', null, APP_NAME), ' from your home screen and log in there.'))
       : h('ol', { class: 'steps' },
         h('li', null, 'Use ', h('b', null, 'Google Chrome'), ' or ', h('b', null, 'Microsoft Edge'), '.'),

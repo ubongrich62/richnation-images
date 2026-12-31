@@ -345,7 +345,8 @@ In the Management app, **Investors & clients** is a private register for the Own
 ## App updates and phone notifications
 
 - **Updates:** the Management app shows "Update now" with the list of what changed; only signed-in Management can read that list (`MANAGEMENT_NOTES` in `src/release.js`). Staff never see the list: when `staffNotice` is true they see a short "Something new is here" message; when it is false (a change only for Management) their app updates quietly in the background while it is not on screen.
-- **Notifications:** `/api/health` shows `push_ready: true` when the notification keys match. If it ever shows `false`, make a new key pair: put the private half with `wrangler secret put VAPID_PRIVATE_KEY` (piped, never printed) and the public half in `wrangler.toml`, then deploy. Phones sign up again by themselves when the app is opened. The result of the last notification to each phone is kept in `push_subscriptions.last_status` / `last_error`, and **Send me a test notification** (My profile) says what is wrong.
+- **Notifications:** `/api/health` shows `push_ready: true` when the notification keys match. If it ever shows `false`, make a new key pair: put the private half with `wrangler secret put VAPID_PRIVATE_KEY` (piped, never printed) and the public half in `wrangler.toml`, then deploy. Phones sign up again by themselves when the app is opened.
+- **Logo on notifications:** notifications use the company globe (`img/icon-notify-192.png`, badge `img/badge-96.png`). On Android, an app added with "Add to Home screen" (a shortcut) is treated as Chrome, so its notifications show the Chrome logo: remove it and use Chrome › ⋮ › **Install app**. The result of the last notification to each phone is kept in `push_subscriptions.last_status` / `last_error`, and **Send me a test notification** (My profile) says what is wrong.
 
 ## Two apps on one phone
 
