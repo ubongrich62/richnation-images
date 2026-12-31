@@ -104,11 +104,13 @@ main { padding: 24px; max-width: 1200px; width: 100%; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .card-head h2, .card-head h3 { margin: 0; }
 .grid { display: grid; gap: 16px; }
+/* Grid items may shrink to the screen width, so long text never pushes a page wider than the phone. */
+.grid > * { min-width: 0; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1000px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); } }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .stat .label { color: var(--muted); font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
 .stat .value { font-size: 1.6rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -214,8 +216,10 @@ table.table { width: 100%; border-collapse: collapse; }
 .doc-letterhead { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid var(--orange); padding-bottom: 10px; margin-bottom: 18px; }
 .doc-letterhead .co { font-weight: 800; font-size: 14pt; color: #0b0b0b; }
 .doc-letterhead .co b { color: var(--orange); }
-.doc-meta { display: grid; grid-template-columns: 140px 1fr; gap: 2px 10px; font-size: 10.5pt; margin-bottom: 14px; }
+.doc-meta { display: grid; grid-template-columns: 140px minmax(0, 1fr); overflow-wrap: anywhere; gap: 2px 10px; font-size: 10.5pt; margin-bottom: 14px; }
 .doc-meta div:nth-child(odd) { color: #555; }
+/* Long labels (for example "Name confirmed by the bank…") wrap on small phones instead of pushing the page wider. */
+.doc-meta .pill, .alert .pill { white-space: normal; }
 .policy-content { max-height: 60vh; overflow-y: auto; }
 
 /* ---------- chat ---------- */

@@ -320,6 +320,17 @@ Management (Owner, Admin, HR) send cards that make staff smile and show them wha
 - Company facts must be true for every staff member: no amounts or per-person limits. Jokes avoid tribe, religion, politics, gender and looks.
 
 
+## Access & permissions (for example the Accountant)
+
+A staff member can be given extra work without changing their role. The owner or an admin ticks it on the staff page (**Access & permissions** card; `PUT /api/admin/staff/:id/access`, stored as a JSON list in `staff.access`):
+- **Payments** – the Payments page (prepare salary, top-ups, bonuses for approval).
+- **Approve money** – a money approver: payments, withdrawals and mark paid, advances & loans, expense claims and Main accounts. This works even when the approval rule is "Owner only", because the owner ticks it on purpose. Only the owner can give or remove it.
+- **Accounts** – the Excel accounts file.
+- **Give tasks** and **Review reports** – Team tasks and Review reports.
+- **Investors & clients** – reserved for the Investors page (its box is hidden until that page is built). Only the owner can give it.
+
+A person with any access can log in to the Management app with their usual email and password. Their menu shows only the pages they were given, and the home page becomes **My work**. Staff list, attendance and performance stay hidden, so they never land on a page that refuses them (refused pages count towards the automatic lock). Their own pay and tasks stay in the Staff app. Each change is recorded in the audit log and the person is notified. The **Finance set** button ticks Payments, Accounts and (for the owner) Approve money.
+
 ## Two apps on one phone
 
 The Staff app (`/staff/`; `/` still opens the staff site) and the Management app (`/manage/`) can both be installed on the same phone or computer. Their install scopes do not overlap, so the phone never opens Management inside the Staff app. The Management site asks to be installed right after login, and is not fooled when it is opened inside the Staff app window. Each keeps its own sign-in (a separate Firebase app instance for Management), so a manager can stay signed in to their staff account in one and their Management account in the other. Signing out of one leaves the other signed in. Phone notifications already support several accounts on one device and open in the right app.

@@ -138,8 +138,17 @@ export const CAN = {
   viewAllStaff: ['super_admin', 'admin', 'hr', 'finance', 'supervisor'],
 };
 
+// Extra access the owner or an admin can give one person, whatever their role (for example the Accountant).
+// 'approve' makes them a money approver (payments, withdrawals, advances & loans, expense claims).
+export const ACCESS = ['payments', 'approve', 'accounts', 'tasks', 'reports', 'investors'];
+export function accessOf(user) {
+  try { const a = JSON.parse(user?.access || '[]'); return Array.isArray(a) ? ACCESS.filter((k) => a.includes(k)) : []; } catch { return []; }
+}
+export const hasAccess = (user, key) => accessOf(user).includes(key);
+const ACCESS_FOR = { createPayments: 'payments', assignTasks: 'tasks', reviewReports: 'reports' };
+
 export function can(user, action) {
-  return CAN[action]?.includes(user.role) || false;
+  return CAN[action]?.includes(user.role) || (ACCESS_FOR[action] ? hasAccess(user, ACCESS_FOR[action]) : false);
 }
 export function need(user, action) {
   if (!can(user, action)) throw forbidden();

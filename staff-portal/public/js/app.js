@@ -312,28 +312,31 @@ function staffNav() {
 
 function adminNav(r) {
   const any = (...roles) => roles.includes(r);
+  // A staff member with extra access (for example the Accountant) sees only the pages they were given.
+  const has = (k) => (state.me.access || []).includes(k);
+  const only = !MGMT.includes(r);
   return [
     sec('Management'),
-    navLink('#/admin', 'overview', 'Overview'),
-    navLink('#/admin/staff', 'users', 'Staff'),
+    navLink('#/admin', 'overview', only ? 'My work' : 'Overview'),
+    only ? null : navLink('#/admin/staff', 'users', 'Staff'),
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/guarantors', 'shield', 'Guarantors') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/activity', 'chart', 'Staff activity') : null,
     any('super_admin', 'admin') ? navLink('#/admin/summary', 'clipboard', 'Monthly summary') : null,
-    any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
-    any('super_admin', 'admin', 'finance') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
+    any('super_admin', 'admin', 'supervisor') || has('reports') ? navLink('#/admin/reports', 'folder', 'Review reports') : null,
+    any('super_admin', 'admin', 'finance') || has('payments') || state.me.can_approve_money ? navLink('#/admin/payments', 'cash', 'Payments') : null,
     state.me.can_approve_money ? [
       navLink('#/admin/main', 'lock', 'Main accounts'),
       navLink('#/admin/withdrawals', 'bank', 'Withdrawals'),
       navLink('#/admin/loans', 'cash', 'Advances & loans'),
       navLink('#/admin/expenses', 'clip', 'Expense claims'),
     ] : null,
-    any('super_admin', 'admin', 'finance') ? navLink('#/admin/export', 'download', 'Accounts (Excel)') : null,
+    any('super_admin', 'admin', 'finance') || has('accounts') ? navLink('#/admin/export', 'download', 'Accounts (Excel)') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests') : null,
-    navLink('#/admin/attendance', 'timer', 'Attendance'),
-    any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/tasks', 'pin', 'Team tasks') : null,
+    only ? null : navLink('#/admin/attendance', 'timer', 'Attendance'),
+    any('super_admin', 'admin', 'hr', 'supervisor') || has('tasks') ? navLink('#/admin/tasks', 'pin', 'Team tasks') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/rota', 'calendar', 'Shift rota') : null,
-    navLink('#/admin/performance', 'trophy', 'Performance'),
+    only ? null : navLink('#/admin/performance', 'trophy', 'Performance'),
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/awards', 'star', 'Staff of the month') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/kpis', 'target', 'Targets (KPIs)') : null,
     any('super_admin', 'admin', 'supervisor') ? navLink('#/admin/appraisals', 'target', 'Appraisals') : null,

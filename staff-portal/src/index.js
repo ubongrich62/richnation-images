@@ -38,6 +38,7 @@ import * as rota from './handlers/rota.js';
 import * as awards from './handlers/awards.js';
 import * as voice from './handlers/voice.js';
 import * as exportx from './handlers/export.js';
+import * as access from './handlers/access.js';
 import { noteForbidden } from './guard.js';
 import * as release from './release.js';
 import { assistant } from './handlers/assistant.js';
@@ -280,6 +281,7 @@ const R = [
   ['POST', '/api/admin/staff', core.createStaff],
   ['GET', '/api/admin/staff/:id', core.getStaff],
   ['PUT', '/api/admin/staff/:id', core.updateStaff],
+  ['PUT', '/api/admin/staff/:id/access', access.setAccess],
   ['POST', '/api/admin/staff/:id/bank', core.decideBankChange],
   ['DELETE', '/api/admin/staff/:id/bank', core.deleteStaffBank],
   ['DELETE', '/api/admin/staff/:id', staffdelete.deleteStaff],

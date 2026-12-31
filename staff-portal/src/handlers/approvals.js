@@ -1,6 +1,6 @@
 // Who may approve money (payments into wallets and withdrawals), and how many approvals each needs.
 // The Super Admin (owner) sets this in System settings. The owner can always approve.
-import { json, readJson, int, bad, forbidden, auditStmt, getSettings } from '../lib.js';
+import { json, readJson, int, bad, forbidden, auditStmt, getSettings, hasAccess } from '../lib.js';
 
 export const APPROVER_ROLES = ['super_admin', 'admin', 'finance', 'hr'];
 
@@ -27,6 +27,8 @@ export async function getRules(env) {
 export function isApprover(rules, user) {
   if (!user) return false;
   if (user.role === 'super_admin') return true;
+  // Given "Approve money" by the owner or an admin on their staff page.
+  if (hasAccess(user, 'approve')) return true;
   if (rules.who === 'owner_only') return false;
   return rules.roles.includes(user.role) || rules.people.includes(user.id);
 }
@@ -54,7 +56,7 @@ export async function approverIds(env, rules) {
   const r = rules || (await getRules(env));
   const roles = r.who === 'owner_only' ? ['super_admin'] : r.roles;
   const { results } = await env.DB.prepare(
-    `SELECT id FROM staff WHERE status IN ('active','restricted') AND (role IN (${roles.map(() => '?').join(',')})${r.who === 'owner_only' || !r.people.length ? '' : ` OR id IN (${r.people.map(() => '?').join(',')})`})`
+    `SELECT id FROM staff WHERE status IN ('active','restricted') AND (role IN (${roles.map(() => '?').join(',')}) OR access LIKE '%"approve"%'${r.who === 'owner_only' || !r.people.length ? '' : ` OR id IN (${r.people.map(() => '?').join(',')})`})`
   ).bind(...roles, ...(r.who === 'owner_only' ? [] : r.people)).all();
   return results.map((x) => x.id);
 }

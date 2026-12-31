@@ -1,6 +1,6 @@
 // Excel file for the company's accountant: one month of payments, withdrawals, advances and loans, and expense claims.
 // Bank account numbers show only their last 4 digits. Built in the Worker; no outside service sees the data.
-import { bad, forbidden, can, audit, getSettings, lagosToday } from '../lib.js';
+import { bad, forbidden, can, audit, getSettings, lagosToday, hasAccess } from '../lib.js';
 import { buildXlsx } from '../xlsx.js';
 
 const N = (k) => Math.round(Number(k || 0)) / 100; // kobo to naira, kept as a number so Excel can add it up
@@ -10,7 +10,7 @@ const cap = (s) => String(s || '').replace(/_/g, ' ').replace(/^./, (c) => c.toU
 const mask = (n) => (n ? '•••• ' + String(n).slice(-4) : '');
 
 export async function accountantExport(request, env, ctx) {
-  if (!can(ctx.user, 'createPayments') && !can(ctx.user, 'approvePayments')) throw forbidden('Only Finance and admins can download the accounts.');
+  if (!can(ctx.user, 'createPayments') && !can(ctx.user, 'approvePayments') && !hasAccess(ctx.user, 'accounts')) throw forbidden('Only Finance and admins can download the accounts.');
   const month = ctx.query.get('month') || lagosToday().slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw bad('Choose a month.');
   const s = await getSettings(env);

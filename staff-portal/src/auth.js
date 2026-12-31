@@ -3,7 +3,7 @@
 import { profileIncomplete } from './handlers/profile.js';
 import { guarantorLockCheck } from './handlers/guarantors.js';
 import { LOCK_TEXT } from './guard.js';
-import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret } from './lib.js';
+import { HttpError, b64urlDecode, audit, notify, MANAGEMENT, sign, verifySig, signingSecret, accessOf } from './lib.js';
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 let jwksCache = { keys: null, exp: 0 };
@@ -156,7 +156,8 @@ export async function authenticate(request, env, ctx, routeKey) {
   if (isMgmt && portal !== 'admin') {
     throw new HttpError(403, 'This is a Management account. Management have their own site and app. Please log in on the Management site.', 'wrong_portal');
   }
-  if (!isMgmt && portal === 'admin') {
+  // A staff member given extra access (for example the Accountant) also uses the Management app for that work.
+  if (!isMgmt && portal === 'admin' && !accessOf(user).length) {
     throw new HttpError(403, 'This is a staff account. Please log in on the Staff site.', 'wrong_portal');
   }
 

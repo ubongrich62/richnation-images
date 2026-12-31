@@ -9,7 +9,7 @@ import { createLogin, checkTempPassword, tempPasswordFor } from './security.js';
 import {
   json, readJson, str, int, oneOf, dateStr, bad, forbidden, notFound, need, can, inScope, MANAGEMENT,
   audit, auditStmt, notify, getSettings, minWithdrawalFor, balanceOf, salaryBalanceOf, ROLES, DEFAULT_SETTINGS, staffIdsWithRoles,
-  encryptText,
+  encryptText, accessOf,
 } from '../lib.js';
 import { sanitizeHtml } from '../sanitize.js';
 import { DEFAULT_DEPARTMENTS, DEFAULT_RULES, DEFAULT_HANDBOOK, DEFAULT_HANDBOOK_TITLE, LEAVE_TYPES } from '../seed.js';
@@ -123,7 +123,8 @@ export async function me(request, env, ctx) {
     paystack_enabled: !!env.PAYSTACK_SECRET_KEY,
     ai_enabled: !!env.AI,
     chat_look: { company: await companyLook(env), mine: personalLook(u) },
-    can_approve_money: MANAGEMENT.includes(u.role) ? await canApproveMoney(env, u) : false,
+    can_approve_money: await canApproveMoney(env, u),
+    access: accessOf(u),
     fx: await fxForUser(env, u),
     salary: u.salary_amount && (u.pay_type || 'fixed') === 'fixed' ? { amount: u.salary_amount, currency: u.salary_currency } : null,
     pay_type: u.pay_type || 'fixed',
@@ -414,6 +415,7 @@ export async function getStaff(request, env, ctx) {
   const s = await env.DB.prepare('SELECT * FROM staff WHERE id = ?').bind(id).first();
   if (!s || s.deleted_at || !inScope(ctx.user, s)) throw notFound();
   const out = publicUser(s);
+  out.access = accessOf(s);
   if (can(ctx.user, 'manageStaff') || (await canApproveMoney(env, ctx.user))) {
     out.bank_account_no = s.bank_account_no;
     out.bank_change_request = s.bank_change_pending ? JSON.parse(s.bank_change_pending) : null;

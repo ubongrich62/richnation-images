@@ -276,6 +276,32 @@ r = await call(A, 'PUT', '/api/me/profile-form', { values: { f_blood_group: 'O' 
 r = await call(O, 'PUT', '/api/admin/profile-fields', { fields: [{ label: 'Choice', type: 'select', options: 'one' }] }); ok(r.s === 400, 'a choice list needs at least 2 options', r.s);
 r = await call(O, 'PUT', '/api/admin/profile-fields', { reset: true }); ok(r.s === 200, 'admin restores the original form', r.s);
 r = await call(O, 'POST', `/api/admin/staff/${a.id}/bank`, { approve: true }); ok(r.s === 200, 'HR approves the bank details', r.s);
+console.log('Access & permissions (for example the Accountant)');
+// A separate staff account, so the refused checks below do not count towards Ada's automatic lock.
+const T = 'acct@test.local'; PORTAL[T] = 'staff';
+const tt = await mk(T, 'Tolu Obi', 'staff'); ok(tt.id, 'create the accountant (a staff account)');
+await secureLogin(T, 'staff'); await call(T, 'POST', '/api/me/password-changed'); await call(T, 'POST', '/api/session');
+await call(T, 'POST', '/api/policy/accept', { version: pol.j.policy.version, agree: true });
+{ const ph = await up(T, 'profile'); r = await setPin(T, '730216'); ok(r.s === 200, 'the accountant sets a PIN', JSON.stringify(r.j));
+  r = await call(T, 'POST', '/api/me/bank', { bank_name: 'Test Bank', bank_code: '999', bank_account_no: '0123456789', bank_account_name: 'Tolu Obi' }); ok(r.s === 200, 'the accountant adds bank details', JSON.stringify(r.j));
+  r = await call(T, 'PUT', '/api/me/profile-form', { values: { ...goodProfile, personal_email: 'tolu@example.com' }, photo_file_id: ph }); ok(r.j.complete, 'the accountant finishes their profile', JSON.stringify(r.j)); }
+r = await call(M, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['payments', 'approve'] }); ok(r.s === 403, 'an admin cannot let someone approve money (owner only)', r.s);
+r = await call(T, 'GET', '/api/admin/payments'); ok(r.s === 403, 'without access, staff cannot see payments', r.s);
+r = await call(M, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['payments', 'accounts'] }); ok(r.s === 200 && r.j.access.join() === 'payments,accounts', 'an admin gives payments and accounts access', JSON.stringify(r.j));
+PORTAL[T] = 'admin';
+r = await call(T, 'POST', '/api/session'); ok(r.s === 200, 'a staff member with access can log in to the Management app', JSON.stringify(r.j).slice(0, 200));
+r = await call(T, 'GET', '/api/me'); ok(r.j.access?.join() === 'payments,accounts' && r.j.can_approve_money === false, 'the app knows their access', JSON.stringify(r.j.access));
+r = await call(T, 'GET', '/api/admin/payments'); ok(r.s === 200, 'they can see payments', r.s);
+r = await call(T, 'GET', '/api/admin/withdrawals'); ok(r.s === 403, 'but cannot approve withdrawals without "Approve money"', r.s);
+r = await call(T, 'GET', '/api/admin/staff'); ok(r.s === 403, 'and cannot see the staff list', r.s);
+r = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['payments', 'approve', 'accounts'] }); ok(r.s === 200, 'the owner adds "Approve money"', r.s);
+r = await call(T, 'GET', '/api/admin/withdrawals'); ok(r.s === 200, 'now they can see withdrawals to approve', r.s);
+r = await call(T, 'GET', '/api/admin/loans'); ok(r.s === 200, 'and advances & loans', r.s);
+r = await call(T, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['investors'] }); ok(r.s === 403, 'they cannot change access themselves', r.s);
+r = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: [] }); ok(r.s === 200, 'the owner removes all access', r.s);
+r = await call(T, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'without access they are back to the Staff app only', r.s);
+PORTAL[T] = 'staff';
+execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "UPDATE staff SET status = 'exited' WHERE id = ${tt.id}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
 console.log('Money PIN');
 r = await call(A, 'PUT', '/api/me/pin', { pin: '111111', current_pin: '730215' }); ok(r.s === 400, 'an easy PIN (111111) is refused', r.s);
 r = await call(A, 'PUT', '/api/me/pin', { pin: '123456', current_pin: '730215' }); ok(r.s === 400, 'a running PIN (123456) is refused', r.s);

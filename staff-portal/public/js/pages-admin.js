@@ -26,7 +26,37 @@ async function directory() { return (cache.staff ||= (await get('/api/directory'
 const staffOptions = (list, blank = '— Choose staff —') => [['', blank], ...list.map((s) => [s.id, `${s.full_name}${s.department_name ? ' · ' + s.department_name : ''}`])];
 
 // ---------------- overview ----------------
+// Home page for a staff member who was given extra access (for example the Accountant).
+const ACCESS_ITEMS = [
+  ['payments', 'Payments', 'Prepare salary, top-ups and bonuses. They wait for approval.'],
+  ['approve', 'Approve money', 'Approve payments, withdrawals, advances & loans and expense claims.'],
+  ['accounts', 'Accounts (Excel)', 'Download the monthly accounts file.'],
+  ['tasks', 'Give tasks', 'Give tasks to staff and check them.'],
+  ['reports', 'Review reports', 'Read and approve staff daily reports.'],
+  ['investors', 'Investors & clients', 'See the list of investors and clients.'],
+];
+function myWork() {
+  const acc = state.me.access || [];
+  const links = [];
+  const card = (href, ic, title, text) => links.push(h('a', { href, class: 'stat', style: { color: 'inherit', textDecoration: 'none' } },
+    h('div', { class: 'label' }, icon(ic), ' ', title), h('div', { class: 'sub' }, text)));
+  if (acc.includes('payments') || state.me.can_approve_money) card('#/admin/payments', 'cash', 'Payments', acc.includes('approve') ? 'Prepare and approve payments into staff accounts.' : 'Prepare salary, top-ups and bonuses for approval.');
+  if (state.me.can_approve_money) {
+    card('#/admin/withdrawals', 'bank', 'Withdrawals', 'Approve withdrawal requests and mark them as paid.');
+    card('#/admin/main', 'lock', 'Main accounts', 'Salaries held until payday, and deductions.');
+    card('#/admin/loans', 'cash', 'Advances & loans', 'Review requests and repayments.');
+    card('#/admin/expenses', 'clip', 'Expense claims', 'Check receipts and approve claims.');
+  }
+  if (acc.includes('accounts')) card('#/admin/export', 'download', 'Accounts (Excel)', 'Download the accounts file for any month.');
+  if (acc.includes('tasks')) card('#/admin/tasks', 'pin', 'Team tasks', 'Give tasks to staff and check progress.');
+  if (acc.includes('reports')) card('#/admin/reports', 'folder', 'Review reports', 'Approve or return staff reports.');
+  return h('div', null, pageHead('My work'),
+    h('p', { class: 'muted' }, 'Management gave you access to the work below. Everything you do here is recorded. Your own salary, tasks and messages are in the Staff app.'),
+    links.length ? h('div', { class: 'grid grid-2' }, links) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'You have no Management work at the moment.')));
+}
+
 async function overview() {
+  if (!MGMT_ROLES.includes(state.me.user.role)) return myWork();
   const [o, party] = await Promise.all([get('/api/admin/overview'), celebrationsBlock()]);
   const card = (label, value, sub, href, accent) => h('a', { href, class: 'stat' + (accent ? ' accent' : ''), style: { color: 'inherit', textDecoration: 'none' } },
     h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), h('div', { class: 'sub' }, sub));
@@ -256,6 +286,34 @@ async function removeMoneyModal(s) {
   h('button', { class: 'btn danger block', type: 'submit' }, icon('lock'), 'Remove money')), { wide: true });
 }
 
+// Access & permissions: extra work the owner or an admin lets this person do in the Management app.
+function accessCard(s) {
+  if (!hasRole('super_admin', 'admin') || s.role === 'super_admin' || s.id === state.me.user.id) return null;
+  const owner = hasRole('super_admin');
+  const have = new Set(s.access || []);
+  // The Investors & clients page is not built yet, so its box stays hidden until then.
+  const boxes = ACCESS_ITEMS.filter(([k]) => k !== 'investors').map(([k, title, text]) => {
+    const locked = !owner && ['approve', 'investors'].includes(k);
+    const box = h('input', { type: 'checkbox', value: k, checked: have.has(k), disabled: locked });
+    return { k, box, row: h('label', { class: 'check-row', style: { display: 'flex', gap: '10px', alignItems: 'flex-start', margin: '8px 0', opacity: locked ? 0.6 : 1 } },
+      box, h('span', null, h('strong', null, title), h('br'), h('span', { class: 'small muted' }, text, locked ? ' (only the owner can change this)' : ''))) };
+  });
+  const finance = () => boxes.forEach(({ k, box }) => { if (['payments', 'accounts'].includes(k) || (owner && k === 'approve')) box.checked = true; });
+  const save = async () => {
+    const access = boxes.filter((b) => b.box.checked).map((b) => b.k);
+    if (await act(() => put(`/api/admin/staff/${s.id}/access`, { access }), access.length ? 'Access saved. They have been told.' : 'Access removed.')) rerender();
+  };
+  const mgmt = MGMT_ROLES.includes(s.role);
+  return h('div', { class: 'card' }, h('h3', null, icon('key'), 'Access & permissions'),
+    h('p', { class: 'small muted' }, mgmt
+      ? 'Extra work on top of what their role already allows.'
+      : `Tick the work ${s.full_name.split(' ')[0]} may do. With any box ticked they can also log in to the Management app (with their usual email and password) and see only these pages. Everything they do is recorded, and money still needs their PIN.`),
+    h('button', { class: 'btn sm secondary', type: 'button', onclick: finance }, icon('cash'), 'Finance set'),
+    h('span', { class: 'small muted', style: { marginLeft: '8px' } }, owner ? 'Ticks Payments, Approve money and Accounts.' : 'Ticks Payments and Accounts.'),
+    boxes.map((b) => b.row),
+    h('div', { class: 'actions' }, h('button', { class: 'btn sm', type: 'button', onclick: save }, icon('check'), 'Save access')));
+}
+
 async function staffDetail({ params }) {
   const [r, d, dir, answers, gcard] = await Promise.all([get('/api/admin/staff/' + params.id), depts(), directory(), hasRole('super_admin', 'admin', 'hr') ? profileAnswersCard(params.id) : null, hasRole('super_admin', 'admin', 'hr') ? guarantorsCard(params.id) : null]);
   const s = r.staff;
@@ -333,6 +391,7 @@ async function staffDetail({ params }) {
         gcard,
         salaryCard(s),
         security,
+        accessCard(s),
         h('div', { class: 'card' }, h('h3', null, 'Documents (private)'), docs),
         h('div', { class: 'card' }, h('h3', null, 'Strike history'),
           r.strikes.length ? h('ul', { class: 'list' }, r.strikes.map((k) => h('li', null, h('span', null, h('strong', null, k.rule_text), h('div', { class: 'small muted' }, `${fmtDate(k.created_at)} · ${k.details}`)), pill(k.status)))) : h('p', { class: 'muted' }, 'No strikes.'))),

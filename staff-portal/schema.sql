@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS staff (
   step_up_reason TEXT NOT NULL DEFAULT '',
   known_devices TEXT NOT NULL DEFAULT '[]',
   known_countries TEXT NOT NULL DEFAULT '[]',
+  access TEXT NOT NULL DEFAULT '[]',
   can_see_naira INTEGER NOT NULL DEFAULT 0,
   profile_data TEXT NOT NULL DEFAULT '{}',
   profile_completed_at TEXT,
