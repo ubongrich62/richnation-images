@@ -23,14 +23,41 @@ const installListeners = new Set();
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; installListeners.forEach((fn) => fn()); });
 addEventListener('appinstalled', () => { installEvent = null; installListeners.forEach((fn) => fn('installed')); });
 
+// Each app has its own background worker, registered for that app's own address (/staff/ or /manage/), the
+// same as the installed app's scope. Android matches a notification to an installed app by this address: if
+// they differ (as with the old worker for the whole site, "/"), it shows the notification as Chrome, with the
+// Chrome logo instead of ours.
+const SW_SCOPE = THIS_APP === 'manage' ? '/manage/' : '/staff/';
 let reg = null;
 export async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return null;
   try {
-    reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    reg = await navigator.serviceWorker.register('/sw.js', { scope: SW_SCOPE });
     navigator.serviceWorker.addEventListener('message', (e) => onSwMessage(e.data || {}));
+    retireSiteWideWorker();
   } catch { reg = null; }
   return reg;
+}
+const swReg = async () => reg || (await navigator.serviceWorker.getRegistration(SW_SCOPE));
+
+// Remove the old worker for the whole site: drop its notification connection (the server forgets it; if that
+// fails, the push service reports it gone and the server forgets it then), then unregister it. Each app then
+// signs up again on its own worker.
+let retired = false;
+async function retireSiteWideWorker() {
+  if (retired) return;
+  retired = true;
+  try {
+    for (const r of await navigator.serviceWorker.getRegistrations()) {
+      if (new URL(r.scope).pathname !== '/') continue;
+      const s = await r.pushManager?.getSubscription().catch(() => null);
+      if (s) {
+        await api('POST', '/api/push/unsubscribe', { endpoint: s.endpoint }, { gate: false }).catch(() => {});
+        await s.unsubscribe().catch(() => {});
+      }
+      await r.unregister().catch(() => {});
+    }
+  } catch { /* try again next time the app opens */ }
 }
 
 let swHandler = () => {};
@@ -55,7 +82,8 @@ function deviceName() {
 // Connects this device to the portal so it receives notifications. Returns true when done.
 export async function subscribePush(publicKey) {
   if (!pushSupported() || !publicKey || Notification.permission !== 'granted') return false;
-  const r = reg || (await navigator.serviceWorker.ready);
+  const r = await swReg();
+  if (!r) return false;
   const key = keyBytes(publicKey);
   let sub = await r.pushManager.getSubscription();
   if (sub && !sameKey(sub.options?.applicationServerKey, key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
@@ -69,7 +97,7 @@ export async function subscribePush(publicKey) {
 export async function unsubscribePush() {
   try {
     if (!pushSupported()) return;
-    const r = reg || (await navigator.serviceWorker.getRegistration());
+    const r = await swReg();
     const sub = await r?.pushManager.getSubscription();
     if (!sub) return;
     // Only this account stops getting notifications here: the phone's connection is shared with any other
@@ -84,7 +112,7 @@ export async function notificationStatus(publicKey) {
   if (!pushSupported()) return 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
   if (Notification.permission !== 'granted') return 'off';
-  const r = reg || (await navigator.serviceWorker.getRegistration());
+  const r = await swReg();
   const sub = await r?.pushManager.getSubscription();
   return sub && publicKey ? 'on' : 'off';
 }

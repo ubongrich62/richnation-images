@@ -56,7 +56,7 @@ async function offerUpdate(notes) {
 export async function applyUpdate() {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
-    const reg = await navigator.serviceWorker?.getRegistration();
+    const reg = await navigator.serviceWorker?.getRegistration(location.pathname.startsWith('/manage') ? '/manage/' : '/staff/');
     await Promise.race([reg?.update(), wait(4000)]); // never get stuck on "Updating…"
   } catch { /* carry on */ }
   try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* carry on */ }
