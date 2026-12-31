@@ -148,10 +148,28 @@ function avatar(name, photoId, cls = '') {
 let liveOff = null;
 let pollTimer = null;
 
+// Opening a chat feels instant: the chat starts loading as soon as a finger touches it,
+// the list and the chat load together, and the staff directory is reused (refreshed quietly).
+let dirCache = null;
+const early = new Map(); // conversation id -> { at, p }
+function loadChat(id) {
+  const e = early.get(id);
+  early.delete(id);
+  if (e && Date.now() - e.at < 8000) return e.p;
+  return get(`/api/chat/${id}/messages`);
+}
+function prefetchChat(id) {
+  if (early.has(id) && Date.now() - early.get(id).at < 8000) return;
+  const p = get(`/api/chat/${id}/messages`);
+  p.catch(() => early.delete(id));
+  early.set(id, { at: Date.now(), p });
+}
+
 async function messagesPage({ params }) {
   liveOff?.(); clearInterval(pollTimer);
-  const [convs, dir] = await Promise.all([get('/api/chat'), get('/api/directory')]);
   const activeId = params.id ? Number(params.id) : null;
+  const dirP = get('/api/directory').then((d) => (dirCache = d));
+  const [convs, dir, firstData] = await Promise.all([get('/api/chat'), dirCache || dirP, activeId ? loadChat(activeId) : null]);
   const look = effectiveLook();
   const listEl = h('div', { class: 'chat-list' });
   const mainEl = h('div', { class: 'chat-main' });
@@ -166,7 +184,8 @@ async function messagesPage({ params }) {
     const items = convs.items.filter((c) => !q || c.title.toLowerCase().includes(q));
     mount(itemsEl, items.length ? items.map((c, i) => {
       const dot = c.kind === 'direct' && online.get(c.other_id)?.online;
-      return h('button', { class: 'item' + (c.id === activeId ? ' active' : ''), style: { animationDelay: `${Math.min(i, 12) * 30}ms` }, onclick: () => go('#/messages/' + c.id) },
+      return h('button', { class: 'item' + (c.id === activeId ? ' active' : ''), style: { animationDelay: `${Math.min(i, 12) * 30}ms` }, onpointerdown: () => { if (c.id !== activeId) prefetchChat(c.id); },
+        onclick: (e) => { if (c.id === activeId) return; itemsEl.querySelectorAll('.item.active').forEach((x) => x.classList.remove('active')); e.currentTarget.classList.add('active'); e.currentTarget.querySelector('.badge')?.remove(); go('#/messages/' + c.id); } },
         h('span', { class: 'av-wrap' }, c.kind === 'direct' ? avatar(c.title, c.other_photo) : h('span', { class: 'cavatar group' }, icon(c.kind === 'company' ? 'megaphone' : 'users')), dot ? h('i', { class: 'online-dot' }) : null),
         h('span', { class: 'meta' },
           h('span', { class: 'row1' }, h('strong', null, c.title), h('span', { class: 'when' }, listTime(c.last_message_at))),
@@ -219,7 +238,7 @@ async function messagesPage({ params }) {
   }
 
   // ----- one conversation -----
-  const data = await get(`/api/chat/${activeId}/messages`);
+  const data = firstData;
   const conv = convs.items.find((c) => c.id === activeId) || { title: data.conversation.name, kind: data.conversation.kind };
   const kind = data.conversation.kind;
   const me = user().id;

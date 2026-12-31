@@ -488,6 +488,7 @@ const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', a
   return { re, keys, fn };
 });
 
+let lastPath = '';
 async function route() {
   if (!state.me) return;
   const raw = location.hash.slice(1) || '/';
@@ -511,17 +512,20 @@ async function route() {
     r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
     const target = mainEl;
     const stale = () => target !== mainEl || !target.isConnected || (location.hash.slice(1) || '/').split('?')[0] !== raw.split('?')[0];
-    mount(target, spinner());
+    // Moving between chats keeps the Messages page on screen (no blank loading screen) until the next chat is ready.
+    const inChat = path.startsWith('/messages') && lastPath.startsWith('/messages');
+    lastPath = path;
+    if (!inChat) mount(target, spinner());
     document.body.classList.add('loading');
     try {
       const node = await r.fn({ params, query, state });
-      if (node && !stale()) { node.classList?.add('page-enter'); mount(target, node); }
+      if (node && !stale()) { if (!inChat) node.classList?.add('page-enter'); mount(target, node); }
     } catch (e) {
       if (stale()) return;
       mount(target, h('div', { class: 'card' }, h('h2', null, 'Could not load this page'), h('p', { class: 'muted' }, e.message || String(e)), h('button', { class: 'btn secondary', onclick: route }, 'Try again')));
     }
     finally { if (!stale()) document.body.classList.remove('loading'); }
-    window.scrollTo(0, 0);
+    if (!inChat) window.scrollTo(0, 0);
     return;
   }
   mount(mainEl, h('div', { class: 'card empty' }, 'Page not found. ', h('a', { href: '#/' }, 'Go to dashboard')));
