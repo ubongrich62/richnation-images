@@ -1,12 +1,13 @@
 // Private file storage in R2. Files are only reachable through short-lived signed links,
 // issued after checking that the person is allowed to see the file.
 import { looksDangerous, dangerousUpload, rejectedUpload } from '../guard.js';
+import { canSeeInvestors } from './investors.js';
 import { canApproveMoney } from './approvals.js';
 import { json, bad, notFound, forbidden, int, oneOf, can, sign, verifySig, signingSecret, randomId, parseJsonArray } from '../lib.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const DESIGN_MAX_BYTES = 25 * 1024 * 1024; // finished designs (billboards, book covers) can be large
-const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint', 'receipt', 'training', 'design'];
+const PURPOSES = ['report', 'chat', 'profile', 'document', 'leave', 'ticket', 'evidence', 'wallpaper', 'idcard', 'signature', 'thumbprint', 'receipt', 'training', 'design', 'investor', 'client'];
 
 // Check the real file type from its first bytes (do not trust the browser).
 function sniff(bytes) {
@@ -40,6 +41,7 @@ export async function uploadFile(request, env, ctx) {
   if (purpose === 'design' ? file.size > DESIGN_MAX_BYTES : file.size > MAX_BYTES) throw bad(purpose === 'design' ? 'Design file is too large (max 25 MB). Export it as a JPG or a smaller PDF.' : 'File is too large (max 10 MB).');
   if (purpose === 'document' && !can(ctx.user, 'manageStaff')) throw forbidden();
   if (purpose === 'training' && !can(ctx.user, 'managePolicies')) throw forbidden();
+  if ((purpose === 'investor' || purpose === 'client') && !canSeeInvestors(ctx.user)) throw forbidden();
   const buf = new Uint8Array(await file.arrayBuffer());
   const danger = looksDangerous(buf, file.name || '');
   if (danger) await dangerousUpload(env, ctx, danger, file.name || '');
@@ -65,6 +67,8 @@ async function canView(env, ctx, f) {
   const u = ctx.user;
   // A guarantor's photo, ID, signature and thumbprint are for HR and the owners only, not the staff member.
   if (f.purpose === 'guarantor') return ['super_admin', 'admin', 'hr'].includes(u.role);
+  // Investor agreements and client files: only the Owner and people given Investors & clients access.
+  if (f.purpose === 'investor' || f.purpose === 'client') return canSeeInvestors(u);
   if (f.owner_id === u.id) return true;
   if (['super_admin', 'admin', 'hr'].includes(u.role)) return true;
   if (f.purpose === 'profile' || f.purpose === 'wallpaper') return true; // photos and chat wallpapers are visible to colleagues

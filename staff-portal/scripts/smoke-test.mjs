@@ -298,6 +298,38 @@ r = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['payment
 r = await call(T, 'GET', '/api/admin/withdrawals'); ok(r.s === 200, 'now they can see withdrawals to approve', r.s);
 r = await call(T, 'GET', '/api/admin/loans'); ok(r.s === 200, 'and advances & loans', r.s);
 r = await call(T, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['investors'] }); ok(r.s === 403, 'they cannot change access themselves', r.s);
+console.log('Investors & clients');
+{
+  const pdf = new FormData(); pdf.append('file', new Blob([Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')], { type: 'application/pdf' }), 'agreement.pdf'); pdf.append('purpose', 'investor');
+  let x = await call(O, 'POST', '/api/files', pdf); const agr = x.j?.file?.id; ok(x.s === 200 && agr, 'the Owner uploads an investor agreement', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/investors', { full_name: 'Chidi Okafor', phone: '+234 803 000 0000', email: 'chidi@example.com', amount: '5,000,000', percentage: 60, joined_on: '2026-01-15', notes: 'First investor', agreement_file_id: agr });
+  const i1 = x.j.id; ok(x.s === 200 && i1, 'the Owner adds an investor with the agreement', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/investors', { full_name: 'Bisi Ade', amount: 2000000, percentage: 25 }); const i2 = x.j.id; ok(x.s === 200, 'a second investor', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/investors', { full_name: 'Too Much', percentage: 140 }); ok(x.s === 400, 'a share over 100% is refused', x.s);
+  x = await call(O, 'POST', '/api/admin/investors', { full_name: 'Bad Email', email: 'not-an-email' }); ok(x.s === 400, 'a wrong email is refused', x.s);
+  x = await call(O, 'GET', '/api/admin/investors'); ok(x.j.total_percentage === 85 && x.j.total_amount_kobo === 700000000 && x.j.investors.find((i) => i.id === i1).agreement_name === 'agreement.pdf', 'totals: 85% (not 100%) and ₦7,000,000', JSON.stringify(x.j).slice(0, 300));
+  x = await call(O, 'PUT', '/api/admin/investors/' + i2, { full_name: 'Bisi Ade', amount: 2000000, percentage: 40 }); ok(x.s === 200, 'edit an investor', x.s);
+  x = await call(O, 'GET', '/api/admin/investors'); ok(x.j.total_percentage === 100, 'now the shares add up to 100%');
+  const cf = new FormData(); cf.append('file', new Blob([PNG], { type: 'image/png' }), 'brief.png'); cf.append('purpose', 'client');
+  x = await call(O, 'POST', '/api/files', cf); const cfile = x.j?.file?.id;
+  x = await call(O, 'POST', '/api/admin/clients', { name: 'Grace Hotel', company: 'Grace Hotels Ltd', contact: '0803 111 2222', service: 'Brand design', start_date: '2026-03-01', status: 'active', file_ids: [cfile] });
+  const c1 = x.j.id; ok(x.s === 200 && c1, 'add a client with a file', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/clients', { name: 'Odd', status: 'unknown' }); ok(x.s === 400, 'an unknown client status is refused', x.s);
+  x = await call(O, 'GET', '/api/admin/investors'); ok(x.j.clients.find((c) => c.id === c1)?.files?.length === 1, 'the client shows its file');
+  x = await call(M, 'GET', '/api/admin/investors'); ok(x.s === 403, 'an Admin without access cannot open the register', x.s);
+  x = await call(M, 'GET', `/api/files/${agr}/link`); ok(x.s === 403 || x.s === 404, 'an Admin cannot open an investor agreement', x.s);
+  x = await call(M, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['investors'] }); ok(x.s === 403, 'only the Owner can give Investors & clients access', x.s);
+  x = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['investors'] }); ok(x.s === 200, 'the Owner gives the accountant Investors & clients access', x.s);
+  x = await call(T, 'GET', '/api/admin/investors'); ok(x.s === 200 && x.j.investors.length === 2, 'with access they can see the register', x.s);
+  x = await call(T, 'GET', `/api/files/${agr}/link`); ok(x.s === 200, 'and open the agreement', x.s);
+  x = await call(T, 'GET', '/api/admin/investors/export'); ok(x.s === 200, 'download the Excel file', x.s);
+  x = await call(O, 'DELETE', '/api/admin/clients/' + c1, undefined, { 'x-test-auth-age': '900' }); ok(x.s === 401 && x.j.code === 'reauth_required', 'deleting asks for the password again', JSON.stringify(x.j));
+  x = await call(O, 'DELETE', '/api/admin/clients/' + c1); ok(x.s === 200, 'delete the client after the password', x.s);
+  x = await call(O, 'DELETE', '/api/admin/investors/' + i2); ok(x.s === 200, 'delete an investor', x.s);
+  x = await call(O, 'GET', '/api/admin/investors/history'); const acts = x.j.items.map((a) => a.action);
+  ok(['investor.add', 'investor.edit', 'investor.delete', 'client.add', 'client.delete', 'investor.export'].every((k) => acts.includes(k)), 'every change is in the history', acts.join());
+  x = await call(O, 'GET', `/api/files/${cfile}/link`); ok(x.s === 404, 'the deleted client’s file is gone', x.s);
+}
 r = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: [] }); ok(r.s === 200, 'the owner removes all access', r.s);
 r = await call(T, 'POST', '/api/session'); ok(r.s === 403 && r.j.code === 'wrong_portal', 'without access they are back to the Staff app only', r.s);
 PORTAL[T] = 'staff';

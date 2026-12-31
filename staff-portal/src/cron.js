@@ -11,7 +11,7 @@ import { funJob } from './handlers/fun.js';
 
 const BACKUP_TABLES = [
   'departments', 'positions', 'staff', 'files', 'reports', 'ledger', 'payments', 'withdrawals', 'rules', 'strikes', 'cases',
-  'letters', 'leave_requests', 'attendance', 'tasks', 'conversations', 'conversation_members', 'messages', 'message_files', 'announcements',
+  'letters', 'leave_requests', 'attendance', 'tasks', 'conversations', 'conversation_members', 'messages', 'message_files', 'investors', 'clients', 'client_files', 'announcements',
   'announcement_reads', 'tickets', 'ticket_replies', 'suggestions', 'feedback', 'appraisals', 'policies', 'policy_acceptances',
   'audit_log', 'settings', 'directives', 'directive_recipients', 'fx_rates',
 ];

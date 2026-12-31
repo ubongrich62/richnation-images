@@ -19,6 +19,7 @@ import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { monitorRoutes } from './pages-monitor.js';
 import { designRoutes } from './pages-designs.js';
+import { investorRoutes } from './pages-investors.js';
 import { wordRoutes } from './pages-word.js';
 import { funRoutes } from './pages-fun.js';
 import { activityRoutes } from './pages-activity.js';
@@ -331,6 +332,7 @@ function adminNav(r) {
       navLink('#/admin/expenses', 'clip', 'Expense claims'),
     ] : null,
     any('super_admin', 'admin', 'finance') || has('accounts') ? navLink('#/admin/export', 'download', 'Accounts (Excel)') : null,
+    any('super_admin') || has('investors') ? navLink('#/admin/investors', 'users', 'Investors & clients') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests') : null,
     only ? null : navLink('#/admin/attendance', 'timer', 'Attendance'),
@@ -456,7 +458,7 @@ async function refreshCounts() {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...designRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

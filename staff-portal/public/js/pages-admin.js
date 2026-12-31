@@ -33,7 +33,7 @@ const ACCESS_ITEMS = [
   ['accounts', 'Accounts (Excel)', 'Download the monthly accounts file.'],
   ['tasks', 'Give tasks', 'Give tasks to staff and check them.'],
   ['reports', 'Review reports', 'Read and approve staff daily reports.'],
-  ['investors', 'Investors & clients', 'See the list of investors and clients.'],
+  ['investors', 'Investors & clients', 'See, add and edit investors and clients. Only the Owner can give this.'],
 ];
 function myWork() {
   const acc = state.me.access || [];
@@ -50,6 +50,7 @@ function myWork() {
   if (acc.includes('accounts')) card('#/admin/export', 'download', 'Accounts (Excel)', 'Download the accounts file for any month.');
   if (acc.includes('tasks')) card('#/admin/tasks', 'pin', 'Team tasks', 'Give tasks to staff and check progress.');
   if (acc.includes('reports')) card('#/admin/reports', 'folder', 'Review reports', 'Approve or return staff reports.');
+  if (acc.includes('investors')) card('#/admin/investors', 'users', 'Investors & clients', 'The investors and clients register.');
   return h('div', null, pageHead('My work'),
     h('p', { class: 'muted' }, 'Management gave you access to the work below. Everything you do here is recorded. Your own salary, tasks and messages are in the Staff app.'),
     links.length ? h('div', { class: 'grid grid-2' }, links) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'You have no Management work at the moment.')));
@@ -292,7 +293,7 @@ function accessCard(s) {
   const owner = hasRole('super_admin');
   const have = new Set(s.access || []);
   // The Investors & clients page is not built yet, so its box stays hidden until then.
-  const boxes = ACCESS_ITEMS.filter(([k]) => k !== 'investors').map(([k, title, text]) => {
+  const boxes = ACCESS_ITEMS.map(([k, title, text]) => {
     const locked = !owner && ['approve', 'investors'].includes(k);
     const box = h('input', { type: 'checkbox', value: k, checked: have.has(k), disabled: locked });
     return { k, box, row: h('label', { class: 'check-row', style: { display: 'flex', gap: '10px', alignItems: 'flex-start', margin: '8px 0', opacity: locked ? 0.6 : 1 } },

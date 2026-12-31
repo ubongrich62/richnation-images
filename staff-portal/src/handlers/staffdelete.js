@@ -26,6 +26,12 @@ export async function deleteStaff(request, env, ctx) {
   const pay = await env.DB.prepare("SELECT id FROM payments WHERE staff_id = ? AND status = 'pending' LIMIT 1").bind(id).first();
   if (pay) throw bad(`Payment #${pay.id} for this staff member is waiting for approval. Approve or reject it first.`);
 
+  // Investor agreements and client files belong to the company, not the person who uploaded them: hand them to the Owner.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE files SET owner_id = (SELECT id FROM staff WHERE role = 'super_admin' AND id != ? ORDER BY id LIMIT 1) WHERE owner_id = ? AND purpose IN ('investor', 'client') AND EXISTS (SELECT 1 FROM staff WHERE role = 'super_admin' AND id != ?)").bind(id, id, id),
+    env.DB.prepare('UPDATE investors SET created_by = NULL WHERE created_by = ?').bind(id),
+    env.DB.prepare('UPDATE clients SET created_by = NULL WHERE created_by = ?').bind(id),
+  ]);
   // Files in storage.
   const { results: files } = await env.DB.prepare('SELECT r2_key FROM files WHERE owner_id = ?').bind(id).all();
   for (let i = 0; i < files.length; i += 500) await env.FILES.delete(files.slice(i, i + 500).map((f) => f.r2_key)).catch(() => {});

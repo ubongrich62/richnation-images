@@ -43,6 +43,7 @@ import { noteForbidden } from './guard.js';
 import * as release from './release.js';
 import { assistant } from './handlers/assistant.js';
 import * as dir from './handlers/directives.js';
+import * as inv from './handlers/investors.js';
 import * as suggestions from './handlers/suggest.js';
 
 export { ChatHub } from './hub.js';
@@ -79,6 +80,15 @@ const R = [
   ['POST', '/api/admin/messages', dir.createDirective],
   ['GET', '/api/admin/messages/:id', dir.getDirectiveAdmin],
   ['PUT', '/api/admin/messages/:id', dir.editDirective],
+  ['GET', '/api/admin/investors', inv.listAll],
+  ['GET', '/api/admin/investors/export', inv.exportXlsx],
+  ['GET', '/api/admin/investors/history', inv.history],
+  ['POST', '/api/admin/investors', inv.createInvestor],
+  ['PUT', '/api/admin/investors/:id', inv.updateInvestor],
+  ['DELETE', '/api/admin/investors/:id', inv.deleteInvestor],
+  ['POST', '/api/admin/clients', inv.createClient],
+  ['PUT', '/api/admin/clients/:id', inv.updateClient],
+  ['DELETE', '/api/admin/clients/:id', inv.deleteClient],
   ['GET', '/api/admin/staff/:id/password', security.viewPassword],
   ['POST', '/api/admin/suggest', suggestions.suggest],
   ['GET', '/api/admin/job-titles', suggestions.jobTitles],

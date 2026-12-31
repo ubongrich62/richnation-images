@@ -1594,3 +1594,21 @@ small.muted[hidden] { display: none !important; }
 .monitor-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .monitor-files .monitor-photo img { max-width: 120px; max-height: 120px; object-fit: cover; }
 .monitor-files .monitor-photo:only-child img { max-width: min(260px, 100%); max-height: none; }
+
+/* ----- Investors & clients ----- */
+.search-row { margin-bottom: 12px; }
+.search-row input { width: 100%; }
+.stat.warn { border-color: #F59E0B; background: rgba(245, 158, 11, 0.1); }
+.stat.warn .value { color: #B45309; }
+.client-files { display: grid; gap: 6px; justify-items: start; }
+.client-files .file-row { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.client-files .file-row .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reg-row { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; width: 100%; text-align: left; padding: 14px 4px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; font: inherit; cursor: pointer; }
+.reg-row:last-child { border-bottom: 0; }
+.reg-row:hover { background: var(--surface-2); }
+.reg-main { display: grid; gap: 3px; min-width: 0; justify-items: start; overflow-wrap: anywhere; }
+.reg-main .btn { margin-top: 4px; }
+.reg-side { text-align: right; flex-shrink: 0; display: grid; gap: 2px; justify-items: end; }
+.reg-pct { font-size: 1.3rem; font-weight: 800; color: var(--orange); }
+.file-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); font-size: 0.85rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tag svg { width: 15px; height: 15px; flex-shrink: 0; }

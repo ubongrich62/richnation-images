@@ -334,6 +334,14 @@ A staff member can be given extra work without changing their role. The owner or
 
 A person with any access can log in to the Management app with their usual email and password. Their menu shows only the pages they were given, and the home page becomes **My work**. Staff list, attendance and performance stay hidden, so they never land on a page that refuses them (refused pages count towards the automatic lock). Their own pay and tasks stay in the Staff app. Each change is recorded in the audit log and the person is notified. The **Finance set** button ticks Payments, Accounts and (for the owner) Approve money.
 
+## Investors & clients (Owner only)
+
+In the Management app, **Investors & clients** is a private register for the Owner, and for anyone the Owner ticks "Investors & clients" for in Access & permissions (only the Owner can give this; Admins and HR cannot see it or open its files).
+
+- **Investors:** name, phone, email, amount invested, share (%), date joined, notes and the signed agreement (PDF). A warning shows when the shares do not add up to 100%.
+- **Clients:** name, company, contact, service, start date, status (active, prospect, paused, ended), notes and up to 10 attachments.
+- Search, edit, **Excel** download (two sheets), and a **History** tab with every addition, change, deletion and download. Deleting asks for the password again and also removes the record's files. If the person who uploaded a file is later deleted, the file passes to the Owner and is kept.
+
 ## Two apps on one phone
 
 The Staff app (`/staff/`; `/` still opens the staff site) and the Management app (`/manage/`) can both be installed on the same phone or computer. Their install scopes do not overlap, so the phone never opens Management inside the Staff app. The Management site asks to be installed right after login, and is not fooled when it is opened inside the Staff app window. Each keeps its own sign-in (a separate Firebase app instance for Management), so a manager can stay signed in to their staff account in one and their Management account in the other. Signing out of one leaves the other signed in. Phone notifications already support several accounts on one device and open in the right app.
