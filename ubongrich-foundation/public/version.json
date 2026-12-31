@@ -3,7 +3,7 @@
   "site": {
     "v": "2026.12.31.1",
     "notes": [
-      "My books and the audiobook player now show the right reader when we change who reads an audiobook."
+      "My books and the audiobook player now show the right reader, and the book cover always appears."
     ]
   },
   "admin": {

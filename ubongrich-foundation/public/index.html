@@ -3749,7 +3749,7 @@ const src=c=>API+'/api/books/audio?ref='+encodeURIComponent(K.ref)+'&t='+encodeU
 function savePos(){if(!A||!D)return;try{localStorage.setItem(posKey(),JSON.stringify({c:D.chapters[CI].id,p:Math.floor(A.currentTime),r:A.playbackRate,done:(JSON.parse(localStorage.getItem(posKey())||'{}').done||[])}))}catch(_){}}
 function markDone(id){try{const o=JSON.parse(localStorage.getItem(posKey())||'{}');o.done=[...new Set([...(o.done||[]),id])];localStorage.setItem(posKey(),JSON.stringify(o))}catch(_){}}
 function stopPlayer(){if(A){savePos();try{['onplay','onpause','ontimeupdate','onended','onerror'].forEach(k=>{A[k]=null});A.pause();A.removeAttribute('src');A.load()}catch(_){}}A=null;D=null;K=null;try{sessionStorage.removeItem('ub_listen_now')}catch(_){}}
-function topBar(h,l){$('#lsh').textContent=h;$('#lsa').textContent=l;const cv=$('#lsc');cv.innerHTML='';cv.hidden=true;cv.parentElement.classList.add('nocv')}
+function topBar(h,l){$('#lsh').textContent=h;$('#lsa').textContent=l;const cv=$('#lsc');cv.innerHTML='';delete cv.dataset.cv;cv.hidden=true;cv.parentElement.classList.add('nocv')}
 // My books: sign in, then every e-book and audiobook bought with that email
 async function library(msg){stopPlayer();topBar('My books','Your e-books and audiobooks, all in one place.');const box=$('#lsb');
 if(LIB&&AU&&AU.currentUser&&LIB.email===String(AU.currentUser.email||'').toLowerCase()){shelf(msg);return}
@@ -3806,12 +3806,14 @@ A.onerror=()=>{if(A.src)$('#lsn').insertAdjacentHTML('beforeend','<br><small sty
 if('mediaSession' in navigator){const ms=navigator.mediaSession;try{ms.setActionHandler('play',()=>A.play());ms.setActionHandler('pause',()=>A.pause());ms.setActionHandler('seekbackward',()=>{A.currentTime=Math.max(0,A.currentTime-15)});ms.setActionHandler('seekforward',()=>{A.currentTime=A.currentTime+15});ms.setActionHandler('previoustrack',()=>load(Math.max(0,CI-1),0,true));ms.setActionHandler('nexttrack',()=>load(Math.min(D.chapters.length-1,CI+1),0,true))}catch(_){}}
 addEventListener('pagehide',savePos);
 let st={};try{st=JSON.parse(localStorage.getItem(posKey())||'{}')}catch(_){}const i=Math.max(0,D.chapters.findIndex(c=>c.id===st.c));load(i,st.c?st.p||0:0,false)}
-async function render(){if(location.hash!=='#listen'||!$('#lsb'))return;if(D&&A)return;const L=getKeys();let want='';try{want=sessionStorage.getItem('ub_listen_now')||''}catch(_){}
+// the book cover, also drawn again when the site's book list arrives after the audiobook opened
+function lsCover(){const cv=$('#lsc');if(!cv||!D)return;const it=S.books&&S.books.items&&S.books.items[D.bookId],hc=!!(it&&it.cover);if(cv.dataset.cv===(hc?it.cover:''))return;cv.dataset.cv=hc?it.cover:'';cv.innerHTML='';cv.hidden=!hc;cv.parentElement.classList.toggle('nocv',!hc);if(hc)cv.append(mImg(it.cover,''))}
+async function render(){if(location.hash!=='#listen'||!$('#lsb'))return;if(D&&A){lsCover();return}const L=getKeys();let want='';try{want=sessionStorage.getItem('ub_listen_now')||''}catch(_){}
 K=want?L.find(x=>x.ref===want)||null:null;if(!K){library();return}$('#lsb').innerHTML='<p class="np-msg">Loading your audiobook...</p>';
 try{const r=await fetch(API+'/api/books/audio/list?ref='+encodeURIComponent(K.ref)+'&t='+encodeURIComponent(K.t)),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not open your audiobook.');D=j}
 catch(e){if(/not valid/.test(e.message)){try{localStorage.setItem(KEYS,JSON.stringify(L.filter(x=>x.ref!==K.ref)))}catch(_){}}library(e.message);return}
 putKey({ref:K.ref,t:K.t,title:D.title});$('#lsh').textContent=D.title;$('#lsa').textContent=D.narr||(D.author?'Read by '+D.author:'Audiobook');
-const it=S.books&&S.books.items&&S.books.items[D.bookId],cv=$('#lsc');cv.innerHTML='';const hc=!!(it&&it.cover);cv.hidden=!hc;cv.parentElement.classList.toggle('nocv',!hc);if(hc)cv.append(mImg(it.cover,''));
+lsCover();
 if(!D.chapters.length){$('#lsb').innerHTML='<div class="np-empty"><h3>The chapters are on their way.</h3><p>We are still adding the recordings. Please check back soon; your book will be waiting in My books.</p><button type="button" class="btn" id="lsbk2">My books</button></div>';$('#lsbk2').onclick=()=>library();D=null;return}ui()}
 (window.ubNewPages=window.ubNewPages||[]).push(render);addEventListener('hashchange',render);// the chapter keeps playing while the visitor browses other pages
 })();
