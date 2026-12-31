@@ -6,8 +6,10 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-30',
+  id: '2026-12-31',
   notes: [
+    'New in chat: send up to 10 photos or files in one message, see them before sending, and swipe through pictures full screen.',
+    'New in chat: a message you did not finish is kept as a draft, and you can edit a message you sent within 24 hours.',
     'New: the owner can give one person extra work, such as the Accountant: payments, approving money, the accounts file, tasks or reports. They log in to the Management app with their usual email and password and see only that work.',
     'New: Management can keep the Staff app and the Management app on one phone, each signed in to its own account. The Management Portal now asks you to install its own app after you log in.',
     'Fixed: the 6-digit code is no longer asked for again and again. A new phone or computer asks for it once, on that device only, and your other devices keep working.',

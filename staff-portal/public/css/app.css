@@ -1559,3 +1559,38 @@ small.muted[hidden] { display: none !important; }
 .net-back { background: #1B7F3B; }
 @keyframes net-in { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .net-bar { animation: none; } }
+
+/* ----- Chat: several photos in one message, the file picker, drafts and edited messages ----- */
+.bubble.album { padding: 3px; }
+.pic-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: min(300px, 64vw); border-radius: 13px; overflow: hidden; }
+.pic-grid .pic-btn { position: relative; aspect-ratio: 1; overflow: hidden; }
+.pic-grid .pic { width: 100%; height: 100%; max-width: none; max-height: none; min-width: 0; min-height: 0; border-radius: 0; object-fit: cover; }
+.pic-grid.n3 .pic-btn:first-child { grid-column: span 2; aspect-ratio: 2 / 1; }
+.pic-grid .more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); color: #fff; font-size: 1.6rem; font-weight: 800; }
+.bubble.album .text { display: block; padding: 4px 8px 0; }
+.bubble.album .file-chip { margin: 4px 4px 0; }
+.bubble .file-chip + .file-chip { margin-top: 4px; }
+.bubble .meta .edited { font-style: italic; margin-right: 4px; opacity: 0.85; }
+.tg .item .preview .draft-tag { color: #E11D48; font-weight: 700; }
+.reply-bar.editing { color: var(--chat-accent); }
+.lb-nav { position: fixed; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.16); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.lb-nav svg { width: 22px; height: 22px; }
+.lb-nav.prev { left: 12px; } .lb-nav.next { right: 12px; }
+.att-pick { display: grid; gap: 12px; }
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; max-height: 46vh; overflow: auto; }
+.att-item { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); }
+.att-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.att-doc { height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 8px; text-align: center; font-size: 0.72rem; color: var(--muted); overflow-wrap: anywhere; }
+.att-doc svg { width: 26px; height: 26px; color: var(--brand, #FD5A02); }
+.att-doc .att-name { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.att-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.6); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.att-x svg { width: 14px; height: 14px; }
+.att-add { aspect-ratio: 1; border-radius: 12px; border: 2px dashed var(--border); background: none; color: var(--muted); display: grid; place-content: center; justify-items: center; gap: 4px; font-size: 0.78rem; cursor: pointer; }
+.att-add svg { width: 22px; height: 22px; }
+.att-pick textarea { width: 100%; }
+.att-bar { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+.att-bar i { display: block; height: 100%; width: 0; background: #FD5A02; transition: width 0.3s ease; }
+.att-x:disabled, .att-add:disabled { opacity: 0.4; cursor: default; }
+.monitor-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.monitor-files .monitor-photo img { max-width: 120px; max-height: 120px; object-fit: cover; }
+.monitor-files .monitor-photo:only-child img { max-width: min(260px, 100%); max-height: none; }

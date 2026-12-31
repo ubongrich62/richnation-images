@@ -134,6 +134,7 @@ export async function logout(reload = true) {
   await beforeLogout().catch(() => {});
   stopLive();
   setMfaToken(null);
+  if (reload) clearDrafts();
   if (!reload) { if (DEV_MODE) sessionStorage.removeItem('rng-dev-email'); else await fb?.signOut(fbAuth); return; }
   if (DEV_MODE) { sessionStorage.removeItem('rng-dev-email'); location.hash = '#/'; location.reload(); return; }
   await fb.signOut(fbAuth);
@@ -305,6 +306,21 @@ export function pickFile(accept = '.pdf,.doc,.docx,.xlsx,.pptx,image/*') {
     document.body.append(i);
     i.click();
   });
+}
+
+// Choose several files at once (chat: up to 10).
+export function pickFiles(accept = '.pdf,.doc,.docx,.xlsx,.pptx,image/*') {
+  return new Promise((resolve) => {
+    const i = h('input', { type: 'file', accept, multiple: true, style: { display: 'none' } });
+    i.addEventListener('change', () => { resolve([...i.files]); i.remove(); });
+    document.body.append(i);
+    i.click();
+  });
+}
+
+// Unsent chat messages (drafts) stay on this phone until they are sent or the person logs out.
+export function clearDrafts() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith('rng-draft:')).forEach((k) => localStorage.removeItem(k)); } catch {}
 }
 
 export async function openFile(id) {

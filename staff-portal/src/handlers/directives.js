@@ -1,5 +1,5 @@
 // Phone notifications (device registration) and messages / instructions from management.
-import { json, readJson, str, int, oneOf, bad, notFound, need, audit, notify, lagosToday } from '../lib.js';
+import { json, readJson, str, int, oneOf, bad, forbidden, notFound, need, audit, notify, lagosToday } from '../lib.js';
 import { validEndpoint, pushEnabled, sendPush } from '../push.js';
 import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 
@@ -100,6 +100,25 @@ async function emailDirective(env, id, ids, { kind, title, body, due, sender }) 
   await env.DB.prepare('UPDATE directives SET emailed = ? WHERE id = ?').bind(n, id).run();
 }
 
+// Correct a sent message or instruction. The person who sent it, or the Owner / an Admin, can edit it. The first wording is
+// kept for Management, staff see "edited", and the recipients are told it changed.
+export async function editDirective(request, env, ctx) {
+  need(ctx.user, 'announce');
+  const id = int(ctx.params.id, { min: 1 });
+  const d = await env.DB.prepare('SELECT id, kind, title, body, created_by FROM directives WHERE id = ?').bind(id).first();
+  if (!d) throw notFound();
+  if (d.created_by !== ctx.user.id && !['super_admin', 'admin'].includes(ctx.user.role)) throw forbidden('Only the person who sent it, the Owner or an Admin can edit this message.');
+  const b = await readJson(request, 50_000);
+  const title = str(b.title, { min: 3, max: 150, name: 'Subject' });
+  const body = str(b.body, { min: 2, max: 20000, name: 'Message', trim: false }).trim();
+  if (title === d.title && body === d.body) return json({ ok: true, unchanged: true });
+  await env.DB.prepare("UPDATE directives SET original_title = COALESCE(original_title, title), original_body = COALESCE(original_body, body), title = ?, body = ?, edited_at = datetime('now') WHERE id = ?").bind(title, body, id).run();
+  await audit(env, ctx, 'directive.edit', 'directive', id, { title_changed: title !== d.title });
+  const ids = (await env.DB.prepare('SELECT staff_id FROM directive_recipients WHERE directive_id = ?').bind(id).all()).results.map((x) => x.staff_id);
+  if (ids.length) await notify(env, ids, `${d.kind === 'instruction' ? 'Instruction' : 'Message'} updated by ${ctx.user.full_name}`, title, '#/inbox/' + id, { tag: 'directive-' + id });
+  return json({ ok: true });
+}
+
 export async function listDirectivesAdmin(request, env, ctx) {
   need(ctx.user, 'announce');
   const { results } = await env.DB.prepare(
@@ -128,7 +147,7 @@ export async function getDirectiveAdmin(request, env, ctx) {
 export async function myDirectives(request, env, ctx) {
   const unread = ctx.query.get('unread') === '1';
   const { results } = await env.DB.prepare(
-    `SELECT d.id, d.kind, d.title, d.body, d.due_date, d.created_at, s.full_name AS author, s.position_title AS author_title,
+    `SELECT d.id, d.kind, d.title, d.body, d.due_date, d.created_at, d.edited_at, s.full_name AS author, s.position_title AS author_title,
        r.read_at, r.done_at, r.note
      FROM directive_recipients r JOIN directives d ON d.id = r.directive_id JOIN staff s ON s.id = d.created_by
      WHERE r.staff_id = ? ${unread ? 'AND r.read_at IS NULL' : ''}

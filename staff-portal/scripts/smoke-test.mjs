@@ -398,6 +398,36 @@ r = await call(A, 'POST', '/api/chat/ticket'); ok(r.s === 200 && r.j.ticket, 'we
   r = await call(A, 'GET', `/api/chat/presence?ids=${m.id}`); ok(r.s === 200 && r.j.items[0].id === m.id && 'online' in r.j.items[0] && r.j.items[0].last_seen_at, 'online / last seen', JSON.stringify(r.j));
   r = await call(A, 'GET', '/api/chat'); ok(r.j.items.find((x) => x.id === cid).last_body === 'Hello Ada', 'chat list shows latest message');
 }
+console.log('Chat: several files, editing, original wording');
+{
+  const f1 = await up(A, 'chat'), f2 = await up(A, 'chat'), f3 = await up(A, 'chat');
+  let x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'Three designs', file_ids: [f1, f2, f3] });
+  ok(x.s === 200 && x.j.message.files?.length === 3 && x.j.message.files.every((f) => f.mime === 'image/png'), 'send 3 pictures in one message', JSON.stringify(x.j).slice(0, 300));
+  const album = x.j.message;
+  x = await call(M, 'GET', `/api/chat/${cid}/messages`); ok(x.j.items.find((i) => i.id === album.id)?.files?.map((f) => f.id).join() === [f1, f2, f3].join(), 'the other person sees all 3, in order');
+  x = await call(M, 'GET', `/api/files/${f3}/link`); ok(x.s === 200, 'the other person can open the third picture', x.s);
+  x = await call(F, 'GET', `/api/files/${f3}/link`); ok(x.s === 403 || x.s === 404, 'an outsider cannot open it', x.s);
+  const many = []; for (let i = 0; i < 11; i++) many.push(f1);
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'too many', file_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }); ok(x.s === 400 && /up to 10/.test(x.j.error), 'more than 10 files refused', JSON.stringify(x.j));
+  const mf = await up(M, 'chat');
+  x = await call(A, 'POST', `/api/chat/${cid}/messages`, { body: 'not mine', file_ids: [f1, mf] }); ok(x.s === 400, 'someone else’s file cannot be sent', x.s);
+  x = await call(A, 'PUT', `/api/chat/${cid}/messages/${album.id}`, { body: 'Three designs for the concert' }); ok(x.s === 200 && x.j.message.edited_at && x.j.message.body === 'Three designs for the concert' && !('original_body' in x.j.message), 'edit own message (staff do not get the original)', JSON.stringify(x.j).slice(0, 300));
+  x = await call(A, 'PUT', `/api/chat/${cid}/messages/${album.id}`, { body: 'Three designs, final' }); ok(x.s === 200, 'edit it again', x.s);
+  x = await call(M, 'GET', `/api/chat/${cid}/messages`); const seen = x.j.items.find((i) => i.id === album.id);
+  ok(seen.body === 'Three designs, final' && seen.edited_at && seen.original_body === 'Three designs', 'Management see "edited" and the first wording', JSON.stringify(seen).slice(0, 300));
+  x = await call(A, 'GET', `/api/chat/${cid}/messages`); ok(!('original_body' in x.j.items.find((i) => i.id === album.id)), 'staff do not see the first wording');
+  x = await call(M, 'PUT', `/api/chat/${cid}/messages/${album.id}`, { body: 'hijack' }); ok(x.s === 403, 'nobody can edit someone else’s message, not even Management', x.s);
+  x = await call(A, 'PUT', `/api/chat/${cid}/messages/${album.id}`, { body: '' }); ok(x.s === 200 || x.s === 400, 'empty text on a picture message is allowed (pictures stay)', x.s);
+  execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "UPDATE messages SET created_at = datetime('now', '-2 days') WHERE id = ${album.id}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  x = await call(A, 'PUT', `/api/chat/${cid}/messages/${album.id}`, { body: 'late change' }); ok(x.s === 400 && /24 hours/.test(x.j.error), 'no edits after 24 hours', JSON.stringify(x.j));
+  // Management messages (directives) can be corrected too.
+  x = await call(O, 'POST', '/api/admin/messages', { kind: 'message', title: 'Meeting on Friday', body: 'The meeting is at 10am.', audience: 'staff', staff_ids: [m.id], delivery: 'portal' });
+  const did = x.j.id; ok(x.s === 200 && did, 'owner sends a message', JSON.stringify(x.j));
+  x = await call(O, 'PUT', '/api/admin/messages/' + did, { title: 'Meeting on Friday', body: 'The meeting is at 11am.' }); ok(x.s === 200, 'owner edits the message', x.s);
+  x = await call(M, 'GET', '/api/inbox'); const got = x.j.items.find((i) => i.id === did); ok(got?.body === 'The meeting is at 11am.' && got.edited_at && !('original_body' in got), 'the person who got it sees the new wording marked edited', JSON.stringify(got));
+  x = await call(O, 'GET', '/api/admin/messages/' + did); ok(x.j.directive.original_body === 'The meeting is at 10am.', 'Management can see the original');
+  x = await call(F, 'PUT', '/api/admin/messages/' + did, { title: 'Changed', body: 'Changed text' }); ok(x.s === 403, 'only the sender, the Owner or an Admin can edit it', x.s);
+}
 console.log('Designs');
 {
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
@@ -638,7 +668,7 @@ r = await call(A, 'GET', '/api/inbox?unread=1'); ok(r.j.items.length === 0, 'no 
 r = await call(O, 'GET', '/api/admin/messages/' + d1); ok(r.j.recipients[0].done_at && r.j.recipients[0].note === 'Profile completed.', 'management sees who completed it');
 r = await call(O, 'POST', '/api/admin/messages', { kind: 'message', title: 'Team update', body: 'Great work this week.', audience: 'all', delivery: 'portal' });
 ok(r.s === 200 && r.j.recipients >= 3 && !r.j.emailing, 'message to everyone (portal only)', JSON.stringify(r.j));
-r = await call(O, 'GET', '/api/admin/messages'); ok(r.j.items.length === 2 && r.j.items.some((x) => x.done_count === 1), 'message list with read / done counts');
+r = await call(O, 'GET', '/api/admin/messages'); ok(r.j.items.filter((x) => x.title !== 'Meeting on Friday').length === 2 && r.j.items.some((x) => x.done_count === 1), 'message list with read / done counts');
 r = await call(A, 'POST', '/api/assistant', { message: 'Do I have any message from management?' }); ok(r.s === 200 && /Team update|Update your profile/.test(r.j.reply), 'assistant knows the latest message', r.j.reply);
 r = await call(A, 'POST', '/api/assistant', { message: 'Can you help me with my girlfriend?' }); ok(/work and business only/.test(r.j.reply) && /\?\s*$/.test(r.j.reply), 'assistant declines relationship topics');
 r = await call(A, 'POST', '/api/assistant', { message: 'How do I withdraw?' }); ok(/other question/.test(r.j.reply), 'assistant always offers another question');

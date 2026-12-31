@@ -35,20 +35,23 @@ async function chatView({ params }) {
   const d = await get(`/api/admin/chats/${id}`);
   const list = h('div', { class: 'monitor-msgs' });
   const bubble = (m) => {
-    const file = m.file_id ? (m.mime?.startsWith('image/')
-      ? (() => { const img = h('img', { alt: m.filename || 'Photo', loading: 'lazy' }); fileUrl(m.file_id).then((u) => { img.src = u; }).catch(() => {}); return h('div', { class: 'monitor-photo' }, img); })()
-      : h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => window.open(await fileUrl(m.file_id), '_blank', 'noopener') }, icon('file'), m.filename || 'File')) : null;
+    // Every photo and file of the message (one message can hold up to 10).
+    const list = m.files || (m.file_id ? [{ id: m.file_id, filename: m.filename, mime: m.mime }] : []);
+    const file = list.length ? h('div', { class: 'monitor-files' }, list.map((f) => f.mime?.startsWith('image/')
+      ? (() => { const img = h('img', { alt: f.filename || 'Photo', loading: 'lazy' }); fileUrl(f.id).then((u) => { img.src = u; }).catch(() => {}); return h('div', { class: 'monitor-photo' }, img); })()
+      : h('button', { class: 'btn sm secondary', type: 'button', onclick: async () => window.open(await fileUrl(f.id), '_blank', 'noopener') }, icon('file'), f.filename || 'File'))) : null;
+    const edited = m.edited_at && !m.purged_at ? h('div', { class: 'monitor-flag' }, icon('pencil'), ` Edited ${fmtDate(m.edited_at, true)}. Before: “${m.original_body || ''}”`) : null;
     const row = h('div', { class: 'monitor-msg' + (m.deleted_at ? ' deleted' : '') + (m.purged_at ? ' purged' : '') },
       h('div', { class: 'monitor-head' },
         h('span', { class: 'avatar xs' }, initials(m.sender_name)),
         h('strong', null, m.sender_name), h('span', { class: 'small muted' }, fmtDate(m.created_at, true))),
       m.purged_at ? h('p', { class: 'small muted' }, `Deleted for good by ${m.purged_by_name || 'Management'}, ${fmtDate(m.purged_at, true)}.`)
-        : [m.body ? h('p', { class: 'monitor-body' }, m.body) : null, file],
+        : [m.body ? h('p', { class: 'monitor-body' }, m.body) : null, file, edited],
       m.deleted_at && !m.purged_at ? h('div', { class: 'monitor-flag' }, icon('trash'), ` Deleted ${m.deleted_by_sender ? 'by the sender' : `by ${m.deleted_by_name || 'Management'}`}, ${fmtDate(m.deleted_at, true)}. Staff see only “Message deleted”.`) : null,
       !m.purged_at ? h('button', { class: 'btn sm ghost danger monitor-purge', type: 'button', onclick: async () => {
-        if (!(await confirmBox('Delete for good?', 'The message' + (m.file_id ? ' and its photo or file' : '') + ' will be wiped completely. Nobody, including Management, can bring it back. You will be asked for your PIN.', { okText: 'Delete for good', danger: true }))) return;
+        if (!(await confirmBox('Delete for good?', 'The message' + (list.length > 1 ? ` and its ${list.length} photos or files` : list.length ? ' and its photo or file' : '') + ' will be wiped completely. Nobody, including Management, can bring it back. You will be asked for your PIN.', { okText: 'Delete for good', danger: true }))) return;
         if (await act(() => post(`/api/admin/chats/${id}/messages/${m.id}/purge`), 'Deleted for good.')) {
-          row.replaceWith(bubble({ ...m, body: '', file_id: null, purged_at: new Date().toISOString(), purged_by_name: 'you' }));
+          row.replaceWith(bubble({ ...m, body: '', file_id: null, files: [], purged_at: new Date().toISOString(), purged_by_name: 'you' }));
         }
       } }, icon('trash'), 'Delete for good') : null);
     return row;

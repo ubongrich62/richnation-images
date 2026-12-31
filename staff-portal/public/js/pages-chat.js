@@ -2,12 +2,21 @@
 // "typing…", online / last seen, pictures, and a chat look that Management and staff can customise.
 import { h, mount, modal, toast, initials, ROLE_LABEL, confirmBox, pageHead } from './ui.js';
 import { icon } from './icons.js';
-import { get, post, put, del, act, uploadFile, pickFile, openFile, fileUrl, onLive } from './api.js';
+import { get, post, put, del, act, uploadFile, pickFile, pickFiles, openFile, fileUrl, onLive } from './api.js';
 import { state, setCounts } from './app.js';
 
 const go = (hash) => (location.hash = hash);
 const user = () => state.me.user;
 const isMgmt = () => ['super_admin', 'admin', 'hr'].includes(user().role);
+const MGMT_ROLES = ['super_admin', 'admin', 'hr', 'finance', 'supervisor'];
+
+// Drafts: what someone typed but did not send stays on this phone (per account and per chat) until sent or logged out.
+const draftKey = (cid) => `rng-draft:${location.pathname.startsWith('/manage') ? 'm' : 's'}:${user().id}:${cid}`;
+const getDraft = (cid) => { try { return localStorage.getItem(draftKey(cid)) || ''; } catch { return ''; } };
+const setDraft = (cid, t) => { try { if (String(t || '').trim()) localStorage.setItem(draftKey(cid), t); else localStorage.removeItem(draftKey(cid)); } catch {} };
+const filesOf = (m) => m.files || (m.file_id ? [{ id: m.file_id, filename: m.filename, mime: m.mime }] : []);
+const isPic = (f) => /^image\//.test(f.mime || '');
+const MAX_FILES = 10;
 
 // ---------------- chat look (colour, wallpaper, bubbles, animation) ----------------
 export const WALLPAPERS = [
@@ -160,7 +169,11 @@ async function messagesPage({ params }) {
         h('span', { class: 'av-wrap' }, c.kind === 'direct' ? avatar(c.title, c.other_photo) : h('span', { class: 'cavatar group' }, icon(c.kind === 'company' ? 'megaphone' : 'users')), dot ? h('i', { class: 'online-dot' }) : null),
         h('span', { class: 'meta' },
           h('span', { class: 'row1' }, h('strong', null, c.title), h('span', { class: 'when' }, listTime(c.last_message_at))),
-          h('span', { class: 'row2' }, h('span', { class: 'preview' }, c.last_sender_id === user().id ? h('b', null, 'You: ') : null, c.last_body || 'No messages yet'),
+          h('span', { class: 'row2' }, (() => {
+            const dr = c.id !== activeId ? getDraft(c.id) : '';
+            return dr ? h('span', { class: 'preview' }, h('b', { class: 'draft-tag' }, 'Draft: '), dr.replace(/\s+/g, ' '))
+              : h('span', { class: 'preview' }, c.last_sender_id === user().id ? h('b', null, 'You: ') : null, c.last_body || 'No messages yet');
+          })(),
             c.unread ? h('span', { class: 'badge' }, c.unread > 99 ? '99+' : c.unread) : null)));
     }) : h('div', { class: 'empty small' }, q ? 'No chats match your search.' : 'No chats yet. Start one!'));
   };
@@ -247,23 +260,35 @@ async function messagesPage({ params }) {
 
   function bubbleFor(m) {
     const mine = m.sender_id === me && !m.as_company;
-    const isImg = m.file_id && /^image\//.test(m.mime || '');
+    const files = m.deleted_at ? [] : filesOf(m);
+    const pics = files.filter(isPic), docs = files.filter((f) => !isPic(f));
+    const isImg = pics.length > 0;
     const body = [];
     if (m.deleted_at) body.push(h('div', { class: 'deleted' }, icon('trash'), mine ? 'You deleted this message' : 'This message was deleted'));
     else {
       if (kind !== 'direct' && !mine) body.push(h('div', { class: 'who', style: { color: `hsl(${[...m.sender_name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360} 70% 45%)` } }, m.sender_name));
       if (m.reply_to_id) body.push(h('button', { class: 'quote', onclick: () => jumpTo(m.reply_to_id) }, h('strong', null, m.reply_sender_id === me ? 'You' : m.reply_sender_name || 'Message'), h('span', null, m.reply_body || '')));
-      if (isImg) {
-        const img = h('img', { alt: m.filename || 'Picture', class: 'pic', loading: 'lazy' });
-        fileUrl(m.file_id).then((src) => { img.src = src; }).catch(() => {});
-        body.push(h('button', { class: 'pic-btn', onclick: () => lightbox(img.src, m.filename) }, img));
-      } else if (m.file_id) {
-        body.push(h('button', { class: 'file-chip', onclick: () => openFile(m.file_id) }, icon('file'), h('span', null, m.filename || 'Attachment')));
+      if (pics.length) {
+        // One picture shows large; several show as a grid (up to 4 tiles, the last one says "+3" when there are more).
+        const imgs = pics.map((f) => {
+          const img = h('img', { alt: f.filename || 'Picture', class: 'pic', loading: 'lazy' });
+          if (f.local) img.src = f.local; else fileUrl(f.id).then((src) => { img.src = src; }).catch(() => {});
+          return img;
+        });
+        const open = (i) => gallery(pics.map((f, k) => ({ img: imgs[k], name: f.filename })), i);
+        if (pics.length === 1) body.push(h('button', { class: 'pic-btn', onclick: () => open(0) }, imgs[0]));
+        else {
+          const shown = Math.min(4, pics.length);
+          body.push(h('div', { class: `pic-grid n${shown}` }, imgs.slice(0, shown).map((img, i) =>
+            h('button', { class: 'pic-btn', 'aria-label': `Open picture ${i + 1} of ${pics.length}`, onclick: () => open(i) }, img,
+              i === shown - 1 && pics.length > shown ? h('span', { class: 'more' }, '+' + (pics.length - shown)) : null))));
+        }
       }
-      if (m.body && !(m.file_id && m.body === m.filename)) body.push(h('div', { class: 'text' }, richText(m.body)));
+      docs.forEach((f) => body.push(h('button', { class: 'file-chip', onclick: () => (f.local ? null : openFile(f.id)) }, icon('file'), h('span', null, f.filename || 'Attachment'))));
+      if (m.body && !(files.length === 1 && m.body === files[0].filename)) body.push(h('div', { class: 'text' }, richText(m.body)));
     }
-    body.push(h('span', { class: 'meta' }, hhmm(m.created_at), tick(m)));
-    const bubble = h('div', { class: 'bubble' + (isImg && !m.body ? ' media' : '') }, body);
+    body.push(h('span', { class: 'meta' }, m.edited_at && !m.deleted_at ? h('span', { class: 'edited' }, 'edited') : null, hhmm(m.created_at), tick(m)));
+    const bubble = h('div', { class: 'bubble' + (isImg && !m.body && !docs.length ? ' media' : '') + (pics.length > 1 ? ' album' : '') }, body);
     const counts = {};
     (m.reactions || []).forEach((r) => (counts[r.reaction] = (counts[r.reaction] || 0) + 1));
     const myR = (m.reactions || []).find((r) => r.staff_id === me)?.reaction;
@@ -365,10 +390,23 @@ async function messagesPage({ params }) {
     row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
   }
 
-  function lightbox(src, name) {
-    if (!src) return;
-    const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-label': name || 'Picture', onclick: () => { box.classList.add('out'); setTimeout(() => box.remove(), 250); } },
-      h('img', { src, alt: name || '' }), h('div', { class: 'cap' }, name || ''));
+  // Full-screen pictures. With several, arrows (or a swipe) move between them.
+  function gallery(items, start = 0) {
+    let i = start;
+    const img = h('img', { alt: '' });
+    const cap = h('div', { class: 'cap' });
+    const close = () => { box.classList.add('out'); document.removeEventListener('keydown', key); setTimeout(() => box.remove(), 250); };
+    const show = (k) => { i = (k + items.length) % items.length; img.src = items[i].img.src || ''; img.alt = items[i].name || ''; cap.textContent = items.length > 1 ? `${items[i].name || 'Picture'} · ${i + 1} of ${items.length}` : items[i].name || ''; };
+    const nav = (d) => (e) => { e.stopPropagation(); show(i + d); };
+    const key = (e) => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight') show(i + 1); if (e.key === 'ArrowLeft') show(i - 1); };
+    const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-label': 'Pictures', onclick: close }, img, cap,
+      items.length > 1 ? h('button', { class: 'lb-nav prev', 'aria-label': 'Previous picture', onclick: nav(-1) }, icon('back')) : null,
+      items.length > 1 ? h('button', { class: 'lb-nav next', 'aria-label': 'Next picture', onclick: nav(1) }, icon('next')) : null);
+    let sx = null;
+    box.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
+    box.addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50 && items.length > 1) { e.preventDefault(); show(i + (dx < 0 ? 1 : -1)); } });
+    document.addEventListener('keydown', key);
+    show(i);
     document.body.append(box);
   }
 
@@ -395,6 +433,8 @@ async function messagesPage({ params }) {
       h('div', { class: 'rx-bar' }, REACTION_KEYS.map((k, i) => h('button', { class: 'rx-pick' + (k === myR ? ' on' : ''), style: { animationDelay: `${i * 35}ms` }, title: R[k][0], 'aria-label': R[k][0], onclick: () => { closeSheet(); sendReaction(m, k === myR ? null : k); } }, reactIcon(k)))),
       h('div', { class: 'acts' },
         h('button', { onclick: () => { closeSheet(); startReply(m); } }, icon('reply'), 'Reply'),
+        mine && recent && !m.deleted_at ? h('button', { onclick: () => { closeSheet(); startEdit(m); } }, icon('pencil'), 'Edit') : null,
+        m.original_body != null && MGMT_ROLES.includes(user().role) ? h('button', { onclick: () => { closeSheet(); modal('Before it was edited', h('div', null, h('p', { class: 'small muted' }, `Edited ${dayLabel(m.edited_at)} at ${hhmm(m.edited_at)}. Only the Owner and Management can see this.`), h('div', { class: 'card', style: { whiteSpace: 'pre-wrap' } }, m.original_body || '(no text)'))); } }, icon('eye'), 'See original') : null,
         m.body ? h('button', { onclick: async () => { closeSheet(); try { await navigator.clipboard.writeText(m.body); toast('Copied.', 'success', 1500); } catch { toast('Could not copy on this device.'); } } }, icon('copy'), 'Copy') : null,
         kind !== 'direct' ? h('button', { onclick: () => { closeSheet(); seenBy(m); } }, icon('eye'), 'Seen by') : null,
         canDelete ? h('button', { class: 'danger', onclick: async () => {
@@ -451,16 +491,47 @@ async function messagesPage({ params }) {
   const attachBtn = h('button', { class: 'icon-btn attach', 'aria-label': 'Send a picture or file', title: 'Send a picture or file', onclick: attach }, icon('clip'));
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; sendBtn.classList.toggle('ready', !!input.value.trim()); };
   let lastTyping = 0;
+  let editing = null; // the message being edited, if any
+  let draftTimer = null;
+  if (canPost) { input.value = getDraft(activeId); setTimeout(grow, 0); }
   input.addEventListener('input', () => {
     grow();
+    if (!editing) { clearTimeout(draftTimer); const cid = activeId, t = input.value; draftTimer = setTimeout(() => setDraft(cid, t), 300); }
     if (input.value.trim() && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); post(`/api/chat/${activeId}/typing`).catch(() => {}); }
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
     if (e.key === 'Escape' && replyTo) cancelReply();
+    if (e.key === 'Escape' && editing) cancelEdit();
   });
 
+  // Editing: the text goes back in the box with an "Editing message" bar; Send saves the change.
+  function startEdit(m) {
+    cancelReply();
+    clearTimeout(draftTimer); setDraft(activeId, input.value);
+    editing = m;
+    input.value = m.body || ''; grow();
+    mount(replyBar, icon('pencil'), h('div', { class: 'rb' }, h('strong', null, 'Editing message'), h('span', null, m.body || (filesOf(m).length > 1 ? `${filesOf(m).length} photos or files` : 'Photo or file'))),
+      h('button', { class: 'icon-btn', 'aria-label': 'Cancel editing', onclick: cancelEdit }, icon('x')));
+    replyBar.classList.remove('hidden'); replyBar.classList.add('editing');
+    input.focus();
+  }
+  function cancelEdit() {
+    editing = null;
+    replyBar.classList.add('hidden'); replyBar.classList.remove('editing');
+    input.value = getDraft(activeId); grow();
+  }
+  async function saveEdit() {
+    const m = editing, body = input.value.trim();
+    if (!body && !filesOf(m).length) return toast('The message cannot be empty. Delete it instead.');
+    const r = await act(() => put(`/api/chat/${activeId}/messages/${m.id}`, { body }));
+    if (!r) return;
+    if (r.message) updateMessage(r.message);
+    cancelEdit();
+  }
+
   function startReply(m) {
+    if (editing) cancelEdit();
     replyTo = m;
     mount(replyBar, icon('reply'), h('div', { class: 'rb' }, h('strong', null, m.sender_id === me ? 'Replying to yourself' : `Replying to ${m.sender_name}`), h('span', null, m.body || m.filename || 'Photo or file')),
       h('button', { class: 'icon-btn', 'aria-label': 'Cancel reply', onclick: cancelReply }, icon('x')));
@@ -470,18 +541,19 @@ async function messagesPage({ params }) {
   function cancelReply() { replyTo = null; replyBar.classList.add('hidden'); }
 
   let tempId = -1;
-  async function send(fileId = null, file = null) {
-    const body = input.value.trim();
-    if (!body && !fileId) return;
-    input.value = ''; grow();
+  async function send(fileIds = [], files = [], caption = null) {
+    if (editing && !fileIds.length) return saveEdit();
+    const body = (caption ?? input.value).trim();
+    if (!body && !fileIds.length) return;
+    if (caption === null) { input.value = ''; grow(); clearTimeout(draftTimer); setDraft(activeId, ''); }
     const rt = replyTo; cancelReply();
-    const temp = { id: tempId--, pending: true, sender_id: me, sender_name: user().full_name, body, file_id: fileId, filename: file?.name, mime: file?.type, reply_to_id: rt?.id || null, reply_sender_id: rt?.sender_id, reply_sender_name: rt?.sender_name, reply_body: rt?.body || (rt ? 'Photo or file' : null), created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), reactions: [] };
+    const temp = { id: tempId--, pending: true, sender_id: me, sender_name: user().full_name, body, file_id: fileIds[0] || null, files, reply_to_id: rt?.id || null, reply_sender_id: rt?.sender_id, reply_sender_name: rt?.sender_name, reply_body: rt?.body || (rt ? 'Photo or file' : null), created_at: new Date().toISOString().slice(0, 19).replace('T', ' '), reactions: [] };
     addMessage(temp, { anim: 'send' });
     regroup(); toBottom(true);
     sendBtn.classList.remove('fly'); void sendBtn.offsetWidth; sendBtn.classList.add('fly');
     blip('send');
     try {
-      const r = await post(`/api/chat/${activeId}/messages`, { body, file_id: fileId, reply_to_id: rt?.id || null });
+      const r = await post(`/api/chat/${activeId}/messages`, { body, file_ids: fileIds, reply_to_id: rt?.id || null });
       const row = nodes.get(temp.id);
       msgs.delete(temp.id); nodes.delete(temp.id);
       if (msgs.has(r.message.id)) row?.remove();
@@ -495,15 +567,73 @@ async function messagesPage({ params }) {
     } catch (e) {
       toast(e.message || 'Message not sent.', 'error');
       updateMessage({ id: temp.id, pending: false, failed: true });
-      input.value = input.value || body; grow();
+      if (!input.value) { input.value = body; grow(); setDraft(activeId, body); }
     }
   }
 
+  // Choose up to 10 pictures or files, see them, remove any, add a message, then send them as one message.
   async function attach() {
-    const f = await pickFile('image/*,.pdf,.doc,.docx,.xlsx,.pptx');
-    if (!f) return;
-    const up = await act(() => uploadFile(f, 'chat'));
-    if (up) send(up.id, { name: up.filename || f.name, type: f.type });
+    if (editing) cancelEdit();
+    const ACCEPT = 'image/*,.pdf,.doc,.docx,.xlsx,.pptx';
+    let list = [];
+    const tooBig = (f) => f.size > 10 * 1024 * 1024;
+    const add = (picked) => {
+      const big = picked.filter(tooBig);
+      if (big.length) toast(`${big.map((f) => f.name).join(', ')}: too large (max 10 MB each).`, 'error', 5000);
+      const ok = picked.filter((f) => !tooBig(f));
+      const room = MAX_FILES - list.length;
+      if (ok.length > room) toast(`You can send up to ${MAX_FILES} files at a time. The first ${MAX_FILES} were kept.`, 'error', 4000);
+      list.push(...ok.slice(0, room).map((f) => ({ f, url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null })));
+    };
+    add(await pickFiles(ACCEPT));
+    if (!list.length) return;
+    const grid = h('div', { class: 'att-grid' });
+    const caption = h('textarea', { rows: 2, maxlength: 4000, placeholder: 'Add a message (optional)', 'aria-label': 'Message' });
+    caption.value = input.value;
+    const status = h('div', { class: 'att-status small muted', role: 'status' });
+    const bar = h('div', { class: 'att-bar hidden' }, h('i'));
+    const sendB = h('button', { class: 'btn', onclick: () => go() }, icon('send'), 'Send');
+    const title = () => (list.length === 1 ? 'Send 1 file' : `Send ${list.length} files`);
+    let busy = false;
+    const m = modal(title(), h('div', { class: 'att-pick' }, grid, caption, status, bar,
+      h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn secondary', onclick: () => m.close() }, 'Cancel'), sendB)),
+    { onClose: () => { if (!busy) list.forEach((x) => x.url && URL.revokeObjectURL(x.url)); } });
+    const draw = () => {
+      m.box.querySelector('h2').textContent = title();
+      mount(grid, list.map((x, i) => h('div', { class: 'att-item' },
+        x.url ? h('img', { src: x.url, alt: x.f.name }) : h('div', { class: 'att-doc' }, icon('file'), h('span', { class: 'att-name' }, x.f.name)),
+        h('button', { class: 'att-x', 'aria-label': 'Remove ' + x.f.name, onclick: () => { if (x.url) URL.revokeObjectURL(x.url); list.splice(i, 1); if (!list.length) m.close(); else draw(); } }, icon('x')))),
+        list.length < MAX_FILES ? h('button', { class: 'att-add', 'aria-label': 'Add more', onclick: async () => { add(await pickFiles(ACCEPT)); draw(); } }, icon('plus'), h('span', null, 'Add more')) : null);
+      status.textContent = `${list.length} of ${MAX_FILES} · pictures, PDF, Word, Excel and PowerPoint, up to 10 MB each`;
+    };
+    draw();
+    async function go() {
+      if (busy) return;
+      busy = true; sendB.disabled = true; caption.disabled = true; bar.classList.remove('hidden');
+      m.box.querySelectorAll('.att-x, .att-add').forEach((b) => (b.disabled = true));
+      const ids = [], files = [];
+      for (let i = 0; i < list.length; i++) {
+        status.textContent = `Uploading ${i + 1} of ${list.length}…`;
+        bar.firstChild.style.width = `${Math.round((i / list.length) * 100)}%`;
+        try {
+          const up = await uploadFile(list[i].f, 'chat');
+          ids.push(up.id); files.push({ id: up.id, filename: up.filename || list[i].f.name, mime: up.mime || list[i].f.type, local: list[i].url });
+        } catch (e) {
+          toast(`${list[i].f.name}: ${e.message || 'upload failed'}`, 'error', 6000);
+          busy = false; sendB.disabled = false; caption.disabled = false; bar.classList.add('hidden');
+          // The ones already uploaded are sent now; the rest stay here to try again or remove.
+          if (ids.length) { send(ids, files, ''); toast(`${ids.length} sent. The others are still here.`, 'info', 4000); }
+          list = list.slice(i); draw();
+          m.box.querySelectorAll('.att-x, .att-add').forEach((b) => (b.disabled = false));
+          return;
+        }
+      }
+      bar.firstChild.style.width = '100%';
+      const text = caption.value;
+      m.close();
+      if (text.trim() === input.value.trim()) { input.value = ''; grow(); setDraft(activeId, ''); }
+      send(ids, files, text);
+    }
   }
 
   // ----- header: online / last seen / typing -----
@@ -561,6 +691,8 @@ async function messagesPage({ params }) {
       headSub(); setTimeout(headSub, 4600);
     } else if (d.type === 'reaction' && d.conversation_id === activeId) {
       updateMessage({ id: d.message_id, reactions: d.reactions });
+    } else if (d.type === 'edited' && d.conversation_id === activeId) {
+      updateMessage(d.message);
     } else if (d.type === 'deleted' && d.conversation_id === activeId) {
       updateMessage({ id: d.message_id, deleted_at: 'now', body: '', file_id: null, reactions: [] });
     }

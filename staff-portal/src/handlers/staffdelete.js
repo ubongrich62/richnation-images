@@ -37,12 +37,14 @@ export async function deleteStaff(request, env, ctx) {
   const stmts = [];
   for (const c of directs) {
     stmts.push(run('DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?)', c.id),
+      run('DELETE FROM message_files WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?)', c.id),
       run('DELETE FROM messages WHERE conversation_id = ?', c.id),
       run('DELETE FROM conversation_members WHERE conversation_id = ?', c.id),
       run('DELETE FROM conversations WHERE id = ?', c.id));
   }
   stmts.push(
     run('DELETE FROM message_reactions WHERE staff_id = ? OR message_id IN (SELECT id FROM messages WHERE sender_id = ?)', id, id),
+    run('DELETE FROM message_files WHERE message_id IN (SELECT id FROM messages WHERE sender_id = ?) OR file_id IN (SELECT id FROM files WHERE owner_id = ?)', id, id),
     run('DELETE FROM messages WHERE sender_id = ?', id),
     run('DELETE FROM conversation_members WHERE staff_id = ?', id),
     run('DELETE FROM ticket_replies WHERE staff_id = ? OR ticket_id IN (SELECT id FROM tickets WHERE staff_id = ?)', id, id),

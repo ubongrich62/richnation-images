@@ -2,7 +2,7 @@
 // and the writing suggestions that are always available to management.
 import { h, fmtDate, timeAgo, pill, modal, table, tabs, pageHead, toast, confirmBox, brandLogo } from './ui.js';
 import { icon } from './icons.js';
-import { get, post, act } from './api.js';
+import { get, post, put, act } from './api.js';
 import { state, rerender } from './app.js';
 
 const go = (hash) => (location.hash = hash);
@@ -47,7 +47,7 @@ async function inboxItem(id) {
         brandLogo({ alt: '', width: 92, cls: 'letter-logo' }),
         h('div', null,
           h('div', { class: 'kicker' }, m.kind === 'instruction' ? 'Instruction from management' : 'Message from management'),
-          h('div', { class: 'small muted' }, `${m.author}${m.author_title ? ', ' + m.author_title : ''} · ${fmtDate(m.created_at, true)}`)),
+          h('div', { class: 'small muted' }, `${m.author}${m.author_title ? ', ' + m.author_title : ''} · ${fmtDate(m.created_at, true)}${m.edited_at ? ` · edited ${fmtDate(m.edited_at, true)}` : ''}`)),
         h('div', { class: 'spacer' }), statusPill(m)),
       m.due_date ? h('div', { class: 'alert ' + (overdue ? 'danger' : 'warn') }, icon('calendar'), ` Due by ${fmtDate(m.due_date)}${overdue ? ' (overdue)' : ''}`) : null,
       h('div', { class: 'letter-body' }, richText(m.body)),
@@ -183,18 +183,33 @@ async function messageDetail(id) {
   const read = r.recipients.filter((x) => x.read_at).length;
   const done = r.recipients.filter((x) => x.done_at).length;
   return h('div', null,
-    pageHead(d.title, h('a', { class: 'btn ghost', href: '#/admin/messages' }, icon('back'), 'All messages')),
+    pageHead(d.title, h('a', { class: 'btn ghost', href: '#/admin/messages' }, icon('back'), 'All messages'),
+      d.created_by === state.me.user.id || ['super_admin', 'admin'].includes(state.me.user.role) ? h('button', { class: 'btn secondary', onclick: () => editDirectiveModal(d) }, icon('pencil'), 'Edit') : null),
     h('div', { class: 'grid grid-4' },
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Sent to'), h('div', { class: 'value' }, r.recipients.length), h('div', { class: 'sub' }, 'staff')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Read'), h('div', { class: 'value' }, read)),
       d.kind === 'instruction' ? h('div', { class: 'stat accent' }, h('div', { class: 'label' }, 'Done'), h('div', { class: 'value' }, done), h('div', { class: 'sub' }, d.due_date ? 'Due ' + fmtDate(d.due_date) : 'No due date')) : null,
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Emails sent'), h('div', { class: 'value' }, d.delivery === 'portal' ? '—' : d.emailed))),
-    h('div', { class: 'card letter' }, h('div', { class: 'small muted' }, `${d.kind === 'instruction' ? 'Instruction' : 'Message'} · ${DELIVERY[d.delivery]} · sent by ${d.author}, ${fmtDate(d.created_at, true)}`), h('div', { class: 'letter-body' }, richText(d.body))),
+    h('div', { class: 'card letter' }, h('div', { class: 'small muted' }, `${d.kind === 'instruction' ? 'Instruction' : 'Message'} · ${DELIVERY[d.delivery]} · sent by ${d.author}, ${fmtDate(d.created_at, true)}${d.edited_at ? ` · edited ${fmtDate(d.edited_at, true)}` : ''}`), h('div', { class: 'letter-body' }, richText(d.body)),
+      d.edited_at ? h('details', { class: 'original' }, h('summary', null, 'See the original (Management only)'), h('div', { class: 'small muted' }, h('strong', null, d.original_title || d.title)), h('div', { class: 'letter-body' }, richText(d.original_body || ''))) : null),
     table([
       { label: 'Staff', render: (x) => h('div', null, h('strong', null, x.full_name), h('div', { class: 'small muted' }, `${x.staff_no}${x.position_title ? ' · ' + x.position_title : ''}`)) },
       { label: 'Read', render: (x) => (x.read_at ? fmtDate(x.read_at, true) : pill('pending', 'Not yet')) },
       d.kind === 'instruction' ? { label: 'Done', render: (x) => (x.done_at ? h('div', null, pill('approved', fmtDate(x.done_at, true)), x.note ? h('div', { class: 'small' }, x.note) : null) : pill('pending', 'Not yet')) } : null,
     ].filter(Boolean), r.recipients));
+}
+
+// Correct a sent message. Staff see "edited" and get a notification; Management can still read the first version.
+function editDirectiveModal(d) {
+  const title = h('input', { maxlength: 150, required: true, value: d.title });
+  const body = h('textarea', { rows: 12, maxlength: 20000, required: true }, d.body);
+  const m = modal('Edit message', h('div', null,
+    h('p', { class: 'small muted' }, 'Everyone who received it sees the new wording marked “edited” and gets a notification. Emails already sent do not change. Management can still see the original.'),
+    h('label', { class: 'field' }, h('span', null, 'Subject'), title),
+    h('label', { class: 'field' }, h('span', null, 'Message'), body),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } },
+      h('button', { class: 'btn secondary', onclick: () => m.close() }, 'Cancel'),
+      h('button', { class: 'btn', onclick: async () => { if (await act(() => put('/api/admin/messages/' + d.id, { title: title.value, body: body.value }), 'Message updated. Staff have been told.')) { m.close(); rerender(); } } }, icon('check'), 'Save changes'))), { wide: true });
 }
 
 // Shows **text** as bold (without the stars), for messages pasted from documents.

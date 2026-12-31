@@ -48,13 +48,35 @@ export async function openDirect(request, env, ctx) {
 }
 
 const MSG_COLUMNS = `m.id, m.sender_id, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
-    CASE WHEN m.deleted_at IS NULL THEN m.file_id END AS file_id, m.reply_to_id, m.deleted_at, m.created_at,
+    CASE WHEN m.deleted_at IS NULL THEN m.file_id END AS file_id, m.reply_to_id, m.deleted_at, m.created_at, m.edited_at,
+    CASE WHEN m.deleted_at IS NULL THEN m.original_body END AS original_body,
     m.as_company, CASE WHEN m.as_company = 1 THEN 'RichNation Global Ltd' ELSE s.full_name END AS sender_name,
     CASE WHEN m.as_company = 1 THEN NULL ELSE s.photo_file_id END AS sender_photo, f.filename, f.mime,
     r.sender_id AS reply_sender_id, CASE WHEN r.as_company = 1 THEN 'RichNation Global Ltd' ELSE rs.full_name END AS reply_sender_name,
     CASE WHEN r.deleted_at IS NOT NULL THEN 'Message deleted' WHEN r.body = '' THEN 'Photo or file' ELSE substr(r.body, 1, 160) END AS reply_body`;
 const MSG_FROM = `FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id AND m.deleted_at IS NULL
     LEFT JOIN messages r ON r.id = m.reply_to_id LEFT JOIN staff rs ON rs.id = r.sender_id`;
+
+// Every photo and file of a message, in order: the first is messages.file_id, the rest are in message_files.
+export async function withFiles(env, items) {
+  const live = items.filter((m) => !m.deleted_at);
+  const ids = live.map((m) => m.id);
+  const by = new Map();
+  if (ids.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT x.message_id, f.id, f.filename, f.mime FROM message_files x JOIN files f ON f.id = x.file_id
+       WHERE x.message_id IN (${ids.map(() => '?').join(',')}) ORDER BY x.message_id, x.position`
+    ).bind(...ids).all();
+    for (const r of results) {
+      if (!by.has(r.message_id)) by.set(r.message_id, []);
+      by.get(r.message_id).push({ id: r.id, filename: r.filename, mime: r.mime });
+    }
+  }
+  return items.map((m) => ({ ...m, files: m.deleted_at ? [] : [...(m.file_id ? [{ id: m.file_id, filename: m.filename, mime: m.mime }] : []), ...(by.get(m.id) || [])] }));
+}
+// Only the Owner and Management see what an edited message said before.
+const SEES_ORIGINAL = ['super_admin', 'admin', 'hr', 'finance', 'supervisor'];
+const hideOriginal = (user, items) => (SEES_ORIGINAL.includes(user.role) ? items : items.map(({ original_body, ...m }) => m));
 
 async function withReactions(env, items) {
   if (!items.length) return items;
@@ -89,7 +111,7 @@ export async function listMessages(request, env, ctx) {
   if (after !== null) { sql += ' AND m.id > ?'; binds.push(after); }
   sql += after !== null ? ' ORDER BY m.id ASC LIMIT 100' : ' ORDER BY m.id DESC LIMIT 60';
   const { results } = await env.DB.prepare(sql).bind(...binds).all();
-  const items = await withReactions(env, after !== null ? results : results.reverse());
+  const items = hideOriginal(ctx.user, await withFiles(env, await withReactions(env, after !== null ? results : results.reverse())));
   const maxId = items.length ? items[items.length - 1].id : 0;
   if (!before) await markRead(env, conv, ctx.user.id, maxId);
   const { results: members } = await env.DB.prepare(
@@ -163,6 +185,36 @@ export async function deleteMessage(request, env, ctx) {
   return json({ ok: true });
 }
 
+// Edit your own message within 24 hours. The first wording is kept for the Owner and Management, and everyone sees "edited".
+export async function editMessage(request, env, ctx) {
+  const id = int(ctx.params.id, { min: 1 });
+  const mid = int(ctx.params.mid, { min: 1 });
+  const conv = await membership(env, id, ctx.user.id);
+  if (!conv) throw notFound();
+  const msg = await env.DB.prepare("SELECT id, sender_id, body, file_id, created_at > datetime('now', '-1 day') AS recent FROM messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL").bind(mid, id).first();
+  if (!msg) throw notFound();
+  if (msg.sender_id !== ctx.user.id) throw forbidden('You can only edit your own messages.');
+  if (!msg.recent) throw bad('Messages can only be edited within 24 hours of sending.');
+  const b = await readJson(request, 20_000);
+  const body = str(b.body, { max: 4000, name: 'Message', trim: false }).trim();
+  if (!body && !msg.file_id) throw bad('The message cannot be empty. Delete it instead.');
+  if (body === msg.body) return json({ ok: true, unchanged: true });
+  await checkSpam(env, ctx, body);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE messages SET original_body = COALESCE(original_body, body), body = ?, edited_at = datetime('now') WHERE id = ?").bind(body, mid),
+    auditStmt(env, ctx, 'chat.edit', 'message', mid, { conversation: id }),
+  ]);
+  const row = await env.DB.prepare(`SELECT ${MSG_COLUMNS} ${MSG_FROM} WHERE m.id = ?`).bind(mid).first();
+  const [full] = await withFiles(env, await withReactions(env, [row]));
+  const { results } = await env.DB.prepare('SELECT m.staff_id, s.role FROM conversation_members m JOIN staff s ON s.id = m.staff_id WHERE m.conversation_id = ?').bind(id).all();
+  const { original_body, ...plain } = full;
+  const seeIds = results.filter((x) => SEES_ORIGINAL.includes(x.role)).map((x) => x.staff_id);
+  const otherIds = results.filter((x) => !SEES_ORIGINAL.includes(x.role)).map((x) => x.staff_id);
+  if (seeIds.length) await pushLive(env, seeIds, { type: 'edited', conversation_id: id, message: { ...full, conversation_id: id } });
+  if (otherIds.length) await pushLive(env, otherIds, { type: 'edited', conversation_id: id, message: { ...plain, conversation_id: id } });
+  return json({ ok: true, message: { ...(SEES_ORIGINAL.includes(ctx.user.role) ? full : plain), conversation_id: id } });
+}
+
 // Who is online right now (has the portal open) and when the others were last seen.
 export async function presence(request, env, ctx) {
   const ids = String(ctx.query.get('ids') || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300);
@@ -191,7 +243,11 @@ export async function sendMessage(request, env, ctx) {
   if (conv.admin_only_post && !can(ctx.user, 'announce')) throw forbidden('Only management can post in the company channel.');
   const b = await readJson(request, 20_000);
   const body = str(b.body, { max: 4000, name: 'Message', trim: false }).trim();
-  const fileId = int(b.file_id, { min: 1, optional: true });
+  // Up to 10 photos or files in one message (file_ids); file_id alone still works for older apps.
+  const rawIds = Array.isArray(b.file_ids) ? b.file_ids : b.file_id ? [b.file_id] : [];
+  if (rawIds.length > 10) throw bad('You can send up to 10 files at a time.');
+  const fileIds = [...new Set(rawIds.map((x) => int(x, { min: 1, name: 'Attachment' })))];
+  const fileId = fileIds[0] || null;
   const replyTo = int(b.reply_to_id, { min: 1, optional: true });
   if (!body && !fileId) throw bad('Message is empty.');
   await checkSpam(env, ctx, body);
@@ -199,22 +255,24 @@ export async function sendMessage(request, env, ctx) {
     const r0 = await env.DB.prepare('SELECT id FROM messages WHERE id = ? AND conversation_id = ?').bind(replyTo, id).first();
     if (!r0) throw bad('The message you are replying to was not found.');
   }
-  if (fileId) {
-    const f = await env.DB.prepare("SELECT id FROM files WHERE id = ? AND owner_id = ? AND purpose = 'chat'").bind(fileId, ctx.user.id).first();
-    if (!f) throw bad('Attachment not found.');
+  if (fileIds.length) {
+    const { results: own } = await env.DB.prepare(`SELECT id FROM files WHERE owner_id = ? AND purpose = 'chat' AND id IN (${fileIds.map(() => '?').join(',')})`).bind(ctx.user.id, ...fileIds).all();
+    if (own.length !== fileIds.length) throw bad('Attachment not found.');
   }
   const r = await env.DB.prepare('INSERT INTO messages (conversation_id, sender_id, body, file_id, reply_to_id) VALUES (?,?,?,?,?)').bind(id, ctx.user.id, body, fileId, replyTo).run();
   const msgId = r.meta.last_row_id;
   await env.DB.batch([
+    ...fileIds.slice(1).map((f, i) => env.DB.prepare('INSERT INTO message_files (message_id, file_id, position) VALUES (?,?,?)').bind(msgId, f, i + 1)),
     env.DB.prepare("UPDATE conversations SET last_message_at = datetime('now') WHERE id = ?").bind(id),
     env.DB.prepare('UPDATE conversation_members SET last_read_id = ? WHERE conversation_id = ? AND staff_id = ?').bind(msgId, id, ctx.user.id),
   ]);
   const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
   const row = await env.DB.prepare(`SELECT ${MSG_COLUMNS} ${MSG_FROM} WHERE m.id = ?`).bind(msgId).first();
-  const msg = { ...row, conversation_id: id, reactions: [] };
+  const [withF] = await withFiles(env, [row]);
+  const msg = { ...withF, conversation_id: id, reactions: [] };
   await pushLive(env, results.map((x) => x.staff_id), { type: 'message', message: msg });
   const title = conv.kind === 'direct' ? ctx.user.full_name : `${ctx.user.full_name} · ${conv.name || 'Group'}`;
-  phonePush(env, results.map((x) => x.staff_id).filter((x) => x !== ctx.user.id), { title, body: body || 'Sent a photo or file', link: '#/messages/' + id, tag: 'chat-' + id });
+  phonePush(env, results.map((x) => x.staff_id).filter((x) => x !== ctx.user.id), { title, body: body || (fileIds.length > 1 ? `Sent ${fileIds.length} photos or files` : 'Sent a photo or file'), link: '#/messages/' + id, tag: 'chat-' + id });
   return json({ ok: true, message: msg });
 }
 

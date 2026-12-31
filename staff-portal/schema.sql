@@ -314,9 +314,18 @@ CREATE TABLE IF NOT EXISTS messages (
   deleted_by INTEGER,
   purged_at TEXT,
   purged_by INTEGER,
-  as_company INTEGER NOT NULL DEFAULT 0
+  as_company INTEGER NOT NULL DEFAULT 0,
+  edited_at TEXT,
+  original_body TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS message_files (
+  message_id INTEGER NOT NULL REFERENCES messages(id),
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (message_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_files_file ON message_files(file_id);
 
 CREATE TABLE IF NOT EXISTS announcements (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -484,7 +493,10 @@ CREATE TABLE IF NOT EXISTS directives (
   delivery TEXT NOT NULL DEFAULT 'both', -- portal | email | both
   emailed INTEGER NOT NULL DEFAULT 0,    -- how many emails were accepted for sending
   created_by INTEGER NOT NULL REFERENCES staff(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  edited_at TEXT,
+  original_title TEXT,
+  original_body TEXT
 );
 CREATE TABLE IF NOT EXISTS directive_recipients (
   directive_id INTEGER NOT NULL REFERENCES directives(id),

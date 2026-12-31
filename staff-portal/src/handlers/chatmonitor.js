@@ -39,14 +39,22 @@ export async function readChat(request, env, ctx) {
   if (!c) throw notFound();
   const { results: people } = await env.DB.prepare('SELECT s.id, s.full_name, s.position_title, s.photo_file_id FROM conversation_members m JOIN staff s ON s.id = m.staff_id WHERE m.conversation_id = ? ORDER BY s.full_name LIMIT 500').bind(id).all();
   const { results } = await env.DB.prepare(
-    `SELECT m.id, m.sender_id, s.full_name AS sender_name, s.photo_file_id AS sender_photo, m.body, m.file_id, f.filename, f.mime, m.created_at,
+    `SELECT m.id, m.sender_id, s.full_name AS sender_name, s.photo_file_id AS sender_photo, m.body, m.file_id, f.filename, f.mime, m.created_at, m.edited_at, m.original_body,
        m.deleted_at, d.full_name AS deleted_by_name, m.deleted_by = m.sender_id AS deleted_by_sender, m.purged_at, p.full_name AS purged_by_name
      FROM messages m JOIN staff s ON s.id = m.sender_id LEFT JOIN files f ON f.id = m.file_id
        LEFT JOIN staff d ON d.id = m.deleted_by LEFT JOIN staff p ON p.id = m.purged_by
      WHERE m.conversation_id = ? ${before ? 'AND m.id < ?' : ''} ORDER BY m.id DESC LIMIT 150`).bind(...(before ? [id, before] : [id])).all();
   if (!before) await audit(env, ctx, 'chat.monitor_open', 'conversation', id, c.kind === 'direct' ? 'private chat' : c.name);
   const title = c.kind === 'direct' ? people.map((p) => p.full_name).join(' & ') : c.name;
-  return json({ conversation: { id: c.id, kind: c.kind, title }, people: c.kind === 'direct' ? people : people.length, items: results.reverse(), has_more: results.length === 150 });
+  return json({ conversation: { id: c.id, kind: c.kind, title }, people: c.kind === 'direct' ? people : people.length, items: (await withMonitorFiles(env, results)).reverse(), has_more: results.length === 150 });
+}
+
+// The monitor also sees the files of deleted messages, so it lists every attachment whatever the message state.
+async function withMonitorFiles(env, items) {
+  const ids = items.map((m) => m.id);
+  if (!ids.length) return items;
+  const { results } = await env.DB.prepare(`SELECT x.message_id, f.id, f.filename, f.mime FROM message_files x JOIN files f ON f.id = x.file_id WHERE x.message_id IN (${ids.map(() => '?').join(',')}) ORDER BY x.position`).bind(...ids).all();
+  return items.map((m) => ({ ...m, files: [...(m.file_id ? [{ id: m.file_id, filename: m.filename, mime: m.mime }] : []), ...results.filter((r) => r.message_id === m.id).map(({ message_id, ...f }) => f)] }));
 }
 
 // Delete for good: the text and any photo or file are wiped and cannot be brought back. Needs the PIN.
@@ -57,15 +65,18 @@ export async function purgeMessage(request, env, ctx) {
   const mid = int(ctx.params.mid, { min: 1 });
   const m = await env.DB.prepare('SELECT m.id, m.sender_id, m.file_id, f.r2_key FROM messages m LEFT JOIN files f ON f.id = m.file_id WHERE m.id = ? AND m.conversation_id = ? AND m.purged_at IS NULL').bind(mid, id).first();
   if (!m) throw notFound('This message was not found, or it was already deleted for good.');
+  const { results: extra } = await env.DB.prepare('SELECT f.id, f.r2_key FROM message_files x JOIN files f ON f.id = x.file_id WHERE x.message_id = ?').bind(mid).all();
   await env.DB.batch([
     env.DB.prepare("UPDATE messages SET body = '', file_id = NULL, deleted_at = COALESCE(deleted_at, datetime('now')), deleted_by = COALESCE(deleted_by, ?), purged_at = datetime('now'), purged_by = ? WHERE id = ?").bind(ctx.user.id, ctx.user.id, mid),
     env.DB.prepare('DELETE FROM message_reactions WHERE message_id = ?').bind(mid),
+    env.DB.prepare('DELETE FROM message_files WHERE message_id = ?').bind(mid),
+    ...extra.map((f) => env.DB.prepare('DELETE FROM files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE file_id = ?) AND NOT EXISTS (SELECT 1 FROM message_files WHERE file_id = ?)').bind(f.id, f.id, f.id)),
     ...(m.file_id ? [env.DB.prepare('DELETE FROM files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE file_id = ? AND id != ?)').bind(m.file_id, m.file_id, mid)] : []),
-    auditStmt(env, ctx, 'chat.purge', 'message', mid, { conversation: id, sender: m.sender_id, had_file: !!m.file_id }),
+    auditStmt(env, ctx, 'chat.purge', 'message', mid, { conversation: id, sender: m.sender_id, had_file: !!m.file_id, files: (m.file_id ? 1 : 0) + extra.length }),
   ]);
-  if (m.r2_key) {
-    const still = await env.DB.prepare('SELECT 1 FROM files WHERE r2_key = ?').bind(m.r2_key).first();
-    if (!still) await env.FILES.delete(m.r2_key).catch(() => {});
+  for (const key of [m.r2_key, ...extra.map((f) => f.r2_key)].filter(Boolean)) {
+    const still = await env.DB.prepare('SELECT 1 FROM files WHERE r2_key = ?').bind(key).first();
+    if (!still) await env.FILES.delete(key).catch(() => {});
   }
   const { results } = await env.DB.prepare('SELECT staff_id FROM conversation_members WHERE conversation_id = ?').bind(id).all();
   await pushLive(env, results.map((x) => x.staff_id), { type: 'deleted', conversation_id: id, message_id: mid });
