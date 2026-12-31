@@ -2,7 +2,8 @@
 // Management app (Owner and Admins): approve, ask for changes or reject, and keep the approved brand library.
 import { h, mount, pageHead, tabs, fmtDate, pill, modal, toast } from './ui.js';
 import { icon } from './icons.js';
-import { get, post, put, act, uploadFile, pickFile, fileUrl, openFile } from './api.js';
+import { get, post, put, act, uploadFile, pickFile, pickFiles, fileUrl, openFile } from './api.js';
+import { rerender } from './app.js';
 
 const STATUS = { pending: ['pending', 'Waiting for approval'], changes: ['returned', 'Changes needed'], approved: ['approved', 'Approved'], rejected: ['rejected', 'Not approved'] };
 const statusPill = (s) => pill(...(STATUS[s] || ['', s]));
@@ -42,26 +43,72 @@ async function chooseDesignFile(slot) {
   return up;
 }
 
+// Up to 10 files at once. Each file becomes its own design (same brand, type and note), so Management can
+// approve each one separately. With several files the titles are numbered: "Concert flyer (1 of 3)".
+const MAX_DESIGN_FILES = 10;
 function uploadForm(brands, kinds, done) {
-  let file = null;
-  const slot = h('div', { class: 'ds-slot' }, h('span', { class: 'small muted' }, 'No file chosen.'));
+  const files = []; // uploaded: { id, mime, filename, size }
+  let busy = 0;
+  const grid = h('div', { class: 'ds-multi' });
+  const countLine = h('small', { class: 'muted', style: { display: 'block', marginTop: '6px' } });
+  const addBtn = h('button', { type: 'button', class: 'btn secondary sm', onclick: () => addFiles() }, icon('upload'), 'Choose files');
+  const sendBtn = h('button', { class: 'btn', type: 'submit' }, icon('send'), 'Send for approval');
+  const refresh = () => {
+    if (!files.length && !busy) mount(grid, h('span', { class: 'small muted' }, 'No file chosen.'));
+    countLine.textContent = `${files.length} of ${MAX_DESIGN_FILES} files. JPG, PNG, WebP or PDF, up to 25 MB each. Each file is sent as its own design, exactly as you made it.`;
+    addBtn.disabled = files.length + busy >= MAX_DESIGN_FILES;
+    sendBtn.replaceChildren(icon('send'), files.length > 1 ? `Send ${files.length} designs for approval` : 'Send for approval');
+  };
+  const tile = (up) => h('div', { class: 'ds-tile' }, preview(up.id, up.mime),
+    h('span', { class: 'small ds-tile-name' }, up.filename),
+    h('button', { type: 'button', class: 'ds-tile-x', 'aria-label': 'Remove ' + up.filename, onclick: (e) => { e.preventDefault(); const i = files.indexOf(up); if (i >= 0) files.splice(i, 1); e.currentTarget.parentElement.remove(); refresh(); } }, icon('x')));
+  async function addFiles() {
+    const picked = await pickFiles('image/jpeg,image/png,image/webp,.pdf');
+    if (!picked?.length) return;
+    if (!files.length && !busy) grid.replaceChildren();
+    const room = MAX_DESIGN_FILES - files.length - busy;
+    if (picked.length > room) toast(`You can send up to ${MAX_DESIGN_FILES} files at once. The first ${room} were added.`, 'error');
+    for (const f of picked.slice(0, Math.max(0, room))) {
+      if (f.size > 25 * 1024 * 1024) { toast(`${f.name} is too large (max 25 MB). Export it as a JPG or a smaller PDF.`, 'error'); continue; }
+      const wait = h('div', { class: 'ds-tile loading' }, h('div', { class: 'ds-thumb empty' }, icon('upload')), h('span', { class: 'small ds-tile-name' }, `Uploading ${f.name}…`));
+      grid.append(wait); busy++; refresh();
+      const up = await act(() => uploadFile(f, 'design'));
+      busy--;
+      if (up) { files.push(up); wait.replaceWith(tile(up)); } else wait.remove();
+      refresh();
+    }
+  }
   const sel = (name, list, label) => h('label', { class: 'field' }, h('span', null, label),
     h('select', { name, required: true }, h('option', { value: '' }, 'Choose…'), list.map((x) => h('option', { value: x }, x))));
   const f = h('form', { class: 'stack', onsubmit: async (e) => {
     e.preventDefault();
+    if (busy) { toast('Wait for the files to finish uploading.', 'error'); return; }
+    if (!files.length) { toast('Choose the design files first.', 'error'); return; }
     const v = Object.fromEntries(new FormData(f));
-    if (!file) { toast('Choose the design file first.', 'error'); return; }
-    const r = await act(() => post('/api/designs', { ...v, file_id: file.id }), 'Sent to Management for approval.');
-    if (r) { m.close(); done(r.id); }
+    const n = files.length, ids = [];
+    sendBtn.disabled = true;
+    for (let i = 0; i < n; i++) {
+      const title = n > 1 ? `${v.title.slice(0, 108)} (${i + 1} of ${n})` : v.title;
+      const r = await act(() => post('/api/designs', { ...v, title, file_id: files[i].id }));
+      if (!r) break;
+      ids.push(r.id);
+    }
+    sendBtn.disabled = false;
+    if (ids.length === n) {
+      toast(n > 1 ? `${n} designs sent to Management for approval.` : 'Sent to Management for approval.');
+      m.close(); done(n > 1 ? null : ids[0]);
+    } else if (ids.length) {
+      files.splice(0, ids.length); grid.replaceChildren(...files.map(tile)); refresh();
+      toast(`${ids.length} of ${n} designs were sent. The rest are still here: try again.`, 'error');
+    }
   } },
     sel('brand', brands, 'Brand'), sel('kind', kinds, 'Type of design'),
     h('label', { class: 'field' }, h('span', null, 'Title'), h('input', { name: 'title', required: true, minlength: 3, maxlength: 120, placeholder: 'For example: December concert flyer' })),
     h('label', { class: 'field' }, h('span', null, 'Note for Management (optional)'), h('textarea', { name: 'note', rows: 3, maxlength: 1000, placeholder: 'Size, where it will be used, the deadline…' })),
-    h('div', { class: 'field' }, h('span', null, 'Design file'), slot,
-      h('button', { type: 'button', class: 'btn secondary sm', onclick: async () => { file = (await chooseDesignFile(slot)) || file; } }, icon('upload'), 'Choose file'),
-      h('small', { class: 'muted', style: { display: 'block', marginTop: '6px' } }, 'JPG, PNG, WebP or PDF, up to 25 MB. It is sent exactly as you made it.')),
-    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn', type: 'submit' }, icon('send'), 'Send for approval')));
-  const m = modal('Upload a design', f, { wide: true });
+    h('div', { class: 'field' }, h('span', null, 'Design files (up to 10)'), grid, addBtn, countLine),
+    h('div', { class: 'actions', style: { justifyContent: 'flex-end' } }, sendBtn));
+  const m = modal('Upload designs', f, { wide: true });
+  refresh();
 }
 
 // ---------- staff ----------
@@ -69,9 +116,9 @@ async function myDesignsPage({ query } = {}) {
   const d = await get('/api/designs');
   const c = d.counts;
   // "Upload a design" on the dashboard opens the form straight away.
-  if (query?.get?.('new')) setTimeout(() => { history.replaceState(null, '', '#/designs'); uploadForm(d.brands, d.kinds, (id) => { location.hash = '#/designs/' + id; }); }, 50);
+  if (query?.get?.('new')) setTimeout(() => { history.replaceState(null, '', '#/designs'); uploadForm(d.brands, d.kinds, (id) => { if (id) location.hash = '#/designs/' + id; else rerender(); }); }, 50);
   return h('div', null,
-    pageHead('My designs', h('button', { class: 'btn', onclick: () => uploadForm(d.brands, d.kinds, (id) => { location.hash = '#/designs/' + id; }) }, icon('upload'), 'Upload design')),
+    pageHead('My designs', h('button', { class: 'btn', onclick: () => uploadForm(d.brands, d.kinds, (id) => { if (id) location.hash = '#/designs/' + id; else rerender(); }) }, icon('upload'), 'Upload design')),
     h('p', { class: 'muted' }, 'Upload every finished design here. Management approve it, or tell you what to change.'),
     h('div', { class: 'ds-counts' },
       [['Waiting', c.pending, 'amber'], ['Changes needed', c.changes, 'orange'], ['Approved', c.approved, 'green'], ['Not approved', c.rejected, 'red']]
