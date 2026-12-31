@@ -5,7 +5,18 @@ import { json, bad, forbidden, notFound, readJson, str, dateStr, oneOf, nairaToK
 import { requireRecentLogin } from '../auth.js';
 import { buildXlsx } from '../xlsx.js';
 
-const WORDS = { full_name: 'name', amount_kobo: 'amount', joined_on: 'date joined', start_date: 'start date' };
+const WORDS = { full_name: 'name', amount_kobo: 'amount', joined_on: 'date joined', start_date: 'start date', channel_name: 'channel', channel_url: 'channel link', fee_kobo: 'amount to pay', paid_kobo: 'amount paid' };
+const money = (v, name) => (v === '' || v == null || Number(String(v).replace(/[,\s₦]/g, '')) === 0 ? 0 : nairaToKobo(v, name));
+const ngn = (k) => '₦' + (k / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+// A YouTube link only (or nothing), so the button can never open some other site.
+function channelUrl(v) {
+  const s = str(v, { max: 300, name: 'Channel link' });
+  if (!s) return '';
+  let u; try { u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { throw bad('Enter the channel’s YouTube link, or leave it empty.'); }
+  if (!/(^|\.)youtube\.com$|^youtu\.be$/i.test(u.hostname)) throw bad('The channel link must be a YouTube link (youtube.com).');
+  u.protocol = 'https:';
+  return u.toString();
+}
 const words = (keys) => keys.map((k) => WORDS[k] || k).join(', ');
 export const STATUSES = ['active', 'prospect', 'paused', 'ended'];
 export const canSeeInvestors = (u) => u.role === 'super_admin' || hasAccess(u, 'investors');
@@ -47,7 +58,8 @@ export async function listAll(request, env, ctx) {
   const d = await loadAll(env);
   const totalPct = Math.round(d.investors.reduce((a, i) => a + Number(i.percentage || 0), 0) * 100) / 100;
   const totalKobo = d.investors.reduce((a, i) => a + i.amount_kobo, 0);
-  return json({ ...d, total_percentage: totalPct, total_amount_kobo: totalKobo, statuses: STATUSES });
+  const owing = d.clients.reduce((a, c) => a + Math.max(0, c.fee_kobo - c.paid_kobo), 0);
+  return json({ ...d, total_percentage: totalPct, total_amount_kobo: totalKobo, total_owing_kobo: owing, statuses: STATUSES });
 }
 
 async function investorInput(env, ctx, request) {
@@ -107,7 +119,7 @@ async function clientInput(env, ctx, request) {
   const b = await readJson(request);
   const ids = Array.isArray(b.file_ids) ? [...new Set(b.file_ids.map(Number))] : null;
   if (ids && ids.length > 10) throw bad('You can attach up to 10 files to a client.');
-  return {
+  const v = {
     name: str(b.name, { min: 2, max: 120, name: 'Name' }),
     company: str(b.company, { max: 160, name: 'Company' }),
     contact: str(b.contact, { max: 200, name: 'Contact' }),
@@ -115,8 +127,14 @@ async function clientInput(env, ctx, request) {
     start_date: optDate(b.start_date, 'Start date'),
     status: oneOf(b.status || 'active', STATUSES, 'Status'),
     notes: str(b.notes, { max: 4000, name: 'Notes' }),
+    channel_name: str(b.channel_name, { max: 120, name: 'Channel name' }),
+    channel_url: channelUrl(b.channel_url),
+    fee_kobo: money(b.fee, 'Amount to pay'),
+    paid_kobo: money(b.paid, 'Amount paid'),
     file_ids: ids,
   };
+  if (v.paid_kobo > v.fee_kobo && v.fee_kobo > 0) throw bad('The amount paid is more than the amount they agreed to pay. Check both amounts.');
+  return v;
 }
 
 async function setClientFiles(env, ctx, clientId, ids) {
@@ -136,8 +154,8 @@ export async function createClient(request, env, ctx) {
   guard(ctx);
   const v = await clientInput(env, ctx, request);
   for (const id of v.file_ids || []) await checkFile(env, ctx, id, 'client');
-  const r = await env.DB.prepare('INSERT INTO clients (name, company, contact, service, start_date, status, notes, created_by) VALUES (?,?,?,?,?,?,?,?)')
-    .bind(v.name, v.company, v.contact, v.service, v.start_date, v.status, v.notes, ctx.user.id).run();
+  const r = await env.DB.prepare('INSERT INTO clients (name, company, contact, service, start_date, status, notes, channel_name, channel_url, fee_kobo, paid_kobo, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(v.name, v.company, v.contact, v.service, v.start_date, v.status, v.notes, v.channel_name, v.channel_url, v.fee_kobo, v.paid_kobo, ctx.user.id).run();
   const id = r.meta.last_row_id;
   await setClientFiles(env, ctx, id, v.file_ids);
   await audit(env, ctx, 'client.add', 'client', id, `${v.name}${v.company ? ' (' + v.company + ')' : ''}`);
@@ -150,12 +168,29 @@ export async function updateClient(request, env, ctx) {
   const old = await env.DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first();
   if (!old) throw notFound('This client was not found.');
   const v = await clientInput(env, ctx, request);
-  await env.DB.prepare("UPDATE clients SET name=?, company=?, contact=?, service=?, start_date=?, status=?, notes=?, updated_at=datetime('now') WHERE id=?")
-    .bind(v.name, v.company, v.contact, v.service, v.start_date, v.status, v.notes, id).run();
+  await env.DB.prepare("UPDATE clients SET name=?, company=?, contact=?, service=?, start_date=?, status=?, notes=?, channel_name=?, channel_url=?, fee_kobo=?, paid_kobo=?, updated_at=datetime('now') WHERE id=?")
+    .bind(v.name, v.company, v.contact, v.service, v.start_date, v.status, v.notes, v.channel_name, v.channel_url, v.fee_kobo, v.paid_kobo, id).run();
   await setClientFiles(env, ctx, id, v.file_ids);
-  const changed = ['name', 'company', 'contact', 'service', 'start_date', 'status', 'notes'].filter((k) => String(old[k] ?? '') !== String(v[k] ?? ''));
-  await audit(env, ctx, 'client.edit', 'client', id, `${v.name}: changed ${words(changed) || 'details or files'}`);
+  const changed = ['name', 'company', 'contact', 'service', 'start_date', 'status', 'notes', 'channel_name', 'channel_url', 'fee_kobo', 'paid_kobo'].filter((k) => String(old[k] ?? '') !== String(v[k] ?? ''));
+  const moneyNote = old.paid_kobo !== v.paid_kobo ? ` (paid ${ngn(old.paid_kobo)} → ${ngn(v.paid_kobo)}, owing ${ngn(Math.max(0, v.fee_kobo - v.paid_kobo))})` : '';
+  await audit(env, ctx, 'client.edit', 'client', id, `${v.name}: changed ${words(changed) || 'details or files'}${moneyNote}`);
   return json({ ok: true });
+}
+
+// Adds a payment the client made to what they have paid so far. Recorded in the history.
+export async function clientPayment(request, env, ctx) {
+  guard(ctx);
+  const id = Number(ctx.params.id);
+  const c = await env.DB.prepare('SELECT * FROM clients WHERE id = ?').bind(id).first();
+  if (!c) throw notFound('This client was not found.');
+  const b = await readJson(request);
+  const k = nairaToKobo(b.amount, 'Amount');
+  if (c.fee_kobo > 0 && c.paid_kobo + k > c.fee_kobo) throw bad(`That is more than they still owe (${ngn(c.fee_kobo - c.paid_kobo)}).`);
+  const note = str(b.note, { max: 200, name: 'Note' });
+  await env.DB.prepare("UPDATE clients SET paid_kobo = paid_kobo + ?, updated_at = datetime('now') WHERE id = ?").bind(k, id).run();
+  const paid = c.paid_kobo + k;
+  await audit(env, ctx, 'client.payment', 'client', id, `${c.name}: paid ${ngn(k)}${note ? ' (' + note + ')' : ''}. Paid ${ngn(paid)} of ${ngn(c.fee_kobo)}, owing ${ngn(Math.max(0, c.fee_kobo - paid))}`);
+  return json({ ok: true, paid_kobo: paid, owing_kobo: Math.max(0, c.fee_kobo - paid) });
 }
 
 export async function deleteClient(request, env, ctx) {
@@ -192,9 +227,9 @@ export async function exportXlsx(request, env, ctx) {
   const sheets = [
     { name: 'Investors', columns: [{ label: 'Name', width: 26 }, { label: 'Phone', width: 16 }, { label: 'Email', width: 28 }, { label: 'Amount (NGN)', width: 16, money: true },
       { label: 'Share (%)', width: 10 }, { label: 'Date joined', width: 13 }, { label: 'Agreement', width: 11 }, { label: 'Notes', width: 44 }], rows: [...inv, tot] },
-    { name: 'Clients', columns: [{ label: 'Name', width: 24 }, { label: 'Company', width: 24 }, { label: 'Contact', width: 28 }, { label: 'Service', width: 24 },
-      { label: 'Start date', width: 12 }, { label: 'Status', width: 11 }, { label: 'Files', width: 8 }, { label: 'Notes', width: 44 }],
-      rows: d.clients.map((c) => [c.name, c.company, c.contact, c.service, c.start_date || '', cap(c.status), c.files.length, c.notes]) },
+    { name: 'Clients', columns: [{ label: 'Name', width: 24 }, { label: 'Company', width: 24 }, { label: 'YouTube channel', width: 26 }, { label: 'Channel link', width: 36 }, { label: 'Contact', width: 28 }, { label: 'Service', width: 24 },
+      { label: 'Start date', width: 12 }, { label: 'Status', width: 11 }, { label: 'To pay (NGN)', width: 15, money: true }, { label: 'Paid (NGN)', width: 15, money: true }, { label: 'Owing (NGN)', width: 15, money: true }, { label: 'Files', width: 8 }, { label: 'Notes', width: 44 }],
+      rows: d.clients.map((c) => [c.name, c.company, c.channel_name, c.channel_url, c.contact, c.service, c.start_date || '', cap(c.status), c.fee_kobo / 100, c.paid_kobo / 100, Math.max(0, c.fee_kobo - c.paid_kobo) / 100, c.files.length, c.notes]) },
   ];
   await audit(env, ctx, 'investor.export', 'investor', null, `${inv.length} investors, ${d.clients.length} clients`);
   const name = (s.company_name || 'RichNation').replace(/[^\w]+/g, '-');

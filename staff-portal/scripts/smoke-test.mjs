@@ -316,6 +316,15 @@ console.log('Investors & clients');
   const c1 = x.j.id; ok(x.s === 200 && c1, 'add a client with a file', JSON.stringify(x.j));
   x = await call(O, 'POST', '/api/admin/clients', { name: 'Odd', status: 'unknown' }); ok(x.s === 400, 'an unknown client status is refused', x.s);
   x = await call(O, 'GET', '/api/admin/investors'); ok(x.j.clients.find((c) => c.id === c1)?.files?.length === 1, 'the client shows its file');
+  x = await call(O, 'PUT', '/api/admin/clients/' + c1, { name: 'Grace Hotel', company: 'Grace Hotels Ltd', status: 'active', channel_name: 'Grace Hotel TV', channel_url: 'youtube.com/@gracehoteltv', fee: '300,000', paid: 100000, file_ids: [cfile] });
+  ok(x.s === 200, 'add the YouTube channel, amount to pay and amount paid', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/investors'); let gc = x.j.clients.find((c) => c.id === c1);
+  ok(gc.channel_name === 'Grace Hotel TV' && gc.channel_url === 'https://youtube.com/@gracehoteltv' && gc.fee_kobo === 30000000 && gc.paid_kobo === 10000000 && x.j.total_owing_kobo === 20000000, 'channel saved and ₦200,000 still owing', JSON.stringify(gc).slice(0, 300));
+  x = await call(O, 'PUT', '/api/admin/clients/' + c1, { name: 'Grace Hotel', channel_url: 'https://evil.example.com/x', file_ids: [cfile] }); ok(x.s === 400, 'a channel link that is not YouTube is refused', x.s);
+  x = await call(O, 'PUT', '/api/admin/clients/' + c1, { name: 'Grace Hotel', fee: 1000, paid: 5000, file_ids: [cfile] }); ok(x.s === 400, 'paid more than the amount to pay is refused', x.s);
+  x = await call(O, 'POST', `/api/admin/clients/${c1}/payment`, { amount: 250000 }); ok(x.s === 400, 'a payment bigger than what is owed is refused', x.s);
+  x = await call(O, 'POST', `/api/admin/clients/${c1}/payment`, { amount: 150000, note: 'Bank transfer' }); ok(x.s === 200 && x.j.owing_kobo === 5000000, 'record a payment: ₦50,000 left', JSON.stringify(x.j));
+  x = await call(O, 'GET', '/api/admin/investors/history'); ok(x.j.items.some((a) => a.action === 'client.payment' && /paid ₦150,000/.test(a.details)), 'the payment is in the history');
   x = await call(M, 'GET', '/api/admin/investors'); ok(x.s === 403, 'an Admin without access cannot open the register', x.s);
   x = await call(M, 'GET', `/api/files/${agr}/link`); ok(x.s === 403 || x.s === 404, 'an Admin cannot open an investor agreement', x.s);
   x = await call(M, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: ['investors'] }); ok(x.s === 403, 'only the Owner can give Investors & clients access', x.s);
@@ -327,7 +336,7 @@ console.log('Investors & clients');
   x = await call(O, 'DELETE', '/api/admin/clients/' + c1); ok(x.s === 200, 'delete the client after the password', x.s);
   x = await call(O, 'DELETE', '/api/admin/investors/' + i2); ok(x.s === 200, 'delete an investor', x.s);
   x = await call(O, 'GET', '/api/admin/investors/history'); const acts = x.j.items.map((a) => a.action);
-  ok(['investor.add', 'investor.edit', 'investor.delete', 'client.add', 'client.delete', 'investor.export'].every((k) => acts.includes(k)), 'every change is in the history', acts.join());
+  ok(['investor.add', 'investor.edit', 'investor.delete', 'client.add', 'client.delete', 'client.payment', 'investor.export'].every((k) => acts.includes(k)), 'every change is in the history', acts.join());
   x = await call(O, 'GET', `/api/files/${cfile}/link`); ok(x.s === 404, 'the deleted client’s file is gone', x.s);
 }
 r = await call(O, 'PUT', `/api/admin/staff/${tt.id}/access`, { access: [] }); ok(r.s === 200, 'the owner removes all access', r.s);
@@ -665,7 +674,8 @@ const phone = newBrowser();
 r = await call(A, 'POST', '/api/push/subscribe', { endpoint: 'https://evil.example/collect', keys: phone.keys }); ok(r.s === 400, 'unknown notification service refused', r.s);
 r = await call(A, 'POST', '/api/push/subscribe', { endpoint: 'http://127.0.0.1:8790/push/ada', keys: phone.keys, device: 'Test phone' }); ok(r.s === 200, 'phone registered', JSON.stringify(r.j));
 inbox.push.length = 0;
-r = await call(A, 'POST', '/api/push/test'); await wait(800);
+r = await call(A, 'POST', '/api/push/test'); ok(r.j.sent >= 1 && r.j.problem === '', 'the test notification reports no problem', JSON.stringify(r.j)); await wait(800);
+{ const hz = await fetch(B + '/api/health').then((x) => x.json()); ok(hz.push_ready === true, 'health check: the notification keys match', JSON.stringify(hz)); }
 let got = inbox.push.find((x) => x.path === '/push/ada');
 ok(got && got.headers['content-encoding'] === 'aes128gcm', 'push delivered encrypted');
 ok(got && checkVapid(got.headers.authorization, VAPID_PUB), 'push signed with the portal key');
@@ -983,7 +993,10 @@ console.log('Silent performance pay');
 console.log('App updates');
 {
   const res = await fetch(B + '/api/version'); const j = await res.json();
-  ok(res.status === 200 && /^[0-9a-f]{12}$/.test(j.version) && Array.isArray(j.notes), 'the app version can be read without signing in', JSON.stringify(j));
+  ok(res.status === 200 && /^[0-9a-f]{12}$/.test(j.version) && Array.isArray(j.notes) && j.notes.length === 0 && typeof j.staff_notice === 'boolean', 'the app version can be read without signing in, but not what changed', JSON.stringify(j));
+  { const st = await call(A, 'GET', '/api/version/notes'); ok(st.s === 200 && st.j.notes.length === 0, 'staff never get the list of changes', JSON.stringify(st.j));
+    const mg = await call(O, 'GET', '/api/version/notes'); ok(mg.s === 200 && mg.j.notes.length > 0, 'Management get the list of changes', mg.s);
+    const anon = await fetch(B + '/api/version/notes'); ok(anon.status === 401, 'the list needs signing in', anon.status); }
   const r2 = await fetch(B + '/api/health'); ok(r2.headers.get('x-app-version') === j.version, 'every answer carries the app version');
   const page = await (await fetch(B + '/')).text(); ok(page.includes(`<meta name="app-version" content="${j.version}">`), 'the staff page carries the same version');
   const mpage = await (await fetch(B + '/manage/')).text(); ok(mpage.includes(j.version), 'the Management page carries the same version');

@@ -1,6 +1,6 @@
 // Phone notifications (device registration) and messages / instructions from management.
 import { json, readJson, str, int, oneOf, bad, forbidden, notFound, need, audit, notify, lagosToday } from '../lib.js';
-import { validEndpoint, pushEnabled, sendPush } from '../push.js';
+import { validEndpoint, pushEnabled, sendPush, pushKeysMatch } from '../push.js';
 import { emailEnabled, brandedEmail, sendEmails } from '../email.js';
 
 // ---------- devices that receive notifications ----------
@@ -32,7 +32,13 @@ export async function pushUnsubscribe(request, env, ctx) {
 
 export async function pushTest(request, env, ctx) {
   const r = await sendPush(env, ctx.user.id, { title: 'Notifications are on', body: 'You will now receive RichNation messages on this device.', link: '#/', tag: 'test' });
-  return json({ ok: true, sent: r.sent });
+  const keys = await pushKeysMatch(env);
+  // Say plainly why nothing arrived, so the person (or Management) knows what to do.
+  let problem = '';
+  if (!keys) problem = 'The portal’s notification key is not set up correctly. Please tell the Owner.';
+  else if (!r.devices) problem = 'This phone is not signed up for notifications yet. Close the app, open it again and allow notifications.';
+  else if (!r.sent) problem = `The notification service refused the message (${r.results[0]?.status || 'no answer'}). Please tell the Owner.`;
+  return json({ ok: true, sent: r.sent, devices: r.devices, problem });
 }
 
 // ---------- messages and instructions from management ----------

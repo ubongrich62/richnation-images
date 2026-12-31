@@ -339,8 +339,13 @@ A person with any access can log in to the Management app with their usual email
 In the Management app, **Investors & clients** is a private register for the Owner, and for anyone the Owner ticks "Investors & clients" for in Access & permissions (only the Owner can give this; Admins and HR cannot see it or open its files).
 
 - **Investors:** name, phone, email, amount invested, share (%), date joined, notes and the signed agreement (PDF). A warning shows when the shares do not add up to 100%.
-- **Clients:** name, company, contact, service, start date, status (active, prospect, paused, ended), notes and up to 10 attachments.
+- **Clients:** name, company, YouTube channel (name and link — only youtube.com links are accepted), contact, service, start date, status (active, prospect, paused, ended), amount to pay the company, amount paid so far and what is still owed, notes and up to 10 attachments. **Record a payment** adds to what they have paid and goes in the history; a card shows the total all clients still owe.
 - Search, edit, **Excel** download (two sheets), and a **History** tab with every addition, change, deletion and download. Deleting asks for the password again and also removes the record's files. If the person who uploaded a file is later deleted, the file passes to the Owner and is kept.
+
+## App updates and phone notifications
+
+- **Updates:** the Management app shows "Update now" with the list of what changed; only signed-in Management can read that list (`MANAGEMENT_NOTES` in `src/release.js`). Staff never see the list: when `staffNotice` is true they see a short "Something new is here" message; when it is false (a change only for Management) their app updates quietly in the background while it is not on screen.
+- **Notifications:** `/api/health` shows `push_ready: true` when the notification keys match. If it ever shows `false`, make a new key pair: put the private half with `wrangler secret put VAPID_PRIVATE_KEY` (piped, never printed) and the public half in `wrangler.toml`, then deploy. Phones sign up again by themselves when the app is opened. The result of the last notification to each phone is kept in `push_subscriptions.last_status` / `last_error`, and **Send me a test notification** (My profile) says what is wrong.
 
 ## Two apps on one phone
 

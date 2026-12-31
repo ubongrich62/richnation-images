@@ -1,5 +1,6 @@
 // RichNation Global Limited — Staff Portal API (Cloudflare Worker).
 import { json, HttpError, verifySig, signingSecret } from './lib.js';
+import { pushKeysMatch } from './push.js';
 import { serveStatic } from './static.js';
 import * as security from './handlers/security.js';
 import { authenticate } from './auth.js';
@@ -89,6 +90,7 @@ const R = [
   ['POST', '/api/admin/clients', inv.createClient],
   ['PUT', '/api/admin/clients/:id', inv.updateClient],
   ['DELETE', '/api/admin/clients/:id', inv.deleteClient],
+  ['POST', '/api/admin/clients/:id/payment', inv.clientPayment],
   ['GET', '/api/admin/staff/:id/password', security.viewPassword],
   ['POST', '/api/admin/suggest', suggestions.suggest],
   ['GET', '/api/admin/job-titles', suggestions.jobTitles],
@@ -396,8 +398,10 @@ const R = [
   ['GET', '/api/admin/guarantor-form', guarantors.getGuarantorForm],
   ['PUT', '/api/admin/guarantor-form', guarantors.saveGuarantorForm],
   ['GET', '/api/verify', idcard.verifyCard, { public: true }],
-  ['GET', '/api/health', () => json({ ok: true }), { public: true }],
+  // push_ready says only whether phone notifications are set up correctly (no key is shown).
+  ['GET', '/api/health', async (request, env) => json({ ok: true, push_ready: await pushKeysMatch(env) }), { public: true }],
   ['GET', '/api/version', release.version, { public: true }],
+  ['GET', '/api/version/notes', release.versionNotes],
   ['POST', '/api/auth/failed', security.loginFailed, { public: true }],
   ['GET', '/api/look', look.getLook, { public: true }],
 ].map(([method, path, handler, opts = {}]) => {

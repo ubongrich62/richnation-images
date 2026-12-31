@@ -477,6 +477,9 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   auth TEXT NOT NULL,
   device TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_status INTEGER,
+  last_error TEXT,
+  last_at TEXT,
   UNIQUE (endpoint, staff_id)        -- one phone can serve several accounts (e.g. Staff and Management apps)
 );
 CREATE INDEX IF NOT EXISTS idx_push_staff ON push_subscriptions(staff_id);
@@ -991,6 +994,10 @@ CREATE TABLE IF NOT EXISTS clients (
   start_date TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   notes TEXT NOT NULL DEFAULT '',
+  channel_name TEXT NOT NULL DEFAULT '',
+  channel_url TEXT NOT NULL DEFAULT '',
+  fee_kobo INTEGER NOT NULL DEFAULT 0,
+  paid_kobo INTEGER NOT NULL DEFAULT 0,
   created_by INTEGER REFERENCES staff(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))

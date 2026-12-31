@@ -1612,3 +1612,10 @@ small.muted[hidden] { display: none !important; }
 .reg-pct { font-size: 1.3rem; font-weight: 800; color: var(--orange); }
 .file-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); font-size: 0.85rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tag svg { width: 15px; height: 15px; flex-shrink: 0; }
+.yt-link { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; font-weight: 600; color: inherit; text-decoration: none; }
+a.yt-link:hover { text-decoration: underline; }
+.yt-mark { display: inline-grid; place-items: center; width: 22px; height: 16px; border-radius: 5px; background: #FF0000; color: #fff; font-size: 0.55rem; line-height: 1; }
+.owing { color: #DC2626; }
+.paid-up { color: #16A34A; }
+.balance-box { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-weight: 700; margin: 4px 0 12px; }
+.balance-box.muted { font-weight: 400; }

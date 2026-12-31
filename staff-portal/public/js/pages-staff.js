@@ -792,7 +792,7 @@ async function notificationsCard() {
     status === 'unsupported' ? h('p', { class: 'small muted' }, 'This browser cannot show notifications. On iPhone, add the portal to your Home Screen (iOS 16.4 or newer).') : null,
     h('div', { class: 'actions' },
       key && status === 'off' ? h('button', { class: 'btn', onclick: turnOn }, icon('bell'), 'Turn on notifications') : null,
-      key && status === 'on' ? h('button', { class: 'btn secondary', onclick: () => act(sendTestPush, 'Test sent. It should appear in a few seconds.') }, 'Send me a test notification') : null));
+      key && status === 'on' ? h('button', { class: 'btn secondary', onclick: async () => { const r = await act(sendTestPush); if (r) toast(r.problem || 'Test sent. It should appear in a few seconds.', r.problem ? 'error' : 'success', r.problem ? 8000 : 4000); } }, 'Send me a test notification') : null));
 }
 
 async function settingsPage() {
