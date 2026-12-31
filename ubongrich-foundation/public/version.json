@@ -1,15 +1,15 @@
 {
   "_note": "Raise v (and ub-build in the page) with every release; notes are shown to app users.",
   "site": {
-    "v": "2026.12.27.3",
+    "v": "2026.12.31.1",
     "notes": [
-      "The Daily Word card now always shows in full when you open it from a notice or notification."
+      "My books and the audiobook player now show the right reader when we change who reads an audiobook."
     ]
   },
   "admin": {
-    "v": "2026.12.27.3",
+    "v": "2026.12.31.1",
     "notes": [
-      "Fixed: the phone menu opens again and closes when you tap a page or outside it."
+      "Fixed: changing Who reads the audiobook now updates My books and the player for people who already bought it."
     ]
   }
 }

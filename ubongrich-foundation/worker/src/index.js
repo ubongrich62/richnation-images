@@ -2138,6 +2138,7 @@ async function libraryMe(req, env) {
     seen.add(o.orderId);
     items.push({ ref: o.orderId, t: o.dlToken, bookId: o.bookId, title: o.title, author: o.author || '', narr: o.narr || '', format: o.format, ebook: o.format === 'soft' || o.format === 'bundle', audio: o.format === 'audio' || o.format === 'bundle', gift: !!(o.gift && o.gift.email), from: o.gift && o.gift.email ? String(o.fullName || '').split(/\s+/)[0] : '', date: iso(o.paidAt || o.createdAt) });
   }
+  await Promise.all(items.filter((x) => x.audio).map(async (x) => { x.narr = await liveNarr(env, x.bookId, x.narr); }));
   items.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   return { email: u.email, items };
 }
@@ -2306,7 +2307,8 @@ async function audioList(req, env) {
   await rateLimit(env, req, 'audl', 30, 60);
   const u = new URL(req.url), o = await audioOrder(env, u.searchParams.get('ref') || '', u.searchParams.get('t') || '');
   const a = await audioInfo(env, o.bookId);
-  return { title: o.title, author: o.author || '', narr: o.narr || '', bookId: o.bookId, name: o.fullName, chapters: a.chapters.map((c) => ({ id: c.id, title: c.title, dur: c.dur || null })) };
+  const narr = await liveNarr(env, o.bookId, o.narr || '');
+  return { title: o.title, author: o.author || '', narr, bookId: o.bookId, name: o.fullName, chapters: a.chapters.map((c) => ({ id: c.id, title: c.title, dur: c.dur || null })) };
 }
 async function audioPlay(req, env) {
   await rateLimit(env, req, 'aud', 240, 60);
@@ -2446,6 +2448,23 @@ async function adminAudioTts(req, env) {
   return { ok: true, chapter: ch, pieces: pieces.length };
 }
 // who reads it, said the same way on the book page, the listening page and the email
+// who reads the audiobook, from the book as it is now in Admin > Books (an order keeps the line from the day it was bought,
+// so a reader changed later would otherwise still show the old name); remembered for 1 minute per book
+const NARR_C = new Map();
+async function liveNarr(env, bookId, fallback) {
+  if (!BOOK_ID.test(bookId || '') || !env.FIREBASE_DATABASE_URL) return fallback || '';
+  const m = NARR_C.get(bookId);
+  if (m && Date.now() - m.at < 60e3) return m.v || fallback || '';
+  let v = '';
+  try {
+    const r = await fetch(env.FIREBASE_DATABASE_URL.replace(/\/$/, '') + '/site/books/items/' + bookId + '.json');
+    const b = r.ok ? await r.json() : null;
+    if (b && b.title) v = narratorLine(b);
+  } catch (e) { console.error('narr', e.message); }
+  if (NARR_C.size > 500) NARR_C.clear();
+  NARR_C.set(bookId, { at: Date.now(), v });
+  return v || fallback || '';
+}
 function narratorLine(book) {
   const a = String(book.author || '').trim();
   if (book.audioNarrator === 'ai') return 'Narrated by an AI voice';
