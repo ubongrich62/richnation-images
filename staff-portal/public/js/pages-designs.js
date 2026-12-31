@@ -65,9 +65,11 @@ function uploadForm(brands, kinds, done) {
 }
 
 // ---------- staff ----------
-async function myDesignsPage() {
+async function myDesignsPage({ query } = {}) {
   const d = await get('/api/designs');
   const c = d.counts;
+  // "Upload a design" on the dashboard opens the form straight away.
+  if (query?.get?.('new')) setTimeout(() => { history.replaceState(null, '', '#/designs'); uploadForm(d.brands, d.kinds, (id) => { location.hash = '#/designs/' + id; }); }, 50);
   return h('div', null,
     pageHead('My designs', h('button', { class: 'btn', onclick: () => uploadForm(d.brands, d.kinds, (id) => { location.hash = '#/designs/' + id; }) }, icon('upload'), 'Upload design')),
     h('p', { class: 'muted' }, 'Upload every finished design here. Management approve it, or tell you what to change.'),

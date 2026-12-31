@@ -230,6 +230,9 @@ async function dashboard() {
     learn,
     guarantorBox(gu),
     reportBox[1] ? h('div', { class: 'alert ' + reportBox[0], style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, reportBox[1], reportBox[2] ? h('a', { class: 'btn sm', href: reportBox[3] }, reportBox[2]) : null) : null,
+    /design|graphic/i.test(u.position_title || '') ? h('div', { class: 'card design-cta' },
+      h('div', null, h('h3', null, icon('image'), ' My designs'), h('p', { class: 'muted small' }, 'Upload your finished flyers, thumbnails, posters and other designs for approval. You can see every version and what Management said.')),
+      h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/designs?new=1' }, icon('upload'), 'Upload a design'), h('a', { class: 'btn secondary', href: '#/designs' }, 'See my designs'))) : null,
     earningsPanel(d),
     h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'My tasks'), h('a', { href: '#/tasks' }, 'All tasks')),
@@ -246,6 +249,7 @@ async function dashboard() {
           h('a', { class: 'btn', href: '#/reports/new?type=daily' }, icon('report'), 'Daily report'),
           h('a', { class: 'btn secondary', href: '#/reports/new?type=weekly' }, 'Weekly report'),
           h('a', { class: 'btn secondary', href: '#/reports/new?type=monthly' }, 'Monthly report'),
+          /design|graphic/i.test(u.position_title || '') ? h('a', { class: 'btn secondary', href: '#/designs?new=1' }, icon('upload'), 'Upload a design') : null,
           h('a', { class: 'btn secondary', href: '#/messages' }, icon('message'), 'Messages'),
           h('a', { class: 'btn secondary', href: '#/support' }, icon('support'), 'Get help')))));
 }

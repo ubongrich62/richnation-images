@@ -275,7 +275,7 @@ function staffNav() {
     navLink('#/', 'home', 'Dashboard'),
     navLink('#/reports', 'report', 'My reports'),
     navLink('#/tasks', 'tasks', 'Tasks'),
-    /design|graphic/i.test(state.me.position_title || '') ? navLink('#/designs', 'image', 'My designs') : null,
+    /design|graphic/i.test(state.me.user?.position_title || '') ? navLink('#/designs', 'image', 'My designs') : null,
     navLink('#/wallet', 'wallet', 'Wallet'),
     navLink('#/revenue', 'chart', 'Revenue'),
     navLink('#/payslips', 'file', 'Payslips'),
