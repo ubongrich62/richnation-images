@@ -11,9 +11,10 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-31c',
+  id: '2026-12-31d',
   staffNotice: true,
   managementNotes: [
+    'New: video meetings (Meetings in the menu). Book a meeting for everyone, one department, a one-on-one with one staff member, or chosen staff. Invited staff get a notification, a reminder 10 minutes before and a "Join meeting" alert when you start it. In the meeting the host can share their screen, mute everyone and remove someone; afterwards, Attendance shows who came, when and for how long, and who missed it.',
     'New: "Waiting for you" at the top of the Overview, with a number beside every menu item (reports, designs, payments, leave and more), the total on the menu button and on the app icon.',
     'New in chat: voice notes. Hold the microphone to record up to 5 minutes, slide left to cancel, and play at 1× or 1.5×.',
     'Fixed: phone notifications. The notification key had stopped matching, so no phone received anything. Each phone signs up again by itself the next time the app is opened.',

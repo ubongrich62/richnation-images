@@ -27,6 +27,7 @@ import * as profile from './handlers/profile.js';
 import * as staffdelete from './handlers/staffdelete.js';
 import * as summary from './handlers/summary.js';
 import * as pending from './handlers/pending.js';
+import * as meetings from './handlers/meetings.js';
 import * as payslip from './handlers/payslip.js';
 import * as idcard from './handlers/idcard.js';
 import * as celebrations from './handlers/celebrations.js';
@@ -104,6 +105,24 @@ const R = [
   ['POST', '/api/notifications/read', core.readNotifications],
   ['GET', '/api/unread', comms.unreadCount],
   ['GET', '/api/admin/pending', pending.pendingCounts],
+  ['GET', '/api/meetings', meetings.listMeetings],
+  ['GET', '/api/meetings/now', meetings.meetingsNow],
+  ['GET', '/api/meetings/:id', meetings.getMeeting],
+  ['POST', '/api/meetings/:id/join', meetings.joinMeeting],
+  ['POST', '/api/meetings/:id/publish', meetings.publishTracks],
+  ['POST', '/api/meetings/:id/unpublish', meetings.unpublishTracks],
+  ['POST', '/api/meetings/:id/pull', meetings.pullTracks],
+  ['POST', '/api/meetings/:id/renegotiate', meetings.renegotiate],
+  ['POST', '/api/meetings/:id/close', meetings.closeTracks],
+  ['POST', '/api/meetings/:id/state', meetings.roomState],
+  ['POST', '/api/meetings/:id/leave', meetings.leaveMeeting],
+  ['POST', '/api/admin/meetings', meetings.createMeeting],
+  ['POST', '/api/admin/meetings/:id/cancel', meetings.cancelMeeting],
+  ['POST', '/api/admin/meetings/:id/start', meetings.startMeeting],
+  ['POST', '/api/admin/meetings/:id/end', meetings.endMeeting],
+  ['POST', '/api/admin/meetings/:id/mute-all', meetings.muteAll],
+  ['POST', '/api/admin/meetings/:id/remove', meetings.removeParticipant],
+  ['GET', '/api/admin/meetings/:id/attendance', meetings.attendance],
 
   // reports
   ['GET', '/api/reports', reports.listMyReports],

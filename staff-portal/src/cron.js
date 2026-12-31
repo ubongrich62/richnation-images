@@ -1,5 +1,6 @@
 // Scheduled jobs (Worker Cron Triggers — replaces Firebase Cloud Functions).
 import { lagosToday, lagosNow, addDays, notify } from './lib.js';
+import { meetingsCron } from './handlers/meetings.js';
 import { prune } from './handlers/activity.js';
 import { runPayday } from './handlers/wallet.js';
 import { creditSalaries } from './handlers/mainaccount.js';
@@ -16,7 +17,21 @@ const BACKUP_TABLES = [
   'audit_log', 'settings', 'directives', 'directive_recipients', 'fx_rates',
 ];
 
+// Which daily job (if any) the 5-minute tick at this time should also run.
+export function dailyJobAt(d) {
+  if (d.getUTCMinutes() >= 5) return null;
+  return { 1: '0 1 * * *', 5: '0 5 * * *', 11: '0 11 * * *', 17: '0 17 * * *' }[d.getUTCHours()] || null;
+}
+
 export async function runScheduled(event, env) {
+  // One schedule, every 5 minutes (the free plan allows only 5 schedules for the whole Cloudflare account):
+  // meeting reminders each time, and each daily job in the first 5 minutes of its hour (UTC).
+  if (event.cron === '*/5 * * * *') {
+    await meetingsCron(env).catch((e) => console.log('meeting reminders failed', e?.message));
+    const daily = dailyJobAt(new Date(event.scheduledTime || Date.now()));
+    if (daily) { console.log('daily job', daily); await runScheduled({ cron: daily, scheduledTime: event.scheduledTime }, env); }
+    return;
+  }
   const hour = lagosNow().getUTCHours();
   // 6 am Nigeria time: Daily Word, birthdays and work milestones.
   if (event.cron === '0 5 * * *' || hour === 6) {

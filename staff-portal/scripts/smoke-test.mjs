@@ -31,6 +31,19 @@ const fake = createServer((req, res) => {
     const body = Buffer.concat(chunks);
     if (req.url.startsWith('/push/')) inbox.push.push({ path: req.url, headers: req.headers, body });
     else if (req.url === '/emails/batch') inbox.email.push(...JSON.parse(body.toString()));
+    else if (req.url.startsWith('/sfu/')) { // fake Cloudflare video service
+      const path = req.url.slice(4).split('?')[0];
+      const b = body.length ? JSON.parse(body.toString()) : {};
+      inbox.sfu = [...(inbox.sfu || []), { path, method: req.method, auth: req.headers.authorization, body: b }];
+      const send = (d) => { res.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify(d)); };
+      if (path.endsWith('/sessions/new')) return send({ sessionId: 'sess' + Math.random().toString(36).slice(2, 12) });
+      if (path.endsWith('/tracks/new')) {
+        const local = (b.tracks || []).every((t) => t.location === 'local');
+        if (local) return send({ sessionDescription: { type: 'answer', sdp: 'v=0 fake-answer' }, tracks: b.tracks.map((t) => ({ mid: t.mid, trackName: t.trackName })) });
+        return send({ requiresImmediateRenegotiation: true, sessionDescription: { type: 'offer', sdp: 'v=0 fake-offer' }, tracks: b.tracks.map((t, i) => ({ mid: 'r' + i, trackName: t.trackName, sessionId: t.sessionId })) });
+      }
+      return send({ tracks: [] });
+    }
     else if (req.url.startsWith('/paystack/')) {
       const path = req.url.slice(9).split('?')[0];
       inbox.paystack = [...(inbox.paystack || []), { path, body: body.length ? JSON.parse(body.toString()) : null }];
@@ -526,6 +539,71 @@ console.log('Designs');
   x = await call(A, 'GET', '/api/designs'); ok(x.j.brands.includes('RichNation Kids'), 'designers see the new brand');
   x = await call(O, 'GET', '/api/admin/design-brands'); await call(O, 'PUT', '/api/admin/design-brands', { brands: x.j.defaults });
 }
+console.log('Video meetings');
+{
+  const ids = { [A]: (await call(A, 'GET', '/api/me')).j.user.id, [O]: (await call(O, 'GET', '/api/me')).j.user.id };
+  const lagos = (minsFromNow) => new Date(Date.now() + (minsFromNow + 60) * 60000).toISOString().slice(0, 16); // Lagos = UTC+1
+  let x = await call(T, 'POST', '/api/admin/meetings', { title: 'Not allowed', starts_at: lagos(60), audience: 'all' }); ok(x.s === 403, 'ordinary staff cannot book a meeting', x.s);
+  x = await call(O, 'POST', '/api/admin/meetings', { title: 'Too late', starts_at: lagos(-60), audience: 'all' }); ok(x.s === 400, 'a time in the past is refused', x.s);
+  x = await call(O, 'POST', '/api/admin/meetings', { title: 'General staff meeting', agenda: 'Targets for January', starts_at: lagos(30), duration_min: 45, audience: 'staff', staff_ids: [ids[A]] });
+  ok(x.s === 200 && x.j.invited === 1, 'the Owner books a meeting for chosen staff', JSON.stringify(x.j));
+  const mid = x.j.id;
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || []).some((n) => n.title === 'Meeting: General staff meeting' && n.link === '#/meetings/' + mid), 'the invited person is notified', JSON.stringify((x.j.items || []).slice(0, 2)));
+  x = await call(A, 'GET', '/api/meetings'); ok(x.j.items.some((m) => m.id === mid && m.status === 'scheduled'), 'the invited person sees it in Meetings');
+  x = await call(A, 'GET', '/api/meetings/now'); ok(x.j.next?.id === mid, 'it shows as the next meeting today', JSON.stringify(x.j));
+  x = await call(F, 'GET', `/api/meetings/${mid}`); ok(x.s === 404, 'someone not invited cannot open it', x.s);
+  x = await call(A, 'POST', `/api/meetings/${mid}/join`); ok(x.s === 400 && /not started/.test(x.j.error), 'staff cannot join before it starts', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/admin/meetings/${mid}/start`); ok(x.s === 403, 'someone who is not a host cannot start it', x.s);
+  x = await call(O, 'POST', `/api/admin/meetings/${mid}/start`); ok(x.s === 200, 'the Owner starts the meeting', JSON.stringify(x.j));
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || []).some((n) => n.title === 'Meeting started: General staff meeting' && n.link === `#/meetings/${mid}/room`), 'staff are told it started, with a link to join', JSON.stringify((x.j.items || []).slice(0, 1)));
+  x = await call(O, 'POST', `/api/meetings/${mid}/join`); ok(x.s === 200 && x.j.session_id && x.j.ice_servers?.length, 'the Owner joins', JSON.stringify(x.j));
+  const oSess = x.j.session_id;
+  x = await call(A, 'POST', `/api/meetings/${mid}/join`); ok(x.s === 200 && x.j.session_id, 'the invited person joins');
+  const aSess = x.j.session_id;
+  x = await call(F, 'POST', `/api/meetings/${mid}/join`); ok(x.s === 404, 'someone not invited cannot join', x.s);
+  x = await call(A, 'POST', `/api/meetings/${mid}/publish`, { sdp: 'v=0 fake-offer-from-ada', tracks: [{ mid: '0', name: 'audio' }, { mid: '1', name: 'video' }] });
+  ok(x.s === 200 && x.j.sdp === 'v=0 fake-answer', 'camera and microphone are sent to the meeting', JSON.stringify(x.j));
+  ok((inbox.sfu || []).every((r) => r.auth === 'Bearer local-test-not-a-real-key'), 'the video service key is added by the server, never by the phone');
+  x = await call(O, 'POST', `/api/meetings/${mid}/state`, { mic: true, cam: true });
+  const ada = x.j.people?.find((p) => p.session_id === aSess);
+  ok(x.s === 200 && ada && ada.tracks.join() === 'audio,video' && x.j.people.length === 2, 'everyone in the room is listed with what they send', JSON.stringify(x.j).slice(0, 300));
+  x = await call(O, 'POST', `/api/meetings/${mid}/pull`, { tracks: [{ session_id: aSess, name: 'video' }, { session_id: aSess, name: 'audio' }] });
+  ok(x.s === 200 && x.j.renegotiate && x.j.tracks.length === 2, 'the Owner receives Ada\'s video and sound', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/meetings/${mid}/renegotiate`, { sdp: 'v=0 fake-answer-from-owner' }); ok(x.s === 200, 'the connection is completed', x.s);
+  x = await call(O, 'POST', `/api/meetings/${mid}/pull`, { tracks: [{ session_id: 'sessSomeoneElse1', name: 'video' }] }); ok(x.s === 200 && !x.j.tracks.length, 'video from outside this meeting cannot be received', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/meetings/${mid}/pull`, { tracks: [{ session_id: aSess, name: 'screen' }] }); ok(!x.j.tracks?.length, 'a track the person is not sending cannot be requested', JSON.stringify(x.j));
+  x = await call(F, 'POST', `/api/meetings/${mid}/pull`, { tracks: [{ session_id: aSess, name: 'video' }] }); ok(x.s === 400 || x.s === 404, 'someone outside the meeting cannot receive anything', x.s);
+  x = await call(F, 'POST', `/api/admin/meetings/${mid}/mute-all`); ok(x.s === 403, 'someone who is not a host cannot mute everyone', x.s);
+  x = await call(O, 'POST', `/api/admin/meetings/${mid}/mute-all`); ok(x.s === 200, 'the host mutes everyone', x.s);
+  x = await call(A, 'POST', `/api/meetings/${mid}/state`, { mic: false, cam: true }); ok(x.j.mute_seq === 1, 'staff phones are told to mute', JSON.stringify(x.j).slice(0, 120));
+  x = await call(O, 'POST', `/api/meetings/${mid}/state`, { mic: true, cam: true }); ok(x.j.people.find((p) => p.session_id === aSess)?.mic === false, 'everyone sees Ada is muted');
+  x = await call(F, 'POST', `/api/admin/meetings/${mid}/remove`, { staff_id: ids[O] }); ok(x.s === 403, 'someone who is not a host cannot remove anyone', x.s);
+  x = await call(O, 'POST', `/api/admin/meetings/${mid}/remove`, { staff_id: ids[A] }); ok(x.s === 200, 'the host removes a person', JSON.stringify(x.j));
+  x = await call(A, 'POST', `/api/meetings/${mid}/state`, { mic: true }); ok(x.j.removed === true, 'the removed person is told', JSON.stringify(x.j));
+  x = await call(A, 'POST', `/api/meetings/${mid}/join`); ok(x.s === 403, 'a removed person cannot join again', x.s);
+  x = await call(O, 'GET', `/api/admin/meetings/${mid}/attendance`);
+  ok(x.s === 200 && x.j.came === 1 && x.j.invited === 1 && x.j.missed === 0 && x.j.items.find((r) => r.id === ids[A])?.removed === 1, 'attendance shows who came', JSON.stringify(x.j).slice(0, 300));
+  x = await call(F, 'GET', `/api/admin/meetings/${mid}/attendance`); ok(x.s === 403, 'someone who is not a host cannot see attendance', x.s);
+  x = await call(O, 'POST', `/api/admin/meetings/${mid}/end`); ok(x.s === 200, 'the host ends the meeting', x.s);
+  x = await call(O, 'POST', `/api/meetings/${mid}/state`, {}); ok(x.j.gone === true, 'the room closes for everyone', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/meetings/${mid}/cancel`); ok(x.s === 400, 'a finished meeting cannot be cancelled', x.s);
+  // The 5-minute job sends a reminder 10 minutes before (once).
+  x = await call(O, 'POST', '/api/admin/meetings', { title: 'Quick huddle', starts_at: lagos(8), audience: 'staff', staff_ids: [ids[A]] });
+  ok(x.s === 200, 'a meeting in 8 minutes is booked', JSON.stringify(x.j));
+  const huddle = x.j.id;
+  let cr = await fetch(B + '/__scheduled?cron=' + encodeURIComponent('*/5 * * * *')); ok(cr.ok, 'the 5-minute job runs', cr.status);
+  await fetch(B + '/__scheduled?cron=' + encodeURIComponent('*/5 * * * *'));
+  x = await call(A, 'GET', '/api/notifications');
+  const soon = (x.j.items || []).filter((n) => n.title === 'Meeting soon: Quick huddle');
+  ok(soon.length === 1 && /Starts in about [78] minutes/.test(soon[0].body), 'staff get one reminder before the meeting', JSON.stringify(soon));
+  await call(O, 'POST', `/api/admin/meetings/${huddle}/cancel`);
+  x = await call(O, 'POST', '/api/admin/meetings', { title: 'Department check-in', starts_at: lagos(120), audience: 'all' });
+  const m2 = x.j.id;
+  ok(x.s === 200 && x.j.invited >= 3, 'a meeting for everyone invites all staff', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/meetings/${m2}/cancel`); ok(x.s === 200, 'a booked meeting can be cancelled', x.s);
+  x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || []).some((n) => n.title === 'Meeting cancelled: Department check-in'), 'staff are told it was cancelled');
+}
+
 console.log('Waiting-for-you counts');
 {
   let x = await call(O, 'GET', '/api/admin/pending');

@@ -1,6 +1,6 @@
 // App shell: login flow, layout, menu, router, notifications, idle logout, assistant.
 import { CONFIG } from './config.js';
-import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo, brandLogo } from './ui.js';
+import { h, mount, toast, spinner, initials, ROLE_LABEL, timeAgo, brandLogo, modal } from './ui.js';
 import { icon } from './icons.js';
 import qrcode from './vendor/qrcode.js';
 import { profileForm } from './pages-profileform.js';
@@ -19,6 +19,7 @@ import { staffRoutes, policyGate } from './pages-staff.js';
 import { adminRoutes } from './pages-admin.js';
 import { monitorRoutes } from './pages-monitor.js';
 import { designRoutes } from './pages-designs.js';
+import { meetingRoutes, meetingBanner } from './pages-meetings.js';
 import { investorRoutes } from './pages-investors.js';
 import { wordRoutes } from './pages-word.js';
 import { funRoutes } from './pages-fun.js';
@@ -289,6 +290,7 @@ function staffNav() {
     sec('Communication'),
     navLink('#/inbox', 'envelope', 'Inbox from management', 'inbox'),
     navLink('#/messages', 'message', 'Messages', 'messages'),
+    navLink('#/meetings', 'video', 'Meetings'),
     navLink('#/announcements', 'megaphone', 'Announcements'), navLink('#/fun', 'sparkle', 'Did you know?'),
     navLink('#/support', 'support', 'Support'),
     navLink('#/suggestion', 'inbox', 'Suggestion box'),
@@ -365,6 +367,7 @@ function adminNav(r) {
     sec('Communication'),
     navLink('#/inbox', 'envelope', 'My inbox', 'inbox'),
     navLink('#/messages', 'message', 'Messages', 'messages'),
+    navLink('#/meetings', 'video', 'Meetings'),
     navLink('#/announcements', 'megaphone', 'Announcements'),
     sec('My account'),
     navLink('#/attendance', 'clock', 'Clock in & attendance'),
@@ -481,8 +484,25 @@ async function refreshCounts() {
   if (r) setCounts(r);
 }
 
+// ---------------- meetings: "in progress" banner and the "Join now" popup ----------------
+const meetSlot = h('div', { class: 'meet-slot hidden' });
+let meetAt = 0;
+function refreshMeetBanner(force = false) {
+  if (!state.me || (!force && Date.now() - meetAt < 20000)) return;
+  meetAt = Date.now();
+  meetingBanner(meetSlot).then((ok) => { if (ok === false) meetAt = 0; }).catch(() => { meetAt = 0; });
+}
+function joinPopup(d) {
+  if (location.hash.startsWith(d.link)) return;
+  const m = modal(d.title, h('div', null,
+    h('p', null, d.body || 'The meeting has started.'),
+    h('div', { class: 'actions' },
+      h('a', { class: 'btn shine', href: d.link, onclick: () => m.close() }, icon('video'), 'Join meeting'),
+      h('button', { class: 'btn secondary', onclick: () => m.close() }, 'Later'))));
+}
+
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...meetingRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };
@@ -495,7 +515,7 @@ async function route() {
   const [path, qs] = raw.split('?');
   if (path === '/' && getView() === 'admin') { location.replace('#/admin'); return; }
   // Each site shows only its own pages.
-  const MGMT_PAGES = ['/admin', '/messages', '/inbox', '/announcements', '/profile', '/settings', '/policy', '/wallet', '/leave', '/attendance', '/letters'];
+  const MGMT_PAGES = ['/admin', '/messages', '/inbox', '/announcements', '/profile', '/settings', '/policy', '/wallet', '/leave', '/attendance', '/letters', '/meetings'];
   if (getView() === 'staff' && path.startsWith('/admin')) { location.replace('#/'); return; }
   if (getView() === 'admin' && !MGMT_PAGES.some((p) => path === p || path.startsWith(p + '/'))) { location.replace('#/admin'); return; }
   const query = new URLSearchParams(qs || '');
@@ -519,7 +539,7 @@ async function route() {
     document.body.classList.add('loading');
     try {
       const node = await r.fn({ params, query, state });
-      if (node && !stale()) { if (!inChat) node.classList?.add('page-enter'); mount(target, node); }
+      if (node && !stale()) { if (!inChat) node.classList?.add('page-enter'); mount(target, node); if (!inChat) { target.prepend(meetSlot); refreshMeetBanner(); } }
     } catch (e) {
       if (stale()) return;
       mount(target, h('div', { class: 'card' }, h('h2', null, 'Could not load this page'), h('p', { class: 'muted' }, e.message || String(e)), h('button', { class: 'btn secondary', onclick: route }, 'Try again')));
@@ -681,18 +701,21 @@ async function start(user) {
     // The same alert can arrive twice (live connection and phone push): show it once.
     const seen = new Map();
     const once = (title) => { const t = Date.now(); if (t - (seen.get(title) || 0) < 8000) return false; seen.set(title, t); return true; };
-    setSwHandler((d) => { if (!once(d.title)) return; if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info'); });
+    const meetingStart = (link) => typeof link === 'string' && /^#\/meetings\/\d+\/room$/.test(link);
+    const alertFor = (d) => { if (meetingStart(d.link)) { joinPopup(d); refreshMeetBanner(true); } else if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info'); if (/^Meeting/.test(d.title || '')) refreshMeetBanner(true); };
+    setSwHandler((d) => { if (!once(d.title)) return; alertFor(d); });
     onLive((d) => {
       if (d.type === 'notification') {
         setCounts({ notifications: state.unread.notifications + 1 });
         if (!once(d.title)) return;
-        if (fromManagement(d.link)) inboxPopup(); else toast(d.title, 'info');
+        alertFor(d);
       }
       if (d.type === 'message' && d.message.sender_id !== state.me.user.id && !location.hash.startsWith('#/messages')) setCounts({ messages: state.unread.messages + 1 });
       if (d.type === 'notification') refreshPending();
     });
     setInterval(refreshCounts, 120000);
     setInterval(refreshPending, 60000);
+    setInterval(() => refreshMeetBanner(), 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshCounts(); refreshPending(); } });
   }
   connectLive();

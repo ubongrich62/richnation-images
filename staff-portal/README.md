@@ -211,6 +211,16 @@ Automatic Christian messages for every staff member, with verses from the Good N
 - Each slot is sent once only (a log stops repeats). Two daily runs: cron `0 5 * * *` and the existing `0 17 * * *`.
 - The Currencies & salaries page now shows which currency each staff member chose to see their pay in.
 
+## Video meetings
+
+**Meetings** (both menus) runs video meetings inside the portal, through Cloudflare's video service (Realtime SFU) in the company's own Cloudflare account: nothing goes to Zoom or Google.
+
+- **Booking (Management: Owner, Admin, HR):** title, date and time (Nigeria time), length, agenda, and who is invited: everyone, one department, a one-on-one with one staff member, or chosen staff.
+- **Telling staff:** a notification and phone push when booked, a reminder 10 minutes before (a 5-minute scheduled job), and a "Join meeting" alert with a button when the host starts it. A banner at the top of every page shows a meeting in progress, or one booked within the next 12 hours.
+- **In the meeting:** a check-yourself screen first, then a video grid (the camera of up to 8 people at a time on a phone, everyone's sound), microphone and camera on/off, raise hand, People list. The host can share their screen (computer), mute everyone, remove someone (they cannot rejoin; the Owner cannot be removed) and end the meeting for everyone. Video is kept light (640×360, 15 frames a second) to save data.
+- **Attendance:** who was invited, who came, when they joined, how long they stayed, who was removed and who missed it.
+- **Security:** only invited, signed-in staff (and the host) can join; the server checks every request to the video service, and a person can only receive video from people in the same meeting. The video service's app id and secret key are the Cloudflare secrets `CALLS_APP_ID` and `CALLS_APP_SECRET`. Until both are set, meetings can be booked but "Start meeting" explains that video is still being set up. A meeting that is live long after its time with nobody in it ends by itself. Recording is not included yet.
+
 ## Waiting for you (Management)
 
 The Management Overview starts with **Waiting for you**: every item that needs a decision, with its count, each linking to its page. The same numbers appear beside each menu item, the total on the phone's menu button, and on the app icon where the phone supports it (`/api/admin/pending`). Each count follows the same rules as its page (a supervisor only counts their own department; Finance sees money items only). Counts refresh on every page change, every minute, when the app comes back on screen, and when a notification arrives.
