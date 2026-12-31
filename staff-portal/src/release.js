@@ -11,9 +11,10 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2026-12-31d',
-  staffNotice: true,
+  id: '2026-12-31e',
+  staffNotice: false,
   managementNotes: [
+    'New: Channels & company worth (Owner and Admin only). Add each YouTube, Facebook, TikTok and other channel with its followers, views and revenue, update the figures whenever you like (every update is kept), and set the estimated company worth. The page adds up all channels and shows how much each one brings in.',
     'New: video meetings (Meetings in the menu). Book a meeting for everyone, one department, a one-on-one with one staff member, or chosen staff. Invited staff get a notification, a reminder 10 minutes before and a "Join meeting" alert when you start it. In the meeting the host can share their screen, mute everyone and remove someone; afterwards, Attendance shows who came, when and for how long, and who missed it.',
     'New: "Waiting for you" at the top of the Overview, with a number beside every menu item (reports, designs, payments, leave and more), the total on the menu button and on the app icon.',
     'New in chat: voice notes. Hold the microphone to record up to 5 minutes, slide left to cancel, and play at 1× or 1.5×.',

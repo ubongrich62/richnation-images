@@ -20,6 +20,7 @@ import { adminRoutes } from './pages-admin.js';
 import { monitorRoutes } from './pages-monitor.js';
 import { designRoutes } from './pages-designs.js';
 import { meetingRoutes, meetingBanner } from './pages-meetings.js';
+import { channelRoutes } from './pages-channels.js';
 import { investorRoutes } from './pages-investors.js';
 import { wordRoutes } from './pages-word.js';
 import { funRoutes } from './pages-fun.js';
@@ -335,6 +336,7 @@ function adminNav(r) {
     ] : null,
     any('super_admin', 'admin', 'finance') || has('accounts') ? navLink('#/admin/export', 'download', 'Accounts (Excel)') : null,
     any('super_admin') || has('investors') ? navLink('#/admin/investors', 'users', 'Investors & clients') : null,
+    any('super_admin', 'admin') ? navLink('#/admin/channels', 'chart', 'Channels & company worth') : null,
     any('super_admin', 'admin', 'hr') ? navLink('#/admin/discipline', 'scale', 'Discipline', 'p-discipline') : null,
     any('super_admin', 'admin', 'hr', 'supervisor') ? navLink('#/admin/leave', 'calendar', 'Leave requests', 'p-leave') : null,
     only ? null : navLink('#/admin/attendance', 'timer', 'Attendance'),
@@ -502,7 +504,7 @@ function joinPopup(d) {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...meetingRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...meetingRoutes, ...channelRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

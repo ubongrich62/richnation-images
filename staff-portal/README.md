@@ -211,6 +211,17 @@ Automatic Christian messages for every staff member, with verses from the Good N
 - Each slot is sent once only (a log stops repeats). Two daily runs: cron `0 5 * * *` and the existing `0 17 * * *`.
 - The Currencies & salaries page now shows which currency each staff member chose to see their pay in.
 
+## Channels & company worth
+
+Owner and Admin only (Management menu › Channels & company worth). Each company channel (YouTube, Facebook,
+TikTok, Instagram, X, podcast, website or other) has its followers or subscribers, views, videos or posts,
+revenue this month and revenue so far, in Naira or another currency. Management types the figures; every
+update is kept (History) and each card shows the change since the previous update and its share of this
+month's revenue. The page totals all channels in Naira (other currencies at the rates under Currencies &
+rates, with a warning when a rate is missing) and shows the estimated company worth, with who set it, when,
+the change since the last estimate and a note on how it was worked out. Tables: `channels`,
+`channel_history`, `company_worth` (migration 0033).
+
 ## Video meetings
 
 **Meetings** (both menus) runs video meetings inside the portal, through Cloudflare's video service (Realtime SFU) in the company's own Cloudflare account: nothing goes to Zoom or Google.

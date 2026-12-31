@@ -604,6 +604,34 @@ console.log('Video meetings');
   x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || []).some((n) => n.title === 'Meeting cancelled: Department check-in'), 'staff are told it was cancelled');
 }
 
+console.log('Channels & company worth');
+{
+  let x = await call(F, 'GET', '/api/admin/channels'); ok(x.s === 403, 'Finance cannot open channels', x.s);
+  x = await call(M, 'GET', '/api/admin/channels'); ok(x.s === 403 || x.s === 200, 'Management access follows the role', x.s);
+  x = await call(O, 'POST', '/api/admin/channels', { platform: 'youtube', name: 'RichNation WBPT Podcast', url: 'youtube.com/@richnation', followers: '12,500', views: '1,200,000', posts: '310', currency: 'USD', revenue_month: '850.50', revenue_total: '9,400' });
+  ok(x.s === 200 && x.j.id, 'the Owner adds the YouTube channel', JSON.stringify(x.j));
+  const yt = x.j.id;
+  x = await call(O, 'POST', '/api/admin/channels', { platform: 'youtube', name: 'richnation wbpt podcast', currency: 'NGN' }); ok(x.s === 400, 'the same channel cannot be added twice', x.s);
+  x = await call(O, 'POST', '/api/admin/channels', { platform: 'tiktok', name: 'RichNation Stories', followers: '40000', views: '3000000', currency: 'NGN', revenue_month: '150,000' }); ok(x.s === 200, 'a TikTok channel in Naira', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/channels', { platform: 'facebook', name: 'Bad', followers: '-5' }); ok(x.s === 400, 'negative numbers are refused', x.s);
+  x = await call(O, 'POST', '/api/admin/channels', { platform: 'myspace', name: 'Bad' }); ok(x.s === 400, 'an unknown platform is refused', x.s);
+  x = await call(O, 'PUT', `/api/admin/channels/${yt}`, { platform: 'youtube', name: 'RichNation WBPT Podcast', url: 'https://youtube.com/@richnation', followers: '13,000', views: '1,250,000', posts: '315', currency: 'USD', revenue_month: '900', revenue_total: '10,300' });
+  ok(x.s === 200, 'the channel figures are updated', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/company-worth', { amount: '250,000,000', currency: 'NGN', note: 'Channels, equipment and contracts' }); ok(x.s === 200, 'the company worth is entered', JSON.stringify(x.j));
+  x = await call(O, 'POST', '/api/admin/company-worth', { amount: '0' }); ok(x.s === 400, 'a worth of 0 is refused', x.s);
+  x = await call(O, 'GET', '/api/admin/channels');
+  const c = x.j.channels?.find((r) => r.id === yt);
+  ok(x.s === 200 && c.followers === 13000 && c.previous?.followers === 12500 && c.revenue_month_minor === 90000 && c.url === 'https://youtube.com/@richnation', 'the list shows the new figures and the previous ones', JSON.stringify(c).slice(0, 300));
+  ok(x.j.totals.followers >= 53000 && x.j.totals.channels >= 2, 'totals add up the channels', JSON.stringify(x.j.totals));
+  const usd = x.j.rates.USD;
+  ok(usd ? c.revenue_month_kobo === Math.round(90000 * usd) : x.j.missing_rates.includes('USD'), 'dollar revenue is converted to Naira at the entered rate', JSON.stringify([usd, c.revenue_month_kobo, x.j.missing_rates]));
+  ok(x.j.worth?.amount_minor === 25000000000 && x.j.worth.set_by_name, 'the latest company worth is shown with who set it', JSON.stringify(x.j.worth));
+  x = await call(O, 'GET', `/api/admin/channels/${yt}/history`); ok(x.s === 200 && x.j.items.length === 2, 'each update is kept in the history', JSON.stringify(x.j).slice(0, 200));
+  x = await call(T, 'GET', `/api/admin/channels/${yt}/history`); ok(x.s === 403, 'other staff cannot see channel history', x.s);
+  x = await call(O, 'DELETE', `/api/admin/channels/${yt}`); ok(x.s === 200, 'a channel can be removed', x.s);
+  x = await call(O, 'GET', '/api/admin/channels'); ok(!x.j.channels.some((r) => r.id === yt), 'the removed channel is gone');
+}
+
 console.log('Waiting-for-you counts');
 {
   let x = await call(O, 'GET', '/api/admin/pending');

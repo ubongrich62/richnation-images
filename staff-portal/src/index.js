@@ -28,6 +28,7 @@ import * as staffdelete from './handlers/staffdelete.js';
 import * as summary from './handlers/summary.js';
 import * as pending from './handlers/pending.js';
 import * as meetings from './handlers/meetings.js';
+import * as channels from './handlers/channels.js';
 import * as payslip from './handlers/payslip.js';
 import * as idcard from './handlers/idcard.js';
 import * as celebrations from './handlers/celebrations.js';
@@ -123,6 +124,12 @@ const R = [
   ['POST', '/api/admin/meetings/:id/mute-all', meetings.muteAll],
   ['POST', '/api/admin/meetings/:id/remove', meetings.removeParticipant],
   ['GET', '/api/admin/meetings/:id/attendance', meetings.attendance],
+  ['GET', '/api/admin/channels', channels.listChannels],
+  ['POST', '/api/admin/channels', channels.createChannel],
+  ['PUT', '/api/admin/channels/:id', channels.updateChannel],
+  ['DELETE', '/api/admin/channels/:id', channels.deleteChannel],
+  ['GET', '/api/admin/channels/:id/history', channels.channelHistory],
+  ['POST', '/api/admin/company-worth', channels.setWorth],
 
   // reports
   ['GET', '/api/reports', reports.listMyReports],
