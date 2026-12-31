@@ -8,7 +8,7 @@ import { sendPush } from './push.js';
 export const RELEASE = {
   id: '2026-12-30',
   notes: [
-    'New: Management can keep the Staff app and the Management app on one phone, each signed in to its own account.',
+    'New: Management can keep the Staff app and the Management app on one phone, each signed in to its own account. The Management Portal now asks you to install its own app after you log in.',
     'Fixed: the 6-digit code is no longer asked for again and again. A new phone or computer asks for it once, on that device only, and your other devices keep working.',
     'New: a network signal. A red bar means you are offline, orange means your network is slow, and green means you are back online. Stay on the page and the portal reconnects by itself.',
   ],

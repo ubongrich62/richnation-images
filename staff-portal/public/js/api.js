@@ -16,7 +16,7 @@ let fb = null;
 // The server refuses a staff account on the Management login and a Management account on the Staff login.
 // Staff and Management have separate sites: /manage/ is Management, everything else is Staff.
 export const getPortal = () => (location.pathname.startsWith('/manage') ? 'admin' : 'staff');
-export const otherSite = () => (getPortal() === 'admin' ? '/' : '/manage/');
+export const otherSite = () => (getPortal() === 'admin' ? '/staff/' : '/manage/');
 // 12-hour pass given after a correct authenticator code (Management only).
 // Each app keeps its own, so a person can be signed in to the Staff app and the Management app on one phone.
 const MFA_KEY = () => (getPortal() === 'admin' ? 'rng-mfa-manage' : 'rng-mfa');

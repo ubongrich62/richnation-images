@@ -426,7 +426,7 @@ export async function startCardRepay(request, env, ctx) {
   await env.DB.prepare('INSERT INTO loan_payments (loan_id, staff_id, reference, amount_kobo) VALUES (?, ?, ?, ?)').bind(id, ctx.user.id, reference, amount).run();
   const origin = new URL(request.url).origin;
   const data = await paystack(env, '/transaction/initialize', 'POST', {
-    email: u.email, amount, currency: 'NGN', reference, callback_url: origin + '/#/loans',
+    email: u.email, amount, currency: 'NGN', reference, callback_url: origin + '/staff/#/loans',
     metadata: { purpose: 'loan_repayment', loan_id: id, staff_id: ctx.user.id },
   });
   await audit(env, ctx, 'loan.card_start', 'loan', id, { amount, reference });

@@ -96,7 +96,7 @@ export async function sendPushEach(env, list) {
   await Promise.allSettled(subs.map(async (s) => {
     if (!validEndpoint(s.endpoint, env)) { gone.push(s.id); return; }
     const m = byId.get(s.staff_id);
-    const payload = JSON.stringify({ title: String(m.title || 'RichNation').slice(0, 120), body: String(m.body || '').slice(0, 400), link: String(m.link || '#/').slice(0, 200), tag: String(m.tag || '').slice(0, 60), site: MANAGEMENT.includes(s.role) ? '/manage/' : '/' });
+    const payload = JSON.stringify({ title: String(m.title || 'RichNation').slice(0, 120), body: String(m.body || '').slice(0, 400), link: String(m.link || '#/').slice(0, 200), tag: String(m.tag || '').slice(0, 60), site: MANAGEMENT.includes(s.role) ? '/manage/' : '/staff/' });
     try {
       const res = await fetch(s.endpoint, { method: 'POST', headers: { authorization: await vapidHeader(env, s.endpoint), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high' }, body: await encryptPayload(payload, s.p256dh, s.auth) });
       if (res.status === 404 || res.status === 410) gone.push(s.id);
@@ -122,7 +122,7 @@ export async function sendPush(env, staffIds, message) {
     tag: String(message.tag || '').slice(0, 60),
   };
   // Management have their own site: a tap on their notification opens it.
-  const payloadFor = (role) => JSON.stringify({ ...base, site: MANAGEMENT.includes(role) ? '/manage/' : '/' });
+  const payloadFor = (role) => JSON.stringify({ ...base, site: MANAGEMENT.includes(role) ? '/manage/' : '/staff/' });
   let sent = 0;
   const gone = [];
   await Promise.allSettled(results.map(async (s) => {

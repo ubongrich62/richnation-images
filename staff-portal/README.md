@@ -322,7 +322,7 @@ Management (Owner, Admin, HR) send cards that make staff smile and show them wha
 
 ## Two apps on one phone
 
-The Staff app (`/`) and the Management app (`/manage/`) can both be installed on the same phone or computer. Each keeps its own sign-in (a separate Firebase app instance for Management), so a manager can stay signed in to their staff account in one and their Management account in the other. Signing out of one leaves the other signed in. Phone notifications already support several accounts on one device and open in the right app.
+The Staff app (`/staff/`; `/` still opens the staff site) and the Management app (`/manage/`) can both be installed on the same phone or computer. Their install scopes do not overlap, so the phone never opens Management inside the Staff app. The Management site asks to be installed right after login, and is not fooled when it is opened inside the Staff app window. Each keeps its own sign-in (a separate Firebase app instance for Management), so a manager can stay signed in to their staff account in one and their Management account in the other. Signing out of one leaves the other signed in. Phone notifications already support several accounts on one device and open in the right app.
 
 ## Network signal
 

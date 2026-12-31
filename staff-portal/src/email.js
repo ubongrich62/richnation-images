@@ -13,7 +13,7 @@ const portalUrl = (env) => (env.PORTAL_URL || 'https://richnation-staff-portal.r
 export function brandedEmail(env, { kicker, title, body, sender, senderTitle, due, link, url: fullUrl, footer, buttonText = 'Open in the portal', recipientName, recipientRole }) {
   const url = portalUrl(env);
   // Management have their own site; staff use the main one.
-  const site = url + (MANAGEMENT.includes(recipientRole) ? '/manage' : '');
+  const site = url + (MANAGEMENT.includes(recipientRole) ? '/manage' : '/staff');
   const paragraphs = esc(body).split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px;line-height:1.6">${p.replace(/\n/g, '<br>')}</p>`).join('');
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title></head>
 <body style="margin:0;padding:0;background:#f2f2f2;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#1a1a1a">

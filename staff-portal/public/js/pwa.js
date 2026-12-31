@@ -7,7 +7,12 @@ import { api, post, DEV_MODE } from './api.js';
 const ua = navigator.userAgent;
 export const platform = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'ios'
   : /Android/i.test(ua) ? 'android' : 'desktop';
-export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
+const standaloneMode = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
+// Each app opens at its own start page with ?source=app. Remember which app this window belongs to, so the
+// Management site opened inside the Staff app (or the other way round) is not mistaken for its own installed app.
+const THIS_APP = location.pathname.startsWith('/manage') ? 'manage' : 'staff';
+try { if (new URLSearchParams(location.search).get('source') === 'app' && standaloneMode()) sessionStorage.setItem('rng-app', THIS_APP); } catch {}
+export const isStandalone = () => { if (!standaloneMode()) return false; try { const a = sessionStorage.getItem('rng-app'); return !a || a === THIS_APP; } catch { return true; } };
 export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
 // The Management site installs as its own app.

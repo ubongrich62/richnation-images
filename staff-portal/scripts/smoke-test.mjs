@@ -668,6 +668,8 @@ r = await fetch(B + '/manage/'); let sitePage = await r.text(); ok(r.status === 
 r = await fetch(B + '/'); sitePage = await r.text(); ok(sitePage.includes('/manifest.webmanifest') && !sitePage.includes('/manage.webmanifest'), 'Staff site keeps the staff app');
 r = await fetch(B + '/manage', { redirect: 'manual' }); ok(r.status === 301 && r.headers.get('location').endsWith('/manage/'), '/manage goes to /manage/');
 r = await fetch(B + '/manage.webmanifest'); const mf = await r.json(); ok(mf.id === '/manage/' && mf.scope === '/manage/', 'Management app installs separately');
+r = await fetch(B + '/manifest.webmanifest'); const sf = await r.json(); ok(sf.id === '/' && sf.scope === '/staff/' && sf.start_url.startsWith('/staff/'), 'Staff app has its own section, so it does not cover the Management app');
+r = await fetch(B + '/staff/'); sitePage = await r.text(); ok(r.status === 200 && sitePage.includes('/manifest.webmanifest'), 'Staff app section opens the staff site');
 PORTAL[M] = 'staff'; r = await call(M, 'POST', '/api/session'); PORTAL[M] = 'admin'; ok(r.s === 403 && r.j.code === 'wrong_portal' && /Management site/.test(r.j.error || r.j.message), 'Management account on the Staff site is sent to the Management site', JSON.stringify(r.j));
 
 console.log('Staff activity');

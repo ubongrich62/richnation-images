@@ -17,6 +17,9 @@ export function serveStatic(request, url) {
   let path = decodeURIComponent(url.pathname);
   // The Management site always lives at /manage/ (with the slash, so its app and links work).
   if (path === '/manage' || path === '/manage/index.html') return Response.redirect(url.origin + '/manage/' + url.search, 301);
+  // The Staff app lives at /staff/ (the same page as /, so older links keep working).
+  if (path === '/staff' || path === '/staff/index.html') return Response.redirect(url.origin + '/staff/' + url.search, 301);
+  if (path === '/staff/') path = '/';
   if (path.endsWith('/')) path += 'index.html';
   let file = FILES[path];
   // Single-page app: unknown addresses without a file extension show the main page (or the Management page under /manage/).
