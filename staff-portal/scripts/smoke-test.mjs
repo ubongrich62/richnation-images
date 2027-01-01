@@ -604,6 +604,27 @@ console.log('Video meetings');
   x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || []).some((n) => n.title === 'Meeting cancelled: Department check-in'), 'staff are told it was cancelled');
 }
 
+console.log('Clock-in office location');
+{
+  let x = await call(F, 'PUT', '/api/admin/office', { on: true, name: 'Test office', radius_m: 150, lat: 6.4281, lng: 3.4219 }); ok(x.s === 403, 'Finance cannot set the office location', x.s);
+  x = await call(O, 'PUT', '/api/admin/office', { on: true, name: 'Test office', radius_m: 150 }); ok(x.s === 400, 'the check cannot be turned on without a location', x.s);
+  x = await call(O, 'PUT', '/api/admin/office', { on: true, name: 'Test office', radius_m: 150, lat: 95, lng: 3.4 }); ok(x.s === 400, 'an impossible location is refused', x.s);
+  x = await call(O, 'PUT', '/api/admin/office', { on: true, name: 'Test office', radius_m: 10, lat: 6.4281, lng: 3.4219 }); ok(x.s === 400, 'a distance under 30 m is refused', x.s);
+  x = await call(O, 'PUT', '/api/admin/office', { on: true, name: 'Test office', radius_m: 150, lat: 6.4281, lng: 3.4219 }); ok(x.s === 200 && x.j.office.on, 'the Owner sets the office location and turns the check on', JSON.stringify(x.j));
+  x = await call(F, 'GET', '/api/attendance'); ok(x.s === 200 && x.j.office?.on === true && x.j.office.lat === undefined, 'staff are told the check is on, without the office coordinates', JSON.stringify(x.j.office));
+  // Finance clocks in about 60 m away (inside), then out about 2.2 km away with a note.
+  x = await call(F, 'POST', '/api/attendance', { action: 'in', lat: 6.4286, lng: 3.4220, accuracy: 20 });
+  ok(x.s === 200 && x.j.place?.checked && x.j.place.at_office === true && x.j.place.distance_m > 40 && x.j.place.distance_m < 80, 'clocking in inside the office reads "At office" with the distance', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/attendance', { action: 'out', lat: 6.4481, lng: 3.4219, accuracy: 15 });
+  ok(x.s === 200 && x.j.place.at_office === false && x.j.place.distance_m > 2000 && x.j.place.distance_m < 2400, 'clocking out 2 km away reads "Away"', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/attendance/note', { which: 'out', note: 'Client visit in Ikoyi' }); ok(x.s === 200, 'a note can be added', x.s);
+  x = await call(O, 'GET', '/api/admin/attendance');
+  const row = x.j.items.find((r) => r.clock_in && r.clock_out_note === 'Client visit in Ikoyi');
+  ok(row && row.clock_in_at_office === 1 && row.clock_out_at_office === 0 && !('clock_in_lat' in row), 'Management sees At office / Away, the distance and the note, never the coordinates', JSON.stringify(row).slice(0, 300));
+  const kept = await call(O, 'GET', '/api/admin/office'); ok(kept.s === 200 && kept.j.radius_m === 150, 'the office setting is kept', JSON.stringify(kept.j));
+  x = await call(O, 'PUT', '/api/admin/office', { on: false, name: 'Test office', radius_m: 150, lat: 6.4281, lng: 3.4219 }); ok(x.s === 200 && !x.j.office.on, 'the check can be turned off again', JSON.stringify(x.j));
+}
+
 console.log('Channels & company worth');
 {
   let x = await call(F, 'GET', '/api/admin/channels'); ok(x.s === 403, 'Finance cannot open channels', x.s);
@@ -710,7 +731,7 @@ console.log('Daily Word & Greetings');
   x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: '2027-01-07' }); ok(x.j.broadcast === null, 'a switched-off message type is not sent', JSON.stringify(x.j));
   await call(O, 'PUT', '/api/admin/word/settings', { daily: true });
   // Birthdays and work milestones.
-  const bday = '2027-' + goodProfile.date_of_birth.slice(5);
+  const bday = '2031-' + goodProfile.date_of_birth.slice(5); // a year that is not today's, so the real birthday test later still works
   x = await call(O, 'POST', '/api/admin/word/run', { slot: 'morning', date: bday }); ok(x.s === 200 && x.j.personal.some((p) => p.kind === 'birthday'), 'the system sends birthdays at 6 am by itself', JSON.stringify(x.j));
   x = await call(A, 'GET', '/api/notifications'); ok((x.j.items || x.j.notifications || []).some((n) => /birthday, Ada|day, Ada/.test(n.title)), 'Ada gets her birthday message', '');
   x = await call(O, 'GET', '/api/notifications'); ok((x.j.items || x.j.notifications || []).some((n) => /birthday 🎂/.test(n.title) && /Ada/.test(n.title)), 'colleagues are told it is her birthday');

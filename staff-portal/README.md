@@ -211,6 +211,16 @@ Automatic Christian messages for every staff member, with verses from the Good N
 - Each slot is sent once only (a log stops repeats). Two daily runs: cron `0 5 * * *` and the existing `0 17 * * *`.
 - The Currencies & salaries page now shows which currency each staff member chose to see their pay in.
 
+## Clock-in with office location
+
+Management (Owner, Admin or HR) sets the office point, a distance (default 150 m) and turns the check on under
+Management › Attendance › Office location ("Use my current location" while standing in the office). When it is
+on, Clock in and Clock out ask the phone for its location once; the server works out the distance and records
+"At office" or "Away" (the phone's accuracy, up to 100 m, counts in the staff member's favour) or "No
+location" if it was not shared. Staff can add a note (for example "client visit"). Only the distance and the
+result are stored, never the staff member's coordinates, and there is no tracking between clock-ins.
+Clock-in is never blocked. Migration 0034; `Permissions-Policy` allows `geolocation=(self)`.
+
 ## Channels & company worth
 
 Owner and Admin only (Management menu › Channels & company worth). Each company channel (YouTube, Facebook,

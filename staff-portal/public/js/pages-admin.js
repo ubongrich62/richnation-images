@@ -10,7 +10,7 @@ import { api, get, post, put, del, act, uploadFile, pickFile, openFile, fileUrl 
 import { fxState, availableCurrencies, fmt, toNairaKobo, currencyName, money, nairaPeek, hideMoneyButton } from './money.js';
 import { createEditor, docView, downloadWord } from './editor.js';
 import { state, rerender, hasRole } from './app.js';
-import { ticketPage } from './pages-staff.js';
+import { ticketPage, placeChip, distText } from './pages-staff.js';
 import { suggestPanel, attachJobHelper } from './pages-comms.js';
 import { staffPayslipsModal, reissueCard, celebrationsBlock } from './pages-extra.js';
 import { startExitModal, exitsAdmin, exitView, assetsAdmin, rotaAdmin, awardsAdmin, suggestionsAdmin, surveysAdmin, surveyResultsPage, exportPage } from './pages-stage4.js';
@@ -855,10 +855,53 @@ function leaveDecision(l, decision) {
 async function attendanceAdmin({ query }) {
   const date = query.get('date') || todayLagos();
   const r = await get('/api/admin/attendance?date=' + date);
+  const inn = r.items.filter((x) => x.clock_in);
+  const away = inn.filter((x) => x.clock_in_at_office === 0).length, noLoc = inn.filter((x) => x.clock_in_loc_error).length;
+  const editor = ['super_admin', 'admin', 'hr'].includes(me().role);
   return h('div', null, pageHead('Attendance', h('input', { type: 'date', value: date, style: { width: 'auto' }, onchange: (e) => go('#/admin/attendance?date=' + e.target.value) })),
-    h('p', { class: 'muted' }, `${r.items.filter((x) => x.clock_in).length} of ${r.items.length} staff clocked in.`),
-    table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' }, { label: 'In', render: (a) => a.clock_in || '—' }, { label: 'Out', render: (a) => a.clock_out || '—' },
+    officeCard(r.office, editor),
+    h('p', { class: 'muted' }, `${inn.length} of ${r.items.length} staff clocked in.`, r.office.on && inn.length ? ` ${inn.length - away - noLoc} at the office, ${away} away${noLoc ? `, ${noLoc} without location` : ''}.` : ''),
+    table([{ label: 'Staff ID', key: 'staff_no' }, { label: 'Name', key: 'full_name' },
+      { label: 'In', render: (a) => (a.clock_in ? h('div', null, a.clock_in, placeChip(a, 'in')) : '—') },
+      { label: 'Out', render: (a) => (a.clock_out ? h('div', null, a.clock_out, placeChip(a, 'out')) : '—') },
       { label: '', render: (a) => (!a.clock_in ? pill('draft', 'Not in') : a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items));
+}
+
+// Office location: where "At office" is measured from, and how far counts as at the office.
+function officeCard(o, editor) {
+  const status = o.on ? `On: staff within ${distText(o.radius_m)} of ${o.name} show as “At office”.` : o.ready ? 'Off: clock-in does not check the location.' : 'Not set yet.';
+  if (!editor) return h('div', { class: 'card office-card' }, h('h3', null, icon('pin'), ' Office location'), h('p', { class: 'muted' }, status));
+  return h('div', { class: 'card office-card' },
+    h('div', { class: 'office-head' }, h('h3', null, icon('pin'), ' Office location'), h('span', { class: 'pill ' + (o.on ? 'approved' : 'draft') }, o.on ? 'Check on' : 'Check off')),
+    h('p', { class: 'muted small' }, status, ' The location is checked only when someone presses Clock in or Clock out. It is never tracked, and only the distance from the office is kept.'),
+    h('button', { class: 'btn secondary', onclick: () => officeModal(o) }, icon('pencil'), o.ready ? 'Change office location' : 'Set office location'));
+}
+
+function officeModal(o) {
+  let lat = o.lat, lng = o.lng;
+  const where = h('p', { class: 'small' });
+  const showWhere = () => mount(where, lat != null
+    ? [`Office point: ${lat.toFixed(5)}, ${lng.toFixed(5)} · `, h('a', { href: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`, target: '_blank', rel: 'noopener noreferrer' }, 'check it on the map')]
+    : h('span', { class: 'muted' }, 'No office point yet. Stand inside the office and press the button below.'));
+  showWhere();
+  const here = h('button', { type: 'button', class: 'btn secondary', onclick: () => {
+    if (!navigator.geolocation) return toast('This device cannot share its location.', 'error');
+    here.disabled = true; here.textContent = 'Finding your location…';
+    navigator.geolocation.getCurrentPosition((p) => {
+      lat = Math.round(p.coords.latitude * 1e6) / 1e6; lng = Math.round(p.coords.longitude * 1e6) / 1e6;
+      here.disabled = false; here.textContent = 'Use my current location';
+      showWhere(); toast(`Location found (within about ${Math.round(p.coords.accuracy)} m). Press Save to keep it.`, 'success');
+    }, (e) => { here.disabled = false; here.textContent = 'Use my current location'; toast(e.code === 1 ? 'Location permission was not given. Allow location for this site in your phone or browser settings.' : 'Could not find your location. Try again near a window.', 'error'); },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  } }, 'Use my current location');
+  const f = form([
+    { name: 'name', label: 'Office name', value: o.name === 'the office' ? '' : o.name, placeholder: 'For example: RichNation office, Lekki' },
+    { name: 'radius_m', label: 'Counts as “At office” within (metres)', type: 'number', min: 30, maxv: 5000, value: o.radius_m || 150, help: 'About 150 m covers a building and its car park. Phone locations can be off by 20–50 m indoors.' },
+    { name: 'on', label: 'Check the location when staff clock in and out', type: 'checkbox', value: o.on },
+  ], { submitText: 'Save office location', onSubmit: async (v) => {
+    if (await act(() => put('/api/admin/office', { ...v, lat, lng }))) { m.close(); toast('Office location saved.', 'success'); rerender(); }
+  } });
+  const m = modal('Office location', h('div', null, where, h('div', { class: 'actions', style: { marginBottom: '12px' } }, here), f));
 }
 
 async function tasksAdmin() {

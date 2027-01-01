@@ -1798,3 +1798,12 @@ a.ch-name:hover { color: var(--orange); }
 .ch-bar i { display: block; height: 100%; background: var(--orange); border-radius: 4px; }
 .ch-notes { margin: 0; font-size: 0.9rem; white-space: pre-wrap; }
 .ch-hist th, .ch-hist td { white-space: nowrap; }
+
+/* ---------- clock-in office location ---------- */
+.place-cell { margin-top: 4px; display: grid; gap: 2px; justify-items: start; }
+.place-cell .pill { white-space: nowrap; }
+.place-note { max-width: 240px; white-space: normal; }
+.clock-hint { margin: 6px 0 0; }
+.office-card h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
+.office-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.place-cell .pill, .office-head .pill { text-transform: none; }

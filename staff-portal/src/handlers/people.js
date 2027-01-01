@@ -138,11 +138,81 @@ export async function decideLeave(request, env, ctx) {
 }
 
 // ---------- attendance ----------
+// ---------- office location (checked only at clock-in and clock-out; no tracking) ----------
+// Stored as one setting: { on, name, lat, lng, radius_m }. Only the distance and "at office"/"away" are
+// kept for each clock-in and clock-out, never the staff member's own coordinates.
+export async function officeLocation(env) {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'office_location'").first();
+  let o = {};
+  try { o = r ? JSON.parse(r.value) : {}; } catch { o = {}; }
+  const ready = Number.isFinite(o.lat) && Number.isFinite(o.lng);
+  return { on: !!o.on && ready, ready, name: o.name || 'the office', lat: ready ? o.lat : null, lng: ready ? o.lng : null, radius_m: o.radius_m || 150 };
+}
+
+// Distance in metres between two points on Earth.
+export function metresBetween(lat1, lng1, lat2, lng2) {
+  const R = 6371000, rad = Math.PI / 180;
+  const a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lng2 - lng1) * rad) / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(a))));
+}
+
+const LOC_ERRORS = { denied: 'Location permission was not given', unavailable: 'The phone could not find its location', timeout: 'Finding the location took too long', unsupported: 'This device cannot share its location' };
+// What to record for this clock-in or clock-out. The phone's accuracy (up to 100 m) counts in the staff
+// member's favour, so a weak GPS signal inside the office still reads "At office".
+function placeCheck(office, b) {
+  if (!office.on) return null;
+  const lat = Number(b.lat), lng = Number(b.lng);
+  if (b.lat == null || b.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return { distance: null, at_office: null, accuracy: null, error: LOC_ERRORS[b.loc_error] || LOC_ERRORS.unavailable };
+  }
+  const accuracy = Number.isFinite(Number(b.accuracy)) && Number(b.accuracy) > 0 ? Math.min(Math.round(Number(b.accuracy)), 100000) : null;
+  const distance = metresBetween(lat, lng, office.lat, office.lng);
+  return { distance, accuracy, at_office: distance - Math.min(accuracy || 0, 100) <= office.radius_m ? 1 : 0, error: null };
+}
+const placeReply = (office, p) => (p ? { checked: true, office: office.name, radius_m: office.radius_m, at_office: p.at_office == null ? null : !!p.at_office, distance_m: p.distance, accuracy_m: p.accuracy, error: p.error } : { checked: false });
+
+export async function getOffice(request, env, ctx) {
+  need(ctx.user, 'viewAllStaff');
+  return json(await officeLocation(env));
+}
+
+export const OFFICE_EDITORS = ['super_admin', 'admin', 'hr'];
+export async function saveOffice(request, env, ctx) {
+  if (!OFFICE_EDITORS.includes(ctx.user.role)) throw forbidden('Only the Owner, Admin and HR can set the office location.');
+  const b = await readJson(request, 2000);
+  const on = !!b.on;
+  const name = str(b.name || '', { max: 80, name: 'Office name' }) || 'the office';
+  const radius = int(b.radius_m, { min: 30, max: 5000, name: 'Distance' });
+  let lat = b.lat === '' || b.lat == null ? null : Number(b.lat), lng = b.lng === '' || b.lng == null ? null : Number(b.lng);
+  if ((lat == null) !== (lng == null) || (lat != null && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180))) throw bad('Enter the office location as latitude and longitude, for example 6.4281 and 3.4219, or press "Use my current location" while you are in the office.');
+  if (on && lat == null) throw bad('Set the office location first, then turn the check on.');
+  if (lat != null) { lat = Math.round(lat * 1e6) / 1e6; lng = Math.round(lng * 1e6) / 1e6; }
+  const value = JSON.stringify({ on, name, lat, lng, radius_m: radius });
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO settings (key, value) VALUES ('office_location', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(value),
+    auditStmt(env, ctx, 'settings.office_location', 'settings', 0, { on, name, radius_m: radius, set: lat != null }),
+  ]);
+  return json({ ok: true, office: await officeLocation(env) });
+}
+
+// POST /api/attendance/note { which: 'in'|'out', note } — a short reason, for example when away from the office.
+export async function clockNote(request, env, ctx) {
+  const b = await readJson(request, 2000);
+  const which = oneOf(b.which, ['in', 'out'], 'Which');
+  const note = str(b.note || '', { max: 300, name: 'Note' }) || null;
+  const col = which === 'in' ? 'clock_in_note' : 'clock_out_note';
+  const r = await env.DB.prepare(`UPDATE attendance SET ${col} = ? WHERE staff_id = ? AND day = ? AND ${which === 'in' ? 'clock_in' : 'clock_out'} IS NOT NULL`).bind(note, ctx.user.id, lagosToday()).run();
+  if (r.meta.changes !== 1) throw bad(which === 'in' ? 'Clock in first.' : 'Clock out first.');
+  return json({ ok: true });
+}
+
 export async function clock(request, env, ctx) {
-  const b = await readJson(request);
+  const b = await readJson(request, 2000);
   const action = oneOf(b.action, ['in', 'out'], 'Action');
   const today = lagosToday();
   const time = lagosNow().toISOString().slice(11, 16);
+  const office = await officeLocation(env);
+  const p = placeCheck(office, b);
   if (action === 'in') {
     const settings = await getSettings(env);
     // Someone on the rota today is late against their own shift's start time.
@@ -150,19 +220,22 @@ export async function clock(request, env, ctx) {
     const [h, m] = (shift?.start_time || settings.work_start_time || '08:00').split(':').map(Number);
     const [ch, cm] = time.split(':').map(Number);
     const late = ch * 60 + cm > h * 60 + m + (Number(settings.late_after_minutes) || 15) ? 1 : 0;
-    const r = await env.DB.prepare('INSERT OR IGNORE INTO attendance (staff_id, day, clock_in, late, clock_in_place) VALUES (?,?,?,?,?)').bind(ctx.user.id, today, time, late, placeOf(request)).run();
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO attendance (staff_id, day, clock_in, late, clock_in_place, clock_in_distance_m, clock_in_accuracy, clock_in_at_office, clock_in_loc_error) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(ctx.user.id, today, time, late, placeOf(request), p?.distance ?? null, p?.accuracy ?? null, p?.at_office ?? null, p?.error ?? null).run();
     if (r.meta.changes !== 1) throw bad('You have already clocked in today.');
-    return json({ ok: true, time, late: !!late });
+    return json({ ok: true, time, late: !!late, place: placeReply(office, p) });
   }
-  const r = await env.DB.prepare('UPDATE attendance SET clock_out = ? WHERE staff_id = ? AND day = ? AND clock_in IS NOT NULL AND clock_out IS NULL').bind(time, ctx.user.id, today).run();
+  const r = await env.DB.prepare('UPDATE attendance SET clock_out = ?, clock_out_distance_m = ?, clock_out_accuracy = ?, clock_out_at_office = ?, clock_out_loc_error = ? WHERE staff_id = ? AND day = ? AND clock_in IS NOT NULL AND clock_out IS NULL')
+    .bind(time, p?.distance ?? null, p?.accuracy ?? null, p?.at_office ?? null, p?.error ?? null, ctx.user.id, today).run();
   if (r.meta.changes !== 1) throw bad('Clock in first, or you have already clocked out.');
-  return json({ ok: true, time });
+  return json({ ok: true, time, place: placeReply(office, p) });
 }
 
 export async function myAttendance(request, env, ctx) {
   const month = ctx.query.get('month') || lagosToday().slice(0, 7);
-  const { results } = await env.DB.prepare('SELECT day, clock_in, clock_out, late FROM attendance WHERE staff_id = ? AND day LIKE ? ORDER BY day DESC').bind(ctx.user.id, month + '%').all();
-  return json({ month, items: results });
+  const { results } = await env.DB.prepare(`SELECT a.day, a.clock_in, a.clock_out, a.late, a.clock_in_distance_m, a.clock_in_at_office, a.clock_in_loc_error, a.clock_in_note, a.clock_out_distance_m, a.clock_out_at_office, a.clock_out_loc_error, a.clock_out_note FROM attendance a WHERE a.staff_id = ? AND a.day LIKE ? ORDER BY a.day DESC`).bind(ctx.user.id, month + '%').all();
+  const office = await officeLocation(env);
+  return json({ month, items: results, office: { on: office.on, name: office.name, radius_m: office.radius_m } });
 }
 
 export async function attendanceReport(request, env, ctx) {
@@ -172,10 +245,11 @@ export async function attendanceReport(request, env, ctx) {
   let f = '';
   if (ctx.user.role === 'supervisor') { f = 'AND s.department_id = ?'; binds.push(ctx.user.department_id ?? -1); }
   const { results } = await env.DB.prepare(
-    `SELECT s.id, s.full_name, s.staff_no, a.clock_in, a.clock_out, a.late FROM staff s LEFT JOIN attendance a ON a.staff_id = s.id AND a.day = ?
+    `SELECT s.id, s.full_name, s.staff_no, a.clock_in, a.clock_out, a.late, a.clock_in_distance_m, a.clock_in_at_office, a.clock_in_loc_error, a.clock_in_note, a.clock_out_distance_m, a.clock_out_at_office, a.clock_out_loc_error, a.clock_out_note FROM staff s LEFT JOIN attendance a ON a.staff_id = s.id AND a.day = ?
      WHERE s.status IN ('active','restricted') ${f} ORDER BY a.clock_in IS NULL, a.clock_in`
   ).bind(...binds).all();
-  return json({ date: day, items: results });
+  const office = await officeLocation(env);
+  return json({ date: day, items: results, office: { on: office.on, ready: office.ready, name: office.name, radius_m: office.radius_m } });
 }
 
 // ---------- tasks ----------

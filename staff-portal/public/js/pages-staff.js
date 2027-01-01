@@ -45,15 +45,69 @@ export async function policyGate(onAccepted) {
       h('div', { class: 'actions' }, btn, h('button', { class: 'btn secondary', onclick: logout }, 'Log out'))));
 }
 
+// ---- office location: asked once when clocking in or out, only when Management has turned the check on ----
+export const distText = (m) => (m == null ? '' : m < 1000 ? `${m} m` : `${(m / 1000).toLocaleString('en-GB', { maximumFractionDigits: m < 10000 ? 1 : 0 })} km`);
+function findMe() {
+  return new Promise((done) => {
+    if (!navigator.geolocation) return done({ loc_error: 'unsupported' });
+    navigator.geolocation.getCurrentPosition(
+      (p) => done({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
+      (e) => done({ loc_error: e.code === 1 ? 'denied' : e.code === 3 ? 'timeout' : 'unavailable' }),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+}
+// After clocking in or out: say where the person was, and let them add a short note when away.
+function afterPlace(which, r) {
+  const p = r.place;
+  if (!p || !p.checked) return;
+  if (p.error) {
+    const m = modal('Location not shared', h('div', null,
+      h('p', null, `You are clocked ${which} at ${r.time}. ${p.error}, so your clock-${which} is marked “No location” for Management.`),
+      h('p', { class: 'small muted' }, 'To allow it next time: open your phone Settings › Apps (or Safari/Chrome) › Location, and allow it for this site. Your location is only checked when you press Clock in or Clock out. It is never tracked.'),
+      noteForm(which, () => m.close(), 'Add a note for Management (optional)')));
+    return;
+  }
+  if (p.at_office) { toast(`At the office (${distText(p.distance_m)} from ${p.office}).`, 'success'); return; }
+  const m = modal('You are away from the office', h('div', null,
+    h('p', null, `You are clocked ${which} at ${r.time}, about ${distText(p.distance_m)} from ${p.office}. Management sees this as “Away”.`),
+    noteForm(which, () => m.close(), 'Why are you away? (optional, for example: client visit)')));
+}
+function noteForm(which, close, label) {
+  return form([{ name: 'note', label, type: 'textarea', rows: 2, max: 300 }], {
+    submitText: 'Save note',
+    onSubmit: async (v) => { if (!v.note.trim()) return close(); if (await act(() => post('/api/attendance/note', { which, note: v.note }))) { toast('Note saved.', 'success'); close(); } },
+  });
+}
+async function clockAction(action, officeOn, btn) {
+  let spot = {};
+  if (officeOn) {
+    const label = btn.lastChild.textContent;
+    btn.disabled = true; btn.lastChild.textContent = 'Checking your location…';
+    spot = await findMe();
+    btn.disabled = false; btn.lastChild.textContent = label;
+  }
+  return act(() => post('/api/attendance', { action, ...spot }));
+}
+
 // Clock in / clock out button (dashboard and attendance page).
-function clockControl(today) {
+function clockControl(today, officeOn) {
   const wrap = h('div');
   const draw = (att) => mount(wrap,
-    !att ? h('button', { class: 'btn', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'in' })); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); draw({ clock_in: r.time }); } } }, icon('clock'), 'Clock in')
-      : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async () => { const r = await act(() => post('/api/attendance', { action: 'out' })); if (r) draw({ ...att, clock_out: r.time }); } }, 'Clock out'))
+    !att ? h('div', null,
+      h('button', { class: 'btn', onclick: async (e) => { const r = await clockAction('in', officeOn, e.currentTarget); if (r) { toast(r.late ? `Clocked in at ${r.time} (late).` : `Clocked in at ${r.time}. Have a great day!`, r.late ? 'info' : 'success'); draw({ clock_in: r.time }); afterPlace('in', r); } } }, icon('clock'), h('span', null, 'Clock in')),
+      officeOn ? h('p', { class: 'small muted clock-hint' }, 'Your location is checked once when you clock in and out, to see if you are at the office. It is never tracked.') : null)
+      : !att.clock_out ? h('div', { class: 'actions' }, h('span', null, `Clocked in at ${att.clock_in}`), h('button', { class: 'btn secondary', onclick: async (e) => { const r = await clockAction('out', officeOn, e.currentTarget); if (r) { draw({ ...att, clock_out: r.time }); afterPlace('out', r); } } }, h('span', null, 'Clock out')))
         : h('span', { class: 'muted' }, `Today: ${att.clock_in} – ${att.clock_out}`));
   draw(today && today.clock_in ? today : null);
   return wrap;
+}
+
+// "At office · 40 m", "Away · 2.3 km", "No location" for one clock-in or clock-out.
+export function placeChip(a, which) {
+  const at = a[`clock_${which}_at_office`], d = a[`clock_${which}_distance_m`], err = a[`clock_${which}_loc_error`], note = a[`clock_${which}_note`];
+  if (at == null && !err) return null;
+  const chip = err ? pill('draft', 'No location') : at ? pill('approved', `At office · ${distText(d)}`) : pill('rejected', `Away · ${distText(d)}`);
+  return h('div', { class: 'place-cell', title: err || '' }, chip, note ? h('div', { class: 'small muted place-note' }, `“${note}”`) : null);
 }
 
 // ---------------- dashboard ----------------
@@ -216,7 +270,7 @@ async function dashboard() {
     approved: ['success', 'Today’s daily report has been approved. Well done!', null],
   }[d.daily_report_status] || ['info', '', null];
 
-  const clockWrap = clockControl(d.attendance);
+  const clockWrap = clockControl(d.attendance, d.office_check);
 
   return h('div', null,
     h('div', { class: 'page-head' },
@@ -581,8 +635,11 @@ async function attendancePage({ query }) {
   const r = await get('/api/attendance?month=' + month);
   const today = r.items.find((a) => a.day === todayLagos());
   return h('div', null, pageHead('My attendance', h('input', { type: 'month', value: month, style: { width: 'auto' }, onchange: (e) => go('#/attendance?month=' + e.target.value) })),
-    h('div', { class: 'card' }, h('h3', null, 'Today'), clockControl(today)),
-    table([{ label: 'Day', render: (a) => fmtDate(a.day) }, { label: 'Clock in', key: 'clock_in' }, { label: 'Clock out', render: (a) => a.clock_out || '—' }, { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month yet.' }));
+    h('div', { class: 'card' }, h('h3', null, 'Today'), clockControl(today, r.office?.on)),
+    table([{ label: 'Day', render: (a) => fmtDate(a.day) },
+      { label: 'Clock in', render: (a) => h('div', null, a.clock_in, placeChip(a, 'in')) },
+      { label: 'Clock out', render: (a) => (a.clock_out ? h('div', null, a.clock_out, placeChip(a, 'out')) : '—') },
+      { label: '', render: (a) => (a.late ? pill('rejected', 'Late') : pill('approved', 'On time')) }], r.items, { empty: 'No attendance records this month yet.' }));
 }
 
 // ---------------- announcements ----------------

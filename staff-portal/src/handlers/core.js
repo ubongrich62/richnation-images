@@ -1,5 +1,6 @@
 // Profile, staff management, departments, policy, settings, notifications, audit.
 import { companyLook, personalLook } from './chatlook.js';
+import { officeLocation } from './people.js';
 import { canApproveMoney } from './approvals.js';
 import { mainStatus, nextPayday, estimateMonth, salaryKoboOf, topEarners } from './mainaccount.js';
 import { resolveAccount, namesMatch, surnameOf } from './wallet.js';
@@ -284,6 +285,7 @@ export async function dashboard(request, env, ctx) {
     leave: leave.results,
     tasks: tasks.results,
     attendance: att || null,
+    office_check: (await officeLocation(env)).on,
     today,
     status: ctx.user.status,
     pay_type: u.pay_type || 'fixed',

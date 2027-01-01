@@ -264,6 +264,15 @@ CREATE TABLE IF NOT EXISTS attendance (
   clock_in_lat REAL,
   clock_in_lng REAL,
   clock_in_accuracy REAL,
+  clock_in_distance_m INTEGER,
+  clock_in_at_office INTEGER,
+  clock_in_loc_error TEXT,
+  clock_in_note TEXT,
+  clock_out_distance_m INTEGER,
+  clock_out_accuracy REAL,
+  clock_out_at_office INTEGER,
+  clock_out_loc_error TEXT,
+  clock_out_note TEXT,
   UNIQUE(staff_id, day)
 );
 CREATE INDEX IF NOT EXISTS idx_attendance_day ON attendance(day);
