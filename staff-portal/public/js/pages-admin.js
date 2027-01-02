@@ -734,7 +734,7 @@ async function withdrawalsPage({ query }) {
       { label: 'Amount', right: true, render: (w) => h('strong', null, money(w.amount_kobo)) },
       { label: 'Bank', render: (w) => h('div', { class: 'small' }, w.bank.bank_name, h('br'), `${w.bank.account_no} · ${w.bank.account_name}`) },
       { label: 'Requested', render: (w) => fmtDate(w.created_at, true), nowrap: true },
-      { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.status === 'processing' && w.method === 'paystack' ? h('div', { class: 'small', style: { color: 'var(--orange)' } }, 'Waiting for the Paystack OTP') : w.note ? h('div', { class: 'small muted' }, w.note) : null) },
+      { label: 'Status', render: (w) => h('div', null, pill(w.status), w.status === 'pending' ? h('div', { class: 'small muted' }, `${w.approvals.length} of ${w.needed} approval(s)`) : null, w.paid_ref ? h('div', { class: 'small muted' }, 'Ref ' + w.paid_ref) : null, w.status === 'processing' && w.method === 'paystack' ? h('div', { class: 'small', style: { color: 'var(--orange)' } }, /OTP/.test(w.note || '') ? 'Waiting for the Paystack OTP' : 'Sending with Paystack. The portal checks every 5 minutes.') : w.note ? h('div', { class: 'small muted' }, w.note) : null) },
       tab === 'open' ? { label: '', render: (w) => h('div', { onclick: (e) => e.stopPropagation() }, actions(w)) } : { label: 'By', render: (w) => w.decided_by_name || '—' },
     ], r.items, { empty: 'Nothing here.', onRow: (w) => withdrawalDetails(w, actions) }));
 }
