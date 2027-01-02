@@ -593,11 +593,15 @@ export async function paystackApproval(request, env) {
   const t = body?.data && body.data.reference ? body.data : body;
   const ref = String(t?.reference || '');
   if (!/^rngwd\d+[a-z0-9]*$/.test(ref)) return no('unknown reference');
-  const w = await env.DB.prepare("SELECT w.amount_kobo, w.status, s.paystack_recipient FROM withdrawals w JOIN staff s ON s.id = w.staff_id WHERE w.paid_ref = ? AND w.method = 'paystack'").bind(ref).first();
-  if (!w || w.status !== 'processing') return no('no matching withdrawal');
-  if (Number(t.amount) !== w.amount_kobo) return no('amount differs');
+  const w = await env.DB.prepare("SELECT w.id, w.amount_kobo, w.status, s.paystack_recipient FROM withdrawals w JOIN staff s ON s.id = w.staff_id WHERE w.paid_ref = ? AND w.method = 'paystack'").bind(ref).first();
+  // Kept in the audit log, so Management can see that Paystack asked and what the portal answered.
+  const sys = { user: null, ip: 'paystack', ua: 'approval' };
+  const refuse = async (why) => { if (w) await audit(env, sys, 'withdrawal.paystack_approval_refused', 'withdrawal', w.id, why).catch(() => {}); return no(why); };
+  if (!w || w.status !== 'processing') return refuse('no matching withdrawal waiting to be sent');
+  if (Number(t.amount) !== w.amount_kobo) return refuse('amount differs');
   const rc = typeof t.recipient === 'object' ? t.recipient?.recipient_code : t.recipient;
-  if (rc && w.paystack_recipient && rc !== w.paystack_recipient) return no('recipient differs');
+  if (rc && w.paystack_recipient && rc !== w.paystack_recipient) return refuse('recipient differs');
+  await audit(env, sys, 'withdrawal.paystack_approval_ok', 'withdrawal', w.id, ref).catch(() => {});
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
 }
 
