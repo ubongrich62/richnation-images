@@ -44,6 +44,29 @@ const fake = createServer((req, res) => {
       }
       return send({ tracks: [] });
     }
+    else if (req.url.startsWith('/vtpass/')) { // a pretend VTpass, answering like the real one
+      const u = new URL('http://x' + req.url.slice(7)); const path = u.pathname;
+      const send = (data) => { res.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify(data)); };
+      const key = req.headers['api-key'];
+      inbox.vtpass = [...(inbox.vtpass || []), { path, method: req.method, key, pub: req.headers['public-key'], sec: req.headers['secret-key'], body: body.length ? JSON.parse(body.toString()) : null }];
+      if (key !== 'vt-test-api-key-1234') { send({ code: '087', response_description: 'INVALID CREDENTIALS' }); return; }
+      if (path === '/balance') { send(req.headers['public-key'] ? { code: 1, contents: { balance: 48250.5 } } : { code: '087' }); return; }
+      if (path === '/service-variations') { send({ response_description: '000', content: { serviceID: u.searchParams.get('serviceID'), variations: [
+        { variation_code: 'mtn-10mb-100', name: 'N100 100MB - 24 hrs', variation_amount: '100.00', fixedPrice: 'Yes' },
+        { variation_code: 'mtn-100mb-1000', name: 'N1000 1.5GB - 30 days', variation_amount: '1000.00', fixedPrice: 'Yes' },
+        { variation_code: 'mtn-huge', name: 'Too big', variation_amount: '450000.00', fixedPrice: 'Yes' }] } }); return; }
+      const b = JSON.parse(body.toString() || '{}');
+      if (!req.headers['secret-key']) { send({ code: '087' }); return; }
+      if (path === '/pay') {
+        const ph = b.phone, tx = (st) => ({ code: st === 'failed' ? '016' : '000', response_description: st === 'failed' ? 'TRANSACTION FAILED' : 'TRANSACTION SUCCESSFUL', content: { transactions: { status: st, transactionId: 'VT' + Date.now() } }, requestId: b.request_id });
+        if (ph === '08022222222') { send(tx('failed')); return; }
+        if (ph === '08033333333') { send({ code: '099', response_description: 'TRANSACTION IS PROCESSING', content: { transactions: { status: 'pending' } } }); return; }
+        if (ph === '08044444444') { send({ code: '018', response_description: 'LOW WALLET BALANCE' }); return; }
+        send(tx('delivered')); return;
+      }
+      if (path === '/requery') { send({ code: '000', content: { transactions: { status: inbox.vtRequery || 'pending', transactionId: 'VTQ1' } } }); return; }
+      send({ code: '011', response_description: 'INVALID ARGUMENTS' }); return;
+    }
     else if (req.url.startsWith('/paystack/')) {
       const path = req.url.slice(9).split('?')[0];
       inbox.paystack = [...(inbox.paystack || []), { path, body: body.length ? JSON.parse(body.toString()) : null }];
@@ -1225,6 +1248,55 @@ console.log('Paystack OTP');
   w = (await call(O, 'GET', '/api/admin/withdrawals?status=paid')).j.items.find((v) => v.id === cid); ok(w?.status === 'paid', 'the 5-minute check marks it paid by itself', JSON.stringify(w && w.status));
   inbox.receivedMode = false; delete inbox.verifyStatus;
   await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '8000000', message: 'Minimum back to normal.' });
+}
+console.log('Airtime and data (VTpass)');
+{
+  const sh = (sql) => execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "${sql}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  let x = await call(A, 'GET', '/api/airtime'); ok(x.s === 200 && x.j.enabled === false, 'airtime is off until VTpass is connected', JSON.stringify(x.j).slice(0, 200));
+  x = await call(F, 'PUT', '/api/admin/airtime/keys', { api_key: 'vt-test-api-key-1234', public_key: 'PK_test12345678', secret_key: 'SK_test12345678' }); ok(x.s === 403, 'only the Owner can connect VTpass', x.s);
+  x = await call(O, 'PUT', '/api/admin/airtime/keys', { api_key: 'vt-test-api-key-1234', public_key: 'test12345678', secret_key: 'SK_test12345678' }); ok(x.s === 400 && /PK_/.test(x.j.error), 'a wrong public key is caught', JSON.stringify(x.j));
+  x = await call(O, 'PUT', '/api/admin/airtime/keys', { api_key: 'vt-wrong-key-9999', public_key: 'PK_test12345678', secret_key: 'SK_test12345678' }); ok(x.s === 400 && /did not accept/.test(x.j.error), 'keys VTpass refuses are not kept', JSON.stringify(x.j));
+  x = await call(O, 'PUT', '/api/admin/airtime/settings', { enabled: true, daily: '2000' }); ok(x.s === 400 && /Connect VTpass/.test(x.j.error), 'cannot switch on before connecting', JSON.stringify(x.j));
+  x = await call(O, 'PUT', '/api/admin/airtime/keys', { api_key: 'vt-test-api-key-1234', public_key: 'PK_test12345678', secret_key: 'SK_test12345678' }); ok(x.s === 200 && x.j.balance_kobo === 4825050, 'the Owner connects VTpass and sees its balance', JSON.stringify(x.j));
+  const stored = execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --json --command "SELECT value FROM settings WHERE key='vtpass_keys'"`, { env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } }).toString();
+  ok(stored.includes('vtpass_keys') === false && !stored.includes('SK_test') && !stored.includes('vt-test-api-key'), 'the keys are stored encrypted, not as typed');
+  x = await call(O, 'PUT', '/api/admin/airtime/settings', { enabled: true, daily: '2000' }); ok(x.s === 200, 'the Owner switches airtime on with a ₦2,000 daily limit', JSON.stringify(x.j));
+  x = await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Airtime test', items: [{ staff_id: a.id, amount: '3000' }] });
+  await call(O, 'POST', `/api/admin/payments/${x.j.ids[0]}/decide`, { approve: true });
+  const bal = async () => (await call(A, 'GET', '/api/airtime')).j.balance_kobo;
+  const b0 = await bal();
+  x = await call(A, 'GET', '/api/airtime'); ok(x.j.enabled === true && x.j.left_today_kobo === 200000, 'staff see airtime switched on and ₦2,000 left today', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '0801 111 1111', amount: '500' }, { 'x-pin': '' }); ok(x.s === 428, 'buying airtime needs the PIN', x.s);
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '0801 111 1111', amount: '500' }); ok(x.s === 200 && x.j.status === 'delivered', 'Ada buys ₦500 MTN airtime and it is sent', JSON.stringify(x.j));
+  ok(await bal() === b0 - 50000, 'the ₦500 left her Wallet');
+  const pay = (inbox.vtpass || []).filter((v) => v.path === '/pay').at(-1);
+  ok(pay?.body?.serviceID === 'mtn' && pay.body.amount === 500 && pay.body.phone === '08011111111' && /^\d{12}[A-Za-z0-9]+$/.test(pay.body.request_id) && pay.sec === 'SK_test12345678', 'VTpass got the right request, with a dated reference and the secret key', JSON.stringify(pay));
+  x = await call(A, 'GET', '/api/airtime/plans?network=mtn'); ok(x.s === 200 && x.j.plans.length === 2 && x.j.plans[0].code === 'mtn-10mb-100', 'data bundles load from VTpass (too-big ones left out)', JSON.stringify(x.j).slice(0, 200));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'data', network: 'mtn', phone: '+2348011111111', plan: 'mtn-10mb-100', amount: '1' }); ok(x.s === 200 && x.j.status === 'delivered', 'Ada buys a data bundle', JSON.stringify(x.j));
+  ok(await bal() === b0 - 60000, 'the bundle cost its VTpass price (₦100), not what the phone sent');
+  ok((inbox.vtpass || []).filter((v) => v.path === '/pay').at(-1)?.body?.billersCode === '08011111111', 'the +234 number was changed to 080…');
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'data', network: 'mtn', phone: '08011111111', plan: 'mtn-fake' }); ok(x.s === 400, 'a made-up bundle is refused', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'glo', phone: '08022222222', amount: '200' }); ok(x.s === 200 && x.j.status === 'refunded', 'a failed purchase is reported', JSON.stringify(x.j));
+  ok(await bal() === b0 - 60000, 'and its money goes straight back to the Wallet');
+  ok(((await call(A, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Airtime did not go through'), 'Ada is told it did not go through');
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'airtel', phone: '08033333333', amount: '300' }); ok(x.s === 200 && x.j.status === 'pending', 'a slow purchase is shown as on its way', JSON.stringify(x.j));
+  const pid = x.j.id;
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '08011111111', amount: '1500' }); ok(x.s === 400 && /a day/.test(x.j.error), 'the daily limit is kept (₦900 spent, ₦1,500 more refused)', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '12345', amount: '100' }); ok(x.s === 400 && /11 digits/.test(x.j.error), 'a wrong phone number is refused', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '08011111111', amount: '20' }); ok(x.s === 400, 'below ₦50 is refused', JSON.stringify(x.j));
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: '9mobile', phone: '08044444444', amount: '100' }); ok(x.j.status === 'refunded', 'when VTpass is out of money the purchase is refunded', JSON.stringify(x.j));
+  ok(((await call(O, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Top up VTpass'), 'the Owner is told to top up VTpass');
+  sh(`UPDATE airtime SET created_at = datetime('now','-10 minutes') WHERE id = ${pid}`);
+  inbox.vtRequery = 'delivered';
+  await fetch(B + '/__scheduled?cron=' + encodeURIComponent('*/5 * * * *')); await new Promise((r) => setTimeout(r, 1500));
+  x = await call(O, 'GET', '/api/admin/airtime');
+  ok(x.s === 200 && x.j.items.find((v) => v.id === pid)?.status === 'delivered', 'the 5-minute check confirms the slow one was sent', JSON.stringify(x.j.items?.find((v) => v.id === pid)));
+  ok(x.j.connected && x.j.enabled && x.j.vt_balance_kobo === 4825050 && x.j.month_count === 3, 'Management sees purchases, totals and the VTpass balance', JSON.stringify({ ...x.j, items: x.j.items.length }));
+  ok(((await call(A, 'GET', '/api/wallet')).j.ledger || []).some((l) => l.kind === 'airtime_refund'), 'refunds show on the Wallet statement');
+  x = await call(F, 'PUT', '/api/admin/airtime/settings', { enabled: false, daily: '0' }); ok(x.s === 403, 'Finance cannot change the airtime settings', x.s);
+  x = await call(O, 'PUT', '/api/admin/airtime/settings', { enabled: false, daily: '2000' }); ok(x.s === 200, 'switched off again');
+  x = await call(A, 'POST', '/api/airtime/buy', { kind: 'airtime', network: 'mtn', phone: '08011111111', amount: '100' }); ok(x.s === 400 && /not switched on/.test(x.j.error), 'nobody can buy while it is off', JSON.stringify(x.j));
+  delete inbox.vtRequery;
 }
 console.log('First login, guarantor deadline, bank name check, deleting staff');
 {

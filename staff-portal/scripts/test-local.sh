@@ -12,6 +12,8 @@ grep -q '^SUPER_ADMIN_EMAIL=owner@test.local' .dev.vars || echo 'SUPER_ADMIN_EMA
 grep -q '^VAPID_PRIVATE_KEY=' .dev.vars || node scripts/vapid-keys.mjs --env >> .dev.vars
 # Local-only fake email service (the test starts it on port 8790).
 grep -q '^EMAIL_API_URL=' .dev.vars || printf 'EMAIL_API_URL=http://127.0.0.1:8790\nRESEND_API_KEY=local-test\nEMAIL_FROM="RichNation Global <test@example.com>"\n' >> .dev.vars
+# Local-only fake airtime service (the test starts it on port 8790).
+grep -q '^VTPASS_API_URL=' .dev.vars || echo 'VTPASS_API_URL=http://127.0.0.1:8790/vtpass' >> .dev.vars
 # Local-only fake video service (the test starts it on port 8790). Not a real key.
 grep -q '^CALLS_APP_ID=' .dev.vars || printf 'CALLS_APP_ID=local-test-app\nCALLS_APP_SECRET=local-test-not-a-real-key\nCALLS_API_BASE=http://127.0.0.1:8790/sfu\n' >> .dev.vars
 rm -rf .wrangler/state

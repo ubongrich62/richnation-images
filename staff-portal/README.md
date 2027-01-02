@@ -221,6 +221,20 @@ location" if it was not shared. Staff can add a note (for example "client visit"
 result are stored, never the staff member's coordinates, and there is no tracking between clock-ins.
 Clock-in is never blocked. Migration 0034; `Permissions-Policy` allows `geolocation=(self)`.
 
+## Airtime & data
+
+Staff buy MTN, Airtel, Glo or 9mobile airtime or data bundles with money in their Wallet (My wallet › Buy
+airtime or data, PIN needed), through VTpass. The Owner connects VTpass once under Management menu › Airtime &
+data: the API key, public key and secret key from vtpass.com (profile › API Keys) are checked with VTpass and
+kept encrypted in the database (the same protection as authenticator keys), never shown again. Alternatively,
+set `VTPASS_API_KEY`, `VTPASS_PUBLIC_KEY` and `VTPASS_SECRET_KEY` as Worker secrets (`wrangler secret put`,
+piped); those take priority. The Owner or Admin switches it on and sets a daily limit per person (default
+₦5,000; 0 = none). Amounts from ₦50 to ₦50,000; data prices always come from VTpass. The money leaves the Wallet
+in the same step as the purchase is recorded; if VTpass says it failed, it goes straight back (an `airtime_refund`
+line on the statement) and the staff member is told; if VTpass is still working on it, the 5-minute schedule asks
+again (`/requery`) until it is sent or failed. A loan or advance repayment that is due is taken first. A low VTpass
+balance refunds the purchase and tells the Owner and Admins to top up. Table: `airtime`.
+
 ## Channels & company worth
 
 Owner and Admin only (Management menu › Channels & company worth). Each company channel (YouTube, Facebook,

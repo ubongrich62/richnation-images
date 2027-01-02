@@ -21,6 +21,7 @@ import { monitorRoutes } from './pages-monitor.js';
 import { designRoutes } from './pages-designs.js';
 import { meetingRoutes, meetingBanner } from './pages-meetings.js';
 import { channelRoutes } from './pages-channels.js';
+import { airtimeRoutes } from './pages-airtime.js';
 import { investorRoutes } from './pages-investors.js';
 import { wordRoutes } from './pages-word.js';
 import { funRoutes } from './pages-fun.js';
@@ -331,6 +332,7 @@ function adminNav(r) {
     state.me.can_approve_money ? [
       navLink('#/admin/main', 'lock', 'Main accounts', 'p-main'),
       navLink('#/admin/withdrawals', 'bank', 'Withdrawals', 'p-withdrawals'),
+      navLink('#/admin/airtime', 'phone', 'Airtime & data'),
       navLink('#/admin/loans', 'cash', 'Advances & loans', 'p-loans'),
       navLink('#/admin/expenses', 'clip', 'Expense claims', 'p-expenses'),
     ] : null,
@@ -504,7 +506,7 @@ function joinPopup(d) {
 }
 
 // ---------------- router ----------------
-const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...meetingRoutes, ...channelRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
+const routes = [['/guarantors', () => guarantorsPage()], ['/admin/guarantors', adminGuarantorsPage], ...chatRoutes, ...activityRoutes, ...lookRoutes, ...fxRoutes, ...staffRoutes, ...monitorRoutes, ...investorRoutes, ...designRoutes, ...meetingRoutes, ...channelRoutes, ...airtimeRoutes, ...wordRoutes, ...funRoutes, ...adminRoutes, ...commsRoutes].map(([path, fn]) => {
   const keys = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
   return { re, keys, fn };

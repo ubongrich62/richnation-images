@@ -15,6 +15,7 @@ import { loansPage, expensesPage, trainingList, trainingView, kpisPage, training
 import { stage4Dashboard, rotaPage, itemsPage, awardsPage, suggestionPage, surveysPage, surveyView } from './pages-stage4.js';
 import { bankFormModal } from './bankform.js';
 import { funBlock } from './pages-fun.js';
+import { airtimeWindow, airtimeHistory } from './pages-airtime.js';
 import { notificationStatus, subscribePush, sendTestPush, isStandalone } from './pwa.js';
 
 const go = (hash) => (location.hash = hash);
@@ -118,7 +119,7 @@ const dayRange = (a, b) => {
   const m = (d) => d.toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
   return m(da) === m(db) ? `${da.getUTCDate()}–${db.getUTCDate()} ${m(da)}` : `${da.getUTCDate()} ${m(da)} – ${db.getUTCDate()} ${m(db)}`;
 };
-const KIND = { payment: 'Payment received', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment', deduction: 'Deduction', deduction_refund: 'Deduction given back', salary_release: 'Moved to Wallet' };
+const KIND = { payment: 'Payment received', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', airtime: 'Airtime / data', airtime_refund: 'Airtime refund', adjustment: 'Adjustment', deduction: 'Deduction', deduction_refund: 'Deduction given back', salary_release: 'Moved to Wallet' };
 
 // Earnings, laid out like a creator payout page:
 // 1. "A payment is headed your way" when money is due to move to the Wallet (with when to expect it),
@@ -493,7 +494,7 @@ async function revenuePage() {
 
 // ---------------- wallet ----------------
 async function walletPage({ query } = {}) {
-  const [w] = await Promise.all([get('/api/wallet'), refreshFx()]);
+  const [w, air] = await Promise.all([get('/api/wallet'), get('/api/airtime').catch(() => null), refreshFx()]);
   const salary = state.me.salary;
   const pd = w.payday, mn = w.main;
   const openWd = w.withdrawals.some((x) => ['pending', 'approved', 'processing'].includes(x.status));
@@ -541,6 +542,7 @@ async function walletPage({ query } = {}) {
       d.status === 'applied' ? h('button', { class: 'btn sm secondary', onclick: () => appeal(d) }, 'Reply') : null)))) : null;
   return h('div', null,
     pageHead('My wallet', nairaPeek(), hideMoneyButton(), currencyPicker(),
+      air?.enabled && !w.frozen ? h('button', { class: 'btn secondary', onclick: () => airtimeWindow(air, rerender) }, icon('phone'), 'Buy airtime or data') : null,
       h('button', { class: 'btn', disabled: !can, onclick: withdraw }, icon('bank'), 'Withdraw')),
     h('p', { class: 'small muted fx-note', 'data-fx-note': '' }, rateNote()),
     w.frozen ? h('div', { class: 'alert danger' }, 'Your wallet is frozen while management reviews your 3-strike case.') : null,
@@ -555,6 +557,7 @@ async function walletPage({ query } = {}) {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Waiting for approval'), h('div', { class: 'value' }, money(w.pending_payments.reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Entered by management, not yet approved')),
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Total withdrawn'), h('div', { class: 'value' }, money(w.withdrawals.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount_kobo, 0))), h('div', { class: 'sub' }, 'Paid to your bank'))),
     deductions,
+    airtimeHistory(air),
     w.pending_payments.length ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'Payments waiting for approval'),
       table([{ label: 'Type', render: (p) => cap(p.category) }, { label: 'Period', key: 'period' }, { label: 'Note', key: 'note' }, { label: 'Amount', right: true, render: (p) => h('div', null, money(p.amount_kobo), p.fx_currency ? h('div', { class: 'small muted' }, `Set as ${fmt(p.fx_amount, p.fx_currency)} at ${naira(p.fx_rate * 100)} per ${p.fx_currency}`) : null) }, { label: 'Entered', render: (p) => fmtDate(p.created_at) }], w.pending_payments)) : null,
     salary && w.pay_type !== 'performance' ? h('div', { class: 'card', style: { marginTop: '16px' } }, h('h3', null, 'My monthly salary'),

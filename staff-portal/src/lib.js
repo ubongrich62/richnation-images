@@ -263,6 +263,8 @@ export const DEFAULT_SETTINGS = {
   loan_min_service_days: '30', // (no longer used: Management chooses who may borrow)
   loan_growth_pct: '20', // a loan paid back on time raises the person's limit by this much
   loan_late_pause: '3', // this many late loans in a row pauses the person's borrowing
+  airtime_enabled: '0', // 1 = staff can buy airtime and data from their Wallet (needs VTpass connected)
+  airtime_daily_kobo: '500000', // most one person can spend on airtime and data a day (0 = no limit)
   expenses_enabled: '1', // 1 = staff can claim back money they spent for work // 1 = everyone sees today's birthdays and work anniversaries on their dashboard
 };
 

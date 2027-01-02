@@ -19,6 +19,7 @@ import * as fun from './handlers/fun.js';
 import * as reports from './handlers/reports.js';
 import * as mainacct from './handlers/mainaccount.js';
 import * as wallet from './handlers/wallet.js';
+import * as airtime from './handlers/airtime.js';
 import * as disc from './handlers/discipline.js';
 import * as people from './handlers/people.js';
 import * as comms from './handlers/comms.js';
@@ -141,6 +142,14 @@ const R = [
 
   // wallet
   ['GET', '/api/wallet', wallet.myWallet],
+  ['GET', '/api/airtime', airtime.airtimeHome],
+  ['GET', '/api/airtime/plans', airtime.dataPlans],
+  ['POST', '/api/airtime/buy', airtime.buyAirtime],
+  ['GET', '/api/admin/airtime', airtime.adminAirtime],
+  ['PUT', '/api/admin/airtime/settings', airtime.saveAirtimeSettings],
+  ['PUT', '/api/admin/airtime/keys', airtime.saveVtpassKeys],
+  ['DELETE', '/api/admin/airtime/keys', airtime.removeVtpassKeys],
+  ['POST', '/api/admin/airtime/:id/check', airtime.checkAirtime],
   ['GET', '/api/revenue', mainacct.myRevenue],
   ['POST', '/api/wallet/withdraw', wallet.requestWithdrawal],
   ['GET', '/api/banks', wallet.listBanks],

@@ -11,9 +11,10 @@ import { APP_VERSION } from './static-files.js';
 import { sendPush } from './push.js';
 
 export const RELEASE = {
-  id: '2027-01-02a',
-  staffNotice: true,
+  id: '2027-01-02b',
+  staffNotice: false,
   managementNotes: [
+    'New: airtime and data. Staff can buy MTN, Airtel, Glo and 9mobile airtime or data bundles with money in their Wallet (PIN needed). Connect VTpass under Airtime & data (Owner only), then switch it on and set a daily limit per person. If a purchase fails, the money goes straight back to the Wallet.',
     'Fixed: Paystack payments. The “Enter Paystack OTP” button now shows only when Paystack is really waiting for a code. Use “Check with Paystack” to see if a payment arrived; the portal also checks every 5 minutes and marks it paid, or sends it back to you if Paystack could not send it.',
     'New: clock-in with office location. Set the office under Attendance › Office location and turn the check on. Staff then show as At office or Away (with the distance and their note) when they clock in and out. The location is checked only at that moment, never tracked, and only the distance is kept.',
     'New: Channels & company worth (Owner and Admin only). Add each YouTube, Facebook, TikTok and other channel with its followers, views and revenue, update the figures whenever you like (every update is kept), and set the estimated company worth. The page adds up all channels and shows how much each one brings in.',
