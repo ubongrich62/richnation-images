@@ -495,6 +495,60 @@ export async function paystackResendOtp(request, env, ctx) {
   return json({ ok: true });
 }
 
+// What Paystack says about a transfer now → the withdrawal's status. Used by "Check with Paystack", by the
+// 5-minute check (so a payment never waits on Paystack reporting back) and by the webhook.
+async function applyTransfer(env, actor, w, status) {
+  if (w.status !== 'processing') return w.status;
+  if (status === 'success') {
+    const r = await env.DB.prepare("UPDATE withdrawals SET status = 'paid', note = '', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id).run();
+    if (r.meta.changes === 1) {
+      await audit(env, actor, 'withdrawal.paystack_success', 'withdrawal', w.id, w.paid_ref);
+      await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+    }
+    return 'paid';
+  }
+  if (['failed', 'reversed', 'rejected', 'blocked', 'abandoned'].includes(status)) {
+    const r = await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind(`Paystack says this payment ${status === 'reversed' ? 'was reversed' : status === 'abandoned' ? 'was never confirmed' : status}. Nothing was sent. Pay by bank and use Mark paid, or try Paystack again.`, w.id).run();
+    if (r.meta.changes === 1) {
+      await audit(env, actor, 'withdrawal.paystack_' + status, 'withdrawal', w.id, w.paid_ref);
+      await notify(env, await approverIds(env), 'Paystack payment did not go through', `Withdrawal #${w.id} (${koboToNaira(w.amount_kobo)}): Paystack says ${status}. Nothing was sent. Pay by bank or try again.`, '#/admin/withdrawals');
+    }
+    return 'approved';
+  }
+  // Still waiting: remember whether Paystack is waiting for an OTP, so the app shows the OTP box only then.
+  await env.DB.prepare('UPDATE withdrawals SET note = ? WHERE id = ? AND status = \'processing\'').bind(status === 'otp' ? OTP_NOTE : '', w.id).run();
+  return 'processing';
+}
+
+// POST /api/admin/withdrawals/:id/paystack-check — ask Paystack what happened to this payment.
+export async function paystackCheck(request, env, ctx) {
+  await needMoneyApprover(env, ctx.user);
+  const w = await loadWd(env, ctx, int(ctx.params.id, { min: 1 }));
+  if (w.method !== 'paystack' || !w.paid_ref) throw bad('This withdrawal was not sent with Paystack.');
+  if (w.status !== 'processing') return json({ ok: true, status: w.status, paystack_status: null });
+  let t;
+  try { t = await paystack(env, '/transfer/verify/' + encodeURIComponent(w.paid_ref)); }
+  catch (e) {
+    // Paystack has no record: the transfer was never created, so nothing left the account.
+    if (/not found|could not be found|no transfer/i.test(e.message)) t = { status: 'failed' };
+    else throw e;
+  }
+  const status = await applyTransfer(env, ctx, w, t?.status);
+  return json({ ok: true, status, paystack_status: t?.status || null });
+}
+
+// Every 5 minutes: check Paystack payments that are still waiting (up to 10 at a time, for 7 days).
+export async function paystackSweep(env) {
+  if (!env.PAYSTACK_SECRET_KEY) return 0;
+  const { results } = await env.DB.prepare("SELECT * FROM withdrawals WHERE status = 'processing' AND method = 'paystack' AND paid_ref IS NOT NULL AND decided_at < datetime('now', '-2 minutes') AND decided_at > datetime('now', '-7 days') ORDER BY id LIMIT 10").all();
+  const sys = { user: null, ip: 'paystack', ua: 'check' };
+  for (const w of results) {
+    try { const t = await paystack(env, '/transfer/verify/' + encodeURIComponent(w.paid_ref)); await applyTransfer(env, sys, w, t?.status); }
+    catch (e) { console.log('paystack check failed', w.id, e?.message); }
+  }
+  return results.length;
+}
+
 async function settledPaid(env, ctx, w) {
   const r = await env.DB.prepare("UPDATE withdrawals SET status = 'paid', note = '', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id).run();
   if (r.meta.changes === 1) await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
@@ -567,11 +621,7 @@ export async function paystackWebhook(request, env) {
   if (!w) return new Response('ok');
   const sys = { user: null, ip: 'paystack', ua: 'webhook' };
   if (evt.event === 'transfer.success' && w.status === 'processing') {
-    await env.DB.batch([
-      env.DB.prepare("UPDATE withdrawals SET status = 'paid', paid_at = datetime('now') WHERE id = ? AND status = 'processing'").bind(w.id),
-      auditStmt(env, sys, 'withdrawal.paystack_success', 'withdrawal', w.id, ref),
-    ]);
-    await notify(env, w.staff_id, 'Withdrawal paid', `${await moneyFor(env, w.staff_id, w.amount_kobo)} has been sent to your bank account.`, '#/wallet');
+    await applyTransfer(env, sys, w, 'success');
   } else if ((evt.event === 'transfer.failed' || evt.event === 'transfer.reversed') && ['processing', 'paid'].includes(w.status)) {
     await env.DB.batch([
       env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ?").bind(`Paystack ${evt.event.split('.')[1]} — retry or pay manually`, w.id),

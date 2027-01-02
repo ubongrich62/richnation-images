@@ -1,5 +1,6 @@
 // Scheduled jobs (Worker Cron Triggers — replaces Firebase Cloud Functions).
 import { lagosToday, lagosNow, addDays, notify } from './lib.js';
+import { paystackSweep } from './handlers/wallet.js';
 import { meetingsCron } from './handlers/meetings.js';
 import { prune } from './handlers/activity.js';
 import { runPayday } from './handlers/wallet.js';
@@ -28,6 +29,7 @@ export async function runScheduled(event, env) {
   // meeting reminders each time, and each daily job in the first 5 minutes of its hour (UTC).
   if (event.cron === '*/5 * * * *') {
     await meetingsCron(env).catch((e) => console.log('meeting reminders failed', e?.message));
+    await paystackSweep(env).catch((e) => console.log('paystack check failed', e?.message));
     const daily = dailyJobAt(new Date(event.scheduledTime || Date.now()));
     if (daily) { console.log('daily job', daily); await runScheduled({ cron: daily, scheduledTime: event.scheduledTime }, env); }
     return;

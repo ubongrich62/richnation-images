@@ -48,7 +48,7 @@ const fake = createServer((req, res) => {
       const path = req.url.slice(9).split('?')[0];
       inbox.paystack = [...(inbox.paystack || []), { path, body: body.length ? JSON.parse(body.toString()) : null }];
       const send = (data) => { res.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: true, data })); };
-      if (path.startsWith('/transfer/verify/')) { send({ transfer_code: 'TRF_test', status: inbox.otpDone ? 'success' : 'otp' }); return; }
+      if (path.startsWith('/transfer/verify/')) { send({ transfer_code: 'TRF_test', status: inbox.verifyStatus || (inbox.otpDone ? 'success' : 'otp') }); return; }
       if (path === '/transfer/resend_otp') { send({}); return; }
       if (path === '/transaction/initialize') { // a staff member paying back a loan by card
         const t = JSON.parse(body.toString()); inbox.charges = { ...(inbox.charges || {}), [t.reference]: t };
@@ -63,6 +63,7 @@ const fake = createServer((req, res) => {
         if (f.otp !== '123456') { res.writeHead(400, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ status: false, message: 'Invalid OTP' })); return; }
         inbox.otpDone = true; send({ status: 'success' }); return;
       }
+      if (path === '/transfer' && inbox.receivedMode) { send({ status: 'received', reference: JSON.parse(body.toString()).reference }); return; } // OTP off: Paystack queues it and reports later
       if (path === '/transfer' && inbox.otpMode) { send({ status: 'otp', reference: JSON.parse(body.toString()).reference }); return; } // "Confirm transfers with OTP" is on
       if (path === '/transfer') { // like real Paystack: ask the portal's Approval URL first
         const tr = JSON.parse(body.toString());
@@ -1190,6 +1191,39 @@ console.log('Paystack OTP');
   w = (await call(O, 'GET', '/api/admin/withdrawals?status=paid')).j.items.find((y) => y.id === wid); ok(w?.status === 'paid', 'shown as paid');
   ok(((await call(A, 'GET', '/api/notifications')).j.items || []).some((n) => n.title === 'Withdrawal paid'), 'Ada is told it was paid');
   inbox.otpMode = false;
+  // OTP switched off: Paystack answers "received" and finishes later. The portal must not ask for an OTP,
+  // and "Check with Paystack" (or the 5-minute check) settles it without waiting for Paystack to report back.
+  const sendOne = async (amount) => {
+    let y = await call(F, 'POST', '/api/admin/payments', { category: 'bonus', period: 'Check test ' + amount, items: [{ staff_id: a.id, amount }] });
+    await call(O, 'POST', `/api/admin/payments/${y.j.ids[0]}/decide`, { approve: true }); y = await call(A, 'POST', '/api/wallet/withdraw', { all: true }); const id = y.j.id;
+    for (const who of [O, F]) { const s2 = (await call(O, 'GET', '/api/admin/withdrawals?status=open')).j.items.find((v) => v.id === id)?.status; if (s2 === 'pending') await call(who, 'POST', `/api/admin/withdrawals/${id}/approve`); }
+    y = await call(O, 'POST', `/api/admin/withdrawals/${id}/paystack`); return [id, y];
+  };
+  inbox.receivedMode = true; inbox.verifyStatus = 'received';
+  let [cid, y] = await sendOne('1500');
+  ok(y.s === 200 && y.j.paystack_status === 'received', 'with OTP off, Paystack accepts the payment to send', JSON.stringify(y.j));
+  w = (await call(O, 'GET', '/api/admin/withdrawals?status=open')).j.items.find((v) => v.id === cid);
+  ok(w?.status === 'processing' && !/OTP/.test(w.note || ''), 'it waits without asking for an OTP', JSON.stringify(w && [w.status, w.note]));
+  x = await call(O, 'POST', `/api/admin/withdrawals/${cid}/paystack-otp`, { otp: '123456' }); ok(x.s === 400 && /does not need an OTP/.test(x.j.error), 'typing an OTP is refused because none is needed', JSON.stringify(x.j));
+  x = await call(O, 'POST', `/api/admin/withdrawals/${cid}/paystack-check`); ok(x.s === 200 && x.j.status === 'processing' && x.j.paystack_status === 'received', 'Check with Paystack: still sending', JSON.stringify(x.j));
+  inbox.verifyStatus = 'success';
+  x = await call(O, 'POST', `/api/admin/withdrawals/${cid}/paystack-check`); ok(x.s === 200 && x.j.status === 'paid', 'Check with Paystack: sent, so it is marked paid', JSON.stringify(x.j));
+  ok(((await call(A, 'GET', '/api/notifications')).j.items || []).filter((n) => n.title === 'Withdrawal paid').length >= 2, 'Ada is told it was paid');
+  x = await call(M, 'POST', `/api/admin/withdrawals/${cid}/paystack-check`); ok(x.s === 403, 'someone who does not approve money cannot use the check', x.s);
+  // A payment Paystack could not send goes back to "approved" so it can be paid by bank.
+  inbox.verifyStatus = 'failed';
+  [cid, y] = await sendOne('1600');
+  x = await call(O, 'POST', `/api/admin/withdrawals/${cid}/paystack-check`); ok(x.s === 200 && x.j.status === 'approved', 'a failed Paystack payment goes back to approved', JSON.stringify(x.j));
+  w = (await call(O, 'GET', '/api/admin/withdrawals?status=open')).j.items.find((v) => v.id === cid); ok(w?.status === 'approved' && /Nothing was sent/.test(w.note), 'with a note that nothing was sent', JSON.stringify(w && [w.status, w.note]));
+  x = await call(O, 'POST', `/api/admin/withdrawals/${cid}/paid`, { reference: 'BANK-REF-CHECK-160' }); ok(x.s === 200, 'it can then be paid by bank and marked paid', JSON.stringify(x.j));
+  // The 5-minute check settles a waiting payment by itself.
+  inbox.verifyStatus = 'received';
+  [cid, y] = await sendOne('1700');
+  execSync(`npx wrangler d1 execute DB --local -c wrangler.test.toml --command "UPDATE withdrawals SET decided_at = datetime('now','-10 minutes') WHERE id = ${cid}"`, { stdio: 'ignore', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  inbox.verifyStatus = 'success';
+  await fetch(B + '/__scheduled?cron=' + encodeURIComponent('*/5 * * * *')); await new Promise((r) => setTimeout(r, 1500));
+  w = (await call(O, 'GET', '/api/admin/withdrawals?status=paid')).j.items.find((v) => v.id === cid); ok(w?.status === 'paid', 'the 5-minute check marks it paid by itself', JSON.stringify(w && w.status));
+  inbox.receivedMode = false; delete inbox.verifyStatus;
   await call(O, 'PUT', '/api/admin/settings', { min_withdrawal_kobo: '8000000', message: 'Minimum back to normal.' });
 }
 console.log('First login, guarantor deadline, bank name check, deleting staff');

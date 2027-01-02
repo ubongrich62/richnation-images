@@ -700,7 +700,15 @@ async function withdrawalsPage({ query }) {
       list.push(h('button', { class: 'btn sm secondary', onclick: () => { const m = modal('Mark as paid (manual bank transfer)', form([{ name: 'reference', label: 'Bank transfer reference / session ID', required: true }], { submitText: 'Mark as paid', onSubmit: async (v) => { if (await act(() => post(`/api/admin/withdrawals/${w.id}/paid`, v), 'Marked as paid.')) { m.close(); rerender(); } } })); } }, 'Mark paid (manual)'));
     }
     if (w.status === 'processing' && w.method === 'paystack') {
-      list.push(h('button', { class: 'btn sm', onclick: () => {
+      list.push(h('button', { class: 'btn sm', onclick: async () => {
+        const x = await act(() => post(`/api/admin/withdrawals/${w.id}/paystack-check`));
+        if (!x) return;
+        toast(x.status === 'paid' ? 'Paystack confirms the money was sent. Marked as paid.' : x.status === 'approved' ? 'Paystack says this payment did not go through, so nothing was sent. You can pay by bank and use Mark paid, or try Paystack again.' : x.paystack_status === 'otp' ? 'Paystack is waiting for the OTP code.' : `Paystack is still sending it (${x.paystack_status || 'waiting'}). The portal checks again every 5 minutes.`, x.status === 'approved' ? 'error' : 'success');
+        rerender();
+      } }, icon('refresh'), 'Check with Paystack'));
+    }
+    if (w.status === 'processing' && w.method === 'paystack' && /OTP/.test(w.note || '')) {
+      list.push(h('button', { class: 'btn sm secondary', onclick: () => {
         const m = modal('Enter Paystack OTP', h('div', null,
           h('p', { class: 'small muted' }, `Paystack sent a code (by SMS or email) to confirm sending ${naira(w.amount_kobo)} to ${w.bank.account_name}. Type it below.`),
           form([{ name: 'otp', label: 'Paystack OTP', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: 'e.g. 123456' }], { submitText: 'Confirm payment', onSubmit: async (v) => {
