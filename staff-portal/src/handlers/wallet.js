@@ -508,7 +508,7 @@ async function applyTransfer(env, actor, w, status) {
     return 'paid';
   }
   if (['failed', 'reversed', 'rejected', 'blocked', 'abandoned'].includes(status)) {
-    const r = await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind(`Paystack says this payment ${status === 'reversed' ? 'was reversed' : status === 'abandoned' ? 'was never confirmed' : status}. Nothing was sent. Pay by bank and use Mark paid, or try Paystack again.`, w.id).run();
+    const r = await env.DB.prepare("UPDATE withdrawals SET status = 'approved', note = ? WHERE id = ? AND status = 'processing'").bind(`Paystack says this payment ${{ reversed: 'was reversed', abandoned: 'was never confirmed', rejected: 'was rejected', blocked: 'was blocked', failed: 'failed' }[status]}. Nothing was sent. Pay by bank and use Mark paid, or try Paystack again.`, w.id).run();
     if (r.meta.changes === 1) {
       await audit(env, actor, 'withdrawal.paystack_' + status, 'withdrawal', w.id, w.paid_ref);
       await notify(env, await approverIds(env), 'Paystack payment did not go through', `Withdrawal #${w.id} (${koboToNaira(w.amount_kobo)}): Paystack says ${status}. Nothing was sent. Pay by bank or try again.`, '#/admin/withdrawals');
